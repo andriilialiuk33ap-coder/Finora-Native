@@ -208,16 +208,54 @@ final class FinamiUITests: XCTestCase {
     func testRealVisionOCRPopulatesTwoColumnInstallmentFields() {
         assertInstallmentImage(fixtureID: "qa.scan.fixture.installment.columns", screenshot: "ocr-columns-populated")
     }
+    private func confirmScanSwitch(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
+        let toggle = app.switches[id]
+        let viewport = app.windows.firstMatch
+        for _ in 0..<20 {
+            if toggle.exists && toggle.isHittable {
+                let f = toggle.frame
+                let safe = viewport.frame.insetBy(dx: 0, dy: 80)
+                if safe.contains(f) { break }
+                if f.midY < safe.midY { app.swipeDown(velocity: .slow) }
+                else { app.swipeUp(velocity: .slow) }
+            } else {
+                app.swipeUp(velocity: .slow)
+            }
+        }
+        visible(toggle, file: file, line: line)
+        XCTAssertTrue(toggle.isHittable, "Switch not reachable: \(id)", file: file, line: line)
+        // Prefer the accessibility hit point. Only retry when the actual
+        // observed value is still off; never blindly toggle a confirmed field.
+        for attempt in 0..<3 {
+            if toggle.value as? String == "1" { return }
+            guard toggle.value as? String == "0", toggle.isHittable else { break }
+            if attempt == 1 {
+                toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+            } else {
+                toggle.tap()
+            }
+            let deadline = ProcessInfo.processInfo.systemUptime + 5
+            repeat {
+                if toggle.exists && toggle.value as? String == "1" { return }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            } while ProcessInfo.processInfo.systemUptime < deadline
+        }
+        capture("ocr-confirmation-failed-" + id)
+        let details = XCTAttachment(string: app.debugDescription)
+        details.name = "ocr-confirmation-tree-" + id
+        details.lifetime = .keepAlways
+        add(details)
+        awaitValue(toggle, "1", file: file, line: line)
+    }
     func testPumbZeroNextPaymentOCR() {
         assertInstallmentImage(fixtureID: "qa.scan.fixture.pumb.zero", screenshot: "ocr-pumb-zero", expected: ["12000.00", "4000.00", "4000.00"])
         for id in ["qa.scan.confirm.date", "qa.scan.confirm.all"] {
-            let toggle = app.switches[id]
-            for _ in 0..<20 { if toggle.exists && toggle.isHittable { break }; app.swipeUp() }
-            visible(toggle); XCTAssertTrue(toggle.isHittable)
-            if toggle.value as? String != "1" {
-                toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-            }
-            awaitValue(toggle, "1")
+            confirmScanSwitch(id)
+        }
+        // Both confirmations must still be set; a later form update must not
+        // silently clear the first confirmation.
+        for id in ["qa.scan.confirm.date", "qa.scan.confirm.all"] {
+            awaitValue(app.switches[id], "1")
         }
         let save = app.buttons["qa.scan.save.installment"]
         for _ in 0..<10 { if save.exists && save.isHittable { break }; app.swipeUp() }
