@@ -16,12 +16,18 @@ func finamiDesignAccent(_ key: String?) -> Color? {
 func finamiDesignSurface(_ design: FinamiDesign, scheme: ColorScheme) -> Color {
     guard scheme == .dark else {
         switch design {
+        case .finamiCrimson: return .white
+        case .auroraGlass: return Color(red:0.92,green:0.94,blue:0.99)
+        case .bentoFocus: return Color(red:0.92,green:0.97,blue:0.94)
         case .warmSand: return Color(red:0.99,green:0.96,blue:0.91)
         case .nordicWhite: return .white
         default: return Color(uiColor: .secondarySystemGroupedBackground)
         }
     }
     switch design {
+    case .bentoFocus: return Color(red:0.07,green:0.15,blue:0.14)
+    case .auroraGlass: return Color(red:0.13,green:0.17,blue:0.28)
+    case .finamiCrimson: return Color(red:0.17,green:0.12,blue:0.15)
     case .midnightBlue: return Color(red:0.09,green:0.15,blue:0.25)
     case .amethyst: return Color(red:0.16,green:0.12,blue:0.21)
     case .carbonRed: return Color(red:0.125,green:0.12,blue:0.13)
@@ -39,6 +45,9 @@ struct FinamiScreenBackground: View {
         let theme = FinamiDesign(rawValue:preferences?.design ?? "Dark Classic") ?? .darkClassic
         if scheme == .dark {
             switch theme {
+            case .bentoFocus: Color(red:0.035,green:0.08,blue:0.075)
+            case .auroraGlass: Color(red:0.06,green:0.09,blue:0.17)
+            case .finamiCrimson: Color(red:0.09,green:0.06,blue:0.08)
             case .midnightBlue: Color(red:0.035,green:0.055,blue:0.105)
             case .amethyst: Color(red:0.065,green:0.04,blue:0.10)
             case .carbonRed,.blackTitanium,.compactPro: Color.black
@@ -48,6 +57,9 @@ struct FinamiScreenBackground: View {
             }
         } else {
             switch theme {
+            case .auroraGlass: LinearGradient(colors:[Color(red:0.76,green:0.93,blue:0.98),Color(red:0.88,green:0.83,blue:0.98)],startPoint:.topLeading,endPoint:.bottomTrailing)
+            case .finamiCrimson: Color(red:0.98,green:0.95,blue:0.96)
+            case .bentoFocus: Color(red:0.91,green:0.95,blue:0.93)
             case .warmSand: Color(red:0.92,green:0.89,blue:0.84)
             case .nordicWhite: Color(red:0.94,green:0.95,blue:0.97)
             default: Color(uiColor:.systemGroupedBackground)

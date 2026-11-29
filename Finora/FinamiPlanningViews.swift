@@ -32,7 +32,35 @@ struct Categories: View {
       Picker("Тип", selection: $income) { Text("Витрати").tag(false); Text("Доходи").tag(true) }.pickerStyle(.segmented)
       NavigationLink("Категорії зарахувань") { FinamiReceiptCategoriesView() }
       if !income { Button("Додати стандартні категорії") { s.change { d in for c in expenseDefaults where !d.expenseCategories.contains(c) { d.expenseCategories.append(c) } } } }
-      ForEach(cats, id: \.self) { c in
+      if income {
+        ForEach(cats, id: \.self) { c in categoryRow(c) }
+          .onMove { from, to in s.change { $0.incomeCategories.move(fromOffsets: from, toOffset: to) } }
+      } else {
+        ForEach(FinamiCategoryHierarchy.groups(cats, parents: s.db.categoryParents ?? [:]), id: \.self) { group in
+          let children = cats.filter { FinamiCategoryHierarchy.group($0, parents: s.db.categoryParents ?? [:]) == group }
+          if children.count == 1 && children.first == group { categoryRow(group) }
+          else {
+            DisclosureGroup {
+              ForEach(children, id: \.self) { categoryRow($0) }
+              Button { editing=nil; name=""; parent=group; adding=true } label: { Label("Додати підкатегорію", systemImage: "plus.circle") }
+            } label: {
+              HStack {
+                Image(systemName: "folder.fill").foregroundStyle(Color.accentColor)
+                VStack(alignment: .leading, spacing: 4) {
+                  Text(group).font(.headline)
+                  Text(children.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+                Spacer(); Text(String(children.count)).font(.caption).foregroundStyle(.secondary)
+              }
+            }
+          }
+        }
+      }
+    }.navigationTitle("Категорії").toolbar { EditButton(); Button { editing=nil;name="";parent="";adding=true } label:{Image(systemName:"plus.circle.fill")}.accessibilityLabel("Додати категорію").accessibilityIdentifier("qa.category.add") }
+      .sheet(isPresented:$adding) { NavigationStack { Form { TextField("Іконка та назва",text:$name); NavigationLink { FinamiCategoryIconPicker(name:$name) } label: { Label("Обрати іконку",systemImage:"face.smiling") }.accessibilityIdentifier("qa.category.icons"); if !income { TextField("Батьківська категорія (необов’язково)",text:$parent) }; Button("Зберегти") { save() }.disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || (cats.contains(name.trimmingCharacters(in:.whitespacesAndNewlines)) && editing != name.trimmingCharacters(in:.whitespacesAndNewlines))) }.navigationTitle(editing == nil ? "Нова категорія" : "Редагування").toolbar { Button("Скасувати") { adding=false } } } }
+      .confirmationDialog("Перенести операції перед видаленням",isPresented:Binding(get:{deleting != nil},set:{if !$0 {deleting=nil}}),titleVisibility:.visible) { ForEach(cats.filter{$0 != deleting},id:\.self) { c in Button("Перенести в «"+c+"»") { if let old=deleting { replace(old,with:c,remove:true) };deleting=nil } }; Button("Скасувати",role:.cancel){deleting=nil} } message:{Text("Операції не видаляються. Бюджет і правила категорії буде перенесено.")}
+  }
+  private func categoryRow(_ c: String) -> some View {
         HStack {
           VStack(alignment:.leading) { Text(c).font(.body.weight(.medium)); if !income, let p=s.db.categoryParents?[c] { Text("Група: " + p).font(.caption).foregroundStyle(.secondary) } }
           Spacer()
@@ -41,10 +69,6 @@ struct Categories: View {
             Menu { Button("Редагувати") { editing=c;name=c;parent=s.db.categoryParents?[c] ?? "";adding=true }; Button("Видалити",role:.destructive) { replacement="Інше";deleting=c } } label: { Image(systemName:"ellipsis.circle") }
           }
         }
-      }.onMove { from,to in s.change { d in if income { d.incomeCategories.move(fromOffsets:from,toOffset:to) } else { d.expenseCategories.move(fromOffsets:from,toOffset:to) } } }
-    }.navigationTitle("Категорії").toolbar { EditButton(); Button { editing=nil;name="";parent="";adding=true } label:{Image(systemName:"plus.circle.fill")}.accessibilityLabel("Додати категорію").accessibilityIdentifier("qa.category.add") }
-      .sheet(isPresented:$adding) { NavigationStack { Form { TextField("Іконка та назва",text:$name); NavigationLink { FinamiCategoryIconPicker(name:$name) } label: { Label("Обрати іконку",systemImage:"face.smiling") }.accessibilityIdentifier("qa.category.icons"); if !income { TextField("Група (необов’язково)",text:$parent) }; Button("Зберегти") { save() }.disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || (cats.contains(name.trimmingCharacters(in:.whitespacesAndNewlines)) && editing != name.trimmingCharacters(in:.whitespacesAndNewlines))) }.navigationTitle(editing == nil ? "Нова категорія" : "Редагування").toolbar { Button("Скасувати") { adding=false } } } }
-      .confirmationDialog("Перенести операції перед видаленням",isPresented:Binding(get:{deleting != nil},set:{if !$0 {deleting=nil}}),titleVisibility:.visible) { ForEach(cats.filter{$0 != deleting},id:\.self) { c in Button("Перенести в «"+c+"»") { if let old=deleting { replace(old,with:c,remove:true) };deleting=nil } }; Button("Скасувати",role:.cancel){deleting=nil} } message:{Text("Операції не видаляються. Бюджет і правила категорії буде перенесено.")}
   }
   func toggle(_ c:String) { s.change { d in var list=income ? d.hiddenIncomeCategories ?? [] : d.hiddenExpenseCategories ?? []; if list.contains(c) { list.removeAll{$0==c} } else { list.append(c) }; if income {d.hiddenIncomeCategories=list} else {d.hiddenExpenseCategories=list} } }
   func save() {

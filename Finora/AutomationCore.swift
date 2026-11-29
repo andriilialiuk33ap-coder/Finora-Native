@@ -21,10 +21,13 @@ struct CapturedPayment: Codable, Identifiable, Equatable, Sendable {
     var incomeHint: Bool? = nil
 }
 enum CaptureError: LocalizedError {
-    case invalid, unsafeMessage, nonPayment, ambiguous, storage
+    case invalid, invalidWalletAmount, invalidWalletCurrency, invalidWalletAccount, unsafeMessage, nonPayment, ambiguous, storage
     var errorDescription: String? {
         switch self {
         case .invalid: return "Некоректна сума, валюта або код рахунку / Invalid amount, currency or account code."
+        case .invalidWalletAmount: return "Apple Pay: сума відсутня, непозитивна або некоректна. Перевірте змінну Сума в Shortcuts."
+        case .invalidWalletCurrency: return "Apple Pay: підтримуються лише валюти UAH та USD. Перевірте поле Валюта."
+        case .invalidWalletAccount: return "Apple Pay: відсутній код рахунку. Перевірте прив’язку картки."
         case .unsafeMessage: return "Це не платіж або повідомлення містить код безпеки / Not a payment or contains a security code."
         case .nonPayment: return "Не знайдено ознак платежу. Перевірте заголовок і текст сповіщення."
         case .ambiguous: return "Не вдалося однозначно визначити суму та валюту. Додайте вручну / Ambiguous amount or currency; add manually."
@@ -33,8 +36,12 @@ enum CaptureError: LocalizedError {
     }
 }
 func captureWallet(amount: Double, merchant: String, account: String, currency: String) throws -> CapturedPayment {
-    let code = currency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-    guard !account.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, ["UAH","USD"].contains(code), amount.isFinite, amount > 0, amount <= 10_000_000_000, let minor = bankMinor(String(amount)), minor > 0 else {throw CaptureError.invalid}
+    let rawCode = currency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+    let code = ["₴": "UAH", "ГРН": "UAH", "ГРН.": "UAH", "$": "USD"][rawCode] ?? rawCode
+    guard !account.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw CaptureError.invalidWalletAccount }
+    guard ["UAH", "USD"].contains(code) else { throw CaptureError.invalidWalletCurrency }
+    guard amount.isFinite, amount > 0, amount <= 10_000_000_000,
+          let minor = bankMinor(String(amount)), minor > 0 else { throw CaptureError.invalidWalletAmount }
     return CapturedPayment(account:account.trimmingCharacters(in:.whitespacesAndNewlines),currency:code,minor:minor,merchant:String(bankRedact(merchant).prefix(160)),source:"Apple Pay",incoming:false,clearPurchase:true)
 }
 // Shortcuts may expose the notification title and body separately.

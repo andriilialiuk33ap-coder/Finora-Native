@@ -1,3 +1,11 @@
+# Build 93 — Design & Accounts (Development Preview)
+
+- Added eight selectable combinations of four approved visual presets and two existing layout profiles.
+- Added account history, filters, and preselected-account editing.
+- Added two-level expense category selection and grouped management without changing ledger identities.
+- Added card thumbnails, category sheets and Privat24 alias.
+- Incorporated previous Build 92 CI and capture patches. See FINAMI_ROADMAP.md for limitations and verification.
+
 ## Build 92 — development candidate (6.4.41)
 
 Based on B89 Recovery Iteration 2 CI Fix. This is a partial implementation of the Build 90–92 roadmap, not a completed production release.

@@ -165,6 +165,9 @@ struct AppearanceView: View {
                 Text("Поточні блоки та їх порядок збережено. Перемикання не змінює фінанси.").font(.caption).foregroundStyle(.secondary)
                 NavigationLink("Налаштувати поточні блоки") { DashboardSettings() }
             }
+            Section("Погоджені дизайни · Finami Studio") {
+                NavigationLink("Студія дизайну") { FinamiApprovedDesignStudio() }
+            }
             Section("6.2 · Finami Design") {
                 ForEach(FinamiDesign.simplicity) { preset in designRow(preset) }
                 ForEach(FinamiDesign.revolution) { preset in designRow(preset) }

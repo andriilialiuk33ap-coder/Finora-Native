@@ -23,6 +23,9 @@ enum FinamiDesignPolicy {
     }
     static func profile(_ name: String) -> (layout: String, dashboard: String, lowEffects: Bool, template: String, charts: Bool)? {
         switch name {
+        case "Finami Crimson": return ("list", "premium", false, "Soft", true)
+        case "Aurora Glass": return ("list", "analytics", false, "Glass", true)
+        case "Bento Focus": return ("grid", "analytics", false, "Gradient", true)
         case "Black Titanium": return ("grid", "compact", true, "За дизайном", false)
         case "Digital Bank": return ("cards", "premium", false, "Bank", false)
         case "Compact Pro": return ("list", "compact", true, "Compact", false)

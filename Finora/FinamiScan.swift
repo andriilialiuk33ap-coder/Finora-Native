@@ -393,12 +393,11 @@ private struct ScanTransactionsReview: View {
             for i in rows.indices {
                 if rows[i].rate.isEmpty { rows[i].rate = s.db.currencyPreferences?.usdRate ?? "" }
                 if let kind = rows[i].kind, kind.isReportCategory { rows[i].category = suggestedCategory(rows[i].note, kind: kind, database: s.db) }
-                if let bank = photo.bank {
-                    let matches = s.db.accounts.filter { ($0.bankName ?? $0.name).localizedCaseInsensitiveContains(bank) && $0.code == rows[i].currency }
-                    if let suffix = FinamiScanParser.cardSuffix(photo.lines) {
-                        let exact = matches.filter { $0.lastFour == suffix }
-                        if exact.count == 1 { rows[i].account = exact[0].id }
-                    } else if matches.count == 1 { rows[i].account = matches[0].id }
+                let accounts = s.db.accounts.map { a in
+                    (id: a.id, name: a.name, bankName: a.bankName ?? "", currency: a.code, masks: finamiAccountMasks(a))
+                }
+                if let account = FinamiScanParser.matchingAccount(bank: photo.bank, suffix: FinamiScanParser.cardSuffix(photo.lines), currency: rows[i].currency, accounts: accounts) {
+                    rows[i].account = account
                 }
             }
         }

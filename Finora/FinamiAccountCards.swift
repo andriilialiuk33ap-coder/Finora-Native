@@ -133,7 +133,7 @@ struct FinamiHomeAccountCard: View {
                     case .history: NavigationStack { HomeAccountHistory(accountID: a.id, blockMasked: isMasked(a)) }
                     case .reconcile: NavigationStack { FinamiBalanceView(initialMode:"anchor",accountID:a.id).toolbar { ToolbarItem(placement:.cancellationAction) { Button("Готово") { self.route=nil } } } }
                     case .edit(let account): AccountEditor(a: account)
-                    case .operation(let operation): OpEditor(original: operation)
+                    case .operation(let operation): OpEditor(original: operation, preserveAccount: true)
                     }
                 }
         }
@@ -461,28 +461,13 @@ struct FinamiHomeAccountSettings: View {
 }
 
 private struct HomeAccountHistory: View {
-    @EnvironmentObject private var s: Store
     @Environment(\.dismiss) private var dismiss
     var accountID: String
     var blockMasked: Bool
-    @State private var edit: Operation?
     var body: some View {
-        List {
-            if let a = s.db.accounts.first(where: { $0.id == accountID }) {
-                let activity = s.accountActivity(a, month: Date())
-                let mask = blockMasked || s.privateAmounts || a.hideAmounts == true
-                if activity.history.isEmpty { Text("Немає операцій") }
-                ForEach(activity.history) { o in
-                    Button { edit = o } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(o.note.isEmpty ? o.category : o.note).font(.headline).foregroundStyle(.primary)
-                            Text(o.displayKindTitle + " · " + o.date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
-                            Text(mask ? "****" : currencyMoney(activity.signed(o), a.code)).font(.title3.weight(.semibold)).foregroundStyle(.primary).monospacedDigit()
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                    }.buttonStyle(.plain)
-                }
-            } else { Text("Рахунок не знайдено") }
-        }.navigationTitle("Операції рахунку").toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }.sheet(item: $edit) { OpEditor(original: $0) }
+        ScrollView { FinamiInlineAccountHistory(accountID: accountID, blockMasked: blockMasked).padding() }
+            .navigationTitle("Операції рахунку")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
     }
 }
 
@@ -517,7 +502,17 @@ struct FinamiCompactAccountsGrid: View {
         return (label,isHidden(a,field:key) ? "••••" : s.visibleMoney(amount,a.code))
     }
     private func icon(_ a:Account) -> some View {
-        FinamiBrandTile(name:a.bankName ?? a.name,icon:accountArtIcon(a),tint:accountTint(a,fallback:.teal),side:32,banksOnly:true)
+        Group {
+            if ["Finami Crimson", "Aurora Glass", "Bento Focus"].contains(p.design ?? "") {
+                let color = accountTint(a, fallback: .teal)
+                RoundedRectangle(cornerRadius: 5).fill(LinearGradient(colors: [color, color.opacity(0.65)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .overlay(alignment: .topLeading) { Image(systemName: accountArtIcon(a)).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white).padding(5) }
+                    .overlay(alignment: .bottomTrailing) { Text(a.lastFour.map { "•• " + $0 } ?? "").font(.system(size: 8, weight: .medium)).foregroundStyle(.white).padding(4) }
+                    .frame(width: 46, height: 30).accessibilityHidden(true)
+            } else {
+                FinamiBrandTile(name:a.bankName ?? a.name,icon:accountArtIcon(a),tint:accountTint(a,fallback:.teal),side:32,banksOnly:true)
+            }
+        }
     }
     private func markers(_ a:Account) -> some View {
         HStack(spacing:4) {
@@ -612,9 +607,10 @@ struct FinamiCompactAccountsGrid: View {
         }.sheet(item:$selected) { a in
             NavigationStack {
                 ScrollView {
-                    FinamiHomeAccountCard(accountID:a.id,date:date,fallbackTint:.teal,mode:mode,onAccountsScreen:onAccountsScreen,template:template)
-                        .environment(\.finamiMask,masked)
-                        .padding()
+                    VStack(spacing: 16) {
+                        FinamiHomeAccountCard(accountID:a.id,date:date,fallbackTint:.teal,mode:mode,onAccountsScreen:onAccountsScreen,template:template)
+                        FinamiInlineAccountHistory(accountID: a.id, blockMasked: masked || (onAccountsScreen && (s.db.preferences?.accountsHideOwn == true || s.db.preferences?.accountsHideCredit == true)))
+                    }.environment(\.finamiMask,masked).padding()
                 }.navigationTitle("Деталі рахунку").toolbar { ToolbarItem(placement:.confirmationAction) { Button("Готово") { selected=nil } } }
             }
         }

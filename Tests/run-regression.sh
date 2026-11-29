@@ -35,3 +35,5 @@ bash Tests/check-architecture-progress.sh
 bash Tests/check-encryption-macos.sh
 while IFS= read -r -d '' file; do swiftc -frontend -parse "$file"; done < <(find Finora UITests FinamiWidgets WidgetShared -name '*.swift' -print0)
 echo 'PASS: Swift syntax (not iOS compilation)'
+
+bash Tests/check-build93-category-hierarchy.sh

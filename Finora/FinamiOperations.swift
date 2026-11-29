@@ -280,7 +280,9 @@ struct OpEditor: View {
   private var paymentSelectionValid: Bool {
     linkedPaymentID.isEmpty || (editorChoice != .withdrawal && linkedRecord == nil && finamiPaymentDebitKind(o.kind) && selectedPayment.map { p in if let amount=nativeAmount { return amount > 0 && (p.kind == "Розстрочка" ? amount <= (p.remaining ?? 0) : amount == p.amount) };return false } == true && o.date <= Date() && ((similarPayments.isEmpty && !hasRecentSubscriptionPayment) || separatePayment))
   }
-  init(original: Operation) {
+  private let preserveAccount: Bool
+  init(original: Operation, preserveAccount: Bool = false) {
+    self.preserveAccount = preserveAccount
     _o = State(initialValue: original)
     bankIncoming = (original.sourceBank != nil || original.captureSource != nil || original.scanFingerprint != nil) && original.kind != .transfer ? original.kind.incoming : nil
     _tagsText = State(initialValue: (original.tags ?? []).joined(separator:", "))
@@ -442,8 +444,12 @@ struct OpEditor: View {
       if sourceCode == "USD" && destinationCode == "UAH" && o.sourceBank == nil {FinamiField("Фактично отримано UAH (необов’язково)",text:$exactReceived,keyboard:.decimalPad).disabled(financialLocked);if exactMode {Text("Сума зарахування має пріоритет над введеним курсом.").font(.caption)}}
       if let n=received, !o.destination.isEmpty { LabeledContent("Зарахувати",value:currencyMoney(n,destinationCode)) }
     } else if o.kind.isReportCategory {
-      Picker("Категорія", selection: Binding(get: { o.category }, set: { selectCategory($0) })) {
-        ForEach(categories, id: \.self) { Text($0).tag($0) }
+      if o.kind == .expense || o.kind == .refund {
+        FinamiGroupedCategoryPicker(categories: categories, parents: s.db.categoryParents ?? [:], selection: o.category, choose: selectCategory)
+      } else {
+        Picker("Категорія", selection: Binding(get: { o.category }, set: { selectCategory($0) })) {
+          ForEach(categories, id: \.self) { Text($0).tag($0) }
+        }
       }
       if editorStyle != "original" && editorStyle != "minimal" {
         let favorites = (s.db.preferences?.designEditorFavorites ?? []).filter { categories.contains($0) }
@@ -603,7 +609,7 @@ struct OpEditor: View {
     if !initialConfigured {
       initialConfigured = true
       extraExpanded = editorStyle == "original"
-      if !savedOperation && o.sourceBank == nil && o.amount == 0 && s.db.preferences?.designEditorLastAccountEnabled == true, let id = s.db.preferences?.designEditorLastAccount, s.db.accounts.contains(where: { $0.id == id }) { o.account = id }
+      if !preserveAccount && !savedOperation && o.sourceBank == nil && o.amount == 0 && s.db.preferences?.designEditorLastAccountEnabled == true, let id = s.db.preferences?.designEditorLastAccount, s.db.accounts.contains(where: { $0.id == id }) { o.account = id }
     }
     if sourceCode == "USD" {entryCurrency="USD"};if rate.isEmpty {rate=s.db.currencyPreferences?.usdRate ?? ""}
     }

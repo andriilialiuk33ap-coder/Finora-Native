@@ -12,12 +12,17 @@ enum FinamiDesign: String, CaseIterable, Identifiable {
     case darkClassic = "Dark Classic", graphiteGlass = "Graphite Glass", premiumNeon = "Premium Neon", cleanLight = "Clean Light"
     case blackTitanium = "Black Titanium", digitalBank = "Digital Bank", compactPro = "Compact Pro", liquidGlass = "Liquid Glass", emeraldAnalytics = "Emerald Analytics", whiteStudio = "White Studio"
     case midnightBlue = "Midnight Blue", amethyst = "Amethyst", warmSand = "Warm Sand", carbonRed = "Carbon Red", nordicWhite = "Nordic White"
+    case finamiCrimson = "Finami Crimson", auroraGlass = "Aurora Glass", bentoFocus = "Bento Focus"
+    static let approved: [Self] = [.darkClassic, .finamiCrimson, .auroraGlass, .bentoFocus]
     static let simplicity: [Self] = [.midnightBlue,.amethyst,.warmSand,.carbonRed,.nordicWhite]
     static let revolution: [Self] = [.blackTitanium,.digitalBank,.compactPro,.liquidGlass,.emeraldAnalytics,.whiteStudio]
     static let featured: [Self] = [.darkClassic,.graphiteGlass,.premiumNeon,.cleanLight]
     var id: String { rawValue }
     var tint: Color {
         switch self {
+        case .finamiCrimson: return Color(red:0.88,green:0.07,blue:0.29)
+        case .auroraGlass: return Color(red:0.30,green:0.30,blue:0.83)
+        case .bentoFocus: return Color(red:0.12,green:0.66,blue:0.46)
         case .signature: return Color(red:0.20,green:0.69,blue:0.50)
         case .pure,.pulse: return .blue
         case .aurora: return .indigo
@@ -45,9 +50,12 @@ enum FinamiDesign: String, CaseIterable, Identifiable {
         switch self { case .pure,.cleanLight,.whiteStudio: return 16; case .canvas,.rose: return 24; case .pulse,.nord,.graphite,.compactPro: return 14; case .obsidian,.darkClassic,.blackTitanium: return 18; case .graphiteGlass,.liquidGlass: return 22; case .premiumNeon,.midnightBlue: return 20; case .warmSand,.amethyst: return 24; case .carbonRed,.nordicWhite: return 14; default: return 20 }
     }
     var font: Font.Design { self == .canvas || self == .rose || self == .warmSand ? .rounded : .default }
-    var scheme: ColorScheme? { switch self { case .signature,.aurora,.obsidian,.graphite,.ocean,.darkClassic,.graphiteGlass,.premiumNeon,.blackTitanium,.digitalBank,.compactPro,.liquidGlass,.emeraldAnalytics,.midnightBlue,.amethyst,.carbonRed:return .dark; default:return .light } }
+    var scheme: ColorScheme? { switch self { case .bentoFocus,.signature,.aurora,.obsidian,.graphite,.ocean,.darkClassic,.graphiteGlass,.premiumNeon,.blackTitanium,.digitalBank,.compactPro,.liquidGlass,.emeraldAnalytics,.midnightBlue,.amethyst,.carbonRed:return .dark; default:return .light } }
     var description: String {
         switch self {
+        case .finamiCrimson:return "Світлий · малиновий акцент"
+        case .auroraGlass:return "Блакитно-лілові скляні поверхні"
+        case .bentoFocus:return "Смарагдові модулі · аналітика"
         case .midnightBlue:return "Нічний синій · кобальтовий акцент"
         case .amethyst:return "Фіолетові поверхні · м’які лінії"
         case .warmSand:return "Теплий пісочний · природні відтінки"
@@ -94,8 +102,8 @@ struct FinamiCardStyle: ViewModifier {
         let economical = s.db.preferences?.designLowEffects == true
         let accent = finamiDesignAccent(s.db.preferences?.designAccent) ?? (design.monochrome && style == .automatic ? design.tint : tint)
         let base = finamiDesignSurface(design, scheme: scheme)
-        let glass = style == .glass || (style == .automatic && [.aurora,.graphiteGlass,.liquidGlass].contains(design))
-        let gradient = [.gradient,.premium,.bank,.illustrated].contains(style) || (style == .automatic && [.signature,.pulse,.ocean,.graphiteGlass,.digitalBank,.emeraldAnalytics,.midnightBlue,.amethyst].contains(design))
+        let glass = style == .glass || (style == .automatic && [.aurora,.graphiteGlass,.liquidGlass,.auroraGlass].contains(design))
+        let gradient = [.gradient,.premium,.bank,.illustrated].contains(style) || (style == .automatic && [.signature,.pulse,.ocean,.graphiteGlass,.digitalBank,.emeraldAnalytics,.midnightBlue,.amethyst,.bentoFocus,.finamiCrimson].contains(design))
         let neon = style == .neon || (style == .automatic && design == .premiumNeon)
         content.background {
             ZStack(alignment:.leading) {

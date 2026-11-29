@@ -148,3 +148,25 @@ struct FinamiCategoryBatch {
         return operations.map { byID[$0.id] ?? $0 }
     }
 }
+
+/// Presentation grouping preserves the existing persisted category identity and budgets.
+/// Explicit user grouping always takes precedence over suggested defaults.
+enum FinamiCategoryHierarchy {
+    static func group(_ category: String, parents: [String: String]) -> String {
+        if let explicit = parents[category], !explicit.isEmpty { return explicit }
+        let name = category.components(separatedBy: .whitespaces).filter { !$0.isEmpty }.drop(while: { !$0.unicodeScalars.contains(where: { $0.properties.generalCategory == .uppercaseLetter || $0.properties.generalCategory == .lowercaseLetter || $0.properties.generalCategory == .otherLetter || $0.properties.generalCategory == .titlecaseLetter || $0.properties.generalCategory == .modifierLetter }) }).joined(separator: " ").lowercased()
+        switch name {
+        case "продукти", "ресторани", "кава", "їжа", "фастфуд", "бари та напої", "доставка їжі": return "Їжа та напої"
+        case "транспорт", "таксі", "паливо", "паркування", "парковка", "поїздки": return "Транспорт"
+        case "дім", "комунальні", "оренда", "ремонт", "побут", "сад": return "Житло та побут"
+        case "здоров’я", "здоров'я", "спорт", "стоматологія", "лікування": return "Здоров’я та спорт"
+        case "підписки", "підписка", "відео", "музика", "ші-сервіси": return "Підписки та сервіси"
+        case "одяг", "техніка", "маркетплейси", "краса", "гігієна": return "Покупки"
+        default: return category
+        }
+    }
+    static func groups(_ categories: [String], parents: [String: String]) -> [String] {
+        var seen = Set<String>()
+        return categories.map { group($0, parents: parents) }.filter { seen.insert($0).inserted }
+    }
+}

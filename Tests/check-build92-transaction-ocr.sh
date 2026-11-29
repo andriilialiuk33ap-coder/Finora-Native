@@ -22,6 +22,16 @@ check(p.monthlySubscription("YouTube") == nil, "plain merchant does not prove su
 check(p.transactions(lines.map { $0.replacingOccurrences(of: "Успішно", with: "Неуспішно") }).isEmpty, "failed payment not imported")
 check(p.transactions(lines.map { $0.replacingOccurrences(of: "-179.00 UAH", with: "") }).isEmpty, "missing payment does not import balance")
 check(p.transactions(lines.map { $0.replacingOccurrences(of: "Залишок -178.88 UAH", with: "Залишок\n-178.88 UAH") }.flatMap { $0.components(separatedBy: "\n") }).count == 1, "separate balance row")
+check(p.bank("Privat24") == "ПриватБанк", "Latin app name alias")
+let accounts: [(id: String, name: String, bankName: String, currency: String, masks: Set<String>)] = [
+    ("privat", "ПриватБанк", "Банк", "UAH", ["5678"]),
+    ("other", "ПУМБ", "ПУМБ", "UAH", ["9999"])
+]
+check(p.matchingAccount(bank: "ПриватБанк", suffix: "5678", currency: "UAH", accounts: accounts) == "privat", "generic bank label cannot hide account name")
+check(p.matchingAccount(bank: "ПриватБанк", suffix: "9999", currency: "UAH", accounts: accounts) == nil, "conflicting bank and card requires manual selection")
+check(p.matchingAccount(bank: "ПриватБанк", suffix: "5678", currency: "USD", accounts: accounts) == nil, "currency mismatch requires manual selection")
+check(p.cardSuffix(["1234 xxxx xxxx 5678"]) == "5678", "OCR x mask")
+check(p.transactions(lines.map { $0.replacingOccurrences(of: "З картки", with: "3 карти") }).count == 1, "alternate OCR card label")
 SWIFT
 swiftc -warnings-as-errors Finora/BankCore.swift Finora/FinamiScanCore.swift "$tmp/main.swift" -o "$tmp/test"
 TZ=Europe/Kyiv "$tmp/test"

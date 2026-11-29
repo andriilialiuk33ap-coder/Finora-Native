@@ -84,7 +84,7 @@ enum FinamiScanParser {
     static func bank(_ text: String) -> String? {
         let t = text.lowercased()
         if isPrivatDetail([text]) { return "ПриватБанк" }
-        let candidates: [(String,[String])] = [("monobank",["monobank","монобанк"]),("ПУМБ",["пумб","pumb"]),("А-БАНК",["а-банк","а-банку","a-bank","abank"]),("ПриватБанк",["приватбанк","приват24","privatbank"]),("ОТП",["отп банк","otp bank","otpbank"]),("Sense Bank",["sense bank","сенс банк"]),("Райффайзен",["райффайзен","raiffeisen"])]
+        let candidates: [(String,[String])] = [("monobank",["monobank","монобанк"]),("ПУМБ",["пумб","pumb"]),("А-БАНК",["а-банк","а-банку","a-bank","abank"]),("ПриватБанк",["приватбанк","приват24","privatbank","privat24"]),("ОТП",["отп банк","otp bank","otpbank"]),("Sense Bank",["sense bank","сенс банк"]),("Райффайзен",["райффайзен","raiffeisen"])]
         let found = candidates.filter { $0.1.contains(where: {t.contains($0)}) }
         return found.count == 1 ? found[0].0 : nil
     }
@@ -121,11 +121,28 @@ enum FinamiScanParser {
     }
     static func isPrivatDetail(_ lines: [String]) -> Bool {
         let text = lines.joined(separator: " ").lowercased()
-        return text.contains("статус") && (text.contains("з картки") || text.contains("3 картки")) && text.contains("залишок") && text.contains("категорія")
+        return text.contains("статус") && (text.contains("з картки") || text.contains("3 картки") || text.contains("з карти") || text.contains("3 карти")) && text.contains("залишок") && text.contains("категорія")
     }
     static func cardSuffix(_ lines: [String]) -> String? {
-        let found = Set(lines.flatMap { matches(#"(?:[•●*·.]{2,}\s*)+(\d{4})(?!\d)"#, in: $0) }.map { String($0.suffix(4)) })
+        let found = Set(lines.flatMap { matches(#"(?:[•●*·.xX▪∙]{2,}\s*)+(\d{4})(?!\d)"#, in: $0) }.map { String($0.suffix(4)) })
         return found.count == 1 ? found.first : nil
+    }
+    // Match both user-facing and bank names; a generic bank label must not hide the account name.
+    static func matchingAccount(bank: String?, suffix: String?, currency: String,
+                                accounts: [(id: String, name: String, bankName: String, currency: String, masks: Set<String>)]) -> String? {
+        let candidates = accounts.filter { $0.currency == currency }
+        let named = candidates.filter { a in
+            guard let bank else { return false }
+            return [a.name, a.bankName].contains { $0.localizedCaseInsensitiveContains(bank) || Self.bank($0) == bank }
+        }
+        if let suffix {
+            let exact = candidates.filter { $0.masks.contains(suffix) }
+            let preferred = named.filter { $0.masks.contains(suffix) }
+            if preferred.count == 1 { return preferred[0].id }
+            if bank == nil && exact.count == 1 { return exact[0].id }
+            return nil
+        }
+        return named.count == 1 ? named[0].id : nil
     }
     static func monthlySubscription(_ note: String) -> String? {
         let key = note.lowercased().replacingOccurrences(of: #"[^\p{L}\p{N}]+"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
