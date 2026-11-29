@@ -32,6 +32,11 @@ check(staleQuery.apply(to:ops,names:names,maskedOperations:["e"]).isEmpty,"hidde
 let dated = [Operation(id:"older",kind:.expense,amount:99900,date:Date(timeIntervalSince1970:1)),Operation(id:"newer",kind:.expense,amount:100,date:Date(timeIntervalSince1970:2))]
 let sortedQuery = FinamiHistoryQuery(kind:"all",account:"all",category:"all",search:"",sort:.largest,hideAmounts:false)
 check(sortedQuery.apply(to:dated,names:[:],forceMask:true).map(\.id) == ["newer","older"],"private amount sorting falls back to date")
+let policy = FinamiPrivacyPolicy(global:false,maskedAccounts:["mono"],maskedOperations:["e"],hiddenSubscriptions:true)
+check(policy.masks(expense) && policy.masks(transfer),"shared privacy covers hidden subscription and transfer destination")
+check(policy.masksAggregates,"private aggregate cannot be reconstructed from visible totals")
+check(!FinamiPrivacyPolicy(global:false,maskedAccounts:[],maskedOperations:[],hiddenSubscriptions:false).masksAggregates,"public aggregate remains visible")
+check(FinamiPrivacyPolicy(global:false,maskedAccounts:[],maskedOperations:[],hiddenSubscriptions:true).masksAggregates,"hidden unpaid subscription masks aggregate")
 SWIFT
 swiftc -swift-version 5 -warnings-as-errors "$tmp/Models.swift" Finora/FinamiHistoryQuery.swift Finora/MoneyCore.swift "$tmp/main.swift" -o "$tmp/test"
 "$tmp/test"

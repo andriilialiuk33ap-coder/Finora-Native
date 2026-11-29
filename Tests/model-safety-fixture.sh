@@ -7,7 +7,7 @@ finami_safety_models() {
   grep '^struct ForecastPreferences:' Finora/IzanamiFeatures.swift
   cat <<'SWIFT'
 struct DashboardItem: Codable {}
-struct AppearancePreferences: Codable { var theme = "base" }
+struct AppearancePreferences: Codable { var theme = "base"; var hideAmounts: Bool? = nil }
 struct CapturePreferences: Codable {}
 struct PersonalReminder: Codable { var id = UUID().uuidString; var linkedID: String? = nil }
 SWIFT

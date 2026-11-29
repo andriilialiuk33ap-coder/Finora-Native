@@ -37,3 +37,4 @@ while IFS= read -r -d '' file; do swiftc -frontend -parse "$file"; done < <(find
 echo 'PASS: Swift syntax (not iOS compilation)'
 
 bash Tests/check-build93-category-hierarchy.sh
+bash Tests/check-build96-import.sh

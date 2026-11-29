@@ -1,3 +1,22 @@
+# Build 96 — Core Safety (phase 1)
+
+- Start with storage writes locked until validated startup completes.
+- Fail closed on unreadable appearance settings: hide amounts while preserving the ledger. Recovery can proceed using masked preferences; quarantine preserves unreadable originals.
+- Centralized immutable privacy snapshot cached per Store mutation; history, CSV, concept aggregates, reports and export share the policy. Financial report panels are conservatively hidden when any account/subscription is private (including a selected unrelated account). Non-financial review stays available. No redesign.
+- Bank statement candidate validation, linked payment/refund/group protection, undo encoding and JSON encoding run off MainActor. Existing version check and single-writer atomic commit remain. Explicit undo encoding failures now reject the import.
+- CSV indexes account names once; dashboard groups computed once per body.
+- New regression tests and repository development/invariant/release documentation.
+- Scope limitations: ordinary synchronous editing and validation are unchanged; cross-process ledger locking not introduced (current architecture has one Store writer and separate capture/widget files); full privacy audit, installment currency, calendar audit and the 0.01 UAH discrepancy remain open. iOS compile and UI/device validation required.
+
+# Build 95 — Concept Layouts (Development Preview)
+
+- Approved concepts now use purpose-built compact account rows on home and the accounts tab, and compact upcoming-payment, subscription and installment modules instead of legacy oversized tiles. Account detail/history and payment confirmation routes retained.
+- Bento uses paired accounts/subscriptions when adjacent and accessible, compact previews, split capital/expense metrics and real category donut with a remainder segment. Installment progress is derived from existing paid/target values, not fabricated. Existing enabled blocks and ordering preserved.
+- Dedicated minimalist navigation with all five original tabs plus an independent add action; voice and scan retained. Original/legacy presets use their prior navigation. Existing specialized dashboard tiles remain for non-redesigned blocks.
+- Account field selection and privacy respected in new rows; account balances and credit amounts labeled separately. No storage/ledger schema changes. Existing technical backlog remains open.
+- CI captures eight home screenshots using synthetic DEBUG-only simulator fixtures. These captures are for human visual comparison, not an automated pixel-fidelity test. No personal data included.
+- Local checks: 10 ledger XCTest, 77 design policy checks, 19 OCR checks, 6 hierarchy checks; Swift syntax parsing. Full iOS type-check, UI tests and screenshot review pending.
+
 # Build 94 — Concept UI (Development Preview)
 
 - New live dashboard composition for Crimson, Aurora Glass and Bento Focus: gradient capital hero, separate Aurora Pro KPI cards, category totals and real budget-limit bars, Bento paired modules and category share strip, editable journal with Pro columns. Uses the existing ledger and enabled-block configuration.

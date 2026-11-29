@@ -10,13 +10,13 @@ struct Reports: View {
     private var selectedAccount: String { s.db.accounts.contains(where: { $0.id == prefs.reportsAccount }) ? (prefs.reportsAccount ?? "all") : "all" }
     private var showIncome: Bool { prefs.reportsShowIncome != false }
     private var reportStyle: String { prefs.designReportStyle("flow") }
-    private var chartsAllowed: Bool { !s.privateAmounts && prefs.noCharts == false && !s.db.accounts.contains { $0.hideAmounts == true && (selectedAccount == "all" || selectedAccount == $0.id) } }
+    private var chartsAllowed: Bool { !s.privacyPolicy.masksAggregates && prefs.noCharts == false }
     private func binding<T>(_ key: WritableKeyPath<AppearancePreferences, T?>, _ fallback: T) -> Binding<T> {
         Binding(get: { (s.db.preferences ?? .init())[keyPath: key] ?? fallback }, set: { value in s.changeAppearance { p in p[keyPath: key] = value } })
     }
     private func hidden(_ id: String) -> Binding<Bool> {
-        Binding(get: { s.privateAmounts || s.db.preferences?.reportsHiddenSections?.contains(id) == true }, set: { hide in
-            guard !s.privateAmounts else { return }
+        Binding(get: { s.privateAmounts || (id != "review" && s.privacyPolicy.masksAggregates) || s.db.preferences?.reportsHiddenSections?.contains(id) == true }, set: { hide in
+            guard !s.privateAmounts, id == "review" || !s.privacyPolicy.masksAggregates else { return }
             s.changeAppearance { p in var values = Set(p.reportsHiddenSections ?? []); if hide { values.insert(id) } else { values.remove(id) }; p.reportsHiddenSections = values.sorted() }
         })
     }

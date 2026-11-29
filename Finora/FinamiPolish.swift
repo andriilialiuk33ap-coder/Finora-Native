@@ -116,7 +116,7 @@ struct FinamiReportPanel<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: style == "minimalReports" ? 6 : 14) {
             HStack { if style != "minimalReports" { FinamiIconTile(icon: icon, tint: tint, side: style == "bankingPremium" ? 44 : 36) }; Button { toggleCollapsed() } label: { Text(title).font(.headline).foregroundStyle(.primary).frame(minHeight:44,alignment:.leading) }.buttonStyle(.plain).accessibilityLabel((collapsed ? "Розгорнути " : "Згорнути ") + title); Spacer(minLength: 4)
-                Button { hidden.toggle() } label: { Image(systemName: hidden ? "eye.slash" : "eye").frame(minWidth: 44, minHeight: 44) }.buttonStyle(.plain).disabled(s.privateAmounts).accessibilityLabel(hidden ? "Показати суми" : "Приховати суми")
+                Button { hidden.toggle() } label: { Image(systemName: hidden ? "eye.slash" : "eye").frame(minWidth: 44, minHeight: 44) }.buttonStyle(.plain).disabled(s.privateAmounts || (block != "review" && s.privacyPolicy.masksAggregates)).accessibilityLabel(hidden ? "Показати суми" : "Приховати суми")
             }
             if collapsed { Button("Розгорнути") { toggleCollapsed() }.font(.caption) }
             else if hidden { Text("••••").font(.title.bold()).accessibilityLabel("Суми приховано") } else { content() }

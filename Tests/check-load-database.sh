@@ -9,7 +9,7 @@ import Foundation
 @MainActor final class Store {
   var db = Database()
   var error: String?
-  var ready = true
+  var ready = false
   var loading = true
   var loadingStarted = false
   let url: URL
@@ -75,7 +75,7 @@ cat >> "$tmp/Load.swift" <<'SWIFT'
     try broken.write(to: valid.appearanceURL)
     let sidecar = Store(url)
     await sidecar.loadDatabase()
-    precondition(sidecar.ready && !sidecar.loading && sidecar.db.budget == 42 && sidecar.error?.contains("Налаштування оформлення") == true)
+    precondition(sidecar.ready && !sidecar.loading && sidecar.db.budget == 42 && sidecar.error?.contains("Налаштування оформлення") == true && sidecar.db.preferences?.hideAmounts == true)
     print("PASS: corrupt appearance settings do not prevent financial data loading")
     try FileManager.default.removeItem(at: valid.appearanceURL)
     db.scanImages = ["legacy-photo": Data([12, 34, 56])]

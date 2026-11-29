@@ -10,6 +10,7 @@ import UserNotifications
   @Published private(set) var db = Database() {
     didSet {
       mutationVersion &+= 1
+      cachedPrivacyPolicy = nil
       if oldValue.preferences?.hideAmounts != db.preferences?.hideAmounts || oldValue.preferences?.designHiddenSubscriptions != db.preferences?.designHiddenSubscriptions { historyCache.removeAll() }
       if assigningAppearanceOnly { return }
       historyCache.removeAll() // payment links may change visibility
@@ -20,6 +21,7 @@ import UserNotifications
       if oldValue.accounts.map(\.reconciliationDate) != db.accounts.map(\.reconciliationDate) || oldValue.accounts.map(\.reconciliationNet) != db.accounts.map(\.reconciliationNet) || oldValue.accounts.map(\.id) != db.accounts.map(\.id) {ledgerIndex=nil}
     }
   }
+  private var cachedPrivacyPolicy: FinamiPrivacyPolicy?
   private var mutationVersion: UInt64 = 0
   private var backgroundCommitInProgress = false
   private var writeBusyMessage: String { "Зберігається попередня зміна. Повтори дію після завершення." }
@@ -49,8 +51,8 @@ import UserNotifications
     if let cached = historyCache[query] { return cached }
     let source = query.account == "all" ? db.operations : historyForAccount(query.account)
     let names = Dictionary(db.accounts.map{($0.id,$0.name)},uniquingKeysWith:{first,_ in first})
-    let masked = Set(db.accounts.filter { $0.hideAmounts == true }.map { $0.id })
-    let results = query.apply(to:source, names:names, maskedAccounts:masked, maskedOperations:hiddenSubscriptionOperationIDs, forceMask:privateAmounts)
+    let privacy = privacyPolicy
+    let results = query.apply(to:source, names:names, maskedAccounts:privacy.maskedAccounts, maskedOperations:privacy.maskedOperations, forceMask:privacy.global)
     historyCache[query] = results
     return results
   }
@@ -59,13 +61,12 @@ import UserNotifications
   func searchOperationsInBackground(_ term: String, expectedVersion: UInt64, masked: Bool) async -> [Operation]? {
     guard expectedVersion == mutationVersion, masked == privateAmounts, !Task.isCancelled else { return nil }
     let rows = db.operations
-    let hiddenOperations = hiddenSubscriptionOperationIDs
+    let privacy = privacyPolicy
     let accounts = db.accounts
     let query = FinamiHistoryQuery(kind: "all", account: "all", category: "all", search: term, sort: .newest, hideAmounts: masked)
     let work = Task.detached(priority: .userInitiated) {
       let names = Dictionary(accounts.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-      let hidden = Set(accounts.filter { $0.hideAmounts == true }.map(\.id))
-      return query.apply(to: rows, names: names, maskedAccounts: hidden, maskedOperations: hiddenOperations, forceMask: masked, isCancelled: { Task.isCancelled })
+      return query.apply(to: rows, names: names, maskedAccounts: privacy.maskedAccounts, maskedOperations: privacy.maskedOperations, forceMask: privacy.global, isCancelled: { Task.isCancelled })
     }
     let result = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
     guard expectedVersion == mutationVersion, masked == privateAmounts, !Task.isCancelled else { return nil }
@@ -98,7 +99,7 @@ import UserNotifications
   @Published var capturePending: [CapturedPayment] = []
   @Published var captureWarning: String? = nil
   var captureRefreshInProgress = false
-  @Published private var ready = true
+  @Published private var ready = false
   private let url: URL = {
     let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     #if DEBUG && targetEnvironment(simulator)
@@ -129,7 +130,10 @@ import UserNotifications
           loaded = try JSONDecoder().decode(Database.self,from:Data(contentsOf:file,options:.mappedIfSafe))
           if loaded.appearanceRevision != nil, manager.fileExists(atPath:settingsFile.path) {
             do { loaded.preferences = try FinamiAppearanceSidecar<AppearancePreferences>.resolve(base:loaded.preferences,revision:loaded.appearanceRevision,data:Data(contentsOf:settingsFile)) }
-            catch { warning = "Налаштування оформлення не читаються. Фінансові дані збережено." }
+            catch {
+              var safe = loaded.preferences ?? .init(); safe.hideAmounts = true; loaded.preferences = safe
+              warning = "Налаштування оформлення не читаються. Суми приховано до ручного підтвердження. Фінансові дані збережено."
+            }
           }
         }
         #if DEBUG && targetEnvironment(simulator)
@@ -219,20 +223,13 @@ import UserNotifications
     guard expectedVersion == mutationVersion else { error = "Дані змінилися. Повтори перевірку виписки."; return false }
     guard ready else { error = "Запис заблоковано."; return false }
     let version = mutationVersion
-    var copy = db; copy.operations = operations; copy.appearanceRevision = UUID().uuidString
-    do { try FinamiDatabaseSafety.validate(copy) } catch { self.error = error.localizedDescription; return false }
-    guard finamiLinkedOperationsPreserved(before: db, after: copy) else { error = "Імпорт змінює операцію, пов’язану з платежем. Перевір зіставлення."; return false }
-    guard paymentIntegrityPreserved(in: copy) else { error = "Імпорт порушує зв’язок оплати з операцією."; return false }
-    guard finamiSynchronizeRefundLinks(&copy.operations) else {error="Імпорт порушує зв’язок повернення з покупкою.";return false}
-    guard finamiGroupedTransfersPreserved(before:db.operations,after:copy.operations) else {error="Імпорт змінює груповий переказ.";return false}
-    if db.operations != copy.operations {
-      copy.reconciliationUndo = recordUndo ? try? JSONEncoder().encode(FinamiBalanceUndo(before:db.operations,after:copy.operations)) : nil
-    }
-    let candidate = copy
+    let previous = db
     do {
-      let data = try await Task.detached(priority:.userInitiated) { try JSONEncoder().encode(candidate) }.value
+      let prepared = try await Task.detached(priority: .userInitiated) {
+        try FinamiImportPreparation.prepare(before: previous, operations: operations, recordUndo: recordUndo)
+      }.value
       guard version == mutationVersion, ready, !Task.isCancelled else { error = "Дані змінилися під час імпорту. Повтори перевірку виписки."; return false }
-      return await commitInBackground(candidate, data: data, expectedVersion: version)
+      return await commitInBackground(prepared.database, data: prepared.bytes, expectedVersion: version)
     } catch { self.error = "Не вдалося підготувати імпорт: " + error.localizedDescription; return false }
   }
   private func commitInBackground(_ candidate: Database, data: Data, expectedVersion: UInt64) async -> Bool {
@@ -309,14 +306,16 @@ import UserNotifications
     guard let rate=currentRate else{return 0}
     return fxMinor(n,rate:rate) ?? 0
   }
-  var hiddenSubscriptionOperationIDs: Set<String> {
+  var privacyPolicy: FinamiPrivacyPolicy {
+    if let cachedPrivacyPolicy { return cachedPrivacyPolicy }
     let hidden = Set(db.preferences?.designHiddenSubscriptions ?? [])
-    guard !hidden.isEmpty else { return [] }
-    return Set((db.paidRecords ?? []).filter { hidden.contains($0.paymentID) }.compactMap(\.operationID))
+    let linked = hidden.isEmpty ? Set<String>() : Set((db.paidRecords ?? []).filter { hidden.contains($0.paymentID) }.compactMap(\.operationID))
+    let value = FinamiPrivacyPolicy(global: privateAmounts, maskedAccounts: Set(db.accounts.filter { $0.hideAmounts == true }.map(\.id)), maskedOperations: linked, hiddenSubscriptions: !hidden.isEmpty)
+    cachedPrivacyPolicy = value
+    return value
   }
-  func operationAmountsMasked(_ o: Operation) -> Bool {
-    privateAmounts || hiddenSubscriptionOperationIDs.contains(o.id) || db.accounts.contains { $0.hideAmounts == true && ($0.id == o.account || (o.kind == .transfer && $0.id == o.destination)) }
-  }
+  var hiddenSubscriptionOperationIDs: Set<String> { privacyPolicy.maskedOperations }
+  func operationAmountsMasked(_ o: Operation) -> Bool { privacyPolicy.masks(o) }
   var privateAmounts: Bool { db.preferences?.hideAmounts == true }
   func visibleMoney(_ n: Int64, _ code: String = "UAH") -> String { privateAmounts ? "••••" : currencyMoney(n,code) }
   func displayed(_ n:Int64)->String {
@@ -334,8 +333,9 @@ import UserNotifications
     return try Data(contentsOf: url)
   }
   func validateRecovery(_ data: Data) throws {
-    let candidate = try JSONDecoder().decode(Database.self, from: data)
+    var candidate = try JSONDecoder().decode(Database.self, from: data)
     try FinamiDatabaseSafety.validate(candidate)
+    guard finamiSynchronizeRefundLinks(&candidate.operations) else { throw FinamiDatabaseSafety.Failure.refundLink }
   }
   func applyRecovery(_ data: Data, expectedOriginal: Data) {
     do {
@@ -393,7 +393,8 @@ import UserNotifications
         return
       }
       if recovery, decoded.appearanceRevision != nil, FileManager.default.fileExists(atPath: appearanceURL.path) {
-        decoded.preferences = try FinamiAppearanceSidecar<AppearancePreferences>.resolve(base: decoded.preferences, revision: decoded.appearanceRevision, data: Data(contentsOf: appearanceURL))
+        do { decoded.preferences = try FinamiAppearanceSidecar<AppearancePreferences>.resolve(base: decoded.preferences, revision: decoded.appearanceRevision, data: Data(contentsOf: appearanceURL)) }
+        catch { var safe = decoded.preferences ?? .init(); safe.hideAmounts = true; decoded.preferences = safe }
       }
       decoded = FinamiScanStorage.externalized(decoded, file: url)
       if write(decoded, forceSnapshot: true) { error = nil }
@@ -462,11 +463,13 @@ import UserNotifications
   func csv() -> DataFile {
     func q(_ s: String) -> String { finamiCSVText(s) }
     let f = csvDateFormatter
+    let privacy = privacyPolicy
+    let names = Dictionary(db.accounts.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
     let rows = db.operations.map { o in
-      let hidden = operationAmountsMasked(o)
+      let hidden = privacy.masks(o)
       return [
         f.string(from: o.date), o.displayKindTitle, hidden ? "" : amountText(o.amount), q(o.category),
-        q(accountName(o.account)), q(o.destination.isEmpty ? "" : accountName(o.destination)),
+        q(names[o.account] ?? "Рахунок"), q(o.destination.isEmpty ? "" : names[o.destination] ?? "Рахунок"),
         q(o.note), q(o.entryCurrency ?? "UAH"), q(o.originalCurrency ?? "UAH"), hidden ? "" : amountText(o.originalAmount ?? o.amount), hidden ? "" : q(o.exchangeRate ?? ""), hidden ? "" : amountText(o.bankFee ?? 0), q(o.sourceBank ?? ""),
       ].joined(separator: ";")
     }

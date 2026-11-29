@@ -1,3 +1,11 @@
+# Build 96 phase 1
+
+Implemented startup write guard, conservative report/CSV/search privacy policy, corrupted appearance fail-closed behavior, recovery preview/link validation consistency, and off-main statement preparation. Remaining Build 96 scope: ordinary edit background persistence/validation, full privacy audit, installment currency, reproducible 0.01 UAH discrepancy, calendar audit and full recovery/device testing. Existing single-writer Store and separate capture/widget files retained; no new cross-process protocol. Build 97–99 scope below remains planned.
+
+# Build 95 update
+
+Replaced the legacy account and payment dashboard fallbacks for approved concepts, added compact account-list rows, Bento modules and donut, and new navigation. Added simulator screenshots for eight combinations. Original preserved; Ledger Flow excluded. Remaining work includes complete screen-specific design fidelity (reports, selectors, widgets, remaining specialized tiles), Xcode validation, and prior financial/storage/capture tasks. No schema or personal-data modifications.
+
 # Build 94 update
 
 Implemented separate live dashboard composition and journal rows for the three approved styles. Original dashboard preserved. Report and account surfaces, category icons, studio preview updated. Actual screenshot fidelity, remaining screen-specific layouts, native UI compilation and all unfinished technical backlog below remain open. Ledger Flow excluded.

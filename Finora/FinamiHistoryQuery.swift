@@ -1,5 +1,18 @@
 import Foundation
 
+/// Immutable privacy snapshot used by search, CSV and presentation. Financial values are never mutated.
+struct FinamiPrivacyPolicy {
+    let global: Bool
+    let maskedAccounts: Set<String>
+    let maskedOperations: Set<String>
+    let hiddenSubscriptions: Bool
+    var masksAggregates: Bool { global || !maskedAccounts.isEmpty || hiddenSubscriptions || !maskedOperations.isEmpty }
+    func masks(_ operation: Operation) -> Bool {
+        global || maskedOperations.contains(operation.id) || maskedAccounts.contains(operation.account)
+            || (operation.kind == .transfer && maskedAccounts.contains(operation.destination))
+    }
+}
+
 struct FinamiHistoryQuery: Hashable {
     let kind: String
     let account: String
@@ -19,13 +32,14 @@ struct FinamiHistoryQuery: Hashable {
         let normalizedAmountTerm = term.filter { !$0.isWhitespace }.replacingOccurrences(of: ",", with: ".")
         let isAmountTerm = !normalizedAmountTerm.isEmpty && normalizedAmountTerm.utf8.allSatisfy { (48...57).contains($0) || $0 == 46 }
         let containsDigit = term.utf8.contains { (48...57).contains($0) }
+        let privacy = FinamiPrivacyPolicy(global: forceMask || hideAmounts, maskedAccounts: maskedAccounts, maskedOperations: maskedOperations, hiddenSubscriptions: false)
         let filtered = operations.filter { o in
             if isCancelled() { return false }
             if reviewOnly && !o.requiresReview { return false }
             if let sourceBank, o.sourceBank != sourceBank { return false }
             if let from, o.date < from { return false }
             if let until, o.date >= until { return false }
-            let masked = forceMask || hideAmounts || maskedOperations.contains(o.id) || maskedAccounts.contains(o.account) || (o.kind == .transfer && maskedAccounts.contains(o.destination))
+            let masked = privacy.masks(o)
             if !hideAmounts && !forceMask && (minimum != nil || maximum != nil) {
                 if masked { return false }
                 if let minimum, o.amount < minimum { return false }
@@ -49,7 +63,7 @@ struct FinamiHistoryQuery: Hashable {
         }
         guard !isCancelled() else { return [] }
         // If any amounts are private, amount ordering would disclose relative values.
-        let privateSort = forceMask || hideAmounts || filtered.contains { maskedOperations.contains($0.id) || maskedAccounts.contains($0.account) || ($0.kind == .transfer && maskedAccounts.contains($0.destination)) }
+        let privateSort = privacy.global || filtered.contains { privacy.masks($0) }
         let effectiveSort: OperationSort = privateSort && (sort == .largest || sort == .smallest) ? .newest : sort
         return filtered.sorted { effectiveSort.orders($0,$1) }
     }
