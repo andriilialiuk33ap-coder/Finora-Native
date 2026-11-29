@@ -1,3 +1,11 @@
+# Build 96 — CI fail-fast update
+
+- Added manual Quick Compile workflow: inventory, toolchain, dependencies and unsigned simulator build-for-testing (app, widgets, UI test target), without running tests or producing IPA.
+- Full simulator/IPA workflow now validates inventory and compiles before host regression and simulator boot. Existing finance, encryption and UI release gates remain mandatory for IPA.
+- Record SHA-256 for actual source checkout; missing baseline files fail immediately. Normal edits/additions are reported, strict comparison is available locally.
+- Manual Simulator defaults to no IPA; Build Finami IPA still explicitly requests IPA. No app/ledger or build number changes.
+- Local validation covers YAML, shell syntax and inventory failure simulation. Actual macOS/Xcode execution pending.
+
 # Build 96 — Core Safety (phase 1)
 
 - Start with storage writes locked until validated startup completes.

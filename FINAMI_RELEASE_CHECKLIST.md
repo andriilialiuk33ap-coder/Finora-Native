@@ -1,6 +1,7 @@
 # Finami release checklist
 
 - [ ] Review changes against FINAMI_INVARIANTS.md and inspect actual source diff.
+- [ ] Verify source inventory and archive SHA-256; use Quick Compile for early iOS build feedback. Quick Compile does not replace the full release gate.
 - [ ] Run Foundation SwiftPM and host regression scripts; report failures and skips.
 - [ ] Run Xcode iOS simulator and device builds; verify WidgetKit target and CryptoKit tests.
 - [ ] Run UI tests for all approved design combinations, capture screenshots and compare with references.
