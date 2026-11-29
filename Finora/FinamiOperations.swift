@@ -41,6 +41,9 @@ struct OperationRow: View {
   }
   @ViewBuilder var body: some View {
     Group {
+      if let design = FinamiDesign(rawValue: s.db.preferences?.design ?? ""), [.finamiCrimson, .auroraGlass, .bentoFocus].contains(design) {
+        FinamiConceptJournalRow(operation:o,design:design,pro:s.db.preferences?.designDashboard == "analytics")
+      } else {
       switch style {
       case "merchantCards":
         VStack(alignment: .leading, spacing: 8) {
@@ -58,6 +61,7 @@ struct OperationRow: View {
           standard
         }.fixedSize(horizontal: false, vertical: true)
       default: standard
+      }
       }
     }.frame(minHeight: 44)
   }

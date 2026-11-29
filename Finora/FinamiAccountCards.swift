@@ -596,7 +596,7 @@ struct FinamiCompactAccountsGrid: View {
                 }
             }
                 .frame(maxWidth:.infinity,alignment:.topLeading).contentShape(Rectangle())
-                .modifier(FinamiCardStyle(tint:accountTint(a,fallback:.teal), template: compactTemplate(a)))
+                .modifier(FinamiAdaptiveConceptPanel(tint:accountTint(a,fallback:.teal),padding:0,template:compactTemplate(a)))
         }.buttonStyle(.plain)
             .accessibilityValue(metric(a).1)
             .accessibilityIdentifier("qa.account.compact." + a.id)

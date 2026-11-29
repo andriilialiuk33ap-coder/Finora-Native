@@ -1,3 +1,12 @@
+# Build 94 — Concept UI (Development Preview)
+
+- New live dashboard composition for Crimson, Aurora Glass and Bento Focus: gradient capital hero, separate Aurora Pro KPI cards, category totals and real budget-limit bars, Bento paired modules and category share strip, editable journal with Pro columns. Uses the existing ledger and enabled-block configuration.
+- New operation rows in the main journal and account history; original presets continue using their prior rows.
+- New report/account surfaces, category icons and refreshed design studio preview. Existing payment, navigation, settings and editor routes remain in place.
+- Aggregate masking for the new dashboard and inherited block masking in reused dashboard tiles. No schema or ledger mutations introduced by this redesign.
+- No claim of pixel-perfect reproduction: full navigation/payment/selector redesign, complete independent layouts, real-device visual comparison and all outstanding storage/identity/OCR work remain pending.
+- Local verification: Swift syntax parse, 10 ledger XCTest, 19 OCR text checks, 6 category hierarchy checks. iOS type checking and XCUITest require macOS/Xcode.
+
 # Build 93 — Design & Accounts (Development Preview)
 
 - Added eight selectable combinations of four approved visual presets and two existing layout profiles.

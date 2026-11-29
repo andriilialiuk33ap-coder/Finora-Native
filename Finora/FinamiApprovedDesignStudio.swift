@@ -56,9 +56,19 @@ struct FinamiApprovedDesignStudio: View {
     private var preview: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Finami · " + (pro ? "Контроль і аналітика" : "Огляд")).font(.headline)
-            if pro {
-                HStack { metric("Власний капітал", "84 650 ₴"); metric("Витрати місяця", "23 480 ₴") }
-            } else { metric("Власний капітал", "84 650 ₴"); metric("Витрати місяця", "23 480 ₴") }
+            if pro && chosen == .auroraGlass {
+                HStack { metric("Власні кошти", "84 650 ₴"); metric("Витрати місяця", "23 480 ₴") }
+            } else {
+                VStack(alignment:.leading,spacing:12) {
+                    Text("Власні кошти").font(.caption)
+                    Text("84 650 ₴").font(.largeTitle.bold()).monospacedDigit()
+                    if pro { HStack { metric("Доходи", "34 600 ₴"); metric("Витрати", "23 480 ₴") } }
+                    else { metric("Витрати місяця", "23 480 ₴") }
+                }.foregroundStyle(chosen == .finamiCrimson ? Color.white : Color.primary).modifier(FinamiConceptPanel(design:chosen,hero:true))
+            }
+            if chosen == .bentoFocus && pro {
+                HStack { metric("Рахунки", "2"); metric("Підписки", "3") }
+            }
             Label("Наступний платіж · 3 850 ₴", systemImage: "calendar").font(.subheadline)
             Divider()
             Text("Категорії та ліміти").font(.headline)

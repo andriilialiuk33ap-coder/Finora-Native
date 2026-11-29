@@ -120,7 +120,7 @@ struct FinamiReportPanel<Content: View>: View {
             }
             if collapsed { Button("Розгорнути") { toggleCollapsed() }.font(.caption) }
             else if hidden { Text("••••").font(.title.bold()).accessibilityLabel("Суми приховано") } else { content() }
-        }.padding(size == "S" ? 8 : size == "L" ? 20 : prefs.modernCompactSpacing == true ? 12 : 16).frame(maxWidth: .infinity, alignment: .leading).modifier(FinamiCardStyle(tint: style == "minimalReports" ? .gray : tint))
+        }.modifier(FinamiAdaptiveConceptPanel(tint: style == "minimalReports" ? .gray : tint, padding: size == "S" ? 8 : size == "L" ? 20 : prefs.modernCompactSpacing == true ? 12 : 16))
     }
 }
 struct FinamiMenuGroup<Content: View>: View {

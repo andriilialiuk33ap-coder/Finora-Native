@@ -20,7 +20,7 @@ struct FinamiGroupedCategoryPicker: View {
                         else if let first = children(group).first { choose(first) }
                         showGroups = false
                     } label: {
-                        HStack { Text(group).foregroundStyle(.primary); Spacer(); if group == selectedGroup { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor) } }
+                        HStack { FinamiIconTile(icon:finamiCategoryDisplayIcon(group,kind:.expense),tint:.accentColor,side:40); Text(group).foregroundStyle(.primary); Spacer(); if group == selectedGroup { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor) } }
                     }
                 }.navigationTitle("Категорії").navigationBarTitleDisplayMode(.inline)
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрити") { showGroups = false } } }
@@ -33,7 +33,7 @@ struct FinamiGroupedCategoryPicker: View {
                 NavigationStack {
                     List(children(selectedGroup), id: \.self) { child in
                         Button { choose(child); showChildren = false } label: {
-                            HStack { Text(child == selectedGroup ? "Без підкатегорії" : child).foregroundStyle(.primary); Spacer(); if child == selection { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor) } }
+                            HStack { FinamiIconTile(icon:finamiCategoryDisplayIcon(child,kind:.expense),tint:.accentColor,side:40); Text(child == selectedGroup ? "Без підкатегорії" : child).foregroundStyle(.primary); Spacer(); if child == selection { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.accentColor) } }
                         }
                     }.navigationTitle(selectedGroup).navigationBarTitleDisplayMode(.inline)
                         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрити") { showChildren = false } } }

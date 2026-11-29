@@ -55,6 +55,10 @@ struct CustomDashboard: View {
                     }
                 }
                 if items.isEmpty { Panel { Text("Немає видимих блоків"); Button("Налаштувати огляд") { configure = true } } }
+                if let design = FinamiDesign(rawValue: s.db.preferences?.design ?? ""), [.finamiCrimson, .auroraGlass, .bentoFocus].contains(design) {
+                    FinamiConceptDashboard(design: design, pro: s.db.preferences?.designDashboard == "analytics", date: date, items: items)
+                    quickActions
+                } else {
                 ForEach(rows.map { FinamiDashboardRow(items: $0) }) { entry in
                     HStack(alignment: .top, spacing: 12) {
                         ForEach(entry.items) { item in DashboardTile(item: item, date: date) }
@@ -62,6 +66,7 @@ struct CustomDashboard: View {
                     if entry.items.contains(where: { $0.kind == .ownFunds }) { quickActions }
                 }
                 if !items.contains(where: { $0.kind == .ownFunds }) { quickActions }
+                }
             }.padding()
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
         HStack { Button { add = true } label: { Label("Додати операцію", systemImage: "plus.circle.fill").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 5).frame(minHeight:44) }.buttonStyle(.borderedProminent); Button { voice=true } label:{Image(systemName:"mic.fill").frame(minWidth:44,minHeight:44)}.buttonStyle(.bordered).accessibilityLabel("Голосовий запис"); Button { scan = true } label: { Image(systemName: "doc.viewfinder").frame(minWidth:44,minHeight:44) }.buttonStyle(.bordered).accessibilityLabel("Імпорт зі скриншота").accessibilityIdentifier("qa.home.scan") }.padding(.horizontal).padding(.vertical,7).background(Color(uiColor:.systemGroupedBackground))
@@ -78,6 +83,7 @@ struct CustomDashboard: View {
 struct DashboardTile: View {
     @EnvironmentObject var s: Store
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.finamiMask) private var inheritedMask
     var item: DashboardItem; var date: Date
     var ops: [Operation] { s.month(date) }
     private var metrics: FinamiDashboardMetrics { s.dashboardMetrics(date) }
@@ -88,7 +94,7 @@ struct DashboardTile: View {
     @State private var paymentDetails: FinamiPayment?
     @State private var accountSettings = false
     var masked: Bool {
-        if s.privateAmounts || item.hideAmounts == true { return true }
+        if inheritedMask || s.privateAmounts || item.hideAmounts == true { return true }
         // A combined overview must not disclose individually hidden account amounts.
         if item.kind == .ownFunds {
             let hidden = Set(s.db.accounts.filter { $0.hideAmounts == true }.map(\.id))

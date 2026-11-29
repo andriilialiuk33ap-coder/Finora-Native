@@ -1,3 +1,7 @@
+# Build 94 update
+
+Implemented separate live dashboard composition and journal rows for the three approved styles. Original dashboard preserved. Report and account surfaces, category icons, studio preview updated. Actual screenshot fidelity, remaining screen-specific layouts, native UI compilation and all unfinished technical backlog below remain open. Ledger Flow excluded.
+
 # Finami — backlog and Build 93 scope
 
 Build 93 is a development preview based on B92 FULL plus the B92 CI, confirmation and capture-routing patches. No personal backup data or screenshots are included.

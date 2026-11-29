@@ -45,7 +45,7 @@ struct Categories: View {
               Button { editing=nil; name=""; parent=group; adding=true } label: { Label("Додати підкатегорію", systemImage: "plus.circle") }
             } label: {
               HStack {
-                Image(systemName: "folder.fill").foregroundStyle(Color.accentColor)
+                FinamiIconTile(icon: finamiCategoryDisplayIcon(group,kind:.expense), tint: Color.accentColor, side: 42)
                 VStack(alignment: .leading, spacing: 4) {
                   Text(group).font(.headline)
                   Text(children.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(2)
@@ -62,6 +62,7 @@ struct Categories: View {
   }
   private func categoryRow(_ c: String) -> some View {
         HStack {
+          FinamiIconTile(icon:finamiCategoryDisplayIcon(c,kind:income ? .income : .expense),tint:Color.accentColor,side:36)
           VStack(alignment:.leading) { Text(c).font(.body.weight(.medium)); if !income, let p=s.db.categoryParents?[c] { Text("Група: " + p).font(.caption).foregroundStyle(.secondary) } }
           Spacer()
           if c != "Інше" && c != "Без категорії" {
