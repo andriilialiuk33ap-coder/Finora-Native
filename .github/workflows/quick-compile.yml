@@ -1,0 +1,44 @@
+name: Quick Compile Finami
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: finami-quick-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  compile:
+    runs-on: macos-26
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify source inventory and record SHA-256
+        run: |
+          mkdir -p quick-results
+          python3 Tests/ci-source-manifest.py --output quick-results/source-manifest.json | tee quick-results/source-check.log
+      - name: Record toolchain and select simulator
+        run: |
+          { git rev-parse HEAD; grep -E 'MARKETING_VERSION|CURRENT_PROJECT_VERSION' project.yml; sw_vers; xcodebuild -version; swift --version; } | tee quick-results/toolchain.txt
+          xcrun simctl list devices available -j > quick-results/devices.json
+          device=$(python3 Tests/ci-select-simulator.py quick-results/devices.json)
+          echo "SIM_DEVICE=$device" >> "$GITHUB_ENV"
+      - name: Generate Xcode project and resolve dependencies
+        run: |
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+          xcodebuild -resolvePackageDependencies -project Finora.xcodeproj -scheme Finora 2>&1 | tee quick-results/dependencies.log
+      - name: Compile app, widgets and UI test target (no tests)
+        run: |
+          xcodebuild -project Finora.xcodeproj -scheme Finora -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$SIM_DEVICE" -derivedDataPath quick-build CODE_SIGNING_ALLOWED=NO build-for-testing 2>&1 | tee quick-results/build.log
+          test -d quick-build/Build/Products/Debug-iphonesimulator/Finora.app/PlugIns/FinamiWidgets.appex
+          /usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' quick-build/Build/Products/Debug-iphonesimulator/Finora.app/PlugIns/FinamiWidgets.appex/Info.plist | grep -Fx com.apple.widgetkit-extension
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Finami-Quick-Compile-Results
+          path: quick-results/
+          if-no-files-found: warn
+          retention-days: 14
