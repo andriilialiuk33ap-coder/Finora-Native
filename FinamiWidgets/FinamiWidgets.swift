@@ -17,16 +17,40 @@ struct FinamiWidgetProvider: TimelineProvider {
 private struct FinamiWidgetView: View {
     let entry: FinamiWidgetEntry
     let kind: String
-    private func money(_ value: Int64, _ currency: String) -> String { (Double(value)/100).formatted(.currency(code: currency).locale(Locale(identifier: "uk_UA"))) }
+    private func money(_ value: Int64, _ currency: String) -> String { (Decimal(value)/100).formatted(.currency(code: currency).locale(Locale(identifier: "uk_UA"))) }
     private var title: String { kind == "balance" ? "Власні кошти" : kind == "payments" ? "Найближчий платіж" : "Швидка витрата" }
     private var icon: String { kind == "balance" ? "wallet.pass" : kind == "payments" ? "calendar" : "plus.circle.fill" }
+    private var accent: Color {
+        switch entry.summary?.accent {
+        case "gold": return Color(red: 0.86, green: 0.71, blue: 0.40)
+        case "blue": return Color(red: 0.23, green: 0.46, blue: 0.95)
+        case "emerald": return Color(red: 0.10, green: 0.73, blue: 0.56)
+        case "rose": return Color(red: 0.95, green: 0.33, blue: 0.55)
+        case "violet": return Color(red: 0.57, green: 0.39, blue: 0.94)
+        case "silver": return Color(red: 0.64, green: 0.67, blue: 0.74)
+        case "red": return Color(red: 0.90, green: 0.24, blue: 0.24)
+        case "cyan": return Color(red: 0.12, green: 0.74, blue: 0.76)
+        default:
+            switch entry.summary?.appearance {
+            case "Original Neo Classic": return Color(red: 0.65, green: 0.48, blue: 0.21)
+            case "Original Graphite Pro": return Color(red: 0.83, green: 0.69, blue: 0.45)
+            case "Original Soft Glass": return Color(red: 0.73, green: 0.33, blue: 0.44)
+            case "Original Sapphire Blue": return Color(red: 0.26, green: 0.52, blue: 0.85)
+            case "Original Obsidian Black": return Color.secondary
+            case "Finami Crimson": return Color(red: 0.88, green: 0.07, blue: 0.29)
+            case "Aurora Glass": return Color(red: 0.30, green: 0.30, blue: 0.83)
+            case "Bento Focus": return Color(red: 0.12, green: 0.66, blue: 0.46)
+            default: return .teal
+            }
+        }
+    }
     var body: some View {
         if #available(iOSApplicationExtension 17.0, *) { content.containerBackground(Color(uiColor: .secondarySystemBackground), for: .widget) }
         else { content.padding().background(Color(uiColor: .secondarySystemBackground)) }
     }
     private var content: some View {
         VStack(alignment: .leading, spacing: 7) {
-            HStack { Image(systemName: icon).foregroundStyle(.teal); Spacer(); Text("Finami").font(.caption2.weight(.bold)).foregroundStyle(.secondary) }
+            HStack { Image(systemName: icon).foregroundStyle(accent).padding(7).background(accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 9)); Spacer(); Text("Finami").font(.caption2.weight(.bold)).foregroundStyle(.secondary) }
             Spacer(minLength: 2)
             Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             if kind == "balance", let snapshot = entry.summary {
@@ -36,7 +60,7 @@ private struct FinamiWidgetView: View {
                 if let amount = snapshot.dueAmount, let currency = snapshot.dueCurrency, let date = snapshot.dueDate {
                     Text(money(amount,currency)).font(.title2.bold()).minimumScaleFactor(0.5).lineLimit(1).privacySensitive()
                     Text(date.formatted(.dateTime.day().month(.wide).locale(Locale(identifier:"uk_UA")))).font(.caption).privacySensitive()
-                } else { Text("Немає платежів").font(.headline) }
+                } else { Text("Немає відкритих даних про платіж").font(.subheadline.weight(.semibold)) }
             } else { Text(kind == "quick" ? "Додати операцію" : "Відкрити Finami").font(.headline); Text(kind == "quick" ? "Натисни для запису" : "Суми приховано").font(.caption2).foregroundStyle(.secondary) }
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
          .widgetURL(URL(string: "finami-widget://" + kind))
