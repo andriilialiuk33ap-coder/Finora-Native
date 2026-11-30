@@ -37,6 +37,26 @@ check((try? FinamiImportPreparation.prepare(before:fx, operations:[group], recor
 check((try? FinamiImportPreparation.prepare(before:fx, operations:[], recordUndo:false)) == nil, "grouped transfer deletion rejected")
 var groupNote = group; groupNote.note = "reviewed"
 check((try? FinamiImportPreparation.prepare(before:fx, operations:[groupNote], recordUndo:false)) != nil, "grouped transfer note update accepted")
+// Ordinary mutations share the same production validator in both Store paths.
+var ordinary = Database()
+ordinary.operations = [purchase]
+var candidate = ordinary
+candidate.operations.append(refund)
+let prepared = try FinamiMutationPreparation.prepare(before: ordinary, candidate: candidate)
+check(prepared.0.operations[1].category == "Food" && ordinary.operations == [purchase], "ordinary mutation normalizes refund without mutating live source")
+var invalidCandidate = candidate; invalidCandidate.operations[1].amount = 12346
+check((try? FinamiMutationPreparation.prepare(before: ordinary, candidate: invalidCandidate)) == nil, "ordinary mutation rejects excess refund")
+var linkedCandidate = before; linkedCandidate.operations[0].amount += 1
+check((try? FinamiMutationPreparation.prepare(before: before, candidate: linkedCandidate)) == nil, "ordinary mutation rejects linked amount edit")
+var groupedCandidate = fx; groupedCandidate.operations = []
+check((try? FinamiMutationPreparation.prepare(before: fx, candidate: groupedCandidate)) == nil, "ordinary mutation rejects grouped deletion")
+var fresh = ordinary; fresh.capturePreferences = .init(notifySaved: true)
+var captured = purchase; captured.id = "capture-demo"; captured.captureSource = "Apple Pay"
+fresh.operations.append(captured)
+let firstCapture = try FinamiMutationPreparation.prepare(before: ordinary, candidate: fresh)
+check(firstCapture.1 == 1, "ordinary mutation counts new captures only")
+let repeatCapture = try FinamiMutationPreparation.prepare(before: fresh, candidate: fresh)
+check(repeatCapture.1 == 0, "repeat does not notify again")
 SWIFT
 swiftc -swift-version 5 -warnings-as-errors "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiScanCore.swift Finora/AutomationCore.swift Finora/FinamiDatabaseSafety.swift Finora/FinamiPaymentCore.swift Finora/FinamiBalanceCore.swift Finora/FinamiImportPreparation.swift "$tmp/main.swift" -o "$tmp/test"
 "$tmp/test"

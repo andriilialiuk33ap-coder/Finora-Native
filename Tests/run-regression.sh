@@ -38,3 +38,7 @@ echo 'PASS: Swift syntax (not iOS compilation)'
 
 bash Tests/check-build93-category-hierarchy.sh
 bash Tests/check-build96-import.sh
+
+bash Tests/check-build99-wallet-journal.sh
+
+bash Tests/check-build99-statement-match.sh

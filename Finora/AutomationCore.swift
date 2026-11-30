@@ -381,3 +381,62 @@ func finamiReportedAvailable(_ text: String, currency: String) -> Int64? {
     guard code == currency, let n = bankMinor(String(text[ar])), n >= 0 else { return nil }
     return n
 }
+
+// Diagnostics contain only a timestamp and a finite status code, never merchant,
+// account, amount, raw input or a replayable payment. Queue files remain separate.
+enum FinamiWalletAttemptStatus: String, Codable {
+    case queued, invalidAmount, invalidCurrency, invalidAccount, invalid, storageError
+    init(error: Error) {
+        switch error as? CaptureError {
+        case .invalidWalletAmount: self = .invalidAmount
+        case .invalidWalletCurrency: self = .invalidCurrency
+        case .invalidWalletAccount: self = .invalidAccount
+        default: self = .invalid
+        }
+    }
+    var label: String {
+        switch self {
+        case .queued: return "Прийнято в чергу"
+        case .invalidAmount: return "Некоректна або відсутня сума"
+        case .invalidCurrency: return "Непідтримувана валюта"
+        case .invalidAccount: return "Відсутній код рахунку"
+        case .invalid: return "Некоректні вхідні дані"
+        case .storageError: return "Не вдалося записати чергу"
+        }
+    }
+}
+struct FinamiWalletAttempt: Codable, Identifiable {
+    let id: UUID
+    let date: Date
+    let status: FinamiWalletAttemptStatus
+}
+enum FinamiWalletJournal {
+    static func folder() throws -> URL {
+        let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        return base.appendingPathComponent("FinamiWalletDiagnostics", isDirectory: true)
+    }
+    // Each invocation owns a unique file, so concurrent intents do not overwrite one another.
+    static func append(_ status: FinamiWalletAttemptStatus, in dir: URL, now: Date = Date()) throws {
+        let manager = FileManager.default
+        try manager.createDirectory(at: dir, withIntermediateDirectories: true)
+        let entry = FinamiWalletAttempt(id: UUID(), date: now, status: status)
+        try JSONEncoder().encode(entry).write(to: dir.appendingPathComponent(entry.id.uuidString + ".json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        // Best-effort retention; a concurrent deletion must not invalidate the queue or its receipt.
+        let entries = try? read(in: dir)
+        for (index, old) in (entries ?? []).enumerated() where index >= 100 || now.timeIntervalSince(old.date) > 30 * 86400 {
+            try? manager.removeItem(at: dir.appendingPathComponent(old.id.uuidString + ".json"))
+        }
+    }
+    static func read(in dir: URL) throws -> [FinamiWalletAttempt] {
+        let manager = FileManager.default
+        guard manager.fileExists(atPath: dir.path) else { return [] }
+        let files = try manager.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey], options: [.skipsHiddenFiles])
+        return files.compactMap { url -> FinamiWalletAttempt? in
+            guard url.pathExtension == "json", let props = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]), props.isRegularFile == true, props.isSymbolicLink != true, let size = props.fileSize, size <= 2048,
+                  let data = try? Data(contentsOf: url), data.count <= 2048,
+                  let entry = try? JSONDecoder().decode(FinamiWalletAttempt.self, from: data), entry.date.timeIntervalSinceReferenceDate.isFinite,
+                  url.lastPathComponent == entry.id.uuidString + ".json" else { return nil }
+            return entry
+        }.sorted { $0.date == $1.date ? $0.id.uuidString < $1.id.uuidString : $0.date > $1.date }
+    }
+}

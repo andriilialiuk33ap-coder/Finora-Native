@@ -44,6 +44,10 @@ struct CustomDashboard: View {
             }
         }
     }
+    private var conceptDesign: FinamiDesign? {
+        guard let design = FinamiDesign(rawValue: s.db.preferences?.design ?? ""), [.finamiCrimson,.auroraGlass,.bentoFocus].contains(design) else { return nil }
+        return design
+    }
     var body: some View {
         VStack(spacing: 0) {
         ScrollView {
@@ -52,10 +56,10 @@ struct CustomDashboard: View {
                 if !items.contains(where: { $0.kind == .review }) {
                     NavigationLink { FinamiReportReviewList(ids: [], account: nil, maskAmounts: true, includeInbox: true) } label: {
                         Label("Потребують уточнення: \(s.db.operations.filter { $0.needsCaptureAttention }.count + s.capturePending.count)", systemImage: "exclamationmark.bubble")
-                    }
+                    }.accessibilityIdentifier("qa.home.design." + (s.db.preferences?.design ?? "") + "." + (s.db.preferences?.designDashboard ?? ""))
                 }
                 if items.isEmpty { Panel { Text("Немає видимих блоків"); Button("Налаштувати огляд") { configure = true } } }
-                if let design = FinamiDesign(rawValue: s.db.preferences?.design ?? ""), [.finamiCrimson, .auroraGlass, .bentoFocus].contains(design) {
+                if let design = conceptDesign {
                     FinamiConceptDashboard(design: design, pro: s.db.preferences?.designDashboard == "analytics", date: date, items: items)
                     quickActions
                 } else {
@@ -69,7 +73,7 @@ struct CustomDashboard: View {
                 }
             }.padding()
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
-        HStack { Button { add = true } label: { Label("Додати операцію", systemImage: "plus.circle.fill").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 5).frame(minHeight:44) }.buttonStyle(.borderedProminent); Button { voice=true } label:{Image(systemName:"mic.fill").frame(minWidth:44,minHeight:44)}.buttonStyle(.bordered).accessibilityLabel("Голосовий запис"); Button { scan = true } label: { Image(systemName: "doc.viewfinder").frame(minWidth:44,minHeight:44) }.buttonStyle(.bordered).accessibilityLabel("Імпорт зі скриншота").accessibilityIdentifier("qa.home.scan") }.padding(.horizontal).padding(.vertical,7).background(Color(uiColor:.systemGroupedBackground))
+        HStack { if conceptDesign == nil { Button { add = true } label: { Label("Додати операцію", systemImage: "plus.circle.fill").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 5).frame(minHeight:44) }.buttonStyle(.borderedProminent) }; Button { voice=true } label:{Image(systemName:"mic.fill").frame(minWidth:44,minHeight:44)}.buttonStyle(.bordered).accessibilityLabel("Голосовий запис"); Button { scan = true } label: { Image(systemName: "doc.viewfinder").frame(minWidth:44,minHeight:44) }.buttonStyle(.bordered).accessibilityLabel("Імпорт зі скриншота").accessibilityIdentifier("qa.home.scan") }.padding(.horizontal).padding(.vertical,7).background(Color(uiColor:.systemGroupedBackground))
         }.background(finamiScreenBackground(s.db.preferences)).navigationTitle(s.db.preferences?.homeTitle ?? "Головна")
             .toolbar { NavigationLink { FinamiGlobalSearch() } label: { Image(systemName:"magnifyingglass") }.accessibilityLabel("Пошук Finami"); Button { s.changeAppearance { p in p.hideAmounts = !(p.hideAmounts ?? false) } } label: { Image(systemName:s.privateAmounts ? "eye.slash" : "eye") }.accessibilityLabel("Приховати або показати суми"); Button { reorder = true } label: { Image(systemName: "arrow.up.arrow.down") }.accessibilityLabel("Змінити порядок блоків"); Button { configure = true } label: { Image(systemName: "slider.horizontal.3").font(.title2) }.accessibilityLabel("Налаштувати блоки") }
             .sheet(isPresented: $add) { OpEditor(original: Operation(category: "Без категорії", account: s.db.accounts.first?.id ?? cash)) }
@@ -95,12 +99,9 @@ struct DashboardTile: View {
     @State private var accountSettings = false
     var masked: Bool {
         if inheritedMask || s.privateAmounts || item.hideAmounts == true { return true }
-        // A combined overview must not disclose individually hidden account amounts.
-        if item.kind == .ownFunds {
-            let hidden = Set(s.db.accounts.filter { $0.hideAmounts == true }.map(\.id))
-            if s.includedAccounts.contains(where: { hidden.contains($0.id) }) { return true }
-            if !hidden.isEmpty && ops.contains(where: { hidden.contains($0.account) || ($0.kind == .transfer && hidden.contains($0.destination)) }) { return true }
-        }
+        // Only independent account/operation rows can use their own masking policy.
+        // Aggregates must not reveal hidden values by subtraction.
+        if ![.accounts, .recent, .review, .uncategorized, .reminders].contains(item.kind) && s.privacyPolicy.masksAggregates { return true }
         return false
     }
     func display(_ n:Int64)->String { masked ? "••••" : s.displayed(n) }
@@ -288,7 +289,7 @@ struct DashboardTile: View {
             else {
                 let shown = Array(metrics.recent.prefix(compact ? 1 : detailed ? 5 : 2))
                 ForEach(shown) { o in
-                    if small { Text(visible(o.amount)).font(.subheadline.weight(.semibold)).monospacedDigit(); detail(o.note.isEmpty ? o.category : o.note) }
+                    if small { Text(s.operationAmountsMasked(o) ? "••••" : visible(o.amount)).font(.subheadline.weight(.semibold)).monospacedDigit(); detail(o.note.isEmpty ? o.category : o.note) }
                     else { OperationRow(o: o) }
                     if o.id != shown.last?.id { Divider() }
                 }

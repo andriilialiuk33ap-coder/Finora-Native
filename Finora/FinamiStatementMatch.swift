@@ -22,10 +22,19 @@ struct FinamiStatementMatchIndex {
     }
     func newRows(_ rows: [BankRow]) -> [BankRow] { bankNewRows(rows, existing: existingKeys) }
     func candidates(_ row: BankRow) -> [Operation] {
-        (bySigned[row.signed] ?? []).filter { abs($0.date.timeIntervalSince(row.date)) <= 36 * 3600 }.sorted { lhs, rhs in
-            let a = abs(lhs.date.timeIntervalSince(row.date)), b = abs(rhs.date.timeIntervalSince(row.date))
-            return a == b ? lhs.id < rhs.id : a < b
+        // Merchant equality is a ranking hint only. Never discard a candidate or
+        // attach a statement automatically based on a normalized label.
+        let merchant = bankClean(row.note).lowercased()
+        let matches = (bySigned[row.signed] ?? []).compactMap { operation -> (operation: Operation, sameMerchant: Bool, distance: TimeInterval)? in
+            let distance = abs(operation.date.timeIntervalSince(row.date))
+            guard distance <= 36 * 3600 else { return nil }
+            return (operation, !merchant.isEmpty && bankClean(operation.note).lowercased() == merchant, distance)
         }
+        return matches.sorted { lhs, rhs in
+            if lhs.sameMerchant != rhs.sameMerchant { return lhs.sameMerchant }
+            if lhs.distance != rhs.distance { return lhs.distance < rhs.distance }
+            return lhs.operation.id < rhs.operation.id
+        }.map(\.operation)
     }
 }
 func finamiAttachStatement(_ row: BankRow, to operation: inout Operation, account: String) -> Bool {

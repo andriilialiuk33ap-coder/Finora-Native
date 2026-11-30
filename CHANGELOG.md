@@ -1,3 +1,13 @@
+# Build 99 — Consolidation candidate (not release-ready)
+
+- Build 96 + cumulative CI fixes as baseline; build number 99. No personal data included and no ledger schema changes.
+- Shared `FinamiMutationPreparation` validates ordinary sync/async edits with the previous full invariant checks. Ordinary unlinked operation save uses off-main preparation, encoding and single-writer atomic persistence, with version checks and a disabled editor while saving. Linked payments, grouped metadata edits, deletion and other synchronous paths remain unchanged.
+- Wallet diagnostics: separate atomic files containing only a timestamp, ID and enum status; retention on append (100 valid entries/30 days, best effort). Existing shortcuts remain compatible; failed invalid inputs are not replayable transactions. Accepted events still use existing retryable inbox.
+- Capture review and statement reconciliation rank possible matches by merchant and date; all existing match guards stay in place. No automatic merge, deletion or amount changes. Capture review, import preview and legacy aggregate tiles mask financial values conservatively; explicit editable financial inputs remain editable.
+- New-design dashboard has native concept cards for cash flow, budget, statistics, fees and savings. Precompute ring edges and obligation lookup. Original layout kept; safety masking strengthened.
+- XCUITest matrix for eight combinations, attachment names `design-main-*` and `design-pro-*`; remove fixed-delay design loop. New regression tests for shared mutation preparation, Wallet journal and statement match. Source inventory regenerated.
+- Remaining: full iOS compile/test/device and visual verification, precise 0.01 UAH case, installment currency, remaining ordinary write paths, cross-source identity engine and safe replay beyond existing inbox, broader OCR confidence/subscription and category analytics, remaining concept layouts/widgets/sheets, memory/performance and privacy audit. Not a completed 96–99 roadmap or production release.
+
 # Build 96 — CI fail-fast update
 
 - Added manual Quick Compile workflow: inventory, toolchain, dependencies and unsigned simulator build-for-testing (app, widgets, UI test target), without running tests or producing IPA.

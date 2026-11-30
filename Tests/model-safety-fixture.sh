@@ -8,7 +8,7 @@ finami_safety_models() {
   cat <<'SWIFT'
 struct DashboardItem: Codable {}
 struct AppearancePreferences: Codable { var theme = "base"; var hideAmounts: Bool? = nil }
-struct CapturePreferences: Codable {}
+struct CapturePreferences: Codable { var notifySaved: Bool? = nil }
 struct PersonalReminder: Codable { var id = UUID().uuidString; var linkedID: String? = nil }
 SWIFT
 }

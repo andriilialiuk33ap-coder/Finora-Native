@@ -1,3 +1,7 @@
+# Build 99 — consolidation candidate
+
+Implemented selected work from 96–99: shared mutation validation/off-main ordinary editor save; Wallet status journal and ranked review; masked capture and import previews; five additional concept analytics blocks; design-matrix XCUITest and regression tests. No schema change, no automatic deduplication. The build number is not a release qualification. Remaining tasks from the previous roadmap below remain open unless explicitly covered here. Full iOS CI, actual Vision and device checks, and visual comparisons are mandatory.
+
 # Build 96 phase 1
 
 Implemented startup write guard, conservative report/CSV/search privacy policy, corrupted appearance fail-closed behavior, recovery preview/link validation consistency, and off-main statement preparation. Remaining Build 96 scope: ordinary edit background persistence/validation, full privacy audit, installment currency, reproducible 0.01 UAH discrepancy, calendar audit and full recovery/device testing. Existing single-writer Store and separate capture/widget files retained; no new cross-process protocol. Build 97–99 scope below remains planned.

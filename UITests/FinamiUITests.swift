@@ -49,6 +49,23 @@ final class FinamiUITests: XCTestCase {
     private func capture(_ name: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot()); attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
     }
+    func testApprovedDesignMatrixScreenshots() {
+        let designs = [("original", "Dark Classic"), ("crimson", "Finami Crimson"), ("aurora", "Aurora Glass"), ("bento", "Bento Focus")]
+        for pro in [false, true] {
+            for (key, name) in designs {
+                app.terminate()
+                app.launchArguments = ["--finami-qa", "--finami-qa-reset", "--finami-qa-concept", key] + (pro ? ["--finami-qa-pro"] : [])
+                app.launch()
+                visible(tabButton("Головна"))
+                let mode = pro ? "analytics" : "premium"
+                let active = app.descendants(matching: .any).matching(identifier: "qa.home.design." + name + "." + mode).firstMatch
+                visible(active)
+                let capital = app.descendants(matching: .any).matching(identifier: "qa.dashboard.tile.ownFunds").firstMatch
+                visible(capital)
+                capture("design-" + (pro ? "pro-" : "main-") + key)
+            }
+        }
+    }
     func testHomeQuickActionsOpenEditor() {
         for kind in ["expense", "income", "transfer"] {
             let tile = app.buttons["qa.home.quick." + kind]

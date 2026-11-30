@@ -23,12 +23,26 @@ struct CapturePreferences: Codable {
     func captureMatch(_ e: CapturedPayment) -> Bool {
         captureMatch(e, in: db)
     }
+    private func captureCandidate(_ e: CapturedPayment, _ o: Operation, paid: Set<String>) -> Bool {
+        finamiCaptureAccountConflict(e, otherAccount:o.account, otherCurrency:o.entryCurrency ?? "UAH", otherAmount:o.sourceMinor ?? o.amount, otherIncoming:o.kind.incoming, otherDate:o.date, otherSource:o.captureSource, otherMerchant:o.note) || capturePossibleDuplicate(e,otherAccount:o.account,otherCurrency:o.entryCurrency ?? "UAH",otherAmount:o.sourceMinor ?? o.amount,otherIncoming:o.kind.incoming,otherDate:o.date,otherSource:o.captureSource,isBank:o.sourceBank != nil || o.bankKey != nil || paid.contains(o.id))
+    }
     private func captureMatch(_ e: CapturedPayment, in database: Database) -> Bool {
         if captureRepeatedMessage(e, handled: database.captureMessageFingerprints ?? []) { return true }
         let paid = Set((database.paidRecords ?? []).compactMap(\.operationID))
-        return database.operations.contains { o in
-            finamiCaptureAccountConflict(e, otherAccount:o.account, otherCurrency:o.entryCurrency ?? "UAH", otherAmount:o.sourceMinor ?? o.amount, otherIncoming:o.kind.incoming, otherDate:o.date, otherSource:o.captureSource, otherMerchant:o.note) || capturePossibleDuplicate(e,otherAccount:o.account,otherCurrency:o.entryCurrency ?? "UAH",otherAmount:o.sourceMinor ?? o.amount,otherIncoming:o.kind.incoming,otherDate:o.date,otherSource:o.captureSource,isBank:o.sourceBank != nil || o.bankKey != nil || paid.contains(o.id))
+        return database.operations.contains { captureCandidate(e, $0, paid: paid) }
+    }
+    // Ranking changes presentation only: all previous candidates still block automatic posting.
+    func captureReviewCandidates(_ e: CapturedPayment) -> [Operation] {
+        let paid = Set((db.paidRecords ?? []).compactMap(\.operationID))
+        let merchant = finamiMerchantKey(e.merchant)
+        let candidates = db.operations.filter { captureCandidate(e, $0, paid: paid) }.map { operation in
+            (operation: operation, sameMerchant: !merchant.isEmpty && finamiMerchantKey(operation.note) == merchant, distance: abs(operation.date.timeIntervalSince(e.date)))
         }
+        return candidates.sorted { lhs, rhs in
+            if lhs.sameMerchant != rhs.sameMerchant { return lhs.sameMerchant }
+            if lhs.distance != rhs.distance { return lhs.distance < rhs.distance }
+            return lhs.operation.id < rhs.operation.id
+        }.prefix(5).map(\.operation)
     }
     func capturedOperation(_ e: CapturedPayment, kind: Kind) -> Operation? {
         guard let a=db.accounts.first(where:{$0.id==e.account && $0.code==e.currency}), kind != .transfer, kind.incoming==e.incoming else {return nil}
@@ -272,7 +286,8 @@ struct AutomationCenter: View {
             LabeledContent("Тест дії Команд", value: stamp(lastShortcutCheck))
             LabeledContent("Останній прийом Apple Pay", value: stamp(lastWalletCapture))
             LabeledContent("Останній виклик Apple Pay", value: stamp(lastWalletAttempt))
-            Text(FinamiNotificationStatus.display(lastWalletStatus)).font(.caption)
+            Text(FinamiWalletAttemptStatus(rawValue: lastWalletStatus)?.label ?? FinamiNotificationStatus.display(lastWalletStatus)).font(.caption)
+            NavigationLink("Журнал викликів Apple Pay") { FinamiWalletJournalView() }
             LabeledContent("Очікують перевірки", value: String(s.capturePending.count))
             LabeledContent("Остання фонова обробка", value: stamp(lastBackgroundCapture))
             if !backgroundSchedule.isEmpty { Text(backgroundSchedule == "requested" ? "Фонове оновлення запитано. Час запуску визначає iOS." : "Фонове оновлення недоступне або запит відхилено. Черга збережена.").font(.caption).foregroundStyle(.secondary) }
@@ -336,6 +351,8 @@ struct CaptureReview: View {
     @State private var category = ""
     @State private var remember = true
     private var selectedEvent: CapturedPayment { var e = event; e.account = accountID; return e }
+    private var captureMasked: Bool { s.privacyPolicy.masksAggregates }
+    private func captureMoney(_ minor: Int64, _ currency: String = "UAH") -> String { captureMasked ? "••••" : s.visibleMoney(minor, currency) }
     private var categories: [String] { kind == .receipt ? s.db.availableReceiptCategories : kind == .income ? s.db.incomeCategories : s.db.expenseCategories }
     @State private var receiptTreatment: FinamiReceiptTreatment = .pending
     @State private var confirm=false
@@ -348,14 +365,22 @@ struct CaptureReview: View {
                 LabeledContent("Джерело",value:event.source)
                 Picker("Рахунок", selection: $accountID) { Text("Обери рахунок").tag(""); ForEach(s.db.accounts.filter { $0.code == event.currency }) { Text($0.name).tag($0.id) } }
                 if accountID.isEmpty { Text("Рахунок не визначено однозначно. Вибери його вручну.").foregroundStyle(.orange) }
-                LabeledContent("Сума",value:s.visibleMoney(event.minor,event.currency))
+                LabeledContent("Сума",value:captureMoney(event.minor,event.currency))
                 LabeledContent("Дата",value:event.date.formatted(date:.abbreviated,time:.shortened))
-                if let available = event.reportedAvailable { LabeledContent("Доступно за даними банку", value: s.visibleMoney(available, event.currency)); Text("Це довідкова сума, а не витрата.").font(.caption) }
+                if let available = event.reportedAvailable { LabeledContent("Доступно за даними банку", value: captureMoney(available, event.currency)); Text("Це довідкова сума, а не витрата.").font(.caption) }
                 if !event.merchant.isEmpty {LabeledContent("Продавець",value:event.merchant)}
                 if event.incoming && event.incomeHint == true { Text("Явний тип доходу розпізнано. Підтвердьте, що це не переказ власних коштів.").font(.caption).foregroundStyle(.secondary) }
                 Picker("Тип",selection:$kind){ForEach(allowed){k in Text(k.title).tag(k)}}
                 if s.captureMatch(selectedEvent) {
                     Text(s.captureRepeat(event) ? "Такий самий текст повідомлення вже оброблено. Повтор не змінить баланс автоматично." : "Схожа операція вже є. Якщо це та сама покупка, відхиліть подію.").foregroundStyle(.orange)
+                    if !captureMasked {
+                        ForEach(s.captureReviewCandidates(selectedEvent)) { candidate in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(candidate.note.isEmpty ? candidate.category : candidate.note).font(.subheadline.weight(.medium))
+                                Text(candidate.date.formatted(date: .abbreviated, time: .shortened) + " · " + candidate.sourceLabel).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
                     Toggle("Це інша, окрема покупка",isOn:$separatePayment)
                 }
                 if let o=s.capturedOperation(selectedEvent,kind:kind) {
@@ -364,7 +389,7 @@ struct CaptureReview: View {
                         if !event.merchant.isEmpty { Toggle("Запам’ятати категорію продавця", isOn: $remember) }
                     }
                     if kind == .receipt { Picker("У звітах", selection: $receiptTreatment) { ForEach(FinamiReceiptTreatment.unlinkedChoices) { Text($0.title).tag($0) } } }
-                    if let rate=o.exchangeRate {LabeledContent("Курс UAH/USD (поточний)",value:rate);LabeledContent("Еквівалент",value:s.visibleMoney(o.amount));Text("Після збереження можна виправити курс у редакторі операції.").font(.caption)}
+                    if let rate=o.exchangeRate {LabeledContent("Курс UAH/USD (поточний)",value:captureMasked ? "••••" : rate);LabeledContent("Еквівалент",value:captureMoney(o.amount));Text("Після збереження можна виправити курс у редакторі операції.").font(.caption)}
                 }
                 else {Text("Рахунок видалено, валюта не збігається або немає курсу. Перевірте рахунок і курс. За потреби внесіть платіж вручну.").foregroundStyle(.orange)}
                 Button("Зберегти операцію"){confirm=true}.disabled(s.capturedOperation(selectedEvent,kind:kind)==nil || (s.captureMatch(selectedEvent) && !separatePayment))
@@ -425,4 +450,29 @@ struct AutomationGuide: View {
         "Приват24: Wallet або SMS/сповіщення, якщо доступні. PDF виписку можна перевірити через імпорт банків.",
         "Під час імпорту банк може показати іншу суму або дату. Можливі дублікати з автоматизації позначаються та не вибираються автоматично. Якщо це той самий платіж — залиште один запис і звірте його з банком. Якщо окремий — оберіть його вручну.",
         "Вимкнення: Команди → Автоматизація → виберіть створене правило → вимкніть або видаліть. В Finami також можна вимкнути автоматичне збереження; тоді події лишатимуться у вхідних. Для ручного введення використовуйте Додати операцію."]
+}
+
+// Diagnostic data is independent of the ledger. Invalid inputs cannot be replayed as money.
+private struct FinamiWalletJournalView: View {
+    @State private var entries: [FinamiWalletAttempt] = []
+    @State private var unavailable = false
+    private func reload() {
+        do { entries = Array(try FinamiWalletJournal.read(in: FinamiWalletJournal.folder()).prefix(100)); unavailable = false }
+        catch { unavailable = true }
+    }
+    var body: some View {
+        List {
+            Section {
+                Text("Лише час і статус виклику. Прийняті платежі можна перевірити у Вхідних операціях. Якщо Команди не передали коректні дані, повтори дію з правильними параметрами — журнал не створює фінансових операцій.").font(.caption)
+                if unavailable { Text("Журнал недоступний. Спробуй оновити.").foregroundStyle(.orange) }
+                if entries.isEmpty && !unavailable { Text("Немає записів") }
+            }
+            ForEach(entries) { entry in
+                VStack(alignment: .leading, spacing: 4) {
+                    Label(entry.status.label, systemImage: entry.status == .queued ? "checkmark.circle" : "exclamationmark.circle")
+                    Text(entry.date.formatted(date: .abbreviated, time: .standard)).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }.navigationTitle("Журнал Apple Pay").onAppear(perform: reload).refreshable { reload() }
+    }
 }

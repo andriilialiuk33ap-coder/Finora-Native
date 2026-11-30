@@ -287,6 +287,8 @@ struct BankCenter: View {
 struct BankReview: View {
     @EnvironmentObject var s: Store; @Environment(\.dismiss) var dismiss
     let batch: BankBatch; let account: String
+    private var statementMasked: Bool { s.privacyPolicy.masksAggregates }
+    private func statementMoney(_ value: Int64) -> String { statementMasked ? "••••" : s.visibleMoney(value) }
     @State private var excluded: Set<String> = []
     @State private var includedMatches: Set<String> = []
     @State private var linked: [String: String] = [:]
@@ -312,14 +314,14 @@ struct BankReview: View {
             Toggle(isOn:Binding(get:{isSelected(row,matches:matches,otherKeys:otherKeys)},set:{setSelected(row,$0)})) {
                 VStack(alignment:.leading,spacing:4) {
                     Text(row.note.isEmpty ? "Без опису":row.note)
-                    Text(s.visibleMoney(row.signed)).bold()
+                    Text(statementMoney(row.signed)).bold()
                     Text(row.date.formatted(date:.abbreviated,time:.shortened)).font(.caption)
                     Text(kind(row).title).font(.caption).foregroundStyle(kind(row).needsReview ? Color.orange : Color.secondary)
                     Text(category(row)).font(.caption)
                     if otherKeys.contains(row.key) {Text("Цей ключ уже на іншому рахунку. Повторний запис заблоковано; перевір перенесення або звірку.").font(.caption).foregroundStyle(.orange)}
                     if row.postingKnown == true && row.postingDate == nil {Text("Дата постінгу відсутня — звірити з банком").font(.caption).foregroundStyle(.orange)}
-                    if let warning=row.warning {Text(warning).font(.caption).foregroundStyle(.orange)}
-                    if row.fee>0 {Text("Комісія: "+s.visibleMoney(row.fee)).font(.caption)}
+                    if let warning=row.warning {Text(statementMasked ? "Рядок потребує перевірки." : warning).font(.caption).foregroundStyle(.orange)}
+                    if row.fee>0 {Text("Комісія: "+statementMoney(row.fee)).font(.caption)}
                 }
             }.disabled(otherKeys.contains(row.key)).accessibilityIdentifier("qa.statement.new." + row.id)
             if !matches.isEmpty && !otherKeys.contains(row.key) {
@@ -359,9 +361,9 @@ struct BankReview: View {
                 LabeledContent("Звірити без списання",value:String(linkedCount))
                 if enrichCount>0 {LabeledContent("Оновити реквізити наявних",value:String(enrichCount))}
                 LabeledContent("Не розпізнано / не проведено",value:String(batch.rejected))
-                if let n=batch.opening {LabeledContent("Початковий баланс банку",value:s.visibleMoney(n))}
-                if let n=batch.closing {LabeledContent("Кінцевий баланс банку",value:s.visibleMoney(n))}
-                if let message=batch.reconciliation {Text(message).font(.caption).foregroundStyle(message.hasPrefix("Суми") ? Color.green : Color.orange)}
+                if let n=batch.opening {LabeledContent("Початковий баланс банку",value:statementMoney(n))}
+                if let n=batch.closing {LabeledContent("Кінцевий баланс банку",value:statementMoney(n))}
+                if let message=batch.reconciliation {Text(statementMasked ? "Числові підсумки звірки приховано." : message).font(.caption).foregroundStyle(message.hasPrefix("Суми") ? Color.green : Color.orange)}
                 if rows.isEmpty {Label("У цій виписці немає нових операцій",systemImage:"checkmark.shield").foregroundStyle(.green)}
                 else {Text("Повторно імпортуються лише ще не записані рядки. Схожі ручні, скановані та автоматичні операції пропущено до підтвердження.").font(.caption)}
             }
@@ -379,7 +381,7 @@ struct BankReview: View {
             Toggle("Перенести \(ids.count) точних збігів",isOn:$repairAccounts)
             Text("Перенесення лише після підтвердження. Не створює нові записи, зберігає категорії та ключі. Перевір рахунок і список. Баланси нижче — ефект тільки перенесення, без нових рядків.").font(.caption)
             ForEach(s.db.accounts.filter{oldLedger.balance($0) != newLedger.balance($0)}) { a in
-                VStack(alignment:.leading) { Text(a.name);Text(a.hideAmounts == true ? "••••" : s.visibleMoney(oldLedger.balance(a),a.code)+" → "+s.visibleMoney(newLedger.balance(a),a.code)).font(.caption) }
+                VStack(alignment:.leading) { Text(a.name);Text(statementMasked || a.hideAmounts == true ? "••••" : s.visibleMoney(oldLedger.balance(a),a.code)+" → "+s.visibleMoney(newLedger.balance(a),a.code)).font(.caption) }
             }
             ForEach(selectedRows) { o in
                 VStack(alignment:.leading) { Text(o.note.isEmpty ? o.kind.title:o.note);Text(repairRowLabel(o)).font(.caption) }
@@ -388,7 +390,7 @@ struct BankReview: View {
     }
     private func repairRowLabel(_ o:Operation)->String {
         let hidden=s.db.accounts.contains { ($0.id==o.account || $0.id==account) && $0.hideAmounts==true }
-        return s.accountName(o.account)+" → "+s.accountName(account)+" · "+(hidden ? "••••":s.visibleMoney(o.signedNative))
+        return s.accountName(o.account)+" → "+s.accountName(account)+" · "+(statementMasked || hidden ? "••••":s.visibleMoney(o.signedNative))
     }
     func kind(_ row: BankRow) -> Kind {
         let credit = s.db.accounts.first(where: {$0.id == account})?.isCredit ?? false

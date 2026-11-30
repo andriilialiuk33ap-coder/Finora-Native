@@ -158,46 +158,30 @@ import UserNotifications
   }
   // Batch actions encode and persist immutable candidates off MainActor.
   // During disk replacement, a single-writer reservation rejects competing edits.
-  @discardableResult func changeInBackground(_ update: (inout Database) -> Void) async -> Bool {
+  @discardableResult func changeInBackground(forceSnapshot: Bool = true, _ update: (inout Database) -> Void) async -> Bool {
+    guard ready, !backgroundCommitInProgress else { error = ready ? writeBusyMessage : "Запис заблоковано. Віднови базу з копії."; return false }
     let version = mutationVersion
-    guard let (copy, newlyCaptured) = prepareChange(update) else { return false }
-    var revised = copy; revised.appearanceRevision = UUID().uuidString
-    let candidate = revised
+    let before = db
+    var revised = before; update(&revised)
+    revised.appearanceRevision = UUID().uuidString
+    let draft = revised
     do {
-      let data = try await Task.detached(priority: .userInitiated) { try JSONEncoder().encode(candidate) }.value
+      let prepared = try await Task.detached(priority: .userInitiated) {
+        let (copy, newlyCaptured) = try FinamiMutationPreparation.prepare(before: before, candidate: draft)
+        return (copy, newlyCaptured, try JSONEncoder().encode(copy))
+      }.value
       guard ready, !Task.isCancelled, version == mutationVersion else { error = "Дані змінилися під час підготовки. Повтори дію."; return false }
-      let saved = await commitInBackground(candidate, data: data, expectedVersion: version)
-      if saved && newlyCaptured > 0 { FinamiSavedNotification.post(count: newlyCaptured) }
+      let saved = await commitInBackground(prepared.0, data: prepared.2, expectedVersion: version, forceSnapshot: forceSnapshot)
+      if saved && prepared.1 > 0 { FinamiSavedNotification.post(count: prepared.1) }
       return saved
-    } catch { self.error = "Не вдалося підготувати запис: " + error.localizedDescription; return false }
+    } catch { self.error = error.localizedDescription; return false }
   }
   private func prepareChange(_ update: (inout Database) -> Void) -> (Database, Int)? {
     guard !backgroundCommitInProgress else { error = writeBusyMessage; return nil }
-    guard ready else {
-      error = "Запис заблоковано. Віднови базу з копії."
-      return nil
-    }
-    var copy = db
-    update(&copy)
-    do { try FinamiDatabaseSafety.validate(copy) } catch { self.error = error.localizedDescription; return nil }
-    guard finamiLinkedOperationsPreserved(before: db, after: copy) else {
-      error = "Операція пов’язана з оплаченим платежем. Зміна суми, рахунку, дати, типу або видалення заблоковані, щоб не порушити графік."
-      return nil
-    }
-    guard paymentIntegrityPreserved(in: copy) else { error = "Новий зв’язок оплати не відповідає операції, рахунку або сумі. Перевір дані."; return nil }
-    guard finamiSynchronizeRefundLinks(&copy.operations) else {error="Повернення пов’язано з покупкою. Спочатку перевір або відв’яжи повернення.";return nil}
-    if !finamiGroupedTransfersPreserved(before:db.operations,after:copy.operations) {
-      guard copy.reconciliationUndo == nil,let data=db.reconciliationUndo,let undo=try? JSONDecoder().decode(FinamiBalanceUndo.self,from:data),undo.restore(current:db.operations)==copy.operations else {error="Груповий переказ захищено. Спочатку скасуй звірку.";return nil}
-    }
-    if db.operations != copy.operations, db.reconciliationUndo == copy.reconciliationUndo {copy.reconciliationUndo=nil}
-    // Keep attachment metadata, including undo and archived contracts, until a
-    // snapshot-aware cleanup can prove the bytes are no longer needed.
-    var newlyCaptured = 0
-    if copy.capturePreferences?.notifySaved == true {
-      let oldIDs = Set(db.operations.map(\.id))
-      newlyCaptured = copy.operations.filter { $0.captureSource != nil && !oldIDs.contains($0.id) }.count
-    }
-    return (copy, newlyCaptured)
+    guard ready else { error = "Запис заблоковано. Віднови базу з копії."; return nil }
+    var copy = db; update(&copy)
+    do { return try FinamiMutationPreparation.prepare(before: db, candidate: copy) }
+    catch { self.error = error.localizedDescription; return nil }
   }
   @discardableResult func changeAppearance(_ update: (inout AppearancePreferences) -> Void) -> Bool {
     guard !backgroundCommitInProgress else { error = writeBusyMessage; return false }
@@ -232,7 +216,7 @@ import UserNotifications
       return await commitInBackground(prepared.database, data: prepared.bytes, expectedVersion: version)
     } catch { self.error = "Не вдалося підготувати імпорт: " + error.localizedDescription; return false }
   }
-  private func commitInBackground(_ candidate: Database, data: Data, expectedVersion: UInt64) async -> Bool {
+  private func commitInBackground(_ candidate: Database, data: Data, expectedVersion: UInt64, forceSnapshot: Bool = true) async -> Bool {
     guard !backgroundCommitInProgress else { error = writeBusyMessage; return false }
     guard ready, expectedVersion == mutationVersion, !Task.isCancelled else {
       error = "Дані змінилися. Повтори дію."; return false
@@ -246,15 +230,12 @@ import UserNotifications
       // is dismissed. Publishing the matching state is part of that transaction.
       try await Task.detached(priority: .userInitiated) {
         try FinamiLocalSnapshots.persist(before: previous, candidate: candidate, bytes: data,
-                                         file: file, appearance: appearance, healthy: true, forceSnapshot: true)
+                                         file: file, appearance: appearance, healthy: true, forceSnapshot: forceSnapshot)
       }.value
       db = candidate
       ready = true
       return true
     } catch { self.error = "Не вдалося зберегти: " + error.localizedDescription; return false }
-  }
-  private func paymentIntegrityPreserved(in copy: Database) -> Bool {
-    finamiPaymentIntegrityPreserved(beforeOperations: db.operations, beforeAccounts: db.accounts, beforeRecords: db.paidRecords ?? [], afterOperations: copy.operations, afterAccounts: copy.accounts, afterRecords: copy.paidRecords ?? [])
   }
   private func write(_ copy: Database, forceSnapshot: Bool = false) -> Bool {
     do {

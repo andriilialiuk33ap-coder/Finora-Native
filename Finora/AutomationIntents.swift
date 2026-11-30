@@ -23,11 +23,21 @@ private func finamiQueueWallet(amount: Double, merchant: String, account: String
     defaults.set(now, forKey: "finami.lastWalletAttempt")
     let event: CapturedPayment
     do { event = try captureWallet(amount: amount, merchant: merchant, account: account, currency: currency) }
-    catch { defaults.set("invalid", forKey: "finami.lastWalletStatus"); throw error }
+    catch {
+        let status = FinamiWalletAttemptStatus(error: error)
+        defaults.set(status.rawValue, forKey: "finami.lastWalletStatus")
+        try? FinamiWalletJournal.append(status, in: FinamiWalletJournal.folder())
+        throw error
+    }
     do { try CaptureInbox.enqueue(event, in: CaptureInbox.folder()) }
-    catch { defaults.set("storageError", forKey: "finami.lastWalletStatus"); throw error }
+    catch {
+        defaults.set("storageError", forKey: "finami.lastWalletStatus")
+        try? FinamiWalletJournal.append(.storageError, in: FinamiWalletJournal.folder())
+        throw error
+    }
     defaults.set(now, forKey: "finami.lastWalletCapture")
     defaults.set("queued", forKey: "finami.lastWalletStatus")
+    try? FinamiWalletJournal.append(.queued, in: FinamiWalletJournal.folder())
     FinamiCaptureBackground.schedule()
 }
 // A separate action keeps all existing per-account shortcuts compatible.

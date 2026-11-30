@@ -20,6 +20,24 @@ enum FinamiQAFixtures {
     static func populate(_ loaded: inout Database, file: URL) throws {
         let manager = FileManager.default
         if ProcessInfo.processInfo.arguments.contains("--finami-qa"), !manager.fileExists(atPath:file.path) {
+          if let index = ProcessInfo.processInfo.arguments.firstIndex(of: "--finami-qa-concept"), ProcessInfo.processInfo.arguments.indices.contains(index + 1) {
+            let variants = ["original": "Dark Classic", "crimson": "Finami Crimson", "aurora": "Aurora Glass", "bento": "Bento Focus"]
+            let args = ProcessInfo.processInfo.arguments
+            if let name = variants[args[index + 1]] {
+                var p = AppearancePreferences(); p.applyFinamiDesign(name); p.simpleHome = false
+                p.designDashboard = args.contains("--finami-qa-pro") ? "analytics" : "premium"
+                p.showIncome = true; p.showExpenses = true; p.hideAmounts = false; p.noCharts = false
+                p.accountsMode = "all"; p.qualityQuickActions = false
+                loaded.preferences = p
+                loaded.accounts = [Account(id: "qa-concept-card", name: "Демо картка", opening: 8000000, accountType: "debit", lastFour: "1234"), Account(id: "qa-concept-cash", name: "Готівка", opening: 465000, accountType: "cash")]
+                loaded.operations = [Operation(kind: .expense, amount: 17900, category: "📺 Підписки", note: "YouTube Premium", account: "qa-concept-card"), Operation(kind: .expense, amount: 13400, category: "🚕 Таксі", note: "Таксі", account: "qa-concept-card"), Operation(kind: .expense, amount: 84200, category: "🛒 Продукти", note: "Продукти", account: "qa-concept-card"), Operation(kind: .income, amount: 200000, category: "💼 Зарплата", account: "qa-concept-card")]
+                loaded.limits = ["🛒 Продукти": 100000, "🚕 Таксі": 20000, "📺 Підписки": 20000]
+                loaded.obligations = [Obligation(id: "qa-concept-loan", kind: .installment, name: "Ноутбук · демо", target: 1200000, paid: 600000, monthly: 100000, due: Date().addingTimeInterval(3 * 86400))]
+                loaded.subscriptions = [SubscriptionRecord(id: "qa-concept-sub", name: "YouTube Premium", amount: 17900, next: Date().addingTimeInterval(5 * 86400))]
+                loaded.budget = 180000
+                loaded.dashboard = [.ownFunds, .accounts, .subscriptions, .installments, .categories, .recent, .cashflow, .budget, .statistics, .fees, .savings].map { DashboardItem(kind: $0, enabled: true, size: .medium) }
+            }
+          }
           if ProcessInfo.processInfo.arguments.contains("--finami-qa-hidden-subscription-fixture") {
             let r = SubscriptionRecord(id: "qa-private-subscription", name: "QA Private Subscription", amount: 123456)
             loaded.subscriptions = [r]

@@ -200,6 +200,7 @@ struct FinamiConceptDashboard: View {
             }
         }
         let prefs = s.db.preferences ?? .init()
+        let loans = Dictionary(s.db.obligations.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let rows = Array(all.prefix(compact ? 2 : max(1, min(20, item.categoryCount ?? (item.size == .small ? 1 : item.size == .large ? 5 : 3)))))
         let filter = item.kind == .subscriptions ? "subscriptions" : item.kind == .installments ? "installments" : item.kind == .recurring ? "recurring" : "all"
         return VStack(alignment: .leading, spacing: 8) {
@@ -207,7 +208,7 @@ struct FinamiConceptDashboard: View {
             if all.isEmpty { Text("Немає активних платежів").font(.caption).foregroundStyle(.secondary) }
             ForEach(rows) { payment in
                 let hide = masked(item) || (prefs.designHiddenSubscriptions ?? []).contains(payment.id)
-                let loan = s.db.obligations.first { $0.id == payment.id }
+                let loan = loans[payment.id]
                 Button { selectedPayment = payment } label: {
                     HStack(alignment: .center, spacing: 9) {
                         if item.showPaymentImage != false && (item.kind != .obligations || prefs.designShowsUpcoming("image")) {
@@ -239,6 +240,39 @@ struct FinamiConceptDashboard: View {
             } else { FinamiAllPaymentsLink(count: all.count, filter: filter, masked: masked(item)) }
         }.modifier(FinamiConceptPanel(design: design))
     }
+    // These are real derived ledger values, not separate financial calculations.
+    private func analytics(_ item: DashboardItem, compact: Bool) -> some View {
+        let current = metrics
+        let budget = s.db.budget
+        return VStack(alignment: .leading, spacing: 10) {
+            header(item, item.kind.title, compact: compact)
+            switch item.kind {
+            case .cashflow:
+                if s.db.preferences?.showIncome == true { metric("Доходи", current.income, item, .green) }
+                if s.db.preferences?.showExpenses != false { metric("Витрати", current.expense, item, .pink) }
+                if s.db.preferences?.showIncome != true && s.db.preferences?.showExpenses == false { Text("Показники приховано").font(.caption).foregroundStyle(.secondary) }
+            case .budget:
+                if budget > 0 {
+                    Text(value(max(0, budget - current.expense), item)).font(.title2.bold()).monospacedDigit().minimumScaleFactor(0.65)
+                    Text("Залишок · з " + value(budget, item)).font(.caption).foregroundStyle(.secondary)
+                    if !masked(item) && s.db.preferences?.noCharts == false {
+                        ProgressView(value: min(1, max(0, Double(current.expense) / Double(budget)))).tint(current.expense > budget ? .red : design.tint)
+                    }
+                } else { Text("Бюджет не задано").font(.caption).foregroundStyle(.secondary) }
+            case .statistics:
+                Text(String(s.month(date).count)).font(.title2.bold()).monospacedDigit()
+                Text("Операцій за місяць").font(.caption).foregroundStyle(.secondary)
+                Text("Чистий потік: " + value(current.income - current.expense, item)).font(.subheadline).monospacedDigit()
+            case .fees:
+                Text(value(s.totals(s.month(date).filter { $0.expenseGroup == "🏦 Комісії" }, .expense), item)).font(.title2.bold()).monospacedDigit()
+                Text("Комісії за місяць").font(.caption).foregroundStyle(.secondary)
+            case .savings:
+                Text(masked(item) ? "••••" : current.income > 0 ? (Double(current.income - current.expense) / Double(current.income)).formatted(.percent.precision(.fractionLength(1))) : "—").font(.title2.bold()).monospacedDigit()
+                Text("Частка доходу після витрат").font(.caption).foregroundStyle(.secondary)
+            default: EmptyView()
+            }
+        }.modifier(FinamiConceptPanel(design: design))
+    }
     @ViewBuilder private func block(_ item: DashboardItem, compact: Bool = false) -> some View {
         Group {
             if (s.db.preferences?.collapsedDashboard ?? []).contains(item.id) {
@@ -249,8 +283,9 @@ struct FinamiConceptDashboard: View {
             else if item.kind == .recent { journal(item) }
             else if item.kind == .accounts { accounts(item, compact: compact) }
             else if [.obligations, .subscriptions, .installments, .recurring].contains(item.kind) { payments(item, compact: compact) }
+            else if [.cashflow, .budget, .statistics, .fees, .savings].contains(item.kind) { analytics(item, compact: compact) }
             else { DashboardTile(item:item,date:date) }
-        }.environment(\.finamiMask,masked(item)).accessibilityIdentifier("qa.dashboard.tile." + item.id)
+        }.environment(\.finamiMask,masked(item)).accessibilityElement(children: .contain).accessibilityIdentifier("qa.dashboard.tile." + item.id)
     }
     private var groups: [[DashboardItem]] {
         var result: [[DashboardItem]] = []
@@ -297,15 +332,22 @@ struct FinamiConceptDonut: View {
     let total: Int64
     let label: String
     private let colors: [Color] = [.teal, .green, .mint, .cyan, .indigo]
-    private func fraction(_ count: Int) -> CGFloat {
-        guard total > 0 else { return 0 }
-        return min(1, max(0, CGFloat(values.prefix(count).reduce(0.0) { $0 + Double($1) } / Double(total))))
+    private var fractions: [CGFloat] {
+        guard total > 0 else { return Array(repeating: 0, count: values.count + 1) }
+        var result: [CGFloat] = [0]
+        var sum = 0.0
+        for value in values {
+            sum += Double(value)
+            result.append(min(1, max(0, CGFloat(sum / Double(total)))))
+        }
+        return result
     }
     var body: some View {
+        let edges = fractions
         ZStack {
             Circle().stroke(Color.secondary.opacity(0.18), lineWidth: 15)
             ForEach(values.indices, id: \.self) { index in
-                Circle().trim(from: fraction(index), to: fraction(index + 1))
+                Circle().trim(from: edges[index], to: edges[index + 1])
                     .stroke(colors[index % colors.count], lineWidth: 15).rotationEffect(.degrees(-90))
             }
             VStack(spacing: 3) {

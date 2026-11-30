@@ -29,7 +29,7 @@ struct DataFile { let data: Data }
     func saveBackground(_ copy: Database, expected: UInt64) async throws -> Bool { await commitInBackground(copy, data: try JSONEncoder().encode(copy), expectedVersion: expected) }
 SWIFT
 # Compile actual production storage methods, not copies. Only UI/model dependencies are fixtures.
-sed -n '/^  private func commitInBackground(/,/^  private func paymentIntegrityPreserved(/p' Finora/FinamiStore.swift | sed '$d' >> "$tmp/Store.swift"
+sed -n '/^  private func commitInBackground(/,/^  private func write(/p' Finora/FinamiStore.swift | sed '$d' >> "$tmp/Store.swift"
 sed -n '/^  private func write(_ copy: Database/,/^  func totals(/p' Finora/FinamiStore.swift | sed '$d' >> "$tmp/Store.swift"
 sed -n '/^  func snapshotURLs()/,/^  func csv()/p' Finora/FinamiStore.swift | sed '$d' >> "$tmp/Store.swift"
 echo '}' >> "$tmp/Store.swift"

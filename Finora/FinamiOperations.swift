@@ -256,6 +256,7 @@ struct OpEditor: View {
   @State private var separatePayment = false
   @State private var tagsText = ""
   @State private var confirmSave = false
+  @State private var savingOperation = false
   @State private var extraExpanded = false
   @State private var initialConfigured = false
   @State private var calculator = false
@@ -370,6 +371,7 @@ struct OpEditor: View {
     if o.kind == .receipt && o.receiptTreatment != .reimbursement { setTreatment(FinamiReceiptTreatment.suggestion(category)) }
   }
   private func saveOperation() {
+            guard !savingOperation else { return }
             if o.groupedBankParts != nil { if s.change({d in if let i=d.operations.firstIndex(where:{$0.id==o.id}) {d.operations[i].note=o.note;d.operations[i].tags=o.tags}}) {dismiss()};return }
             guard let n=converted, let entered=bankMinor(amount), valid else {return}
             o.amount=n
@@ -386,21 +388,27 @@ struct OpEditor: View {
               if s.confirmPayment(payment, mode: .newOperation, accountID: o.account, operationID: o.id, paidDate: o.date, kind: o.kind, allowSeparate: separatePayment, operationDraft: o, learnCategory: learnRule && selectedLearningCategory == o.category && o.category != "Без категорії", actualAmount: o.sourceMinor ?? o.amount) { rememberAccount(); dismiss() }
               return
             }
-            if s.change({ d in
-              d.operations.removeAll { $0.id == o.id }
-              d.operations.append(o)
-              if learnRule && selectedLearningCategory == o.category && o.category != "Без категорії" && (o.kind == .expense || o.kind == .income || o.kind == .receipt) && !o.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                var rules = d.merchantRules ?? [:]; finamiRememberMerchant(o.note, kind: o.kind, category: o.category, rules: &rules); d.merchantRules = rules
-              }
-            }) {
-              rememberAccount(); dismiss()
+            let operation = o
+            let shouldLearn = learnRule && selectedLearningCategory == operation.category && operation.category != "Без категорії" && (operation.kind == .expense || operation.kind == .income || operation.kind == .receipt) && !operation.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let expectedVersion = s.databaseVersion
+            savingOperation = true
+            Task { @MainActor in
+              defer { savingOperation = false }
+              guard s.databaseVersion == expectedVersion else { s.error = "Дані змінилися. Повтори збереження."; return }
+              if await s.changeInBackground(forceSnapshot: false, { d in
+                d.operations.removeAll { $0.id == operation.id }
+                d.operations.append(operation)
+                if shouldLearn {
+                  var rules = d.merchantRules ?? [:]; finamiRememberMerchant(operation.note, kind: operation.kind, category: operation.category, rules: &rules); d.merchantRules = rules
+                }
+              }) { rememberAccount(); dismiss() }
             }
   }
   @ViewBuilder private var editorHeaderFields: some View {
     if editorStyle != "original" {
       VStack(alignment: .leading, spacing: 8) {
         Text(o.displayKindTitle).font(.caption).foregroundStyle(.secondary)
-        Text(s.privateAmounts ? "••••" : amount.isEmpty ? "0" : amount).font(editorStyle == "minimal" ? .title2.bold() : .largeTitle.bold()).monospacedDigit()
+        Text(s.operationAmountsMasked(o) ? "••••" : amount.isEmpty ? "0" : amount).font(editorStyle == "minimal" ? .title2.bold() : .largeTitle.bold()).monospacedDigit()
         if editorStyle == "bankingPro" { Label(s.accountName(o.account), systemImage: "wallet.pass") }
         if editorStyle == "smartEntry" { Label("Категорія: " + suggestedCategory(o.note, kind: o.kind, database: s.db), systemImage: "sparkles").font(.caption) }
       }.frame(maxWidth: .infinity, alignment: editorStyle == "minimal" ? .leading : .center).padding(8)
@@ -538,7 +546,7 @@ struct OpEditor: View {
       Section("Пов’язати з платежем") {
         Picker("Розстрочка, кредит або підписка", selection: $linkedPaymentID) {
           Text("Не пов’язувати").tag("")
-          ForEach(paymentChoices) { p in Text(p.kind + " · " + p.name + " · " + s.visibleMoney(p.amount, p.currency)).tag(p.id) }
+          ForEach(paymentChoices) { p in Text(p.kind + " · " + p.name + " · " + (s.privacyPolicy.masksAggregates ? "••••" : s.visibleMoney(p.amount, p.currency))).tag(p.id) }
         }.accessibilityIdentifier("qa.operation.payment")
         if paymentChoices.isEmpty { Text("Немає активних платежів у валюті цього рахунку.").font(.caption) }
         if let payment = selectedPayment {
@@ -562,8 +570,8 @@ struct OpEditor: View {
   }
   @ViewBuilder private var editorAttachmentFields: some View {
     if let imageID = o.scanImageID { NavigationLink("Вкладений скриншот") { FinamiScanAttachment(imageID: imageID) } }
-    if let n = o.originalAmount, let c = o.originalCurrency { LabeledContent("Оригінальна сума", value: currencyMoney(n,c)) }
-    if let fee = o.bankFee, fee > 0 { LabeledContent("Комісія у виписці", value: money(fee)) }
+    if let n = o.originalAmount, let c = o.originalCurrency { LabeledContent("Оригінальна сума", value: s.operationAmountsMasked(o) ? "••••" : s.visibleMoney(n,c)) }
+    if let fee = o.bankFee, fee > 0 { LabeledContent("Комісія у виписці", value: s.operationAmountsMasked(o) ? "••••" : s.visibleMoney(fee)) }
     if o.kind == .expense || o.kind == .income || o.kind == .receipt {
       Button("Визначити категорію") { o.category = suggestedCategory(o.note, kind: o.kind, database: s.db) }
       Toggle("Запам’ятати категорію для цього продавця", isOn: $learnRule)
@@ -601,10 +609,10 @@ struct OpEditor: View {
     }
   }
   private var titledEditor: some View {
-    editorForm.navigationTitle("Операція").navigationBarTitleDisplayMode(.inline).toolbar {
-    ToolbarItem(placement: .cancellationAction) { Button("Скасувати") { dismiss() } }
+    editorForm.disabled(savingOperation).overlay { if savingOperation { ProgressView("Збереження…").padding(16).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14)) } }.navigationTitle("Операція").navigationBarTitleDisplayMode(.inline).toolbar {
+    ToolbarItem(placement: .cancellationAction) { Button("Скасувати") { dismiss() }.disabled(savingOperation) }
     ToolbarItem(placement: .confirmationAction) {
-      Button("Зберегти") { if s.db.preferences?.designEditorConfirm == true { confirmSave = true } else { saveOperation() } }.disabled(o.groupedBankParts == nil && !valid)
+      Button("Зберегти") { if s.db.preferences?.designEditorConfirm == true { confirmSave = true } else { saveOperation() } }.disabled(savingOperation || (o.groupedBankParts == nil && !valid))
     }
     }
   }
@@ -622,7 +630,7 @@ struct OpEditor: View {
   }
   var body: some View {
     NavigationStack {
-      configuredEditor
+      configuredEditor.interactiveDismissDisabled(savingOperation)
       .onChange(of:o.account) { _ in entryCurrency=sourceCode; linkedPaymentID=""; separatePayment=false; if editorChoice == .withdrawal && o.kind == .transfer && !cashAccounts.contains(where: { $0.id == o.destination }) { o.destination = cashAccounts.first(where: { $0.code == sourceCode })?.id ?? cashAccounts.first?.id ?? "" } }
       .onChange(of:linkedPaymentID) { _ in separatePayment=false }
       .onChange(of:amount) { _ in separatePayment=false }

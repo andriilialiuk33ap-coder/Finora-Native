@@ -92,6 +92,14 @@ import Foundation
         precondition(restarted.db.operations.count==1 && restarted.capturePending.count==1)
         precondition(restarted.finishCapture(later,operation:restarted.capturedOperation(later,kind:.expense),allowSeparatePayment:true,inbox:dir))
         precondition(restarted.db.operations.count==2)
+        let ranking = Store()
+        var close = Operation(id: "close", kind: .expense, amount: 12550, date: first.date, note: "Other merchant", account: cash)
+        var same = close; same.id = "same"; same.note = first.merchant; same.date = first.date.addingTimeInterval(-120)
+        close.date = first.date.addingTimeInterval(-1)
+        ranking.db.operations = [close, same]
+        precondition(ranking.captureReviewCandidates(first).map(\.id) == ["same", "close"])
+        precondition(ranking.db.operations == [close, same] && ranking.captureMatch(first))
+        print("PASS: merchant ranking retains all similar payments and does not mutate ledger")
         // A failed persistence must leave the source event in the queue and not mark it handled.
         let new=try captureMessage("Оплата 555 грн; Магазин: Test",account:cash)
         try CaptureInbox.enqueue(new,in:dir);restarted.failWrite=true;restarted.refreshCaptures(inbox:dir)
