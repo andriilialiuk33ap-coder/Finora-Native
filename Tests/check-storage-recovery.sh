@@ -161,6 +161,20 @@ func fails(_ block: () throws -> Void) -> Bool { do { try block(); return false 
         let onDisk = try JSONDecoder().decode(Database.self, from: Data(contentsOf: databaseURL))
         check(saved && store.db.operations == background.operations && onDisk.operations == background.operations, "background write publishes exactly the persisted candidate")
         check(!store.backgroundCommitInProgress, "background writer reservation released")
+        let staleWriter = Store(databaseURL); staleWriter.db = store.db
+        var nextEdit = store.db; nextEdit.operations.append(321)
+        check(store.save(nextEdit), "first cooperating writer commits a new generation")
+        let latestBytes = try Data(contentsOf: databaseURL)
+        var obsolete = staleWriter.db; obsolete.operations.append(999)
+        let staleSaved = staleWriter.save(obsolete)
+        let unchangedBytes = try Data(contentsOf: databaseURL)
+        check(!staleSaved && unchangedBytes == latestBytes, "stale disk generation cannot replace newer ledger")
+        check(fails { try FinamiDiskWriteGate.writeAppearance(Data([1]), file: databaseURL, appearance: store.appearanceURL, revision: staleWriter.db.appearanceRevision ?? "missing") }, "stale appearance cannot replace current sidecar")
+        try FinamiDiskWriteGate.withLock(file: databaseURL) {
+            check(!store.save(nextEdit), "cooperating second writer is rejected while lock held")
+        }
+        check((try Data(contentsOf: databaseURL)) == latestBytes, "busy writer preserves exact bytes")
+
 
 
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current

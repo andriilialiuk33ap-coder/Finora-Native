@@ -50,7 +50,7 @@ final class FinamiUITests: XCTestCase {
         let attachment = XCTAttachment(screenshot: app.screenshot()); attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
     }
     func testApprovedDesignMatrixScreenshots() {
-        let designs = [("original", "Dark Classic"), ("crimson", "Finami Crimson"), ("aurora", "Aurora Glass"), ("bento", "Bento Focus")]
+        let designs = [("original", "Dark Classic"), ("crimson", "Finami Crimson"), ("aurora", "Aurora Glass"), ("bento", "Bento Focus"), ("neoClassic", "Original Neo Classic"), ("graphitePro", "Original Graphite Pro"), ("softGlass", "Original Soft Glass"), ("sapphireBlue", "Original Sapphire Blue"), ("obsidianBlack", "Original Obsidian Black")]
         for pro in [false, true] {
             for (key, name) in designs {
                 app.terminate()
@@ -62,9 +62,81 @@ final class FinamiUITests: XCTestCase {
                 visible(active)
                 let capital = app.descendants(matching: .any).matching(identifier: "qa.dashboard.tile.ownFunds").firstMatch
                 visible(capital)
+                if key != "original" {
+                    XCTAssertFalse(app.buttons["qa.home.scan"].exists, "Concept home must not show the legacy capture strip")
+                    let add = app.buttons["qa.concept.add"]
+                    visible(add); XCTAssertTrue(add.isHittable)
+                }
                 capture("design-" + (pro ? "pro-" : "main-") + key)
+                if name.hasPrefix("Original ") {
+                    let shortcuts = app.descendants(matching: .any).matching(identifier: "qa.original.shortcuts").firstMatch
+                    if !shortcuts.exists { app.swipeUp() }
+                    visible(shortcuts)
+                    capture("design-shortcuts-" + (pro ? "pro-" : "main-") + key)
+                }
             }
         }
+    }
+    func testConceptCreationMenu() {
+        app.terminate()
+        app.launchArguments = ["--finami-qa", "--finami-qa-reset", "--finami-qa-concept", "bento"]
+        app.launch()
+        visible(tabButton("Головна"))
+        let add = app.buttons["qa.concept.add"]
+        visible(add); XCTAssertTrue(add.isHittable); add.tap()
+        let manual = app.buttons["qa.concept.add.manual"].firstMatch
+        let voice = app.buttons["qa.concept.add.voice"].firstMatch
+        let scan = app.buttons["qa.concept.add.scan"].firstMatch
+        visible(manual); visible(voice); visible(scan)
+        manual.tap(); visible(app.navigationBars["Операція"])
+        app.buttons["Скасувати"].firstMatch.tap()
+        visible(add); add.tap(); visible(scan); scan.tap()
+        visible(app.navigationBars["Finami Scan"])
+        app.navigationBars.buttons["Закрити"].tap()
+        visible(add)
+        XCTAssertFalse(app.buttons["qa.home.scan"].exists)
+    }
+    func testOperationSelectionSheets() {
+        app.terminate()
+        app.launchArguments = ["--finami-qa", "--finami-qa-reset", "--finami-qa-concept", "bento"]
+        app.launch()
+        let add = app.buttons["qa.concept.add"]
+        visible(add); add.tap()
+        let manual = app.buttons["qa.concept.add.manual"].firstMatch
+        visible(manual); manual.tap()
+        visible(app.navigationBars["Операція"])
+        let kind = app.buttons["qa.editor.kind"]
+        revealAppearanceControl(kind); awaitValue(kind, "Витрата"); kind.tap()
+        visible(app.navigationBars["Тип"])
+        app.buttons["qa.editor.kind.cancel"].tap()
+        awaitValue(kind, "Витрата")
+        let category = app.buttons["qa.editor.category"]
+        revealAppearanceControl(category); category.tap()
+        let search = app.textFields["qa.editor.category.search"]
+        visible(search)
+        let taxi = app.buttons["qa.editor.category.option.🚕 Таксі"]
+        revealAppearanceControl(taxi); taxi.tap()
+        revealAppearanceControl(category); awaitValue(category, "Транспорт / 🚕 Таксі")
+        let account = app.buttons["qa.editor.account"]
+        revealAppearanceControl(account); account.tap()
+        let accountSearch = app.textFields["qa.editor.account.search"]
+        visible(accountSearch); accountSearch.tap(); accountSearch.typeText("1234")
+        let card = app.buttons["qa.editor.account.option.qa-concept-card"]
+        revealAppearanceControl(card); card.tap()
+        revealAppearanceControl(account); awaitValue(account, "Демо картка")
+        revealAppearanceControl(kind); kind.tap()
+        let transfer = app.buttons["qa.editor.kind.option.transfer"]
+        revealAppearanceControl(transfer); transfer.tap()
+        revealAppearanceControl(kind); awaitValue(kind, "Переказ коштів")
+        let destination = app.buttons["qa.editor.destination"]
+        revealAppearanceControl(destination); destination.tap()
+        visible(app.navigationBars["Куди"])
+        XCTAssertFalse(app.buttons["qa.editor.destination.option.qa-concept-card"].exists)
+        let cash = app.buttons["qa.editor.destination.option.qa-concept-cash"]
+        revealAppearanceControl(cash); capture("editor-destination-sheet"); cash.tap()
+        revealAppearanceControl(destination); awaitValue(destination, "Готівка")
+        app.navigationBars["Операція"].buttons["Скасувати"].tap()
+        visible(add)
     }
     func testHomeQuickActionsOpenEditor() {
         for kind in ["expense", "income", "transfer"] {
@@ -148,6 +220,55 @@ final class FinamiUITests: XCTestCase {
         XCTAssertGreaterThan(debit.frame.minY,credit.frame.minY)
         capture("design-list")
     }
+    private func revealAppearanceControl(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        for up in [true, false] {
+            for _ in 0..<12 {
+                if element.exists && element.isHittable { return }
+                if up { app.swipeUp() } else { app.swipeDown() }
+            }
+        }
+        capture("appearance-missing-" + element.identifier)
+        XCTFail("Appearance control not reachable: " + element.identifier, file: file, line: line)
+    }
+    func testAppearanceSheetsSelectionAndPersistence() {
+        func openDesign() {
+            tabButton("Ще").tap()
+            let link = app.descendants(matching: .any).matching(identifier: "qa.quick.design").firstMatch
+            for _ in 0..<8 { if link.exists && link.isHittable { break }; app.swipeDown() }
+            visible(link); link.tap()
+            visible(app.navigationBars["Finami Design"])
+        }
+        func control(_ kind: String) -> XCUIElement { app.buttons["qa.design." + kind] }
+        func select(_ kind: String, title: String, key: String, value: String) {
+            let button = control(kind)
+            revealAppearanceControl(button); button.tap()
+            visible(app.navigationBars[title])
+            let option = app.buttons["qa.design." + kind + ".option." + key]
+            revealAppearanceControl(option); option.tap()
+            let sheetGone = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.navigationBars[title])], timeout: 15)
+            XCTAssertEqual(sheetGone, .completed)
+            revealAppearanceControl(button); awaitValue(button, value)
+        }
+        openDesign()
+        visible(app.staticTexts["Студія дизайну"])
+        XCTAssertFalse(app.staticTexts["6.2 · Finami Design"].exists)
+        XCTAssertFalse(app.staticTexts["Finami Design · нові стилі"].exists)
+        select("accent", title: "Акцент", key: "blue", value: "Синій")
+        let accent = control("accent")
+        revealAppearanceControl(accent); accent.tap()
+        visible(app.navigationBars["Акцент"]); capture("appearance-accent-sheet")
+        app.buttons["qa.design.sheet.cancel"].tap()
+        revealAppearanceControl(accent); awaitValue(accent, "Синій")
+        select("mode", title: "Режим", key: "light", value: "Світлий")
+        select("font", title: "Шрифт", key: "rounded", value: "Rounded")
+        select("template", title: "Шаблон карток", key: "Minimal", value: "Minimal")
+        app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch()
+        openDesign()
+        for (kind, value) in [("accent", "Синій"), ("mode", "Світлий"), ("font", "Rounded"), ("template", "Minimal")] {
+            let button = control(kind)
+            revealAppearanceControl(button); awaitValue(button, value)
+        }
+    }
     func testAlternateHomeCanBeEnabledAndRestored() {
         let summary = app.staticTexts["qa.home.simple.summary"]
         XCTAssertFalse(summary.exists)
@@ -157,7 +278,8 @@ final class FinamiUITests: XCTestCase {
             for _ in 0..<8 { if design.exists && design.isHittable { break }; app.swipeDown() }
             visible(design); design.tap()
             let picker = app.segmentedControls["qa.home.layout"]
-            visible(picker); visible(picker.buttons[title]); picker.buttons[title].tap()
+            revealAppearanceControl(picker)
+            visible(picker.buttons[title]); picker.buttons[title].tap()
             app.navigationBars.buttons.firstMatch.tap()
             tabButton("Головна").tap()
         }
@@ -519,8 +641,8 @@ final class FinamiUITests: XCTestCase {
         let picker = app.descendants(matching: .any).matching(identifier: "qa.operation.payment").firstMatch
         for _ in 0..<8 { if picker.exists && picker.isHittable { break }; app.swipeUp() }
         visible(picker); picker.tap()
-        let loan = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "QA installment")).firstMatch
-        visible(loan); loan.tap()
+        let loan = app.buttons["qa.operation.payment.option.qa-loan"]
+        revealAppearanceControl(loan); loan.tap()
         let save = app.navigationBars.buttons["Зберегти"]; visible(save); XCTAssertTrue(save.isEnabled); save.tap()
         visible(debit); XCTAssertEqual(app.staticTexts.matching(identifier: "QA existing debit").count, 1)
         app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch()

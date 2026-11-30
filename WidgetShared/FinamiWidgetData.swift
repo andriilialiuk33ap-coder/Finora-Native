@@ -9,6 +9,9 @@ struct FinamiWidgetSnapshot: Codable, Equatable {
     let dueDate: Date?
     let updated: Date
     var schemaVersion: Int? = 1
+    // Optional visual metadata; old snapshots decode without a migration.
+    var appearance: String? = nil
+    var accent: String? = nil
     static func url() -> URL? {
         #if os(iOS)
         return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)?.appendingPathComponent(filename)

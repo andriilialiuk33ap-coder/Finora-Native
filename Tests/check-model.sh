@@ -100,6 +100,23 @@ import Foundation
         precondition(ranking.captureReviewCandidates(first).map(\.id) == ["same", "close"])
         precondition(ranking.db.operations == [close, same] && ranking.captureMatch(first))
         print("PASS: merchant ranking retains all similar payments and does not mutate ledger")
+        var transfer = Operation(id: "transfer-leg", kind: .transfer, amount: 12550, date: first.date, note: "Internal", account: cash, destination: "target")
+        transfer.destinationMinor = 12550
+        let target = Account(id: "target", name: "Target")
+        let incomingLeg = CapturedPayment(id: first.id, date: first.date, account: "target", currency: first.currency, minor: first.minor, merchant: first.merchant, source: first.source, incoming: true, clearPurchase: false)
+        let index = FinamiCaptureIdentityIndex(operations: [transfer], accounts: [Account(id: cash, name: "Cash"), target], paid: [])
+        precondition(index.candidates(incomingLeg).map(\.id) == [transfer.id] && index.candidates(first).map(\.id) == [transfer.id])
+        print("PASS: both native legs of transfer are review candidates; no automatic merge")
+        let fxSource = Account(id: "usd", name: "USD", currency: "USD")
+        let part = FinamiBankPart(key: "part", date: first.date, amount: first.minor, note: "Synthetic", importBatch: nil, sourceBank: "Synthetic", originalAmount: nil, originalCurrency: nil, postingDate: nil)
+        let grouped = Operation(id: "grouped", kind: .transfer, amount: first.minor, date: first.date.addingTimeInterval(-86400 * 5), account: fxSource.id, destination: target.id, groupedBankParts: [part], sourceMinor: 300, destinationMinor: first.minor, entryCurrency: "USD")
+        let groupedIndex = FinamiCaptureIdentityIndex(operations: [grouped], accounts: [fxSource, target], paid: [])
+        precondition(groupedIndex.candidates(incomingLeg).map(\.id) == [grouped.id])
+        print("PASS: grouped conversion candidate uses actual bank-leg timestamp")
+
+        let cent = try captureWallet(amount: 0.01, merchant: "Synthetic", account: cash, currency: "UAH")
+        precondition(cent.minor == 1)
+        print("PASS: one-kopek Apple Pay amount retained exactly")
         // A failed persistence must leave the source event in the queue and not mark it handled.
         let new=try captureMessage("Оплата 555 грн; Магазин: Test",account:cash)
         try CaptureInbox.enqueue(new,in:dir);restarted.failWrite=true;restarted.refreshCaptures(inbox:dir)

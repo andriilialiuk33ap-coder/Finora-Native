@@ -8,6 +8,7 @@ reviewed inventory change. Never regenerate the baseline in CI.
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 import sys
 
@@ -24,6 +25,14 @@ def inventory():
         if not folder.is_dir():
             raise ValueError(f'Missing source directory: {name}')
         paths.extend(p for p in folder.rglob('*') if p.is_file() and '__pycache__' not in p.parts and not p.name.startswith('.'))
+    entries = []
+    for folder in ('Finora', 'WidgetShared'):
+        for path in (ROOT / folder).rglob('*.swift'):
+            # Match entry-point attribute at a line start, not a comment or string.
+            source = path.read_text(encoding='utf-8')
+            entries.extend([path.relative_to(ROOT).as_posix()] * len(re.findall(r'^\s*@main\b', source, re.MULTILINE)))
+    if entries != ['Finora/Finora.swift']:
+        raise ValueError(f'Expected exactly one application @main in Finora/Finora.swift; found {entries}')
     result = {}
     for path in sorted(paths):
         if path.is_symlink() or not path.is_file():

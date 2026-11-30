@@ -62,6 +62,10 @@ let old = measured { var total: Int64 = 0; for _ in 0..<repeats { for a in accou
 let new = measured { let index = FinamiLedgerIndex(operations: large); var total: Int64 = 0; for _ in 0..<repeats { for a in accounts { total += index.balance(a) } }; return total }
 check(old.1 == new.1, "20k-operation benchmark identical checksum")
 print(String(format: "BENCH: 20,000 synthetic operations, 20 accounts, 1,000 balance queries: legacy %.2f ms, indexed including build %.2f ms", old.0, new.0))
+let invalid = FinamiReportSnapshot(operations: ops, date: Date(timeIntervalSinceReferenceDate: .nan), annual: false, account: nil, calendar: cal)
+precondition(!invalid.hasValidPeriod && invalid.totals.count == 0)
+print("PASS: invalid report date cannot crash or select an unrelated period")
+
 SWIFT
 swiftc -O -warnings-as-errors "$tmp/Models.swift" Finora/FinamiReportCore.swift "$tmp/main.swift" -o "$tmp/test"
 "$tmp/test"

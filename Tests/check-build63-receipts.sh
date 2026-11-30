@@ -150,6 +150,48 @@ let foreignDebit=Operation(kind:.expense,amount:40000,date:fixedDate,account:for
 let foreignRecord=FinamiPaidRecord(paymentID:"sub",scheduledDate:fixedDate,paidDate:fixedDate,amount:1000,currency:"USD",accountID:foreignAccount.id,operationID:foreignDebit.id)
 check(paymentIssues([foreignRecord],[foreignDebit],[foreignAccount]).isEmpty,"USD link compares native amount rather than converted UAH")
 
+// Build 104: exact remaining capacity and malformed input.
+let original104 = Operation(id:"buy104",kind:.expense,amount:10000,date:date,note:"Shop",account:a.id)
+let refund104 = Operation(id:"refund104",kind:.refund,amount:3000,date:date,note:"Shop",account:a.id)
+let link104 = Operation(id:"link104",kind:.refund,amount:7000,date:date,account:a.id,refundOriginalID:original104.id)
+func choices104(_ rows:[Operation], _ refund:Operation = refund104) -> [Operation] {
+    finamiRefundChoices(refund,operations:rows,merchantKey:{$0.lowercased()})
+}
+check(choices104([original104,link104]).map(\.id)==[original104.id],"exact remaining refund capacity accepted")
+var extra104=link104; extra104.amount += 1
+check(choices104([original104,extra104]).isEmpty,"one minor unit over capacity rejected")
+var huge104=link104; huge104.sourceMinor=Int64.max
+check(choices104([original104,huge104,link104]).isEmpty,"oversized linked refund rejected")
+var bad104=link104; bad104.kind = .expense; bad104.sourceMinor=Int64.min
+check(choices104([original104,bad104]).isEmpty,"invalid linked debit rejected before negation")
+var badOriginal104=original104; badOriginal104.sourceMinor=Int64.min
+check(choices104([badOriginal104]).isEmpty,"invalid original rejected before negation")
+var badRefund104=refund104; badRefund104.sourceMinor=Int64.max
+check(choices104([original104],badRefund104).isEmpty,"invalid refund draft rejected")
+var receipt104=refund104; receipt104.kind = .receipt
+check(finamiCompensationChoices(receipt104,operations:[original104,bad104],accounts:[a]).isEmpty,"invalid linked debit blocks compensation")
+var linkedReceipt104=receipt104; linkedReceipt104.id="receipt104"; linkedReceipt104.amount=7000; linkedReceipt104.refundOriginalID=original104.id; linkedReceipt104.receiptTreatment = .reimbursement; linkedReceipt104.receiptExpenseCategory=original104.category
+check(choices104([original104,linkedReceipt104]).map(\.id)==[original104.id],"refund shares capacity with compensation")
+var otherOriginal104=original104; otherOriginal104.id="other104"
+check(choices104([original104,bad104,otherOriginal104]).map(\.id)==[otherOriginal104.id],"invalid linked entry does not suppress unrelated purchase")
+var alreadyLinked104=refund104; alreadyLinked104.refundOriginalID=original104.id
+check(choices104([original104,link104,alreadyLinked104],alreadyLinked104).map(\.id)==[original104.id],"editing refund excludes its own amount")
+var maxLink104=link104; maxLink104.amount=FinamiLedgerBounds.amountLimit
+var maxLinkSecond104=maxLink104; maxLinkSecond104.id="maxSecond104"
+check(choices104([original104,maxLink104,maxLinkSecond104]).isEmpty,"aggregate over capacity rejected")
+let undo104=FinamiBalanceUndo(before:[original104],after:[original104,refund104])
+let undoData104=try JSONEncoder().encode(undo104)
+var undoCache104=FinamiBalanceUndoCache()
+undoCache104.refresh(undoData104)
+check(undoCache104.active(data:undoData104,current:undo104.after)?.restore(current:undo104.after)==undo104.before,"undo cache restores exact history")
+check(undoCache104.active(data:undoData104,current:undo104.before)==nil,"undo rejects changed history")
+let invalidData104=Data([0,1,2])
+check(undoCache104.active(data:invalidData104,current:undo104.after)==nil,"undo rejects changed payload before refresh")
+undoCache104.refresh(invalidData104)
+check(undoCache104.active(data:invalidData104,current:undo104.after)==nil,"undo rejects malformed payload")
+undoCache104.refresh(nil)
+check(undoCache104.active(data:nil,current:undo104.after)==nil,"undo clears removed payload")
+
 SWIFT
 swiftc -O -warnings-as-errors "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiScanCore.swift Finora/AutomationCore.swift Finora/FinamiCategoryCore.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiPaymentCore.swift Finora/FinamiQualityCore.swift Finora/FinamiReportCore.swift Finora/FinamiExportCore.swift Finora/FinamiExportReport.swift Finora/FinamiNextCore.swift Finora/FinamiBalanceCore.swift "$tmp/main.swift" -o "$tmp/test"
 "$tmp/test"

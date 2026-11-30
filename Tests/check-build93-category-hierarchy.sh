@@ -15,6 +15,20 @@ check(h.group("🎲 Підписка", parents: [:]) == "Підписки та �
 check(h.group("☕ Кава", parents: ["☕ Кава":"Робота"]) == "Робота", "explicit grouping")
 check(h.group("Власна категорія", parents: [:]) == "Власна категорія", "custom category preserved")
 check(h.groups(["🚕 Таксі","⛽ Паливо","☕ Кава"], parents: [:]) == ["Транспорт","Їжа та напої"], "unique ordered groups")
+let sections = h.sections(["🚕 Таксі", "☕ Кава", "🚗 Транспорт", "🚕 Таксі", "Власна категорія"], parents: [:])
+check(sections.map(\.name) == ["Транспорт", "Їжа та напої", "Власна категорія"], "ordered section names")
+check(sections[0].categories == ["🚕 Таксі", "🚗 Транспорт"], "exact existing categories without implicit group selection")
+check(sections.flatMap(\.categories).count == 4, "each existing identity occurs once")
+check(h.sections([], parents: [:]).isEmpty, "empty category list")
+check(h.sections(["☕ Кава"], parents: ["☕ Кава":"Робота"])[0].name == "Робота", "explicit grouping in picker")
+let totals: [String: Int64] = ["🚕 Таксі": 12345, "⛽ Паливо": -345, "☕ Кава": 500, "Власна категорія": 1]
+let report = h.reportGroups(totals, parents: [:])!
+check(report.first?.name == "Транспорт" && report.first?.amount == 12000, "group sums signed leaf totals")
+check(report.reduce(0) { $0 + $1.amount } == totals.values.reduce(0,+), "group totals preserve cents")
+check(report.flatMap(\.categories).count == totals.count, "all leaf categories represented exactly once")
+check(h.reportGroups(["Таксі": Int64.max, "Паливо": 1], parents: [:]) == nil, "overflow rejected safely")
+check(h.reportGroups([:], parents: [:])?.isEmpty == true, "empty group report")
+check(h.reportGroups(["Кава": 100], parents: ["Кава": "Робота"])?.first?.name == "Робота", "user grouping respected")
 SWIFT
 swiftc -warnings-as-errors "$tmp/Hierarchy.swift" "$tmp/main.swift" -o "$tmp/test"
 "$tmp/test"

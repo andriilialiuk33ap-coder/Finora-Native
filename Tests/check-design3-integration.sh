@@ -25,6 +25,9 @@ p.applyFinamiDesign("Black Titanium")
 let q = try JSONDecoder().decode(AppearancePreferences.self,from:JSONEncoder().encode(p))
 check(q.hideAmounts==true && !q.designShowsUpcoming("amount") && q.designHiddenSubscriptions==["s1"] && q.designEditorConfirm==true && q.designCalendarListCollapsed==true && q.designSize(for:"report.categories")=="L" && q.designReportStyle("categories")=="financePro","new preferences persist and survive theme change")
 check(FinamiDesignPolicy.fraction(40,100,masked:false)==0.4 && FinamiDesignPolicy.fraction(40,100,masked:true)==nil && FinamiDesignPolicy.fraction(40,0,masked:false)==nil,"progress privacy and zero total")
+check(FinamiDesignPolicy.subscriptionEstimate([(1,"Рік"),(5,"Рік")], annual:false)==1,"round combined monthly estimate once at half minor unit")
+check(FinamiDesignPolicy.subscriptionEstimate([(1,"Тиждень")], annual:true)==52,"exact annual estimate in minor units")
+check(FinamiDesignPolicy.subscriptionEstimate([(Int64.max,"Місяць")], annual:true)==nil,"invalid estimate fails instead of clamping")
 check(FinamiDesignPolicy.annualFactor("Тиждень")==52 && FinamiDesignPolicy.annualFactor("Місяць")==12 && FinamiDesignPolicy.annualFactor("Рік")==1,"annual subscription estimate periodicity")
 check(FinamiDesignPolicy.safeMinor(Double.infinity)==0 && FinamiDesignPolicy.safeMinor(12.6)==13,"bounded display conversion")
 check(FinamiDesignPolicy.calculate("10,25","2,75",operation:"+")=="13","decimal addition")
@@ -63,6 +66,13 @@ for accent in FinamiDesignPolicy.accents {
     check(roundTrip.theme == "Preset" && roundTrip.designAccent == accent && roundTrip.hideAmounts == true,"shared accent survives persistence: " + accent)
 }
 audit.selectFinamiAccent("preset"); check(audit.designAccent == nil && audit.theme == "Preset","accent resets to design without legacy conflict")
+
+for name in ["Original Neo Classic", "Original Graphite Pro", "Original Soft Glass", "Original Sapphire Blue", "Original Obsidian Black"] {
+    var original = AppearancePreferences(); original.hideAmounts = true; original.designHiddenSubscriptions = ["private"]
+    original.applyFinamiDesign(name)
+    let decoded = try JSONDecoder().decode(AppearancePreferences.self, from: JSONEncoder().encode(original))
+    check(decoded.design == name && decoded.finamiLayout == "list" && decoded.theme == "Preset" && decoded.hideAmounts == true && decoded.designHiddenSubscriptions == ["private"], "Original 4.0 profile " + name)
+}
 
 SWIFT
 swiftc -swift-version 5 -warnings-as-errors Finora/FinamiDesignPolicy.swift "$tmp/Models.swift" "$tmp/main.swift" -o "$tmp/test"

@@ -48,6 +48,12 @@ check(query.apply(to:[Operation(amount:100)],names:[:],isCancelled:{true}).isEmp
 let snapshot = FinamiWidgetSnapshot(ownUAH:100,dueAmount:nil,dueCurrency:nil,dueDate:nil,updated:Date())
 let bytes = try JSONEncoder().encode(snapshot)
 check(FinamiWidgetSnapshot.decode(bytes,now:Date()) != nil, "widget schema v1 readable")
+var legacyObject = try JSONSerialization.jsonObject(with: bytes) as! [String: Any]
+legacyObject.removeValue(forKey: "appearance"); legacyObject.removeValue(forKey: "accent")
+let oldBytes = try JSONSerialization.data(withJSONObject: legacyObject)
+check(FinamiWidgetSnapshot.decode(oldBytes,now:Date()) == snapshot, "legacy widget snapshot remains readable")
+var styled = snapshot; styled.appearance = "Bento Focus"; styled.accent = "emerald"
+check(FinamiWidgetSnapshot.decode(try! JSONEncoder().encode(styled),now:Date()) == styled, "widget appearance roundtrip")
 var future = snapshot; future.schemaVersion = 2
 let futureBytes = try JSONEncoder().encode(future)
 check(FinamiWidgetSnapshot.decode(futureBytes,now:Date()) == nil, "unknown widget schema not displayed")

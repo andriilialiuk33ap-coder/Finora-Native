@@ -1,3 +1,41 @@
+## Build 106 design integration
+
+Five additional Original variants are now available in the native SwiftUI paths, including Sapphire Blue and Obsidian Black. Dark Classic remains a legacy option. Main/Pro routes and existing three concept themes are retained. The new shortcut grid, quick action sheet, accounts rows and shared surfaces are implemented. Remaining work: actual XCUITest/device captures and comparison against approved boards; individual screen-level parity (including report layouts, richer account cards, subscriptions, calendar, editor and widget geometry), accessibility and performance profiling. Do not mark full visual redesign complete until these pass. Financial and storage backlog is unchanged.
+
+# Build 105 — Identity & Storage Safety
+
+- Use a native-currency/amount/direction review index for captured payments, including transfer destination legs and actual grouped bank-leg timestamps. Reuse it for a batch, insert accepted operations before the next candidate, and avoid building it when the queue is idle. Similarity remains a review signal, never automatic deletion or merger.
+- Match registered additional card masks, require unique scoped matches, and reject shared-mask ambiguity even when a default account is present. Existing wallet alias bindings and explicit manual review remain available.
+- Serialize cooperating ledger and appearance writes with a nonblocking advisory lock on a stable side file. Compare persisted appearance generation before healthy commits; preserve newer ledger bytes on stale/busy writes. Startup photo migration also takes the lock and checks generation and attachment payload. Recovery and legacy nil-generation cases retain limitations; appearance writers sharing the same generation are not yet conflict-merged. The generation check parses the ledger JSON and adds I/O, so large-device performance still needs measurement.
+- Use checked calendar period construction; do not present a zero-valued financial report for an invalid date. Compute subscription monthly/annual estimates in Decimal, rounding once after aggregation, and return unavailable instead of clamping invalid input. Preserve separate currencies and privacy masks.
+- Add shared account selection to capture review, additional card masks to selector search, search in upcoming payments, and apply existing privacy policy to linked payment history. Fix remaining-balance currency label and actual build description. Existing JSON schema, accounting amounts, payment schedules and approved designs unchanged.
+- Verification: 13 Foundation ledger XCTest and 15 targeted shell suites passed. The optimized receipt and stable-safety suites did not finish; full regression, CryptoKit, iOS compilation, UI screenshots and physical-device Apple Pay not verified.
+
+## Still open after Build 105
+
+- Full arithmetic review outside validated-ledger paths, exact real 0.01 UAH discrepancy diagnosis (one-kopek Wallet fixture passes), installment currency across model, payment history, calendar, totals and migration. Do not reinterpret existing UAH contracts as USD.
+- Full transaction identity/explicit cross-source linkage and safe replay; actual Wallet shortcut failure reproduction, recurring payment matching, all agreed category improvements.
+- Complete cross-process recovery, legacy and appearance-sidecar conflict handling, large database performance measurement, complete visual design and accessibility checks. The build is a development candidate, not a release qualification.
+
+# Build 104 — Reconciliation & Refund Safety
+
+- Cached reconciliation undo payload, with live-history revalidation; shared safe refund/compensation candidate capacity and additional audit/refund privacy masking. No financial schema or automatic transaction changes.
+- Remaining: broader arithmetic and storage audit, device/CI checks, installment currency, transaction identity, 0.01 discrepancy diagnosis, visual completion and all earlier open tasks. No full release qualification claimed.
+
+# Build 103 — Ledger & Runtime Safety
+
+- Added checked arithmetic entry points for unvalidated reconciliation/anchor previews, shared magnitude limits and overflow regression cases. Trusted ledger methods still require validated inputs; this is not a full audit of all arithmetic call sites.
+- Hardened authentication, CI app entry-point inventory, dashboard lookup and parser construction. No ledger schema or financial formulas changed.
+- Remaining: full iOS CI and device checks, complete audit of financial and currency arithmetic, storage concurrency, installment currency, and visual fidelity.
+
+# Build 102 — Integrated UX
+
+Implemented additional shared selection sheets, grouped expense reports, OCR bank alias and contradictory-mask safety, presentation-only privacy cache optimization and widget appearance metadata. No financial schema or calculation changes. Remaining: full report/dashboard design fidelity, all remaining selectors, Apple Pay real-device failures and safe replay, multivalued installment currency, precise 0.01 discrepancy, full storage/concurrency audit, broader tests and device verification. Grouped analytics are presentation-only; parent budgets and income hierarchy remain separate work.
+
+# Build 101 — Operation UX
+
+Implemented reusable operation selection sheets and search; grouping no longer implicitly picks a child. Existing account/ledger rules preserved. Full iOS/UI verification and all unresolved financial/storage/design tasks remain open.
+
 # Build 99 — consolidation candidate
 
 Implemented selected work from 96–99: shared mutation validation/off-main ordinary editor save; Wallet status journal and ranked review; masked capture and import previews; five additional concept analytics blocks; design-matrix XCUITest and regression tests. No schema change, no automatic deduplication. The build number is not a release qualification. Remaining tasks from the previous roadmap below remain open unless explicitly covered here. Full iOS CI, actual Vision and device checks, and visual comparisons are mandatory.

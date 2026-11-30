@@ -122,4 +122,48 @@ final class LedgerTests: XCTestCase {
         transfer.destinationBankKey = "a"
         XCTAssertFalse(finamiValidGroupedBankParts(transfer))
     }
+
+    func testCheckedLedgerRejectsMalformedValuesWithoutSaturation() {
+        let a = Account(id: "a", name: "A", opening: 100)
+        let b = Account(id: "b", name: "B")
+        let debit = Operation(kind: .expense, amount: 1, date: day, account: a.id, sourceMinor: Int64.min)
+        XCTAssertNil(FinamiLedgerIndex(checking: [debit], accounts: [a]))
+        XCTAssertNil(AccountActivity(checkingAccount: a, operations: [debit], month: day))
+        let badTransfer = Operation(kind: .transfer, amount: 1, date: day, account: a.id, destination: b.id, destinationMinor: Int64.max)
+        XCTAssertNil(FinamiLedgerIndex(checking: [badTransfer], accounts: [a, b]))
+        let badAccount = Account(id: "a", name: "A", opening: Int64.min)
+        XCTAssertNil(FinamiLedgerIndex(checking: [], accounts: [badAccount]))
+        let badGroup = Operation(kind: .transfer, amount: 1, date: day, account: a.id, destination: b.id, groupedBankParts: [.init(key: "bad", date: day, amount: Int64.max, note: "")])
+        XCTAssertNil(FinamiLedgerIndex(checking: [badGroup], accounts: [a, b]))
+    }
+
+    func testEnvelopeRejectsExcessiveMagnitudeInEitherDirection() {
+        let a = Account(id: "a", name: "A")
+        let limit = FinamiLedgerBounds.amountLimit
+        let count = Int(FinamiLedgerBounds.aggregateLimit / limit) + 1
+        let rows = (0..<count).map { i in Operation(id: "large-\(i)", kind: i.isMultiple(of: 2) ? .income : .expense, amount: limit, date: day, account: a.id) }
+        XCTAssertNil(FinamiLedgerIndex(checking: rows, accounts: [a]))
+        XCTAssertNil(FinamiLedgerIndex(checking: Array(rows.reversed()), accounts: [a]))
+        XCTAssertNil(AccountActivity(checkingAccount: a, operations: rows, month: day))
+        var envelope = FinamiLedgerBounds.Envelope()
+        XCTAssertFalse(envelope.include(Int64.min, signed: true))
+        XCTAssertTrue(envelope.include(-limit, signed: true))
+        XCTAssertFalse(envelope.include(limit + 1))
+    }
+
+    func testCheckedLedgerAndActivityPreserveOneMinorUnit() throws {
+        let a = Account(id: "a", name: "A", opening: 0)
+        let rows = [Operation(kind: .income, amount: 1_000_000_000_000, date: day, account: a.id),
+                    Operation(kind: .expense, amount: 999_999_999_999, date: day, account: a.id),
+                    Operation(kind: .refund, amount: 1, date: day, account: a.id)]
+        for ordered in [rows, Array(rows.reversed())] {
+            let ledger = try XCTUnwrap(FinamiLedgerIndex(checking: ordered, accounts: [a]))
+            XCTAssertEqual(ledger.balance(a), 2)
+            XCTAssertEqual(ledger.balanceAt(a, date: day), 2)
+            let activity = try XCTUnwrap(AccountActivity(checkingAccount: a, operations: ordered, month: day))
+            XCTAssertEqual(activity.income, 1_000_000_000_000)
+            XCTAssertEqual(activity.spending, 999_999_999_998)
+        }
+    }
+
 }

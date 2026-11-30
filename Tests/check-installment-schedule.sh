@@ -36,6 +36,11 @@ let legacyDecoded = try JSONDecoder().decode(Obligation.self,from:JSONEncoder().
 check(legacyDecoded.confirmedSchedule == nil && legacyDecoded.nextCharge == 5000,"legacy schedule remains estimated")
 var invalid = legacy; invalid.confirmedSchedule = rows
 check(!invalid.confirmedScheduleValid,"invalid persisted active schedule rejected")
+for amount in [Int64.min, -1, 0, 10001, 1_000_000_000_001, Int64.max] {
+    var bad = legacy; bad.confirmedSchedule = [.init(date:start,amount:amount)]
+    check(!bad.confirmedScheduleValid,"unsafe confirmed schedule amount rejected: \(amount)")
+}
+
 let ocr = finamiScheduleRows(["12.12.2026 0 ₴", "12.01.2027 3533 ₴"],reference:start)
 check(ocr.map(\.amount) == [0,353300],"OCR preserves explicit zero amount as evidence")
 SWIFT

@@ -11,6 +11,10 @@ require(event.cardSuffix == "1234" && event.bankHint == "pumb", "masked card and
 require(finamiCaptureRoute(event, accounts: accounts) == "p2", "unique same-bank card routing")
 require(finamiCaptureRoute(event, accounts: [accounts[0],accounts[2]]) == nil, "never route to different bank on suffix alone")
 require(finamiCaptureRoute(event, accounts: accounts + [FinamiCaptureAccount(id:"p3",currency:"UAH",suffix:"1234",bank:"pumb")]) == nil, "duplicate card masks require review")
+let alternate = FinamiCaptureAccount(id:"alt",currency:"UAH",suffix:"8888",bank:"pumb",additionalMasks:["1234"])
+require(finamiCaptureRoute(event, accounts: [accounts[0], alternate]) == "alt", "additional registered card mask routes uniquely")
+var direct = event; direct.account = "p2"
+require(finamiCaptureRoute(direct, accounts: [accounts[1], alternate]) == nil, "even explicit account does not override shared mask ambiguity")
 require(finamiCardSuffix("Рахунок: *1234 Картка: *4567") == nil, "multiple masks not guessed")
 require(finamiCardSuffix("Картка: 1234567890123456") == nil, "full card number not retained")
 let reference = bankDate("26.11.2026")!

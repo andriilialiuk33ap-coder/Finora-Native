@@ -32,6 +32,11 @@ check(p.matchingAccount(bank: "ПриватБанк", suffix: "9999", currency: 
 check(p.matchingAccount(bank: "ПриватБанк", suffix: "5678", currency: "USD", accounts: accounts) == nil, "currency mismatch requires manual selection")
 check(p.cardSuffix(["1234 xxxx xxxx 5678"]) == "5678", "OCR x mask")
 check(p.transactions(lines.map { $0.replacingOccurrences(of: "З картки", with: "3 карти") }).count == 1, "alternate OCR card label")
+check(p.matchingAccount(bank: "Privat24", lines: lines, currency: "UAH", accounts: accounts) == "privat", "canonical app name routes exact suffix")
+check(p.matchingAccount(bank: "ПриватБанк", lines: lines + ["•••• 9999"], currency: "UAH", accounts: accounts) == nil, "ambiguous masks never fall back to bank")
+check(p.matchingAccount(bank: "ПриватБанк", lines: ["•••• 5678", "•••• 5678"], currency: "UAH", accounts: accounts) == "privat", "repeated same mask remains unambiguous")
+check(p.matchingAccount(bank: "ПриватБанк", lines: [], currency: "UAH", accounts: accounts) == "privat", "unique named account without mask")
+check(p.matchingAccount(bank: "ОТП", lines: [], currency: "UAH", accounts: [("otp", "OTP Bank", "Банк", "UAH", [])]) == "otp", "canonical OTP name")
 SWIFT
 swiftc -warnings-as-errors Finora/BankCore.swift Finora/FinamiScanCore.swift "$tmp/main.swift" -o "$tmp/test"
 TZ=Europe/Kyiv "$tmp/test"

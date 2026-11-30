@@ -1,3 +1,66 @@
+# Build 106 — Original Design 4.0 · development candidate
+
+- Register five independently selectable Original designs: Neo Classic (warm cream/gold), Graphite Pro (charcoal/gold), Soft Glass (pearl/rose), Sapphire Blue (navy/blue), Obsidian Black (AMOLED/silver). Retain the previous Dark Classic key and all earlier styles; no implicit migration of old preferences.
+- Route the five new designs through concept Home, Operations, Accounts and adaptive report panels. Add a separate capital card, real monthly metrics, working shortcut grids with variant-dependent geometry and Pro modular pairing, individual account rows and bank-specific thumbnails. Keep all enabled dashboard blocks and their order. No fictional chart points or demo amounts in live screens.
+- Use adaptive light/dark tokens; apply theme mode by default when selecting a new Original from System mode, retain explicit Light/Dark mode and custom accent. Studio presets select matching report charts, payment and editor component styles. Shared sheet uses actual editor routes for manual capture, voice, OCR, transfer, installment, subscription and goal. Root owns extra-editor presentation and clears it when locked in background.
+- Apply palette surfaces in editor, subscriptions, installments, budgets, categories, calendar and reports; extend widget accent mapping. Mask budget aggregates/progress with shared privacy policy. Legacy designs remain selectable. No financial model or ledger changes.
+- Extend the QA matrix to 18 design/layout combinations plus shortcut attachments. These are test definitions, not actual iOS screenshots. Linux: 85 design policy assertions, 13 ledger XCTest, previous Build 104/105 targeted shell suites passed. Full regression, Xcode type-check, UI screenshots, widgets/device rendering and pixel parity with concept art remain unverified.
+
+# Build 105 — Identity & Storage Safety
+
+- Use a native-currency/amount/direction review index for captured payments, including transfer destination legs and actual grouped bank-leg timestamps. Reuse it for a batch, insert accepted operations before the next candidate, and avoid building it when the queue is idle. Similarity remains a review signal, never automatic deletion or merger.
+- Match registered additional card masks, require unique scoped matches, and reject shared-mask ambiguity even when a default account is present. Existing wallet alias bindings and explicit manual review remain available.
+- Serialize cooperating ledger and appearance writes with a nonblocking advisory lock on a stable side file. Compare persisted appearance generation before healthy commits; preserve newer ledger bytes on stale/busy writes. Startup photo migration also takes the lock and checks generation and attachment payload. Recovery and legacy nil-generation cases retain limitations; appearance writers sharing the same generation are not yet conflict-merged. The generation check parses the ledger JSON and adds I/O, so large-device performance still needs measurement.
+- Use checked calendar period construction; do not present a zero-valued financial report for an invalid date. Compute subscription monthly/annual estimates in Decimal, rounding once after aggregation, and return unavailable instead of clamping invalid input. Preserve separate currencies and privacy masks.
+- Add shared account selection to capture review, additional card masks to selector search, search in upcoming payments, and apply existing privacy policy to linked payment history. Fix remaining-balance currency label and actual build description. Existing JSON schema, accounting amounts, payment schedules and approved designs unchanged.
+- Verification: 13 Foundation ledger XCTest and 15 targeted shell suites passed. The optimized receipt and stable-safety suites did not finish; full regression, CryptoKit, iOS compilation, UI screenshots and physical-device Apple Pay not verified.
+
+# Build 104 — Reconciliation & Refund Safety
+
+- Cache the decoded reconciliation undo payload per view; refresh only when the payload changes. Recheck the live payload and exact operation history before restoring, using the existing atomic Store validation. No persisted schema changes.
+- Reject invalid linked refund/compensation amounts and exceeded capacity using checked addition and bounded subtraction. Do not clamp or negate unchecked native amounts. Keep manual confirmation and commit validation unchanged.
+- Bind the two audit transfer legs safely; use the shared privacy policy for audit and refund review amounts, including hidden subscription operations.
+- Integrate only the requested changes into Build 103, not the supplied older batch wholesale. Keep the single app entry point and all previous safety fixes. Extend the receipt/refund regression suite with 16 cases.
+- Local Swift syntax and Foundation-based regression checks; Xcode/iOS execution, visual verification, CryptoKit and full regression suite not run in this environment.
+
+# Build 103 — Ledger & Runtime Safety
+
+- Share the existing amount and aggregate bounds with checked ledger/activity constructors for unvalidated inputs; reject unsafe proposals rather than clamp balances. The validated Store path and exact minor-unit arithmetic remain unchanged.
+- Check arithmetic before reconciliation previews and anchor calculations; hide aggregate reconciliation values when privacy requires it. Existing commit validation remains authoritative.
+- Calculate monthly activity in one pass; resolve dashboard settings directly without merging every block for each Binding read. Keep live Binding values.
+- Reject duplicate app entry points during source manifest checks; preserve the separate widget target. Guard Face ID against concurrent evaluation and stale callbacks after backgrounding or disabling the lock.
+- Remove forced URL unwrap; use safe regex construction while preserving parser rules. Explicitly bound confirmed schedule rows.
+- Local verification: 13 ledger XCTest, 24 schedule assertions, 13 index/cache assertions. Full iOS compilation, authentication on device and the complete regression cycle remain unverified.
+
+# Build 102 — Integrated UX
+
+- Extend shared selection sheets to OCR import type/bank/account/currency/category, subscription period/currency and obligation payment account. Preserve existing validation, confirmation and allowed currencies; OCR account sheets do not disclose balances.
+- Add group/leaf report toggle, using signed existing category totals, with checked addition and no ledger/category migration. Group labels expand to existing category detail routes. Report privacy panel remains the authority.
+- Canonicalize bank aliases and refuse automatic account selection on contradictory masked suffixes. No automatic deduplication or subscription cadence inference.
+- Preserve immutable privacy cache across unrelated appearance updates; invalidate for hideAmounts, hidden subscriptions and all non-appearance writes. Mutation version checks retained.
+- Widget snapshot adds optional nonfinancial style metadata, uses Decimal currency formatting, excludes hidden list/overview accounts, and distinguishes unavailable payment data from no payment. Original financial opt-in/lock checks retained. Widget accent uses current explicit palette or approved design default; system WidgetKit refresh timing is not guaranteed.
+- Existing group and OCR regression suites extended; widget compatibility checks extended. iOS compilation and runtime verification pending. Full storage and currency/precision audit, Apple Pay device diagnosis, full visual fidelity, and category parent budgets remain open.
+
+# Build 101 — Operation UX
+
+- Reusable native iOS 16 selection sheet for operation type, entry currency, source and destination account, categories, receipt treatment and linked payment. Account and category search, accessible labels, current selection and cancellation; no persistence from opening or cancelling a sheet. Existing quick-entry shortcuts retained.
+- Account options respect original source currency and cash-withdrawal filters. Same-account destination excluded and cleared if source changes to the destination. Existing financial locks, choice binding, currency conversion, payment confirmation and save logic retained.
+- Category grouping is computed in one pass, preserves saved leaf names and never selects a first child implicitly. Group headings are not new persisted categories. Income/receipt categories remain flat. Favorites use a precomputed set for membership.
+- Account picker amounts respect global/account/hidden-list and own/credit field visibility; balances not searchable. Derived transfer/FX amounts, compensation labels and grouped amounts respect existing operation privacy policy. Editable financial inputs remain editable.
+- Extend category hierarchy regression and add XCUITest for editor selection, search, cancellation and transfer destination exclusion; update linked-payment UI test to use stable identifier. Xcode/iOS compilation and UI execution pending. No data schema or ledger arithmetic changes. Prior Build 100 settings and CI retained.
+
+# Build 100 — Design Refresh
+
+- Open the approved studio directly inside Finami Design; remove duplicate legacy style sections, retain advanced controls and saved presets in an explicit link. Preserve previously selected mode, font and explicit accent when applying a studio design.
+- Replace accent, mode, font and card template menu pickers with native iOS 16 sheets, named options, independent swatches and samples; Cancel does not save, and a successful appearance commit closes the sheet. Card template applies only to supported components.
+- Use a common palette registry and resolved accent for the shell and concept card outlines, icons, progress and journal. Retain semantic financial colors and style surfaces. Preview uses chosen default accent, with demonstration data.
+- Include previous Quick Actions and Node 24 CI fixes. Set actual build number to 100. Add UI regression for appearance sheets, persistence and cancellation; adjust older home-layout test for studio-first screen. No ledger schema or financial arithmetic changes. iOS compilation and visual/device verification remain pending.
+
+# Build 99 — Concept creation menu fix
+
+- Remove the legacy bottom capture strip from Crimson, Aurora Glass and Bento Focus only. The central plus opens manual entry, voice capture and screenshot import on every concept tab; legacy designs retain their existing row. Close new capture sheets when the app locks in background.
+- Add UI regression coverage for the menu and absence of the redundant strip in the design matrix. iOS compilation and runtime UI tests pending.
+
 # Build 99 — Consolidation candidate (not release-ready)
 
 - Build 96 + cumulative CI fixes as baseline; build number 99. No personal data included and no ledger schema changes.
