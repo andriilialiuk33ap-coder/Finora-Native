@@ -10,10 +10,49 @@ struct CapturePreferences: Codable {
     var walletBindings: [String:String]? = nil
 }
 
+// Review-only identity index: amount/currency buckets limit the search, while
+// the existing account, direction, time and source rules remain authoritative.
+struct FinamiCaptureIdentityIndex {
+    private struct Key: Hashable { let currency: String; let amount: Int64; let incoming: Bool }
+    private struct Leg { let operation: Operation; let account: String; let date: Date; let bank: Bool }
+    private let currencies: [String: String]
+    private let paid: Set<String>
+    private var buckets: [Key: [Leg]] = [:]
+    init(operations: [Operation], accounts: [Account], paid: Set<String>) {
+        currencies = Dictionary(accounts.map { ($0.id, $0.code) }, uniquingKeysWith: { first, _ in first })
+        self.paid = paid
+        for operation in operations { insert(operation) }
+    }
+    mutating func insert(_ o: Operation) {
+        let currency = currencies[o.account] ?? o.entryCurrency ?? "UAH"
+        let bank = o.sourceBank != nil || o.bankKey != nil || paid.contains(o.id)
+        buckets[Key(currency: currency, amount: o.sourceMinor ?? o.amount, incoming: o.kind.incoming), default: []].append(Leg(operation: o, account: o.account, date: o.date, bank: bank))
+        if o.kind == .transfer, !o.destination.isEmpty, o.destination != o.account {
+            let targetCurrency = currencies[o.destination] ?? "UAH"
+            if let parts = o.groupedBankParts {
+                for part in parts {
+                    buckets[Key(currency: targetCurrency, amount: part.amount, incoming: true), default: []].append(Leg(operation: o, account: o.destination, date: part.date, bank: true))
+                }
+            } else {
+                buckets[Key(currency: targetCurrency, amount: o.destinationMinor ?? o.amount, incoming: true), default: []].append(Leg(operation: o, account: o.destination, date: o.date, bank: bank || o.destinationBankKey != nil))
+            }
+        }
+    }
+    func candidates(_ event: CapturedPayment) -> [Operation] {
+        let key = Key(currency: event.currency, amount: event.minor, incoming: event.incoming)
+        var seen = Set<String>()
+        return (buckets[key] ?? []).compactMap { leg in
+            let o = leg.operation
+            let matches = finamiCaptureAccountConflict(event, otherAccount: leg.account, otherCurrency: key.currency, otherAmount: key.amount, otherIncoming: key.incoming, otherDate: leg.date, otherSource: o.captureSource, otherMerchant: o.note) || capturePossibleDuplicate(event, otherAccount: leg.account, otherCurrency: key.currency, otherAmount: key.amount, otherIncoming: key.incoming, otherDate: leg.date, otherSource: o.captureSource, isBank: leg.bank)
+            return matches && seen.insert(o.id).inserted ? o : nil
+        }
+    }
+}
+
 @MainActor extension Store {
     func routedCapture(_ e: CapturedPayment) -> CapturedPayment {
         var event = finamiWalletAccount(e, bindings: db.capturePreferences?.walletBindings ?? [:])
-        let accounts = db.accounts.map { a in FinamiCaptureAccount(id: a.id, currency: a.code, suffix: a.lastFour, bank: finamiBankHint((a.bankName ?? "") + " " + a.name)) }
+        let accounts = db.accounts.map { a in FinamiCaptureAccount(id: a.id, currency: a.code, suffix: a.lastFour, bank: finamiBankHint((a.bankName ?? "") + " " + a.name), additionalMasks: Set((a.additionalCardMasks ?? []).filter { $0.count == 4 && $0.allSatisfy { $0.isASCII && $0.isNumber } })) }
         event.account = finamiCaptureRoute(event, accounts: accounts) ?? ""
         return event
     }
@@ -23,19 +62,16 @@ struct CapturePreferences: Codable {
     func captureMatch(_ e: CapturedPayment) -> Bool {
         captureMatch(e, in: db)
     }
-    private func captureCandidate(_ e: CapturedPayment, _ o: Operation, paid: Set<String>) -> Bool {
-        finamiCaptureAccountConflict(e, otherAccount:o.account, otherCurrency:o.entryCurrency ?? "UAH", otherAmount:o.sourceMinor ?? o.amount, otherIncoming:o.kind.incoming, otherDate:o.date, otherSource:o.captureSource, otherMerchant:o.note) || capturePossibleDuplicate(e,otherAccount:o.account,otherCurrency:o.entryCurrency ?? "UAH",otherAmount:o.sourceMinor ?? o.amount,otherIncoming:o.kind.incoming,otherDate:o.date,otherSource:o.captureSource,isBank:o.sourceBank != nil || o.bankKey != nil || paid.contains(o.id))
+    private func captureIndex(_ database: Database) -> FinamiCaptureIdentityIndex {
+        FinamiCaptureIdentityIndex(operations: database.operations, accounts: database.accounts, paid: Set((database.paidRecords ?? []).compactMap(\.operationID)))
     }
     private func captureMatch(_ e: CapturedPayment, in database: Database) -> Bool {
-        if captureRepeatedMessage(e, handled: database.captureMessageFingerprints ?? []) { return true }
-        let paid = Set((database.paidRecords ?? []).compactMap(\.operationID))
-        return database.operations.contains { captureCandidate(e, $0, paid: paid) }
+        captureRepeatedMessage(e, handled: database.captureMessageFingerprints ?? []) || !captureIndex(database).candidates(e).isEmpty
     }
     // Ranking changes presentation only: all previous candidates still block automatic posting.
     func captureReviewCandidates(_ e: CapturedPayment) -> [Operation] {
-        let paid = Set((db.paidRecords ?? []).compactMap(\.operationID))
         let merchant = finamiMerchantKey(e.merchant)
-        let candidates = db.operations.filter { captureCandidate(e, $0, paid: paid) }.map { operation in
+        let candidates = captureIndex(db).candidates(e).map { operation in
             (operation: operation, sameMerchant: !merchant.isEmpty && finamiMerchantKey(operation.note) == merchant, distance: abs(operation.date.timeIntervalSince(e.date)))
         }
         return candidates.sorted { lhs, rhs in
@@ -86,9 +122,11 @@ struct CapturePreferences: Codable {
     private func applyCaptureScan(_ scan: CaptureInbox.Scan, in dir: URL, auto: Bool) {
             var warnings: [String] = []
             if scan.unreadable > 0 { warnings.append("Не вдалося прочитати файли черги: \(scan.unreadable). Збережено для повторної спроби.") }
-            let handled = Set(db.captureHandled ?? [])
-            let existing = Set(db.operations.map(\.id))
+            // Idle polling must not rebuild a ledger-sized index every time.
+            let handled = scan.events.isEmpty ? Set<String>() : Set(db.captureHandled ?? [])
+            let existing = scan.events.isEmpty ? Set<String>() : Set(db.operations.map(\.id))
             var staged = db
+            var identity: FinamiCaptureIdentityIndex?
             var accepted: [CapturedPayment] = []
             var pending: [CapturedPayment] = []
             func remove(_ e: CapturedPayment) {
@@ -100,10 +138,14 @@ struct CapturePreferences: Codable {
                 if handled.contains(e.id) || existing.contains(e.id) { remove(e); continue }
                 let p = db.capturePreferences ?? .init()
                 let enabled = e.source == "Apple Pay" ? p.walletAuto : p.messageAuto
-                if auto && enabled && e.currency == "UAH" && e.clearPurchase && !e.incoming && !captureMatch(e, in: staged), let o = capturedOperation(e, kind: .expense) {
-                    Self.recordCapture(e, operation: o, learn: false, in: &staged)
-                    accepted.append(e)
-                } else { pending.append(e) }
+                guard auto, enabled, e.currency == "UAH", e.clearPurchase, !e.incoming,
+                      !captureRepeatedMessage(e, handled: staged.captureMessageFingerprints ?? []),
+                      let o = capturedOperation(e, kind: .expense) else { pending.append(e); continue }
+                if identity == nil { identity = captureIndex(staged) }
+                guard identity?.candidates(e).isEmpty == true else { pending.append(e); continue }
+                Self.recordCapture(e, operation: o, learn: false, in: &staged)
+                identity?.insert(o)
+                accepted.append(e)
             }
             if !accepted.isEmpty {
                 // Store.change retains all existing validation, snapshots and atomic persistence.
@@ -323,7 +365,7 @@ struct AutomationCenter: View {
             NavigationLink {AutomationGuide(title:"SMS / повідомлення",steps:AutomationGuide.messages)} label:{IzanamiLabel(title:"Фізична картка та SMS",icon:"message.fill",color:.green)}
             NavigationLink {AutomationGuide(title:"Сповіщення банку",steps:AutomationGuide.notifications)} label:{IzanamiLabel(title:"Сповіщення (якщо підтримує iOS)",icon:"bell.badge.fill",color:.orange)}
             NavigationLink {AutomationGuide(title:"Банки та звірка",steps:AutomationGuide.banks)} label:{IzanamiLabel(title:"Інші оплати та виписки",icon:"building.columns.fill",color:.purple)}
-            Link("Офіційна довідка Apple про Wallet",destination:URL(string:"https://support.apple.com/en-euro/guide/shortcuts/apd65c67538a/ios")!)
+            if let url = URL(string: "https://support.apple.com/en-euro/guide/shortcuts/apd65c67538a/ios") { Link("Офіційна довідка Apple про Wallet", destination: url) }
         }
     }
     private var testSection: some View {
@@ -360,10 +402,12 @@ struct CaptureReview: View {
     @State private var separatePayment=false
     private var allowed: [Kind] {Kind.allCases.filter{$0 != .transfer && $0.incoming==event.incoming}}
     var body: some View {
+        let reviewCandidates = s.captureReviewCandidates(selectedEvent)
+        let duplicate = s.captureRepeat(event) || !reviewCandidates.isEmpty
         NavigationStack {
             Form {
                 LabeledContent("Джерело",value:event.source)
-                Picker("Рахунок", selection: $accountID) { Text("Обери рахунок").tag(""); ForEach(s.db.accounts.filter { $0.code == event.currency }) { Text($0.name).tag($0.id) } }
+                FinamiOperationAccountPicker(title: "Рахунок", identifier: "qa.capture.account", accounts: s.db.accounts.filter { $0.code == event.currency }, selection: $accountID, allowEmpty: true, showsBalances: false)
                 if accountID.isEmpty { Text("Рахунок не визначено однозначно. Вибери його вручну.").foregroundStyle(.orange) }
                 LabeledContent("Сума",value:captureMoney(event.minor,event.currency))
                 LabeledContent("Дата",value:event.date.formatted(date:.abbreviated,time:.shortened))
@@ -371,10 +415,10 @@ struct CaptureReview: View {
                 if !event.merchant.isEmpty {LabeledContent("Продавець",value:event.merchant)}
                 if event.incoming && event.incomeHint == true { Text("Явний тип доходу розпізнано. Підтвердьте, що це не переказ власних коштів.").font(.caption).foregroundStyle(.secondary) }
                 Picker("Тип",selection:$kind){ForEach(allowed){k in Text(k.title).tag(k)}}
-                if s.captureMatch(selectedEvent) {
+                if duplicate {
                     Text(s.captureRepeat(event) ? "Такий самий текст повідомлення вже оброблено. Повтор не змінить баланс автоматично." : "Схожа операція вже є. Якщо це та сама покупка, відхиліть подію.").foregroundStyle(.orange)
                     if !captureMasked {
-                        ForEach(s.captureReviewCandidates(selectedEvent)) { candidate in
+                        ForEach(reviewCandidates) { candidate in
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(candidate.note.isEmpty ? candidate.category : candidate.note).font(.subheadline.weight(.medium))
                                 Text(candidate.date.formatted(date: .abbreviated, time: .shortened) + " · " + candidate.sourceLabel).font(.caption).foregroundStyle(.secondary)
@@ -392,7 +436,7 @@ struct CaptureReview: View {
                     if let rate=o.exchangeRate {LabeledContent("Курс UAH/USD (поточний)",value:captureMasked ? "••••" : rate);LabeledContent("Еквівалент",value:captureMoney(o.amount));Text("Після збереження можна виправити курс у редакторі операції.").font(.caption)}
                 }
                 else {Text("Рахунок видалено, валюта не збігається або немає курсу. Перевірте рахунок і курс. За потреби внесіть платіж вручну.").foregroundStyle(.orange)}
-                Button("Зберегти операцію"){confirm=true}.disabled(s.capturedOperation(selectedEvent,kind:kind)==nil || (s.captureMatch(selectedEvent) && !separatePayment))
+                Button("Зберегти операцію"){confirm=true}.disabled(s.capturedOperation(selectedEvent,kind:kind)==nil || (duplicate && !separatePayment))
                 Button("Відхилити подію",role:.destructive){discard=true}
             }.navigationTitle("Перевірка платежу").navigationBarTitleDisplayMode(.inline)
                 .toolbar{ToolbarItem(placement:.cancellationAction){Button("Закрити"){dismiss()}}}

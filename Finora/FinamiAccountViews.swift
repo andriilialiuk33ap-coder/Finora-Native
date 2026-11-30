@@ -9,6 +9,7 @@ import UserNotifications
 struct Accounts: View {
   @EnvironmentObject var s: Store
   @State private var edit: Account?
+  @State private var conceptAccount: Account?
   @State private var configure = false
   @State private var reorder = false
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -17,17 +18,32 @@ struct Accounts: View {
   func update(_ action:(inout AppearancePreferences)->Void) { s.changeAppearance { p in action(&p) } }
   var shown:[Account] { s.db.accounts.filter { (prefs.accountsShowHidden == true || $0.hiddenInAccounts != true) && (mode == "all" || (mode == "credit" ? $0.isCredit : (!$0.isCredit || s.ownFunds($0)>0))) } }
   var body: some View {
+    let ordered = finamiOrderedAccounts(shown)
     ScrollView { LazyVStack(spacing: prefs.finamiSpacing) {
       FinamiAccountsBalance()
       Button { reorder = true } label: { Label("Змінити порядок рахунків", systemImage: "arrow.up.arrow.down").font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, alignment: .leading).padding(12) }.buttonStyle(.plain).background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
       Picker("Розділ",selection:Binding(get:{mode},set:{v in update{$0.accountsMode=v}})){Text("Власні").tag("own");Text("Кредитні").tag("credit");Text("Усі").tag("all")}.pickerStyle(.segmented)
       if mode != "own" { FinamiCreditSummary(showLimit:prefs.accountsShowLimit ?? true,showUsed:prefs.accountsShowUsed ?? true,showAvailable:prefs.accountsShowAvailable ?? true).environment(\.finamiMask, prefs.accountsHideCredit == true) }
+      if FinamiDesign(rawValue: prefs.design ?? "")?.usesConceptLayout != true {
       Picker("Вигляд рахунків",selection:Binding(get:{prefs.finamiLayout},set:{v in update{$0.designLayout=v;$0.modernAccountGrid=v == "grid"}})) { Text("Сітка").tag("grid");Text("Список").tag("list");Text("Картки").tag("cards") }.pickerStyle(.segmented).accessibilityIdentifier("qa.account.layout")
+      }
       if shown.isEmpty { FinamiEmptyCard(title: "Немає рахунків", detail: "Додай рахунок або зміни режим відображення.", icon: "wallet.pass") }
-      if prefs.finamiLayout != "cards" {
+      if let design = FinamiDesign(rawValue: prefs.design ?? ""), design.usesConceptLayout {
+        VStack(spacing: 4) {
+          ForEach(ordered) { a in
+            Button { conceptAccount = a } label: {
+              if design.isOriginalNext { FinamiConceptAccountRow(account: a, design: design, masked: false, mode: mode).modifier(FinamiConceptPanel(design: design)) }
+              else { FinamiConceptAccountRow(account: a, design: design, masked: false, mode: mode) }
+            }.buttonStyle(.plain)
+            if a.hiddenInAccounts == true { Label("Прихований рахунок", systemImage: "eye.slash").font(.caption).foregroundStyle(.secondary) }
+            if a.excludedFromTotals == true { Text("Не враховується в загальних сумах").font(.caption).foregroundStyle(.secondary) }
+            if !design.isOriginalNext && a.id != ordered.last?.id { Divider() }
+          }
+        }.modifier(FinamiConceptPanel(design: design))
+      } else if prefs.finamiLayout != "cards" {
         FinamiCompactAccountsGrid(accounts:finamiOrderedAccounts(shown),mode:mode,date:Date(),onAccountsScreen:true)
       } else {
-      ForEach(finamiOrderedAccounts(shown)) { a in
+      ForEach(ordered) { a in
         VStack(alignment: .leading, spacing: 5) {
           FinamiHomeAccountCard(accountID: a.id, date: Date(), fallbackTint: .teal, mode: mode, onAccountsScreen: true)
           if a.hiddenInAccounts == true { Label("Прихований рахунок", systemImage: "eye.slash").font(.caption).foregroundStyle(.secondary) }
@@ -44,7 +60,7 @@ struct Accounts: View {
         Button {configure=true} label:{Image(systemName:"slider.horizontal.3")}.accessibilityLabel("Налаштування рахунків")
         Button {edit=Account(name:"",accountType:"debit")} label:{Image(systemName:"plus.circle.fill")}.accessibilityLabel("Додати рахунок")
       }
-    }.sheet(item:$edit){AccountEditor(a:$0)}.sheet(isPresented:$configure){NavigationStack{FinamiAccountSettings()}}.sheet(isPresented:$reorder){NavigationStack{FinamiOrderEditor(target: .accounts)}}
+    }.sheet(item: $conceptAccount) { a in FinamiConceptAccountDetails(account: a, date: Date(), masked: prefs.accountsHideOwn == true || prefs.accountsHideCredit == true || a.hideAmounts == true, mode: mode) }.sheet(item:$edit){AccountEditor(a:$0)}.sheet(isPresented:$configure){NavigationStack{FinamiAccountSettings()}}.sheet(isPresented:$reorder){NavigationStack{FinamiOrderEditor(target: .accounts)}}
   }
 }
 struct FinamiAccountSettings:View {

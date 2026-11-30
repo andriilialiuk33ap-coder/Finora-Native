@@ -73,23 +73,21 @@ func captureMessage(_ text: String, account: String) throws -> CapturedPayment {
     let balancePattern = #"(?i)(?:\b(?:balance|available)\b|баланс|залишок|доступно|доступний ліміт|кредитний ліміт)"#
     let payment = normalized.range(of:balancePattern, options:.regularExpression).map{String(normalized[..<$0.lowerBound])} ?? normalized
     let pattern = #"(?i)(?<![\d.,])([+-]?\d+(?:[ ]\d{3})*(?:[.,]\d{1,2})?)\s*(UAH|USD|грн\.?|₴|\$)(?![\p{L}\d])"#
-    let regex = try NSRegularExpression(pattern:pattern)
+    guard let regex = try? NSRegularExpression(pattern:pattern) else { throw CaptureError.ambiguous }
     let matches = regex.matches(in:payment,range:NSRange(payment.startIndex...,in:payment))
     guard matches.count == 1, let match = matches.first, let ar = Range(match.range(at:1),in:payment), let cr = Range(match.range(at:2),in:payment), let minor = bankMinor(String(payment[ar])), minor != 0, minor >= -1_000_000_000_000, minor <= 1_000_000_000_000 else {throw CaptureError.ambiguous}
     let code = String(payment[cr]).uppercased(); let currency = code == "USD" || code == "$" ? "USD":"UAH"
     // Extract only an explicitly labelled merchant, never arbitrary private SMS contents.
     let merchantPattern = #"(?i)(?:merchant|магазин|торговець|продавець)\s*[:=]\s*([^;|]+)"#
-    let merchantRegex = try NSRegularExpression(pattern:merchantPattern)
     var merchant = ""
-    if let m = merchantRegex.firstMatch(in:payment,range:NSRange(payment.startIndex...,in:payment)), let r = Range(m.range(at:1),in:payment) {
+    if let merchantRegex = try? NSRegularExpression(pattern: merchantPattern), let m = merchantRegex.firstMatch(in:payment,range:NSRange(payment.startIndex...,in:payment)), let r = Range(m.range(at:1),in:payment) {
         let candidate = String(payment[r]); if !candidate.contains(where:{$0.isNumber}) {merchant = String(bankRedact(candidate).prefix(160))}
     }
     // PUMB sends title, amount, merchant, date and card metadata as separate lines.
     // Only a bounded merchant segment before an explicit transaction date is accepted.
     let pumbPattern = #"(?i)(?:купівля|покупка)\s+[+-]?\d+(?:[ ]\d{3})*(?:[.,]\d{1,2})?\s*(?:UAH|USD|грн\.?|₴|\$)\s+([^;|]+?)\s+(\d{2}[-.]\d{2}[-.]\d{4}\s+\d{2}:\d{2})(?!\d)"#
-    let pumbRegex = try NSRegularExpression(pattern: pumbPattern)
     var transactionDate: Date? = nil
-    if let m = pumbRegex.firstMatch(in: payment, range: NSRange(payment.startIndex..., in: payment)),
+    if let pumbRegex = try? NSRegularExpression(pattern: pumbPattern), let m = pumbRegex.firstMatch(in: payment, range: NSRange(payment.startIndex..., in: payment)),
        let mr = Range(m.range(at: 1), in: payment), let dr = Range(m.range(at: 2), in: payment) {
         let candidate = String(payment[mr])
         if candidate.count <= 160 && candidate.range(of: #"(?i)(?:рахунок|картка|доступно|баланс|\d{6,})"#, options: .regularExpression) == nil {
@@ -321,6 +319,8 @@ struct FinamiCaptureAccount {
     let currency: String
     let suffix: String?
     let bank: String?
+    var additionalMasks: Set<String> = []
+    func matches(_ value: String) -> Bool { suffix == value || additionalMasks.contains(value) }
 }
 // Wallet aliases are explicit user bindings. Never infer a card from the merchant or name alone.
 func finamiWalletAliasKey(_ label: String) -> String? {
@@ -358,10 +358,14 @@ func finamiCaptureRoute(_ event: CapturedPayment, accounts: [FinamiCaptureAccoun
         return explicit?.id
     }
     let bank = event.bankHint ?? explicit?.bank
-    if let explicit, explicit.suffix == suffix, bank == nil || explicit.bank == bank { return explicit.id }
-    guard let bank else { return nil }
-    let matches = compatible.filter { $0.suffix == suffix && $0.bank == bank }
-    return matches.count == 1 ? matches[0].id : nil
+    // A contradictory or shared mask is never resolved merely by the default account.
+    if let bank {
+        let matches = compatible.filter { $0.matches(suffix) && $0.bank == bank }
+        return matches.count == 1 ? matches.first?.id : nil
+    }
+    let matches = compatible.filter { $0.matches(suffix) }
+    guard let explicit, matches.count == 1, matches.first?.id == explicit.id else { return nil }
+    return explicit.id
 }
 
 struct FinamiBalanceObservation: Codable {

@@ -60,7 +60,7 @@ private func accountRight(_ value: String?, style: HomeAccountStyle) -> HomeAcco
 private func accountArtIcon(_ a: Account) -> String {
     a.accountType == "cash" || a.id == cash ? "banknote.fill" : a.isCredit || a.accountType == "debit" ? "creditcard.fill" : "wallet.pass.fill"
 }
-private func accountTint(_ a: Account, fallback: Color) -> Color {
+func accountTint(_ a: Account, fallback: Color) -> Color {
     if let accent = a.cardOptions?.accent, let theme = IzanamiTheme.all.first(where: { $0.name == accent }) { return theme.color }
     let name = (a.bankName ?? a.name).lowercased()
     if name.contains("пумб") || name.contains("pumb") { return .pink }

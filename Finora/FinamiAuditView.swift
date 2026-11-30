@@ -38,13 +38,14 @@ struct FinamiAuditView: View {
         .confirmationDialog("Підтвердити, що ця оплата ВЖЕ врахована в поточному залишку розстрочки? Сума боргу, дата й баланс рахунку не зміняться.",isPresented:Binding(get:{oldPayment != nil},set:{if !$0 {oldPayment=nil}})){Button("Додати лише до історії"){linkHistorical()}}
     }
     private func auditAmount(_ operation: Operation) -> String {
-        let hidden = s.db.accounts.contains { account in
-            account.hideAmounts == true && (account.id == operation.account || (operation.kind == .transfer && account.id == operation.destination))
-        }
-        return hidden ? "••••" : s.visibleMoney(operation.amount)
+        return s.operationAmountsMasked(operation) ? "••••" : s.visibleMoney(operation.amount)
     }
     private func issueOperations(_ issue:FinamiAuditIssue)->[Operation] { s.db.operations.filter{issue.operationIDs.contains($0.id)} }
-    private func transfer(_ issue:FinamiAuditIssue)->Operation? { let rows=issueOperations(issue);guard rows.count==2 else{return nil};return finamiTransferFromPair(rows[0],rows[1],accounts:s.db.accounts,records:s.db.paidRecords ?? []) }
+    private func transfer(_ issue: FinamiAuditIssue) -> Operation? {
+        let rows = issueOperations(issue)
+        guard rows.count == 2, let first = rows.first, let second = rows.dropFirst().first else { return nil }
+        return finamiTransferFromPair(first, second, accounts: s.db.accounts, records: s.db.paidRecords ?? [])
+    }
     private func issueRow(_ issue:FinamiAuditIssue)->some View {
         VStack(alignment:.leading,spacing:8) {
             Text(issue.title).bold();Text(issue.detail).font(.caption)

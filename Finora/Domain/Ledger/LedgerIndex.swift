@@ -1,11 +1,59 @@
 import Foundation
 
+// Shared limits for persisted data and standalone financial previews. An absolute
+// magnitude budget bounds every partial sum, in every order, including subtraction
+// around reconciliation anchors. Never clamp a financial value to Int64 extrema.
+enum FinamiLedgerBounds {
+  static let amountLimit: Int64 = 1_000_000_000_000
+  static let aggregateLimit = Int64.max / 512
+
+  struct Envelope {
+    private var used: Int64 = 0
+    mutating func include(_ value: Int64, signed: Bool = false) -> Bool {
+      guard value >= (signed ? -FinamiLedgerBounds.amountLimit : 0),
+            value <= FinamiLedgerBounds.amountLimit else { return false }
+      let magnitude = value < 0 ? -value : value
+      let (next, overflow) = used.addingReportingOverflow(magnitude)
+      guard !overflow, next <= FinamiLedgerBounds.aggregateLimit else { return false }
+      used = next
+      return true
+    }
+  }
+
+  // Arithmetic check only, not a replacement for full database/link validation.
+  static func supports(operations: [Operation], accounts: [Account]) -> Bool {
+    var envelope = Envelope()
+    for a in accounts {
+      guard envelope.include(a.opening, signed: true),
+            envelope.include(a.reconciliationNet ?? 0, signed: true),
+            envelope.include(a.creditLimit ?? 0) else { return false }
+    }
+    for o in operations {
+      guard o.amount > 0, (o.sourceMinor ?? o.amount) > 0, (o.destinationMinor ?? o.amount) > 0,
+            envelope.include(o.amount), envelope.include(o.sourceMinor ?? 0),
+            envelope.include(o.destinationMinor ?? 0), envelope.include(o.bankFee ?? 0, signed: true),
+            envelope.include(o.originalAmount ?? 0, signed: true),
+            finamiValidGroupedBankParts(o) else { return false }
+      for p in o.groupedBankParts ?? [] {
+        guard envelope.include(p.amount), envelope.include(p.originalAmount ?? 0, signed: true) else { return false }
+      }
+    }
+    return true
+  }
+}
+
 // Derived, in-memory ledger index. Never persisted or used as a source of truth.
 struct FinamiLedgerIndex {
   private var deltas: [String: Int64] = [:]
   private var histories: [String: [Operation]] = [:]
   private var anchors: [String: Date] = [:]
   private var anchoredDeltas: [String: Int64] = [:]
+  // For Store data that already passed FinamiDatabaseSafety. For an unvalidated
+  // proposal use checking:accounts: and query only those checked accounts.
+  init?(checking operations: [Operation], accounts: [Account]) {
+    guard FinamiLedgerBounds.supports(operations: operations, accounts: accounts) else { return nil }
+    self.init(operations: operations, accounts: accounts)
+  }
   init(operations: [Operation], accounts:[Account] = []) {
     for a in accounts { if let date=a.reconciliationDate,a.reconciliationNet != nil {anchors[a.id]=date} }
     for o in operations {
@@ -59,17 +107,30 @@ struct AccountActivity {
   let income: Int64
   let spending: Int64
   let count: Int
+  init?(checkingAccount account: Account, operations: [Operation], month: Date, calendar: Calendar = .current) {
+    guard FinamiLedgerBounds.supports(operations: operations, accounts: [account]) else { return nil }
+    self.init(account: account, operations: operations, month: month, calendar: calendar)
+  }
+  // Store passes already validated history. Count transfers but do not classify
+  // their principal as income/spending; preserve native units and fee rules.
   init(account: Account, operations: [Operation], month: Date, calendar: Calendar = .current) {
     accountID = account.id
     history = operations.filter { $0.account == account.id || ($0.kind == .transfer && $0.destination == account.id) }.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date }
-    let period = history.filter { calendar.isDate($0.date, equalTo: month, toGranularity: .month) }
-    count = period.count
-    income = period.filter { $0.account == account.id && $0.countsAsIncome }.reduce(0) { $0 + ($1.sourceMinor ?? $1.amount) }
-    spending = period.filter { $0.account == account.id }.reduce(0) { total, o in
-      if o.kind == .expense { return total + (o.sourceMinor ?? o.amount) }
-      if o.kind == .refund || o.isReimbursement { return total - (o.sourceMinor ?? o.amount) }
-      return total + (account.code == "UAH" ? o.neutralFee : 0)
+    var periodCount = 0
+    var periodIncome: Int64 = 0
+    var periodSpending: Int64 = 0
+    for o in history where calendar.isDate(o.date, equalTo: month, toGranularity: .month) {
+      periodCount += 1
+      guard o.account == account.id else { continue }
+      let native = o.sourceMinor ?? o.amount
+      if o.countsAsIncome { periodIncome += native }
+      if o.kind == .expense { periodSpending += native }
+      else if o.kind == .refund || o.isReimbursement { periodSpending -= native }
+      else if account.code == "UAH" { periodSpending += o.neutralFee }
     }
+    count = periodCount
+    income = periodIncome
+    spending = periodSpending
   }
   func signed(_ o: Operation) -> Int64 {
     if o.kind == .transfer && o.destination == accountID { return o.destinationMinor ?? o.amount }

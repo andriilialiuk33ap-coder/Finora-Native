@@ -58,7 +58,7 @@ struct Obligation: Codable, Identifiable {
     var left = remaining
     var previous: Date?
     for row in rows {
-      guard row.date.timeIntervalSinceReferenceDate.isFinite, row.amount > 0, row.amount <= left,
+      guard row.date.timeIntervalSinceReferenceDate.isFinite, row.amount > 0, row.amount <= 1_000_000_000_000, row.amount <= left,
             previous.map({ $0 < row.date }) ?? true else { return false }
       left -= row.amount; previous = row.date
     }
