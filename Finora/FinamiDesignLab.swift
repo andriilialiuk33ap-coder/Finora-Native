@@ -333,6 +333,9 @@ struct FinamiAppearancePicker: View {
     }
     private var identifier: String { "qa.design." + kind.rawValue }
     var body: some View {
+        trigger.sheet(isPresented: $showing) { sheetContent }
+    }
+    private var trigger: some View {
         Button { showing = true } label: {
             HStack(spacing: 8) {
                 Text(kind.title).foregroundStyle(.primary)
@@ -346,30 +349,40 @@ struct FinamiAppearancePicker: View {
         .accessibilityLabel(kind.title)
         .accessibilityValue(selectedTitle)
         .accessibilityIdentifier(identifier)
-        .sheet(isPresented: $showing) {
-            NavigationStack {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text(kind.hint).font(.subheadline).foregroundStyle(.secondary)
-                        ForEach(kind.choices) { choice in
-                            Button {
-                                if s.changeAppearance({ prefs in kind.apply(choice.id, to: &prefs) }) { showing = false }
-                            } label: { choiceRow(choice) }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(choice.title)
-                            .accessibilityAddTraits(selected == choice.id ? .isSelected : [])
-                            .accessibilityIdentifier(identifier + ".option." + choice.id)
-                        }
-                    }.padding()
-                }
+    }
+    private var sheetContent: some View {
+        let detents: Set<PresentationDetent> = typeSize.isAccessibilitySize ? [.large] : [.medium, .large]
+        return NavigationStack {
+            ScrollView { choicesContent }
                 .background(finamiScreenBackground(p))
                 .navigationTitle(kind.title)
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Скасувати") { showing = false }.accessibilityIdentifier("qa.design.sheet.cancel") } }
-            }
-            .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
-            .presentationDragIndicator(.visible)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Скасувати") { showing = false }.accessibilityIdentifier("qa.design.sheet.cancel")
+                    }
+                }
         }
+        .presentationDetents(detents)
+        .presentationDragIndicator(.visible)
+    }
+    private var choicesContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(kind.hint).font(.subheadline).foregroundStyle(.secondary)
+            ForEach(kind.choices) { choice in choiceButton(choice) }
+        }.padding()
+    }
+    private func choiceButton(_ choice: FinamiAppearanceChoice) -> some View {
+        let traits: AccessibilityTraits = selected == choice.id ? .isSelected : []
+        let rowID: String = identifier + ".option." + choice.id
+        return Button(action: { applyChoice(choice.id) }) { choiceRow(choice) }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(choice.title))
+            .accessibilityAddTraits(traits)
+            .accessibilityIdentifier(rowID)
+    }
+    private func applyChoice(_ key: String) {
+        if s.changeAppearance({ prefs in kind.apply(key, to: &prefs) }) { showing = false }
     }
     private func swatch(_ color: Color) -> some View {
         Circle().fill(color).frame(width: 24, height: 24)

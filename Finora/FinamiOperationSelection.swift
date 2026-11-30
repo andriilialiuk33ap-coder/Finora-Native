@@ -45,7 +45,11 @@ struct FinamiOperationSelection<Value: Hashable>: View {
         }
     }
     var body: some View {
-        Button { query = ""; showing = true } label: {
+        trigger.sheet(isPresented: $showing) { sheetContent }
+    }
+
+    private var trigger: some View {
+        Button(action: open) {
             HStack(spacing: 8) {
                 Text(title).foregroundStyle(.primary)
                 Spacer(minLength: 8)
@@ -54,68 +58,138 @@ struct FinamiOperationSelection<Value: Hashable>: View {
             }.frame(minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(title).accessibilityValue(selectedTitle).accessibilityIdentifier(identifier)
-        .sheet(isPresented: $showing) {
-            NavigationStack {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 10) {
-                        if searchable {
-                            HStack {
-                                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                                TextField("Пошук", text: $query).accessibilityIdentifier(identifier + ".search")
-                                if !query.isEmpty {
-                                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44) }
-                                        .buttonStyle(.plain).accessibilityLabel("Очистити пошук")
-                                }
-                            }.padding(.horizontal, 12).frame(minHeight: 44)
-                                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
-                        }
-                        let visible = filtered
-                        if visible.allSatisfy({ $0.options.isEmpty }) {
-                            Text(query.isEmpty ? "Немає доступних варіантів" : "Нічого не знайдено").foregroundStyle(.secondary).padding(.vertical, 20)
-                        }
-                        ForEach(visible) { group in
-                            if !group.title.isEmpty { Text(group.title).font(.headline).padding(.top, 6).accessibilityAddTraits(.isHeader) }
-                            ForEach(group.options) { option in
-                                Button {
-                                    if selection != option.id { selection = option.id }
-                                    showing = false
-                                } label: { optionRow(option) }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel([option.title, option.detail, option.amount ?? ""].filter { !$0.isEmpty }.joined(separator: ", "))
-                                .accessibilityAddTraits(selection == option.id ? .isSelected : [])
-                                .accessibilityIdentifier(identifier + ".option." + String(describing: option.id))
-                            }
-                        }
-                    }.padding()
-                }
+        .accessibilityLabel(title)
+        .accessibilityValue(selectedTitle)
+        .accessibilityIdentifier(identifier)
+    }
+
+    private func open() { query = ""; showing = true }
+    private func close() { showing = false }
+
+    private var sheetContent: some View {
+        let detents: Set<PresentationDetent> = typeSize.isAccessibilitySize || searchable ? [.large] : [.medium, .large]
+        return NavigationStack {
+            ScrollView { results }
                 .background(finamiScreenBackground(s.db.preferences))
-                .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Скасувати") { showing = false }.accessibilityIdentifier(identifier + ".cancel") } }
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Скасувати", action: close).accessibilityIdentifier(identifier + ".cancel")
+                    }
+                }
+        }
+        .presentationDetents(detents)
+        .presentationDragIndicator(.visible)
+    }
+
+    private var results: some View {
+        let visible = filtered
+        let isEmpty = visible.allSatisfy { $0.options.isEmpty }
+        return LazyVStack(alignment: .leading, spacing: 10) {
+            if searchable { FinamiSelectionSearch(query: $query, identifier: identifier + ".search") }
+            if isEmpty {
+                Text(query.isEmpty ? "Немає доступних варіантів" : "Нічого не знайдено")
+                    .foregroundStyle(.secondary).padding(.vertical, 20)
             }
-            .presentationDetents(typeSize.isAccessibilitySize || searchable ? [.large] : [.medium, .large])
-            .presentationDragIndicator(.visible)
+            ForEach(visible) { group in groupRows(group) }
+        }.padding()
+    }
+
+    @ViewBuilder private func groupRows(_ group: FinamiSelectionGroup<Value>) -> some View {
+        if !group.title.isEmpty {
+            Text(group.title).font(.headline).padding(.top, 6).accessibilityAddTraits(.isHeader)
+        }
+        ForEach(group.options) { option in optionButton(option) }
+    }
+
+    private func optionButton(_ option: FinamiSelectionOption<Value>) -> some View {
+        let selected: Bool = selection == option.id
+        let rowID: String = identifier + ".option." + String(describing: option.id)
+        return FinamiSelectionButton(title: option.title, detail: option.detail, icon: option.icon,
+                                     tint: option.tint, amount: option.amount, cardThumbnail: option.cardThumbnail,
+                                     selected: selected, identifier: rowID) {
+            if selection != option.id { selection = option.id }
+            close()
         }
     }
-    private func optionRow(_ option: FinamiSelectionOption<Value>) -> some View {
-        HStack(spacing: 10) {
-            if option.cardThumbnail {
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(LinearGradient(colors: [option.tint.opacity(0.85), option.tint.opacity(0.45)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .overlay { Image(systemName: option.icon).foregroundStyle(.primary).font(.caption.weight(.semibold)) }
-                    .frame(width: 48, height: 32).accessibilityHidden(true)
-            } else {
-                FinamiIconTile(icon: option.icon, tint: option.tint, side: 40).accessibilityHidden(true)
+}
+
+// Concrete views keep the generic selection binding outside the SwiftUI row solver.
+private struct FinamiSelectionSearch: View {
+    @Binding var query: String
+    let identifier: String
+    var body: some View {
+        HStack {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Пошук", text: $query).accessibilityIdentifier(identifier)
+            if !query.isEmpty {
+                Button { query = "" } label: { Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44) }
+                    .buttonStyle(.plain).accessibilityLabel("Очистити пошук")
             }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(option.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-                if !option.detail.isEmpty { Text(option.detail).font(.caption).foregroundStyle(.secondary) }
-                if let amount = option.amount { Text(amount).font(.caption.weight(.medium)).monospacedDigit().foregroundStyle(.primary) }
-            }.frame(maxWidth: .infinity, alignment: .leading)
-            Image(systemName: selection == option.id ? "checkmark.circle.fill" : "circle").foregroundStyle(selection == option.id ? Color.accentColor : Color.secondary).accessibilityHidden(true)
-        }.padding(12).frame(minHeight: 54).contentShape(Rectangle())
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
-            .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(selection == option.id ? Color.accentColor : Color.primary.opacity(0.07), lineWidth: 1).allowsHitTesting(false) }
+        }.padding(.horizontal, 12).frame(minHeight: 44)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+private struct FinamiSelectionButton: View {
+    let title: String
+    let detail: String
+    let icon: String
+    let tint: Color
+    let amount: String?
+    let cardThumbnail: Bool
+    let selected: Bool
+    let identifier: String
+    let action: () -> Void
+
+    private var spokenLabel: String {
+        let parts: [String] = [title, detail, amount ?? ""]
+        return parts.filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+    var body: some View {
+        let traits: AccessibilityTraits = selected ? .isSelected : []
+        return Button(action: action) { row }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(spokenLabel))
+            .accessibilityAddTraits(traits)
+            .accessibilityIdentifier(identifier)
+    }
+
+    private var row: some View {
+        HStack(spacing: 10) {
+            glyph
+            labels
+            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                .accessibilityHidden(true)
+        }
+        .padding(12).frame(minHeight: 54).contentShape(Rectangle())
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16)
+                .strokeBorder(selected ? Color.accentColor : Color.primary.opacity(0.07), lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+    }
+
+    @ViewBuilder private var glyph: some View {
+        if cardThumbnail {
+            RoundedRectangle(cornerRadius: 8)
+                .fill(LinearGradient(colors: [tint.opacity(0.85), tint.opacity(0.45)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .overlay { Image(systemName: icon).foregroundStyle(.primary).font(.caption.weight(.semibold)) }
+                .frame(width: 48, height: 32).accessibilityHidden(true)
+        } else {
+            FinamiIconTile(icon: icon, tint: tint, side: 40).accessibilityHidden(true)
+        }
+    }
+
+    private var labels: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+            if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(.secondary) }
+            if let amount { Text(amount).font(.caption.weight(.medium)).monospacedDigit().foregroundStyle(.primary) }
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

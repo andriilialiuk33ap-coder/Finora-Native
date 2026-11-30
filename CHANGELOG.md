@@ -1,3 +1,9 @@
+# Build 106 — CI type-check hotfix
+
+- Fix simulator build failure at `FinamiOperationSelection.swift:80` (Xcode 26.6 / Swift 6.3.3, commit ad3af5c0). Split the trigger, sheet, search, groups and non-generic selection button into separately type-checked views. Preserve selection, cancellation, search, detents and accessibility identifiers.
+- Split the appearance selector into independent trigger, sheet and choice functions to reduce the related long-expression warning. No UI behavior, financial rules, persisted schema or build-number changes intended.
+- Local verification: Swift syntax parsing for both changed files, 85 design policy checks, 13 ledger XCTest, strict source manifest. Actual iOS type-check and UI tests require a new CI run.
+
 # Build 106 — Original Design 4.0 · development candidate
 
 - Register five independently selectable Original designs: Neo Classic (warm cream/gold), Graphite Pro (charcoal/gold), Soft Glass (pearl/rose), Sapphire Blue (navy/blue), Obsidian Black (AMOLED/silver). Retain the previous Dark Classic key and all earlier styles; no implicit migration of old preferences.
