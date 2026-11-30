@@ -7,6 +7,7 @@ struct FinamiConceptAccountRow: View {
     let masked: Bool
     var mode = "all"
     var compact = false
+    private var accent: Color { finamiResolvedAccent(s.db.preferences ?? .init()) }
     private var fields: Set<String> {
         Set(account.cardOptions?.fields ?? s.db.preferences?.homeAccountFields ?? ["own", "limit", "used", "available", "currency", "type"])
     }
@@ -26,7 +27,7 @@ struct FinamiConceptAccountRow: View {
         if compact {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 5) {
-                    Image(systemName: account.accountType == "cash" || account.id == cash ? "banknote" : "creditcard.fill").foregroundStyle(design.tint)
+                    Image(systemName: account.accountType == "cash" || account.id == cash ? "banknote" : "creditcard.fill").foregroundStyle(accent)
                     Text(account.name).font(.caption.weight(.semibold)).lineLimit(2)
                 }
                 if field != nil {
@@ -35,9 +36,10 @@ struct FinamiConceptAccountRow: View {
                 }
             }.frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).contentShape(Rectangle())
         } else {
+        let cardTint = design.isOriginalNext ? accountTint(account, fallback: accent) : accent
         HStack(spacing: 10) {
             ZStack(alignment: .bottomLeading) {
-                RoundedRectangle(cornerRadius: 7).fill(LinearGradient(colors: [design.tint.opacity(0.85), design.tint.opacity(0.45)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                RoundedRectangle(cornerRadius: 7).fill(LinearGradient(colors: [cardTint.opacity(0.85), cardTint.opacity(0.45)], startPoint: .topLeading, endPoint: .bottomTrailing))
                 Image(systemName: account.accountType == "cash" || account.id == cash ? "banknote" : "creditcard.fill").font(.caption).foregroundStyle(.white).padding(6)
             }.frame(width: 43, height: 29).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {

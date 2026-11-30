@@ -123,17 +123,28 @@ enum FinamiScanParser {
         let text = lines.joined(separator: " ").lowercased()
         return text.contains("статус") && (text.contains("з картки") || text.contains("3 картки") || text.contains("з карти") || text.contains("3 карти")) && text.contains("залишок") && text.contains("категорія")
     }
+    static func cardSuffixes(_ lines: [String]) -> Set<String> {
+        Set(lines.flatMap { matches(#"(?:[•●*·.xX▪∙]{2,}\s*)+(\d{4})(?!\d)"#, in: $0) }.map { String($0.suffix(4)) })
+    }
     static func cardSuffix(_ lines: [String]) -> String? {
-        let found = Set(lines.flatMap { matches(#"(?:[•●*·.xX▪∙]{2,}\s*)+(\d{4})(?!\d)"#, in: $0) }.map { String($0.suffix(4)) })
+        let found = cardSuffixes(lines)
         return found.count == 1 ? found.first : nil
+    }
+    static func matchingAccount(bank: String?, lines: [String], currency: String, accounts: [(id: String, name: String, bankName: String, currency: String, masks: Set<String>)]) -> String? {
+        let suffixes = cardSuffixes(lines)
+        guard suffixes.count <= 1 else { return nil }
+        return matchingAccount(bank: bank, suffix: suffixes.first, currency: currency, accounts: accounts)
     }
     // Match both user-facing and bank names; a generic bank label must not hide the account name.
     static func matchingAccount(bank: String?, suffix: String?, currency: String,
                                 accounts: [(id: String, name: String, bankName: String, currency: String, masks: Set<String>)]) -> String? {
         let candidates = accounts.filter { $0.currency == currency }
         let named = candidates.filter { a in
-            guard let bank else { return false }
-            return [a.name, a.bankName].contains { $0.localizedCaseInsensitiveContains(bank) || Self.bank($0) == bank }
+            guard let bank, !bank.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+            if let canonical = Self.bank(bank) ?? (bank.caseInsensitiveCompare("ОТП") == .orderedSame ? "ОТП" : nil) {
+                return [a.name, a.bankName].contains { Self.bank($0) == canonical || $0.caseInsensitiveCompare(canonical) == .orderedSame }
+            }
+            return [a.name, a.bankName].contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(bank) == .orderedSame }
         }
         if let suffix {
             let exact = candidates.filter { $0.masks.contains(suffix) }

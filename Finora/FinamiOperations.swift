@@ -41,7 +41,7 @@ struct OperationRow: View {
   }
   @ViewBuilder var body: some View {
     Group {
-      if let design = FinamiDesign(rawValue: s.db.preferences?.design ?? ""), [.finamiCrimson, .auroraGlass, .bentoFocus].contains(design) {
+      if let design = FinamiDesign(rawValue: s.db.preferences?.design ?? ""), design.usesConceptLayout {
         FinamiConceptJournalRow(operation:o,design:design,pro:s.db.preferences?.designDashboard == "analytics")
       } else {
       switch style {
@@ -413,8 +413,7 @@ struct OpEditor: View {
         if editorStyle == "smartEntry" { Label("Категорія: " + suggestedCategory(o.note, kind: o.kind, database: s.db), systemImage: "sparkles").font(.caption) }
       }.frame(maxWidth: .infinity, alignment: editorStyle == "minimal" ? .leading : .center).padding(8)
     }
-    Picker("Тип", selection: choiceBinding) { ForEach(allowedChoices) { Text($0.title).tag($0) } }
-      .pickerStyle(.menu).disabled(financialLocked)
+    FinamiOperationSelection(title: "Тип", identifier: "qa.editor.kind", groups: [FinamiSelectionGroup(id: "types", title: "", options: allowedChoices.map { FinamiSelectionOption(id: $0, title: $0.title, icon: $0.selectionIcon, tint: $0.selectionTint) })], selection: choiceBinding).disabled(financialLocked)
     if editorChoice == .legacy { Text("Збережений тип: " + o.kind.title + ". Облік не зміниться, якщо залишити цей тип.").font(.caption).foregroundStyle(.secondary) }
     if editorChoice == .income { Text("Зарплата, кешбек та інші надходження — категорії одного типу «Дохід».").font(.caption).foregroundStyle(.secondary) }
     if editorChoice == .withdrawal && o.kind == .movementOut { Text("Банківське списання позначено як зняття готівки. Готівковий рахунок автоматично не поповнюється, щоб не дублювати рух коштів.").font(.caption).foregroundStyle(.secondary) }
@@ -438,34 +437,28 @@ struct OpEditor: View {
       } } }
     }
     if o.kind != .transfer && sourceCode == "UAH" && o.sourceBank == nil {
-      Picker("Валюта введення",selection:$entryCurrency){Text("Гривня").tag("UAH");Text("Долар").tag("USD")}.disabled(financialLocked)
+      FinamiOperationSelection(title: "Валюта введення", identifier: "qa.editor.currency", groups: [FinamiSelectionGroup(id: "currencies", title: "", options: [FinamiSelectionOption(id: "UAH", title: "Гривня", detail: "UAH", icon: "hryvniasign.circle"), FinamiSelectionOption(id: "USD", title: "Долар", detail: "USD", icon: "dollarsign.circle")])], selection: $entryCurrency).disabled(financialLocked)
     }
-    if requiresRate { FinamiField("Курс UAH за 1 USD", text: $rate, keyboard: .decimalPad).disabled(financialLocked); if let n=converted { LabeledContent("Сума у гривнях",value:money(n)) } }
+    if requiresRate { FinamiField("Курс UAH за 1 USD", text: $rate, keyboard: .decimalPad).disabled(financialLocked); if let n=converted { LabeledContent("Сума у гривнях",value:s.operationAmountsMasked(o) ? "••••" : money(n)) } }
     if supportsExactUAH && (o.kind == .income || o.kind == .receipt) {FinamiField("Фактично отримано UAH (необов’язково)",text:$exactReceived,keyboard:.decimalPad).disabled(financialLocked)}
     DatePicker("Дата і час", selection: $o.date, displayedComponents: [.date,.hourAndMinute]).disabled(financialLocked)
-    Picker("Рахунок", selection: $o.account) {
-      ForEach(s.db.accounts.filter{o.sourceBank == nil || $0.code == "UAH"}) { Text($0.name).tag($0.id) }
-    }.disabled(financialLocked)
+    FinamiOperationAccountPicker(title: "Рахунок", identifier: "qa.editor.account", accounts: s.db.accounts.filter { o.sourceBank == nil || $0.code == "UAH" }, selection: $o.account).disabled(financialLocked)
   }
   @ViewBuilder private var editorCategoryFields: some View {
     if o.kind == .transfer {
-      Picker(editorChoice == .withdrawal ? "Готівковий рахунок" : "Куди", selection: $o.destination) {
-        Text("Вибрати").tag("")
-        ForEach(editorChoice == .withdrawal ? cashAccounts : s.db.accounts) { Text($0.name).tag($0.id) }
-      }.disabled(financialLocked)
+      FinamiOperationAccountPicker(title: editorChoice == .withdrawal ? "Готівковий рахунок" : "Куди", identifier: "qa.editor.destination", accounts: editorChoice == .withdrawal ? cashAccounts : s.db.accounts.filter { $0.id != o.account }, selection: $o.destination, allowEmpty: true).disabled(financialLocked)
       if sourceCode == "USD" && destinationCode == "UAH" && o.sourceBank == nil {FinamiField("Фактично отримано UAH (необов’язково)",text:$exactReceived,keyboard:.decimalPad).disabled(financialLocked);if exactMode {Text("Сума зарахування має пріоритет над введеним курсом.").font(.caption)}}
-      if let n=received, !o.destination.isEmpty { LabeledContent("Зарахувати",value:currencyMoney(n,destinationCode)) }
+      if let n=received, !o.destination.isEmpty { LabeledContent("Зарахувати",value:s.operationAmountsMasked(o) ? "••••" : currencyMoney(n,destinationCode)) }
     } else if o.kind.isReportCategory {
       if o.kind == .expense || o.kind == .refund {
-        FinamiGroupedCategoryPicker(categories: categories, parents: s.db.categoryParents ?? [:], selection: o.category, choose: selectCategory)
+        FinamiGroupedCategoryPicker(categories: categories, parents: s.db.categoryParents ?? [:], selection: o.category, choose: selectCategory, kind: o.kind)
       } else {
-        Picker("Категорія", selection: Binding(get: { o.category }, set: { selectCategory($0) })) {
-          ForEach(categories, id: \.self) { Text($0).tag($0) }
-        }
+        FinamiOperationSelection(title: "Категорія", identifier: "qa.editor.category", groups: [FinamiSelectionGroup(id: "categories", title: "", options: categories.map { FinamiSelectionOption(id: $0, title: $0, icon: finamiCategoryDisplayIcon($0, kind: o.kind)) })], selection: Binding(get: { o.category }, set: { selectCategory($0) }), searchable: true)
       }
       if editorStyle != "original" && editorStyle != "minimal" {
-        let favorites = (s.db.preferences?.designEditorFavorites ?? []).filter { categories.contains($0) }
-        let recent = Array(Set(s.db.operations.suffix(150).filter { $0.kind == o.kind && categories.contains($0.category) }.map(\.category))).sorted()
+        let allowed = Set(categories)
+        let favorites = (s.db.preferences?.designEditorFavorites ?? []).filter { allowed.contains($0) }
+        let recent = Array(Set(s.db.operations.suffix(150).filter { $0.kind == o.kind && allowed.contains($0.category) }.map(\.category))).sorted()
         ScrollView(.horizontal, showsIndicators: false) { HStack {
           ForEach(Array((favorites + recent.filter { !favorites.contains($0) }).prefix(10)), id: \.self) { category in
             Button { selectCategory(category) } label: { Label(category, systemImage: favorites.contains(category) ? "star.fill" : "clock").font(.caption).padding(8).frame(minHeight:44).background(Color.accentColor.opacity(o.category == category ? 0.18 : 0.05),in: RoundedRectangle(cornerRadius: 8)) }.buttonStyle(.plain)
@@ -494,10 +487,7 @@ struct OpEditor: View {
   }
   private func compensationTitle(_ original: Operation) -> String {
     let dateText = original.date.formatted(date: .abbreviated, time: .omitted)
-    let accountHidden = s.db.accounts.contains { account in
-      account.id == original.account && account.hideAmounts == true
-    }
-    let amountText = accountHidden ? "••••" : s.visibleMoney(original.amount)
+    let amountText = s.operationAmountsMasked(original) ? "••••" : s.visibleMoney(original.amount)
     return [dateText, original.category, amountText].joined(separator: " · ")
   }
   private var compensationPicker: some View {
@@ -515,9 +505,7 @@ struct OpEditor: View {
   @ViewBuilder private var editorReceiptFields: some View {
     if o.kind == .receipt {
       Section("Облік зарахування") {
-        Picker("У звітах", selection: receiptTreatmentBinding) {
-          ForEach(FinamiReceiptTreatment.allCases) { Text($0.title).tag($0) }
-        }.disabled(financialLocked).accessibilityIdentifier("qa.receipt.treatment")
+        FinamiOperationSelection(title: "У звітах", identifier: "qa.receipt.treatment", groups: [FinamiSelectionGroup(id: "treatments", title: "", options: FinamiReceiptTreatment.allCases.map { FinamiSelectionOption(id: $0, title: $0.title, icon: "chart.bar") })], selection: receiptTreatmentBinding).disabled(financialLocked)
         if o.receiptTreatment == .reimbursement {
           TextField("Пошук початкової витрати", text: $compensationSearch)
           compensationPicker
@@ -529,7 +517,7 @@ struct OpEditor: View {
   }
   @ViewBuilder private var editorPaymentFields: some View {
     if let parts=o.groupedBankParts {
-      Section("Звірені надходження") {Text("\(parts.count) банківських рядків. Для зміни суми або рахунку спочатку скасуй групову звірку.").font(.caption);ForEach(Array(parts.enumerated()),id:\.offset){_,part in LabeledContent(part.date.formatted(date:.abbreviated,time:.shortened),value:s.visibleMoney(part.amount))}}
+      Section("Звірені надходження") {Text("\(parts.count) банківських рядків. Для зміни суми або рахунку спочатку скасуй групову звірку.").font(.caption);ForEach(Array(parts.enumerated()),id:\.offset){_,part in LabeledContent(part.date.formatted(date:.abbreviated,time:.shortened),value:s.operationAmountsMasked(o) ? "••••" : s.visibleMoney(part.amount))}}
     } else if let record = linkedRecord {
       Section("Пов’язаний платіж") {
         LabeledContent("Оплачено", value: s.db.obligations.first(where: { $0.id == record.paymentID })?.name ?? s.db.subscriptions?.first(where: { $0.id == record.paymentID })?.name ?? "Платіж з історії").accessibilityIdentifier("qa.operation.linked")
@@ -544,11 +532,13 @@ struct OpEditor: View {
       }
     } else if editorChoice != .withdrawal && finamiPaymentDebitKind(o.kind) {
       Section("Пов’язати з платежем") {
-        Picker("Розстрочка, кредит або підписка", selection: $linkedPaymentID) {
-          Text("Не пов’язувати").tag("")
-          ForEach(paymentChoices) { p in Text(p.kind + " · " + p.name + " · " + (s.privacyPolicy.masksAggregates ? "••••" : s.visibleMoney(p.amount, p.currency))).tag(p.id) }
-        }.accessibilityIdentifier("qa.operation.payment")
-        if paymentChoices.isEmpty { Text("Немає активних платежів у валюті цього рахунку.").font(.caption) }
+        let choices = paymentChoices
+        let paymentOptions = [FinamiSelectionOption(id: "", title: "Не пов’язувати", icon: "link.badge.plus")] + choices.map { p in
+          FinamiSelectionOption(id: p.id, title: p.name, detail: p.kind, icon: p.subscription ? "repeat" : "creditcard", amount: s.privacyPolicy.masksAggregates ? "••••" : s.visibleMoney(p.amount, p.currency))
+        }
+        FinamiOperationSelection(title: "Розстрочка, кредит або підписка", identifier: "qa.operation.payment", groups: [FinamiSelectionGroup(id: "payments", title: "", options: paymentOptions)], selection: $linkedPaymentID, searchable: true)
+        
+        if choices.isEmpty { Text("Немає активних платежів у валюті цього рахунку.").font(.caption) }
         if let payment = selectedPayment {
           Button("Підставити суму платежу") { amount = amountText(payment.amount); entryCurrency = sourceCode }.disabled(o.sourceBank != nil)
           if nativeAmount != payment.amount { Text(payment.kind == "Розстрочка" ? "Часткова або дострокова оплата: перевір графік банку." : "Сума має дорівнювати плановому платежу.").font(.caption).foregroundStyle(.orange) }
@@ -609,7 +599,7 @@ struct OpEditor: View {
     }
   }
   private var titledEditor: some View {
-    editorForm.disabled(savingOperation).overlay { if savingOperation { ProgressView("Збереження…").padding(16).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14)) } }.navigationTitle("Операція").navigationBarTitleDisplayMode(.inline).toolbar {
+    editorForm.modifier(FinamiOriginalListSurface()).disabled(savingOperation).overlay { if savingOperation { ProgressView("Збереження…").padding(16).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14)) } }.navigationTitle("Операція").navigationBarTitleDisplayMode(.inline).toolbar {
     ToolbarItem(placement: .cancellationAction) { Button("Скасувати") { dismiss() }.disabled(savingOperation) }
     ToolbarItem(placement: .confirmationAction) {
       Button("Зберегти") { if s.db.preferences?.designEditorConfirm == true { confirmSave = true } else { saveOperation() } }.disabled(savingOperation || (o.groupedBankParts == nil && !valid))
@@ -631,7 +621,7 @@ struct OpEditor: View {
   var body: some View {
     NavigationStack {
       configuredEditor.interactiveDismissDisabled(savingOperation)
-      .onChange(of:o.account) { _ in entryCurrency=sourceCode; linkedPaymentID=""; separatePayment=false; if editorChoice == .withdrawal && o.kind == .transfer && !cashAccounts.contains(where: { $0.id == o.destination }) { o.destination = cashAccounts.first(where: { $0.code == sourceCode })?.id ?? cashAccounts.first?.id ?? "" } }
+      .onChange(of:o.account) { _ in entryCurrency=sourceCode; linkedPaymentID=""; separatePayment=false; if editorChoice == .withdrawal && o.kind == .transfer && !cashAccounts.contains(where: { $0.id == o.destination }) { o.destination = cashAccounts.first(where: { $0.code == sourceCode })?.id ?? cashAccounts.first?.id ?? "" } else if o.kind == .transfer && o.account == o.destination { o.destination = "" } }
       .onChange(of:linkedPaymentID) { _ in separatePayment=false }
       .onChange(of:amount) { _ in separatePayment=false }
       .onChange(of:o.date) { _ in separatePayment=false }

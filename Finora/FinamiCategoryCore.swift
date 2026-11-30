@@ -165,6 +165,39 @@ enum FinamiCategoryHierarchy {
         default: return category
         }
     }
+    // Single pass; retains exact saved identities, including parent categories.
+    static func sections(_ categories: [String], parents: [String: String]) -> [(name: String, categories: [String])] {
+        var result: [(name: String, categories: [String])] = []
+        var positions: [String: Int] = [:]
+        var seen = Set<String>()
+        for category in categories where seen.insert(category).inserted {
+            let name = group(category, parents: parents)
+            if let position = positions[name] { result[position].categories.append(category) }
+            else { positions[name] = result.count; result.append((name, [category])) }
+        }
+        return result
+    }
+    struct ReportGroup {
+        let name: String
+        let categories: [String]
+        let amount: Int64
+    }
+    // Group the already computed signed leaf totals; no new ledger arithmetic.
+    // Return nil rather than displaying a truncated or overflowing sum.
+    static func reportGroups(_ totals: [String: Int64], parents: [String: String]) -> [ReportGroup]? {
+        let names = totals.keys.sorted()
+        var result: [ReportGroup] = []
+        for section in sections(names, parents: parents) {
+            var amount: Int64 = 0
+            for category in section.categories {
+                let (next, overflow) = amount.addingReportingOverflow(totals[category] ?? 0)
+                guard !overflow else { return nil }
+                amount = next
+            }
+            result.append(ReportGroup(name: section.name, categories: section.categories, amount: amount))
+        }
+        return result.sorted { $0.amount == $1.amount ? $0.name < $1.name : $0.amount > $1.amount }
+    }
     static func groups(_ categories: [String], parents: [String: String]) -> [String] {
         var seen = Set<String>()
         return categories.map { group($0, parents: parents) }.filter { seen.insert($0).inserted }

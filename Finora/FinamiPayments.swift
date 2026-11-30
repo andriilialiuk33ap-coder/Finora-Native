@@ -142,7 +142,7 @@ struct FinamiPaymentCard:View {
         Text(hidePayment ? "••••" : s.visibleMoney(payment.amount,payment.currency)).accessibilityIdentifier("qa.payment.amount").font(dashboardSize == .small ? .title3.bold() : dashboardSize == .medium ? .title.bold() : .largeTitle.bold()).monospacedDigit().fixedSize(horizontal:false,vertical:true)
         if showDate { Label(payment.date.formatted(.dateTime.day().month(.wide).locale(Locale(identifier:"uk_UA"))),systemImage:"calendar").foregroundStyle(payment.overdue ? Color.orange : Color.secondary) }
         if payment.overdue {Label("Прострочено",systemImage:"exclamationmark.circle").font(.caption).foregroundStyle(.orange)}
-        if showRemaining, let remaining=payment.remaining {FinamiMetric(title:"Залишок",value:hidePayment ? "••••" : s.visibleMoney(remaining))}
+        if showRemaining, let remaining=payment.remaining {FinamiMetric(title:"Залишок",value:hidePayment ? "••••" : s.visibleMoney(remaining,payment.currency))}
         HStack {Text("Деталі платежу").font(.subheadline.weight(.medium));Spacer();Image(systemName:"chevron.right")}.foregroundStyle(.tint)
     }.padding(dashboardSize == .small ? 6 : dashboardSize == .large ? 20 : 14).frame(maxWidth:.infinity,alignment:.leading).modifier(FinamiCardStyle(tint:.indigo)) }
 }
@@ -161,8 +161,8 @@ struct FinamiPaymentDetails:View {
     private func historyAmount(_ record: FinamiPaidRecord) -> String {
         let hiddenAccount = s.db.accounts.contains { $0.id == record.accountID && $0.hideAmounts == true }
         let linked = s.db.operations.first { $0.id == record.operationID }
-        let hiddenTransfer = linked.map { operation in operation.kind == .transfer && s.db.accounts.contains { $0.id == operation.destination && $0.hideAmounts == true } } ?? false
-        return hidePayment || hiddenAccount || hiddenTransfer ? "••••" : s.visibleMoney(record.amount, record.currency)
+        let hiddenOperation = linked.map { s.operationAmountsMasked($0) } ?? false
+        return hidePayment || hiddenAccount || hiddenOperation ? "••••" : s.visibleMoney(record.amount, record.currency)
     }
     @State private var photo:PhotosPickerItem?
     @State private var confirm=false

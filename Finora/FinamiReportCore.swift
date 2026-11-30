@@ -115,12 +115,23 @@ struct FinamiReportSnapshot {
     var reviewIDs: [String] = []
     let interval: DateInterval
     let previousInterval: DateInterval
-    init(operations: [Operation], date: Date, annual: Bool, account: String?, calendar: Calendar = .current) {
+    let hasValidPeriod: Bool
+    static func periods(for date: Date, annual: Bool, calendar: Calendar) -> (DateInterval, DateInterval)? {
+        guard date.timeIntervalSinceReferenceDate.isFinite else { return nil }
         let unit: Calendar.Component = annual ? .year : .month
-        let current = calendar.dateInterval(of: unit, for: date)!
-        let priorDate = calendar.date(byAdding: unit, value: -1, to: current.start)!
-        interval = current
-        previousInterval = calendar.dateInterval(of: unit, for: priorDate)!
+        guard let current = calendar.dateInterval(of: unit, for: date), current.duration > 0,
+              let prior = calendar.date(byAdding: unit, value: -1, to: current.start),
+              let previous = calendar.dateInterval(of: unit, for: prior), previous.duration > 0,
+              previous.end <= current.start else { return nil }
+        return (current, previous)
+    }
+    init(operations: [Operation], date: Date, annual: Bool, account: String?, calendar: Calendar = .current) {
+        guard let resolved = Self.periods(for: date, annual: annual, calendar: calendar) else {
+            let empty = DateInterval(start: Date(timeIntervalSinceReferenceDate: 0), duration: 0)
+            interval = empty; previousInterval = empty; hasValidPeriod = false
+            return
+        }
+        interval = resolved.0; previousInterval = resolved.1; hasValidPeriod = true
         // Half-open intervals prevent midnight at the start of the next period being counted twice.
         for o in operations {
             guard account == nil || o.account == account || (o.kind == .transfer && o.destination == account) else { continue }
@@ -163,7 +174,10 @@ struct FinamiReportCache {
     private var entry: (key: Key, value: FinamiReportSnapshot)?
     mutating func removeAll() { entry = nil }
     mutating func snapshot(operations: [Operation], date: Date, annual: Bool, account: String?, calendar: Calendar = .current) -> FinamiReportSnapshot {
-        let key = Key(interval: calendar.dateInterval(of: annual ? .year : .month, for: date)!, annual: annual, account: account, calendar: calendar)
+        guard let interval = FinamiReportSnapshot.periods(for: date, annual: annual, calendar: calendar)?.0 else {
+            return FinamiReportSnapshot(operations: operations, date: date, annual: annual, account: account, calendar: calendar)
+        }
+        let key = Key(interval: interval, annual: annual, account: account, calendar: calendar)
         if let entry, entry.key == key { return entry.value }
         let value = FinamiReportSnapshot(operations: operations, date: date, annual: annual, account: account, calendar: calendar)
         entry = (key, value)

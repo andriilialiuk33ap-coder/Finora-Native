@@ -13,7 +13,7 @@ struct CalendarView: View {
     ScrollView { VStack(alignment: .leading, spacing: 16) {
         FinamiCalendarGrid(masked: maskAmounts).padding(14).modifier(FinamiCardStyle(tint: .teal))
         FinamiMonthPayments()
-    }.padding() }.background(Color(uiColor: .systemGroupedBackground)).navigationTitle("Календар платежів")
+    }.padding() }.background(finamiScreenBackground(s.db.preferences)).navigationTitle("Календар платежів")
   }
 }
 struct Categories: View {
@@ -56,7 +56,7 @@ struct Categories: View {
           }
         }
       }
-    }.navigationTitle("Категорії").toolbar { EditButton(); Button { editing=nil;name="";parent="";adding=true } label:{Image(systemName:"plus.circle.fill")}.accessibilityLabel("Додати категорію").accessibilityIdentifier("qa.category.add") }
+    }.modifier(FinamiOriginalListSurface()).navigationTitle("Категорії").toolbar { EditButton(); Button { editing=nil;name="";parent="";adding=true } label:{Image(systemName:"plus.circle.fill")}.accessibilityLabel("Додати категорію").accessibilityIdentifier("qa.category.add") }
       .sheet(isPresented:$adding) { NavigationStack { Form { TextField("Іконка та назва",text:$name); NavigationLink { FinamiCategoryIconPicker(name:$name) } label: { Label("Обрати іконку",systemImage:"face.smiling") }.accessibilityIdentifier("qa.category.icons"); if !income { TextField("Батьківська категорія (необов’язково)",text:$parent) }; Button("Зберегти") { save() }.disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || (cats.contains(name.trimmingCharacters(in:.whitespacesAndNewlines)) && editing != name.trimmingCharacters(in:.whitespacesAndNewlines))) }.navigationTitle(editing == nil ? "Нова категорія" : "Редагування").toolbar { Button("Скасувати") { adding=false } } } }
       .confirmationDialog("Перенести операції перед видаленням",isPresented:Binding(get:{deleting != nil},set:{if !$0 {deleting=nil}}),titleVisibility:.visible) { ForEach(cats.filter{$0 != deleting},id:\.self) { c in Button("Перенести в «"+c+"»") { if let old=deleting { replace(old,with:c,remove:true) };deleting=nil } }; Button("Скасувати",role:.cancel){deleting=nil} } message:{Text("Операції не видаляються. Бюджет і правила категорії буде перенесено.")}
   }

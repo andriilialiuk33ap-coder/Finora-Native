@@ -5,15 +5,27 @@ struct SubscriptionsView: View {
     @EnvironmentObject var s: Store; @State private var edit: SubscriptionRecord?
     @State private var subscriptionFilter = "all"
     var list: [SubscriptionRecord] { (s.db.subscriptions ?? []).sorted{$0.next < $1.next} }
+    private func estimate(_ records: [SubscriptionRecord], currency: String, annual: Bool) -> String {
+        guard !s.privateAmounts, (s.db.preferences?.designHiddenSubscriptions ?? []).isEmpty else { return "••••" }
+        guard let value = FinamiDesignPolicy.subscriptionEstimate(records.map { ($0.amount, $0.period.rawValue) }, annual: annual) else { return "Недоступно" }
+        return s.visibleMoney(value, currency)
+    }
     var body: some View {
         List {
             Section { NavigationLink("Виявити підписки за операціями") { FinamiRecurringSuggestionsView() } }
-            Section("Активні") { ForEach(["UAH","USD"], id: \.self) { currency in let active = list.filter{$0.active && $0.currency == currency}; if !active.isEmpty { let total = active.reduce(0.0) { n,r in n + Double(r.amount) * (r.period == .week ? 52.0/12 : r.period == .year ? 1.0/12 : 1) }; LabeledContent("Місячна оцінка \(currency)", value: (!s.privateAmounts && (s.db.preferences?.designHiddenSubscriptions ?? []).isEmpty) ? s.visibleMoney(FinamiDesignPolicy.safeMinor(total),currency) : "••••") } } }
+            Section("Активні") {
+                ForEach(["UAH", "USD"], id: \.self) { currency in
+                    let active = list.filter { $0.active && $0.currency == currency }
+                    if !active.isEmpty { LabeledContent("Місячна оцінка \(currency)", value: estimate(active, currency: currency, annual: false)) }
+                }
+            }
             if s.db.preferences?.designStyle(for: "subscriptions") == "subscriptionPro" {
-                Section("Річна оцінка") { ForEach(["UAH", "USD"], id: \.self) { code in
-                    let active = list.filter { $0.active && $0.currency == code }
-                    if !active.isEmpty { LabeledContent(code, value: (s.privateAmounts || active.contains { (s.db.preferences?.designHiddenSubscriptions ?? []).contains($0.id) }) ? "••••" : s.visibleMoney(FinamiDesignPolicy.safeMinor(active.reduce(0.0) { $0 + Double($1.amount) * FinamiDesignPolicy.annualFactor($1.period.rawValue) }),code)) }
-                } }
+                Section("Річна оцінка") {
+                    ForEach(["UAH", "USD"], id: \.self) { code in
+                        let active = list.filter { $0.active && $0.currency == code }
+                        if !active.isEmpty { LabeledContent(code, value: estimate(active, currency: code, annual: true)) }
+                    }
+                }
             }
             Picker("Стан", selection: $subscriptionFilter) { Text("Усі").tag("all"); Text("Активні").tag("active"); Text("На паузі").tag("paused") }.pickerStyle(.segmented)
             ForEach(list.filter { subscriptionFilter == "all" || (subscriptionFilter == "active" ? $0.active : !$0.active) }) { r in
@@ -28,7 +40,7 @@ struct SubscriptionsView: View {
                     }.buttonStyle(.borderless).accessibilityLabel(collapsed ? "Розгорнути підписку" : "Згорнути підписку").accessibilityIdentifier("qa.subscription.collapse." + r.id)
                 }
             }
-        }.navigationTitle("Підписки").toolbar { Button { edit = SubscriptionRecord() } label: { Image(systemName:"plus.circle.fill").font(.title2) } }.sheet(item:$edit){ SubscriptionEditor(original:$0) }
+        }.modifier(FinamiOriginalListSurface()).navigationTitle("Підписки").toolbar { Button { edit = SubscriptionRecord() } label: { Image(systemName:"plus.circle.fill").font(.title2) } }.sheet(item:$edit){ SubscriptionEditor(original:$0) }
     }
 }
 struct SubscriptionEditor: View {
@@ -42,8 +54,8 @@ struct SubscriptionEditor: View {
             Form {
                 TextField("Назва сервісу",text:$r.name)
                 FinamiField("Тариф", text: $amount, keyboard: .decimalPad)
-                Picker("Валюта",selection:$r.currency){Text("UAH").tag("UAH");Text("USD").tag("USD")}
-                Picker("Період",selection:$r.period){ForEach(SubscriptionPeriod.allCases,id:\.self){Text($0.rawValue).tag($0)}}
+                FinamiStringSelection(title: "Валюта", identifier: "qa.subscription.currency", options: [FinamiSelectionOption(id: "UAH", title: "Гривня · UAH", icon: "hryvniasign.circle"), FinamiSelectionOption(id: "USD", title: "Долар · USD", icon: "dollarsign.circle")], selection: $r.currency)
+                FinamiOperationSelection(title: "Період", identifier: "qa.subscription.period", groups: [FinamiSelectionGroup(id: "periods", title: "", options: SubscriptionPeriod.allCases.map { FinamiSelectionOption(id: $0, title: $0.rawValue, icon: "calendar") })], selection: $r.period)
                 DatePicker("Наступна оплата",selection:$r.next,displayedComponents:.date)
                 Toggle("Активна",isOn:$r.active); Toggle("Автосписання в сервісі",isOn:$r.automatic)
                 TextField("Примітка",text:$r.notes)
@@ -68,7 +80,7 @@ struct SubscriptionEditor: View {
                     NavigationLink("Додати нагадування") { ReminderEditor(original:.init(title:r.name,date:r.next,linkedID:r.id)) }
                     Button("Видалити підписку",role:.destructive){confirm=true}
                 }
-            }.navigationTitle("Підписка").toolbar {
+            }.modifier(FinamiOriginalListSurface()).navigationTitle("Підписка").toolbar {
                 ToolbarItem(placement:.cancellationAction){Button("Скасувати"){dismiss()}}
                 ToolbarItem(placement:.confirmationAction){Button("Зберегти"){guard let n=cents(amount),valid else{return};r.amount=n;if s.change({d in var all=d.subscriptions ?? [];all.removeAll{$0.id == r.id};all.append(r);d.subscriptions=all}){dismiss()}}.disabled(!valid)}
             }.confirmationDialog("Видалити підписку?",isPresented:$confirm){Button("Видалити",role:.destructive){let linked=(s.db.reminders ?? []).filter{$0.linkedID == r.id};if s.change({d in d.subscriptions?.removeAll{$0.id == r.id};d.reminders?.removeAll{$0.linkedID == r.id}}){linked.forEach{ReminderScheduler.cancel($0)};dismiss()}}}

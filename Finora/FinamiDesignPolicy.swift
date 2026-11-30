@@ -23,6 +23,11 @@ enum FinamiDesignPolicy {
     }
     static func profile(_ name: String) -> (layout: String, dashboard: String, lowEffects: Bool, template: String, charts: Bool)? {
         switch name {
+        case "Original Neo Classic": return ("list", "premium", false, "Soft", true)
+        case "Original Graphite Pro": return ("list", "analytics", false, "Premium", true)
+        case "Original Soft Glass": return ("list", "premium", false, "Glass", true)
+        case "Original Sapphire Blue": return ("list", "analytics", false, "Gradient", true)
+        case "Original Obsidian Black": return ("list", "compact", true, "Minimal", true)
         case "Finami Crimson": return ("list", "premium", false, "Soft", true)
         case "Aurora Glass": return ("list", "analytics", false, "Glass", true)
         case "Bento Focus": return ("grid", "analytics", false, "Gradient", true)
@@ -204,6 +209,22 @@ extension FinamiDesignPolicy {
     static func chartBlockTitle(_ key: String) -> String { ["categories":"Категорії", "periods":"Періоди", "flow":"Потік"][key] ?? key }
     static func safeMinor(_ value: Double) -> Int64 { guard value.isFinite else { return 0 }; return Int64(min(Double(Int64.max).nextDown, max(Double(Int64.min), value.rounded()))) }
     static func annualFactor(_ period: String) -> Double { period == "Тиждень" ? 52 : period == "Рік" ? 1 : 12 }
+    // Estimate only; sum a single currency, round once after aggregation.
+    static func subscriptionEstimate(_ rows: [(Int64, String)], annual: Bool) -> Int64? {
+        var total = Decimal.zero
+        for (amount, period) in rows {
+            guard amount >= 0, amount <= 1_000_000_000_000 else { return nil }
+            let factor: Int
+            switch period { case "Тиждень": factor = 52; case "Місяць": factor = 12; case "Рік": factor = 1; default: return nil }
+            total += Decimal(amount) * Decimal(factor)
+        }
+        var input = annual ? total : total / Decimal(12)
+        var rounded = Decimal.zero
+        NSDecimalRound(&rounded, &input, 0, .plain)
+        guard !rounded.isNaN, rounded >= 0, rounded <= Decimal(Int64.max) else { return nil }
+        return NSDecimalNumber(decimal: rounded).int64Value
+    }
+
     static func fraction(_ paid: Int64, _ total: Int64, masked: Bool) -> Double? { guard !masked, total > 0 else { return nil }; return max(0, min(1, Double(paid)/Double(total))) }
 }
 extension AppearancePreferences {

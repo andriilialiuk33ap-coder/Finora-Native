@@ -4,20 +4,31 @@ import SwiftUI
 struct FinamiConceptPanel: ViewModifier {
     let design: FinamiDesign
     var hero = false
+    var previewAccent: Color? = nil
+    @EnvironmentObject private var s: Store
+    private var accent: Color { previewAccent ?? finamiResolvedAccent(s.db.preferences ?? .init()) }
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    private var radius: CGFloat { s.db.preferences?.designRadius.map { CGFloat(FinamiDesignPolicy.radius($0)) } ?? (design == .bentoFocus ? 18 : design.isOriginalNext ? design.corner : 23) }
     func body(content: Content) -> some View {
-        content.padding(hero ? 20 : design == .bentoFocus ? 11 : 14)
+        content.padding(hero ? 20 : design == .bentoFocus || design == .obsidianBlack ? 11 : 14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
-                let shape = RoundedRectangle(cornerRadius: design == .bentoFocus ? 18 : 23)
-                if hero && design == .finamiCrimson {
-                    shape.fill(LinearGradient(colors: [Color(red:0.53,green:0.04,blue:0.21), design.tint], startPoint:.topLeading,endPoint:.bottomTrailing))
+                let shape = RoundedRectangle(cornerRadius: radius)
+                if design.isOriginalNext {
+                    shape.fill(finamiDesignSurface(design, scheme: scheme))
+                        .overlay {
+                            if s.db.preferences?.designLowEffects != true && !reduceTransparency {
+                                shape.fill(LinearGradient(colors: [accent.opacity(hero ? 0.22 : 0.055), accent.opacity(0.015)], startPoint: .topTrailing, endPoint: .bottomLeading))
+                            }
+                        }
+                } else if hero && design == .finamiCrimson {
+                    shape.fill(LinearGradient(colors: [Color.black.opacity(0.78), Color.black.opacity(0.48)], startPoint:.topLeading,endPoint:.bottomTrailing)).background { shape.fill(accent) }
                 } else if design == .auroraGlass && !reduceTransparency {
                     shape.fill(.regularMaterial).overlay { shape.fill(LinearGradient(colors:[Color.cyan.opacity(0.10),Color.purple.opacity(0.13)],startPoint:.topLeading,endPoint:.bottomTrailing)) }
                 } else { shape.fill(finamiDesignSurface(design,scheme:scheme)) }
             }
-            .overlay { RoundedRectangle(cornerRadius: design == .bentoFocus ? 18 : 23).strokeBorder(design.tint.opacity(0.16),lineWidth:1).allowsHitTesting(false) }
+            .overlay { RoundedRectangle(cornerRadius: radius).strokeBorder(accent.opacity(hero ? 0.40 : 0.16),lineWidth:1).allowsHitTesting(false) }
     }
 }
 
@@ -28,13 +39,14 @@ struct FinamiConceptJournalRow: View {
     let operation: Operation
     let design: FinamiDesign
     let pro: Bool
+    private var accent: Color { finamiResolvedAccent(s.db.preferences ?? .init()) }
     private var amount: String {
         if masked || s.operationAmountsMasked(operation) { return "••••" }
         return (operation.kind == .transfer ? "" : operation.kind.incoming ? "+" : "−") + money(operation.amount)
     }
     private var merchant: some View {
         HStack(spacing: 7) {
-            FinamiBrandTile(name:operation.note,icon:finamiOperationIcon(operation),tint:design.tint,side:32,merchantsOnly:true)
+            FinamiBrandTile(name:operation.note,icon:finamiOperationIcon(operation),tint:accent,side:32,merchantsOnly:true)
             VStack(alignment:.leading,spacing:3) {
                 Text(operation.note.isEmpty ? operation.category : finamiMerchantDisplay(operation.note)).font(.subheadline.weight(.semibold))
                 Text(operation.date.formatted(.dateTime.day().month(.abbreviated).hour().minute().locale(Locale(identifier:"uk_UA")))).font(.caption2).foregroundStyle(.secondary)
@@ -57,7 +69,7 @@ struct FinamiConceptJournalRow: View {
             HStack(alignment:.center,spacing:6) {
                 merchant
                 VStack(alignment:.leading,spacing:4) {
-                    Text(operation.displayKindTitle).font(.caption2.weight(.medium)).padding(4).background(design.tint.opacity(0.10),in:Capsule())
+                    Text(operation.displayKindTitle).font(.caption2.weight(.medium)).padding(4).background(accent.opacity(0.10),in:Capsule())
                     Text(s.accountName(operation.account)).font(.caption2).foregroundStyle(.secondary)
                 }.frame(width:80,alignment:.leading)
                 amountLabel.frame(minWidth:64,alignment:.trailing)
@@ -79,6 +91,7 @@ struct FinamiConceptDashboard: View {
     @State private var edit: Operation?
     @State private var selectedAccount: Account?
     @State private var selectedPayment: FinamiPayment?
+    private var accent: Color { finamiResolvedAccent(s.db.preferences ?? .init()) }
     private var metrics: FinamiDashboardMetrics { s.dashboardMetrics(date) }
     private var aggregateMasked: Bool { s.privacyPolicy.masksAggregates }
     private func masked(_ item: DashboardItem) -> Bool { aggregateMasked || item.hideAmounts == true }
@@ -100,7 +113,22 @@ struct FinamiConceptDashboard: View {
         if s.db.preferences?.showExpenses != false { metric("Витрати місяця",metrics.expense,item,.pink) }
     }
     @ViewBuilder private func capital(_ item: DashboardItem) -> some View {
-        if (design == .bentoFocus || (pro && design == .auroraGlass)) && !typeSize.isAccessibilitySize {
+        if design.isOriginalNext {
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 10) {
+                    header(item, "Власні кошти")
+                    HStack(alignment: .center) {
+                        Text(value(s.totalOwnFunds, item)).font(.system(.largeTitle, design: .rounded).weight(.bold)).monospacedDigit().minimumScaleFactor(0.55)
+                        Spacer(minLength: 4)
+                        if !typeSize.isAccessibilitySize && design != .obsidianBlack { FinamiArt(icon: "wallet.pass", tint: accent, size: 48) }
+                    }
+                    Text("Без кредитних коштів").font(.caption).foregroundStyle(.secondary)
+                }.modifier(FinamiConceptPanel(design: design, hero: true))
+                if typeSize.isAccessibilitySize || (design == .obsidianBlack && !pro) {
+                    VStack(alignment: .leading, spacing: 8) { flows(item) }
+                } else { HStack(alignment: .top, spacing: 8) { flows(item) } }
+            }
+        } else if (design == .bentoFocus || (pro && design == .auroraGlass)) && !typeSize.isAccessibilitySize {
             VStack(alignment:.leading,spacing:10) {
                 header(item,"Фінансовий огляд")
                 HStack(alignment:.top,spacing:9) {
@@ -113,7 +141,7 @@ struct FinamiConceptDashboard: View {
                         VStack(alignment:.leading,spacing:8) {
                             Text("Витрати місяця").font(.caption.weight(.medium))
                             Text(value(metrics.expense,item)).font(.title2.bold()).monospacedDigit().minimumScaleFactor(0.6)
-                            Image(systemName:"chart.bar.xaxis").foregroundStyle(design.tint).accessibilityHidden(true)
+                            Image(systemName:"chart.bar.xaxis").foregroundStyle(accent).accessibilityHidden(true)
                         }.modifier(FinamiConceptPanel(design:design))
                     }
                 }
@@ -148,13 +176,13 @@ struct FinamiConceptDashboard: View {
             ForEach(visible,id:\.key) { entry in
                 VStack(alignment:.leading,spacing:6) {
                     HStack(alignment:.top,spacing:8) {
-                        Image(systemName:finamiCategoryDisplayIcon(entry.key,kind:.expense)).foregroundStyle(design.tint).frame(width:24)
+                        Image(systemName:finamiCategoryDisplayIcon(entry.key,kind:.expense)).foregroundStyle(accent).frame(width:24)
                         Text(entry.key).font(.subheadline.weight(.medium)); Spacer(minLength:4)
                         Text(value(entry.value,item)).font(.subheadline.weight(.semibold)).monospacedDigit().minimumScaleFactor(0.65)
                     }
                     if pro && !masked(item), let limit = s.db.limits[entry.key], limit > 0 {
                         HStack { Text("Ліміт " + s.visibleMoney(limit)); Spacer(); Text((Double(entry.value)/Double(limit)).formatted(.percent.precision(.fractionLength(0)))) }.font(.caption2).foregroundStyle(.secondary)
-                        if s.db.preferences?.noCharts == false { ProgressView(value:min(1,max(0,Double(entry.value)/Double(limit)))).tint(entry.value > limit ? .red : design.tint) }
+                        if s.db.preferences?.noCharts == false { ProgressView(value:min(1,max(0,Double(entry.value)/Double(limit)))).tint(entry.value > limit ? .red : accent) }
                     }
                 }.padding(.vertical,3)
                 if entry.key != visible.last?.key { Divider() }
@@ -212,7 +240,7 @@ struct FinamiConceptDashboard: View {
                 Button { selectedPayment = payment } label: {
                     HStack(alignment: .center, spacing: 9) {
                         if item.showPaymentImage != false && (item.kind != .obligations || prefs.designShowsUpcoming("image")) {
-                            FinamiBrandTile(name: payment.name, icon: payment.subscription ? "repeat" : "creditcard", tint: design.tint, side: compact ? 24 : 32, merchantsOnly: true)
+                            FinamiBrandTile(name: payment.name, icon: payment.subscription ? "repeat" : "creditcard", tint: accent, side: compact ? 24 : 32, merchantsOnly: true)
                         }
                         VStack(alignment: .leading, spacing: 5) {
                             if item.showPaymentNames != false && (item.kind != .obligations || prefs.designShowsUpcoming("name")) { Text(payment.name).font(.subheadline.weight(.semibold)).lineLimit(2) }
@@ -225,8 +253,8 @@ struct FinamiConceptDashboard: View {
                         if !hide, item.showPaymentRemaining != false, prefs.noCharts == false, let loan, loan.target > 0, loan.kind == .installment, item.kind != .obligations || prefs.designShowsUpcoming("amount") {
                             let fraction = min(1, max(0, Double(loan.paid) / Double(loan.target)))
                             ZStack {
-                                Circle().stroke(design.tint.opacity(0.15), lineWidth: 4)
-                                Circle().trim(from: 0, to: CGFloat(fraction)).stroke(design.tint, style: StrokeStyle(lineWidth: 4, lineCap: .round)).rotationEffect(.degrees(-90))
+                                Circle().stroke(accent.opacity(0.15), lineWidth: 4)
+                                Circle().trim(from: 0, to: CGFloat(fraction)).stroke(accent, style: StrokeStyle(lineWidth: 4, lineCap: .round)).rotationEffect(.degrees(-90))
                                 Text(fraction.formatted(.percent.precision(.fractionLength(0)))).font(.caption2.weight(.semibold))
                             }.frame(width: 42, height: 42).accessibilityLabel("Погашено " + fraction.formatted(.percent.precision(.fractionLength(0))))
                         }
@@ -256,7 +284,7 @@ struct FinamiConceptDashboard: View {
                     Text(value(max(0, budget - current.expense), item)).font(.title2.bold()).monospacedDigit().minimumScaleFactor(0.65)
                     Text("Залишок · з " + value(budget, item)).font(.caption).foregroundStyle(.secondary)
                     if !masked(item) && s.db.preferences?.noCharts == false {
-                        ProgressView(value: min(1, max(0, Double(current.expense) / Double(budget)))).tint(current.expense > budget ? .red : design.tint)
+                        ProgressView(value: min(1, max(0, Double(current.expense) / Double(budget)))).tint(current.expense > budget ? .red : accent)
                     }
                 } else { Text("Бюджет не задано").font(.caption).foregroundStyle(.secondary) }
             case .statistics:
@@ -290,18 +318,61 @@ struct FinamiConceptDashboard: View {
     private var groups: [[DashboardItem]] {
         var result: [[DashboardItem]] = []
         for item in items {
-            let modular = design == .bentoFocus && !typeSize.isAccessibilitySize && [.cashflow,.statistics,.budget,.savings,.fees,.accounts,.subscriptions].contains(item.kind)
+            let modular = (design == .bentoFocus || (design.isOriginalNext && pro)) && !typeSize.isAccessibilitySize && [.cashflow,.statistics,.budget,.savings,.fees,.accounts,.subscriptions].contains(item.kind)
             if modular, let last = result.last, last.count == 1, !(s.db.preferences?.collapsedDashboard ?? []).contains(item.id), !(s.db.preferences?.collapsedDashboard ?? []).contains(last[0].id), ([.cashflow,.statistics,.budget,.savings,.fees].contains(last[0].kind) && [.cashflow,.statistics,.budget,.savings,.fees].contains(item.kind) || Set([last[0].kind,item.kind]) == Set([DashboardKind.accounts,.subscriptions])) { result[result.count-1].append(item) }
             else { result.append([item]) }
         }
         return result
     }
+    private var compactShortcuts: Bool { !typeSize.isAccessibilitySize && (design == .graphitePro || design == .softGlass) }
+    private var shortcutColumns: [GridItem] {
+        if typeSize.isAccessibilitySize || design == .obsidianBlack { return [GridItem(.flexible())] }
+        if compactShortcuts { return Array(repeating: GridItem(.flexible(), spacing: 8), count: 3) }
+        return Array(repeating: GridItem(.flexible(), spacing: 8), count: 2)
+    }
+    private func shortcut<Destination: View>(_ title: String, _ icon: String, @ViewBuilder destination: () -> Destination) -> some View {
+        NavigationLink(destination: destination) {
+            Group {
+                if compactShortcuts {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Image(systemName: icon).foregroundStyle(accent).font(.title2)
+                        Text(title).font(.caption.weight(.semibold)).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+                    }.frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
+                } else {
+                    HStack(spacing: 8) {
+                        Image(systemName: icon).foregroundStyle(accent).font(.title3)
+                        Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
+                    }.frame(minHeight: 44)
+                }
+            }.modifier(FinamiConceptPanel(design: design))
+        }.buttonStyle(.plain)
+    }
+    private var shortcuts: some View {
+        LazyVGrid(columns: shortcutColumns, spacing: 8) {
+            if design == .graphitePro {
+                shortcut("Звіти", "chart.bar.xaxis") { if s.privateAmounts { FinamiPrivacyNotice() } else { Reports() } }
+                shortcut("Бюджети", "chart.pie") { Budgets() }
+            }
+            shortcut("Мої рахунки", "wallet.pass") { Accounts() }
+            shortcut("Підписки", "repeat") { SubscriptionsView() }
+            shortcut("Розстрочки", "calendar") { Obligations(kind: .installment) }
+            shortcut("Категорії", "tag") { Categories() }
+            if design != .graphitePro && (pro || design == .sapphireBlue) {
+                shortcut("Звіти", "chart.bar.xaxis") { if s.privateAmounts { FinamiPrivacyNotice() } else { Reports() } }
+                shortcut("Бюджети", "chart.pie") { Budgets() }
+            }
+        }.accessibilityIdentifier("qa.original.shortcuts")
+    }
     var body: some View {
         let groups = self.groups
-        VStack(spacing:12) {
+        LazyVStack(spacing:12) {
             ForEach(groups.indices,id:\.self) { index in
                 HStack(alignment:.top,spacing:10) { ForEach(groups[index]) { item in block(item, compact: groups[index].count == 2) } }
+                if design.isOriginalNext && groups[index].contains(where: { $0.kind == .ownFunds }) { shortcuts }
             }
+            if design.isOriginalNext && !items.contains(where: { $0.kind == .ownFunds }) { shortcuts }
         }.sheet(item:$edit) { OpEditor(original:$0) }
         .sheet(item: $selectedAccount) { account in
             FinamiConceptAccountDetails(account: account, date: date, masked: aggregateMasked || items.first(where: { $0.kind == .accounts })?.hideAmounts == true || s.db.preferences?.accountsHideOwn == true || s.db.preferences?.accountsHideCredit == true)
@@ -318,7 +389,7 @@ struct FinamiAdaptiveConceptPanel: ViewModifier {
     let padding: CGFloat
     var template: String? = nil
     @ViewBuilder func body(content: Content) -> some View {
-        if let design = FinamiDesign(rawValue:s.db.preferences?.design ?? ""), [.finamiCrimson,.auroraGlass,.bentoFocus].contains(design), template == nil {
+        if let design = FinamiDesign(rawValue:s.db.preferences?.design ?? ""), design.usesConceptLayout, template == nil {
             content.modifier(FinamiConceptPanel(design:design))
         } else {
             content.padding(padding).frame(maxWidth:.infinity,alignment:.leading).modifier(FinamiCardStyle(tint:tint,template:template))

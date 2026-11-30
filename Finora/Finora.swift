@@ -54,10 +54,14 @@ struct Root: View {
   @AppStorage("finami.hideAppSwitcher") private var hideAppSwitcher = true
   @State private var unlocked = false
   @State private var authError = ""
+  @State private var authenticationContext: LAContext?
   @AppStorage("finami.widgets.shareAmounts") private var widgetShare = false
   @State private var tab = 0
   @State private var tabResets = Array(repeating: 0, count: 5)
   @State private var widgetAdd = false
+  @State private var conceptVoice = false
+  @State private var conceptScan = false
+  @State private var conceptExtra: FinamiConceptExtraAction?
   @State private var widgetCalendar = false
   @State private var widgetPlanning = false
   private func routeWidget() {
@@ -76,7 +80,7 @@ struct Root: View {
           Image(systemName: "lock.shield.fill").font(.system(size: 64)).foregroundStyle(finoraAccent)
           Text("Finami").font(.largeTitle.bold())
           Text(authError).foregroundStyle(.secondary)
-          Button("Розблокувати", action: unlock).buttonStyle(.borderedProminent)
+          Button("Розблокувати", action: unlock).buttonStyle(.borderedProminent).disabled(authenticationContext != nil)
         }.onAppear(perform: unlock)
       } else if !store.storageHealthy {
         FinamiRecoveryView()
@@ -96,7 +100,11 @@ struct Root: View {
           .frame(maxWidth: .infinity, maxHeight: .infinity)
           // Reserve layout space rather than overlaying a nested bottom inset.
           if !keyboardVisible {
+            if let design = FinamiDesign(rawValue: store.db.preferences?.design ?? ""), design.usesConceptLayout {
+              FinamiConceptNavigation(selection: $tab, homeTitle: store.db.preferences?.homeTitle ?? "Головна", accent: navigationAccent, onAdd: { widgetAdd = true }, onVoice: { conceptVoice = true }, onScan: { conceptScan = true }, onExtra: { conceptExtra = $0 }, onReselect: { index in tabResets[index] += 1 })
+            } else {
             FinamiFusionCrystal(selection: $tab, homeTitle: store.db.preferences?.homeTitle ?? "Головна", accent: navigationAccent, lowEffects: store.db.preferences?.designLowEffects == true, onReselect: { index in tabResets[index] += 1 })
+            }
           }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardVisible = true }
@@ -117,13 +125,31 @@ struct Root: View {
     }.onAppear { updateWidgets(); routeWidget() }
       .onChange(of: store.databaseVersion) { _ in updateWidgets() }
       .onChange(of: widgetShare) { _ in updateWidgets() }
-      .onChange(of: lockEnabled) { _ in updateWidgets() }
+      .onChange(of: lockEnabled) { enabled in if !enabled { cancelAuthentication(); unlocked = false }; updateWidgets() }
       .onChange(of: unlocked) { _ in routeWidget() }
       .onChange(of: store.widgetRoute) { _ in routeWidget() }
       .sheet(isPresented: $widgetAdd) { OpEditor(original: Operation(category: "Без категорії", account: store.db.accounts.first?.id ?? cash)).environmentObject(store) }
+      .sheet(isPresented: $conceptVoice) { FinamiVoice().environmentObject(store) }
+      .sheet(isPresented: $conceptScan) {
+        NavigationStack {
+          FinamiScanView().toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Закрити") { conceptScan = false } }
+          }
+        }.environmentObject(store)
+      }
+      .sheet(item: $conceptExtra) { action in
+        Group {
+          switch action {
+          case .transfer: OpEditor(original: Operation(kind: .transfer, category: "Без категорії", account: store.db.accounts.first?.id ?? cash))
+          case .installment: ObligationEditor(original: Obligation(kind: .installment))
+          case .subscription: SubscriptionEditor(original: SubscriptionRecord())
+          case .goal: ObligationEditor(original: Obligation(kind: .goal))
+          }
+        }.environmentObject(store)
+      }
       .sheet(isPresented: $widgetCalendar) { NavigationStack { CalendarView().toolbar { ToolbarItem(placement:.cancellationAction) { Button("Готово") { widgetCalendar = false } } } }.environmentObject(store) }
       .sheet(isPresented: $widgetPlanning) { NavigationStack { FinamiPlanningView().toolbar { ToolbarItem(placement:.cancellationAction) { Button("Готово") { widgetPlanning=false } } } }.environmentObject(store) }
-      .onChange(of: phase) { p in if p == .background && lockEnabled { unlocked = false; widgetAdd = false; widgetCalendar = false; widgetPlanning = false }; if p == .background { FinamiCaptureBackground.schedule() }; if p == .active { updateWidgets() } }.alert(
+      .onChange(of: phase) { p in if p == .background && lockEnabled { cancelAuthentication(); unlocked = false; widgetAdd = false; conceptVoice = false; conceptScan = false; conceptExtra = nil; widgetCalendar = false; widgetPlanning = false }; if p == .background { FinamiCaptureBackground.schedule() }; if p == .active { updateWidgets() } }.alert(
       "Finami",
       isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })
     ) {
@@ -132,16 +158,27 @@ struct Root: View {
       Text(store.error ?? "")
     }
   }
+  private func cancelAuthentication() {
+    let previous = authenticationContext
+    authenticationContext = nil
+    previous?.invalidate()
+  }
   func unlock() {
+    guard lockEnabled, !unlocked, authenticationContext == nil, phase != .background else { return }
     let context = LAContext()
     var e: NSError?
     guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &e) else {
       authError = "Налаштуй код-пароль iPhone."
       return
     }
+    authError = ""
+    authenticationContext = context
     context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Відкрити особисті фінанси")
     { ok, err in
       DispatchQueue.main.async {
+        guard authenticationContext === context else { return }
+        authenticationContext = nil
+        guard lockEnabled, phase != .background else { return }
         unlocked = ok
         authError = ok ? "" : (err?.localizedDescription ?? "Спробуй ще раз")
       }

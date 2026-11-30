@@ -10,9 +10,10 @@ import UserNotifications
   @Published private(set) var db = Database() {
     didSet {
       mutationVersion &+= 1
-      cachedPrivacyPolicy = nil
-      if oldValue.preferences?.hideAmounts != db.preferences?.hideAmounts || oldValue.preferences?.designHiddenSubscriptions != db.preferences?.designHiddenSubscriptions { historyCache.removeAll() }
+      let privacyChanged = oldValue.preferences?.hideAmounts != db.preferences?.hideAmounts || oldValue.preferences?.designHiddenSubscriptions != db.preferences?.designHiddenSubscriptions
+      if privacyChanged { cachedPrivacyPolicy = nil; historyCache.removeAll() }
       if assigningAppearanceOnly { return }
+      cachedPrivacyPolicy = nil
       historyCache.removeAll() // payment links may change visibility
       cachedPaymentLookup = nil
       paymentRevision &+= 1
@@ -192,7 +193,7 @@ import UserNotifications
     }
     do {
       let data = try JSONEncoder().encode(FinamiAppearanceSidecar(revision:revision,preferences:prefs))
-      try data.write(to:appearanceURL,options:[.atomic,.completeFileProtectionUntilFirstUserAuthentication])
+      try FinamiDiskWriteGate.writeAppearance(data, file: url, appearance: appearanceURL, revision: revision)
       assigningAppearanceOnly = true
       db.preferences = prefs
       assigningAppearanceOnly = false

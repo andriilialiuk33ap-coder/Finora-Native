@@ -13,13 +13,26 @@ enum FinamiDesign: String, CaseIterable, Identifiable {
     case blackTitanium = "Black Titanium", digitalBank = "Digital Bank", compactPro = "Compact Pro", liquidGlass = "Liquid Glass", emeraldAnalytics = "Emerald Analytics", whiteStudio = "White Studio"
     case midnightBlue = "Midnight Blue", amethyst = "Amethyst", warmSand = "Warm Sand", carbonRed = "Carbon Red", nordicWhite = "Nordic White"
     case finamiCrimson = "Finami Crimson", auroraGlass = "Aurora Glass", bentoFocus = "Bento Focus"
-    static let approved: [Self] = [.darkClassic, .finamiCrimson, .auroraGlass, .bentoFocus]
+    case neoClassic = "Original Neo Classic"
+    case graphitePro = "Original Graphite Pro"
+    case softGlass = "Original Soft Glass"
+    case sapphireBlue = "Original Sapphire Blue"
+    case obsidianBlack = "Original Obsidian Black"
+    var isOriginalNext: Bool { Self.originalNext.contains(self) }
+    static let originalNext: [Self] = [.neoClassic, .graphitePro, .softGlass, .sapphireBlue, .obsidianBlack]
+    var usesConceptLayout: Bool { isOriginalNext || [.finamiCrimson, .auroraGlass, .bentoFocus].contains(self) }
+    static let approved: [Self] = [.darkClassic] + originalNext + [.finamiCrimson, .auroraGlass, .bentoFocus]
     static let simplicity: [Self] = [.midnightBlue,.amethyst,.warmSand,.carbonRed,.nordicWhite]
     static let revolution: [Self] = [.blackTitanium,.digitalBank,.compactPro,.liquidGlass,.emeraldAnalytics,.whiteStudio]
     static let featured: [Self] = [.darkClassic,.graphiteGlass,.premiumNeon,.cleanLight]
     var id: String { rawValue }
     var tint: Color {
         switch self {
+        case .neoClassic: return finamiAdaptivePaletteColor(light: 0x8D6426, dark: 0xD4AF73)
+        case .graphitePro: return finamiAdaptivePaletteColor(light: 0x8D6426, dark: 0xD4AF73)
+        case .softGlass: return finamiAdaptivePaletteColor(light: 0xA13F5A, dark: 0xEE9CB4)
+        case .sapphireBlue: return finamiAdaptivePaletteColor(light: 0x215CA8, dark: 0x75B6FF)
+        case .obsidianBlack: return finamiAdaptivePaletteColor(light: 0x505A69, dark: 0xD3D8E1)
         case .finamiCrimson: return Color(red:0.88,green:0.07,blue:0.29)
         case .auroraGlass: return Color(red:0.30,green:0.30,blue:0.83)
         case .bentoFocus: return Color(red:0.12,green:0.66,blue:0.46)
@@ -50,9 +63,14 @@ enum FinamiDesign: String, CaseIterable, Identifiable {
         switch self { case .pure,.cleanLight,.whiteStudio: return 16; case .canvas,.rose: return 24; case .pulse,.nord,.graphite,.compactPro: return 14; case .obsidian,.darkClassic,.blackTitanium: return 18; case .graphiteGlass,.liquidGlass: return 22; case .premiumNeon,.midnightBlue: return 20; case .warmSand,.amethyst: return 24; case .carbonRed,.nordicWhite: return 14; default: return 20 }
     }
     var font: Font.Design { self == .canvas || self == .rose || self == .warmSand ? .rounded : .default }
-    var scheme: ColorScheme? { switch self { case .bentoFocus,.signature,.aurora,.obsidian,.graphite,.ocean,.darkClassic,.graphiteGlass,.premiumNeon,.blackTitanium,.digitalBank,.compactPro,.liquidGlass,.emeraldAnalytics,.midnightBlue,.amethyst,.carbonRed:return .dark; default:return .light } }
+    var scheme: ColorScheme? { switch self { case .graphitePro,.sapphireBlue,.obsidianBlack,.bentoFocus,.signature,.aurora,.obsidian,.graphite,.ocean,.darkClassic,.graphiteGlass,.premiumNeon,.blackTitanium,.digitalBank,.compactPro,.liquidGlass,.emeraldAnalytics,.midnightBlue,.amethyst,.carbonRed:return .dark; default:return .light } }
     var description: String {
         switch self {
+        case .neoClassic: return "Кремовий · тепле золото"
+        case .graphitePro: return "Графіт · металеве золото"
+        case .softGlass: return "Перламутр · рожеве скло"
+        case .sapphireBlue: return "Сапфір · холодне світло"
+        case .obsidianBlack: return "AMOLED · срібло"
         case .finamiCrimson:return "Світлий · малиновий акцент"
         case .auroraGlass:return "Блакитно-лілові скляні поверхні"
         case .bentoFocus:return "Смарагдові модулі · аналітика"
@@ -100,7 +118,7 @@ struct FinamiCardStyle: ViewModifier {
         let style = FinamiCardTemplate(rawValue:template ?? s.db.preferences?.cardTemplate ?? "За дизайном") ?? .automatic
         let radius: CGFloat = s.db.preferences?.designRadius.map { CGFloat(FinamiDesignPolicy.radius($0)) } ?? (style == .minimal ? 8 : style == .compact ? 12 : design.corner)
         let economical = s.db.preferences?.designLowEffects == true
-        let accent = finamiDesignAccent(s.db.preferences?.designAccent) ?? (design.monochrome && style == .automatic ? design.tint : tint)
+        let accent = finamiDesignAccent(s.db.preferences?.designAccent) ?? ((design.isOriginalNext || (design.monochrome && style == .automatic)) ? design.tint : tint)
         let base = finamiDesignSurface(design, scheme: scheme)
         let glass = style == .glass || (style == .automatic && [.aurora,.graphiteGlass,.liquidGlass,.auroraGlass].contains(design))
         let gradient = [.gradient,.premium,.bank,.illustrated].contains(style) || (style == .automatic && [.signature,.pulse,.ocean,.graphiteGlass,.digitalBank,.emeraldAnalytics,.midnightBlue,.amethyst,.bentoFocus,.finamiCrimson].contains(design))
@@ -168,7 +186,7 @@ struct FinamiPrivacyNotice: View {
 struct FinamiDesignPreview: View {
     var design:FinamiDesign
     var foreground:Color { design.scheme == .dark ? .white : Color(red:0.12,green:0.15,blue:0.19) }
-    var background:Color { design.scheme == .dark ? (design.monochrome ? Color(red:0.035,green:0.035,blue:0.045) : Color(red:0.08,green:0.10,blue:0.13)) : Color(red:0.97,green:0.97,blue:0.97) }
+    var background:Color { design.isOriginalNext ? finamiOriginalBackground(design, scheme: design.scheme ?? .light) : design.scheme == .dark ? (design.monochrome ? Color(red:0.035,green:0.035,blue:0.045) : Color(red:0.08,green:0.10,blue:0.13)) : Color(red:0.97,green:0.97,blue:0.97) }
     var body:some View {
         VStack(alignment:.leading,spacing:10) {
             HStack {Text("finami.").font(.headline);Spacer();Image(systemName:"eye").foregroundStyle(design.tint)}
@@ -237,7 +255,7 @@ struct FinamiVoice:View {
 struct FinamiBlockSettings:View {
     @EnvironmentObject var s:Store
     var id:String
-    var item:DashboardItem? { DashboardItem.merged(s.db.dashboard).first{$0.id==id} }
+    var item:DashboardItem? { DashboardItem.resolved(id, in: s.db.dashboard) }
     func edit(_ update:(inout DashboardItem)->Void){s.change{d in var all=DashboardItem.merged(d.dashboard);if let i=all.firstIndex(where:{$0.id==id}){update(&all[i])};d.dashboard=all}}
     var body:some View { Form {
         if let item=item {

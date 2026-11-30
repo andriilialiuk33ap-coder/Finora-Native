@@ -1,4 +1,47 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+
+// Nonblocking advisory lock for cooperating ledger writers. The stable side
+// file is locked, not Finora.json (atomic replacement changes its inode).
+enum FinamiDiskWriteGate {
+    enum Failure: LocalizedError {
+        case busy, stale
+        var errorDescription: String? {
+            switch self {
+            case .busy: return "Інший процес зберігає базу. Повтори дію."
+            case .stale: return "Файл бази змінився після завантаження. Перезапусти Finami перед повторним записом."
+            }
+        }
+    }
+    private struct Generation: Decodable { let appearanceRevision: String? }
+    static func withLock<T>(file: URL, _ work: () throws -> T) throws -> T {
+        let lockURL = file.deletingLastPathComponent().appendingPathComponent(".finami-ledger.lock")
+        let descriptor = lockURL.path.withCString { open($0, O_CREAT | O_RDWR, mode_t(0o600)) }
+        guard descriptor >= 0 else { throw CocoaError(.fileWriteUnknown) }
+        defer { _ = close(descriptor) }
+        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else { throw Failure.busy }
+        defer { _ = flock(descriptor, LOCK_UN) }
+        return try work()
+    }
+    static func verify(file: URL, expected: String?) throws {
+        guard FileManager.default.fileExists(atPath: file.path) else {
+            if expected != nil { throw Failure.stale }
+            return
+        }
+        let disk = try JSONDecoder().decode(Generation.self, from: Data(contentsOf: file, options: .mappedIfSafe))
+        guard disk.appearanceRevision == expected else { throw Failure.stale }
+    }
+    static func writeAppearance(_ bytes: Data, file: URL, appearance: URL, revision: String) throws {
+        try withLock(file: file) {
+            try verify(file: file, expected: revision)
+            try bytes.write(to: appearance, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        }
+    }
+}
 
 /// Database glue. JSON backups remain self-contained and compatible with old
 /// readers; local database/snapshot manifests reference immutable JPEG blobs.
@@ -33,9 +76,14 @@ enum FinamiScanStorage {
         let candidate = externalized(database, file: file)
         guard candidate.scanImages != database.scanImages else { return (database, "Фото залишено в базі: не вдалося безпечно перенести вкладення.") }
         do {
-            try FinamiLocalSnapshots.create(database: database, file: file, protected: true)
-            let bytes = try JSONEncoder().encode(candidate)
-            try bytes.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            try FinamiDiskWriteGate.withLock(file: file) {
+                try FinamiDiskWriteGate.verify(file: file, expected: database.appearanceRevision)
+                let disk = try JSONDecoder().decode(Database.self, from: Data(contentsOf: file))
+                guard disk.scanImages == database.scanImages, disk.scanFileHashes == database.scanFileHashes else { throw FinamiDiskWriteGate.Failure.stale }
+                try FinamiLocalSnapshots.create(database: database, file: file, protected: true)
+                let bytes = try JSONEncoder().encode(candidate)
+                try bytes.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            }
             return (candidate, candidate.scanImages == nil ? nil : "Частина фото залишилася в базі: перенесено лише перевірені файли.")
         } catch {
             return (database, "Фото залишено в базі: міграцію не завершено. " + error.localizedDescription)
@@ -87,30 +135,33 @@ enum FinamiLocalSnapshots {
     /// reservation. This method does not touch observable state. After the atomic
     /// ledger replacement, housekeeping failures cannot turn success into failure.
     static func persist(before: Database, candidate: Database, bytes: Data, file: URL, appearance: URL, healthy: Bool, forceSnapshot: Bool) throws {
-        let manager = FileManager.default
-        var createdSnapshot = false
-        if manager.fileExists(atPath: file.path) {
-            if healthy {
-                let age = urls(for: file).first?.resourceValuesDate.map { Date().timeIntervalSince($0) }
-                let destructive = candidate.operations.count < before.operations.count || candidate.accounts.count != before.accounts.count
-                    || candidate.obligations.count < before.obligations.count || abs(candidate.operations.count - before.operations.count) >= 5
-                let should = forceSnapshot || FinamiSnapshotPolicy.shouldSnapshot(newestAge: age,
-                    operationsBefore: before.operations.count, operationsAfter: candidate.operations.count,
-                    accountsBefore: before.accounts.count, accountsAfter: candidate.accounts.count,
-                    obligationsBefore: before.obligations.count, obligationsAfter: candidate.obligations.count)
-                if should {
-                    let persisted = manager.fileExists(atPath: appearance.path) ? nil : try Data(contentsOf: file)
-                    try create(database: before, file: file, protected: forceSnapshot || destructive, persistedBytes: persisted)
-                    createdSnapshot = true
+        try FinamiDiskWriteGate.withLock(file: file) {
+            let manager = FileManager.default
+            if healthy { try FinamiDiskWriteGate.verify(file: file, expected: before.appearanceRevision) }
+            var createdSnapshot = false
+            if manager.fileExists(atPath: file.path) {
+                if healthy {
+                    let age = urls(for: file).first?.resourceValuesDate.map { Date().timeIntervalSince($0) }
+                    let destructive = candidate.operations.count < before.operations.count || candidate.accounts.count != before.accounts.count
+                        || candidate.obligations.count < before.obligations.count || abs(candidate.operations.count - before.operations.count) >= 5
+                    let should = forceSnapshot || FinamiSnapshotPolicy.shouldSnapshot(newestAge: age,
+                        operationsBefore: before.operations.count, operationsAfter: candidate.operations.count,
+                        accountsBefore: before.accounts.count, accountsAfter: candidate.accounts.count,
+                        obligationsBefore: before.obligations.count, obligationsAfter: candidate.obligations.count)
+                    if should {
+                        let persisted = manager.fileExists(atPath: appearance.path) ? nil : try Data(contentsOf: file)
+                        try create(database: before, file: file, protected: forceSnapshot || destructive, persistedBytes: persisted)
+                        createdSnapshot = true
+                    }
+                } else {
+                    guard forceSnapshot else { throw CocoaError(.fileWriteUnknown) }
+                    try quarantine(file: file, appearance: appearance)
                 }
-            } else {
-                guard forceSnapshot else { throw CocoaError(.fileWriteUnknown) }
-                try quarantine(file: file, appearance: appearance)
             }
+            try bytes.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            try? manager.removeItem(at: appearance)
+            if createdSnapshot { prune(urls(for: file)) }
         }
-        try bytes.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        try? manager.removeItem(at: appearance)
-        if createdSnapshot { prune(urls(for: file)) }
     }
 
     static func prune(_ urls: [URL], now: Date = Date()) {

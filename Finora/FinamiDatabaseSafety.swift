@@ -4,8 +4,8 @@ import Foundation
 /// Amounts are minor units. The aggregate envelope reserves headroom for
 /// repeated schedule projections, ledger/report sums and intermediate deltas.
 enum FinamiDatabaseSafety {
-    static let amountLimit: Int64 = 1_000_000_000_000
-    static let aggregateLimit = Int64.max / 512
+    static let amountLimit = FinamiLedgerBounds.amountLimit
+    static let aggregateLimit = FinamiLedgerBounds.aggregateLimit
     enum Failure: LocalizedError {
         case structure, amount, aggregate, date, ledger, refundLink
         var errorDescription: String? {
@@ -28,12 +28,10 @@ enum FinamiDatabaseSafety {
         }
     }
     static func validate(_ db: Database) throws {
-        var sum: Int64 = 0
+        var envelope = FinamiLedgerBounds.Envelope()
         func add(_ value: Int64, signed: Bool = false) throws {
             guard value >= (signed ? -amountLimit : 0), value <= amountLimit else { throw Failure.amount }
-            let magnitude = value < 0 ? -value : value
-            guard magnitude <= aggregateLimit - sum else { throw Failure.aggregate }
-            sum += magnitude
+            guard envelope.include(value, signed: signed) else { throw Failure.aggregate }
         }
         func date(_ value: Date) throws {
             guard value.timeIntervalSinceReferenceDate.isFinite else { throw Failure.date }

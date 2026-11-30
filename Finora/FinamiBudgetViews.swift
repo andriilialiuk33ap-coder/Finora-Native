@@ -22,7 +22,7 @@ struct Budgets: View {
           HStack {
             Text("Місячний ліміт")
             Spacer()
-            Text(s.visibleMoney(s.db.budget))
+            Text(s.privacyPolicy.masksAggregates ? "••••" : s.visibleMoney(s.db.budget))
           }
         }
         BudgetRow(
@@ -41,7 +41,7 @@ struct Budgets: View {
           }.buttonStyle(.plain)
         }
       }
-    }.navigationTitle("Бюджети").alert(cat.isEmpty ? "Місячний ліміт" : cat, isPresented: $editing)
+    }.modifier(FinamiOriginalListSurface()).navigationTitle("Бюджети").alert(cat.isEmpty ? "Місячний ліміт" : cat, isPresented: $editing)
     {
       TextField("Сума, ₴ (0 = без ліміту)", text: $amount).keyboardType(.decimalPad)
       Button("Скасувати", role: .cancel) {}
@@ -65,11 +65,11 @@ struct BudgetRow: View {
       HStack {
         Text(name)
         Spacer()
-        Text(s.visibleMoney(used)).font(.subheadline.bold())
+        Text(s.privacyPolicy.masksAggregates ? "••••" : s.visibleMoney(used)).font(.subheadline.bold())
       }
       if limit > 0 {
-        if !s.privateAmounts { ProgressView(value: max(0,min(1, Double(used) / Double(limit)))).tint(used > limit ? .red : finoraAccent) }
-        Text("Ліміт: \(s.visibleMoney(limit))").font(.caption).foregroundStyle(.secondary)
+        if !s.privacyPolicy.masksAggregates { ProgressView(value: max(0,min(1, Double(used) / Double(limit)))).tint(used > limit ? .red : finoraAccent) }
+        Text("Ліміт: " + (s.privacyPolicy.masksAggregates ? "••••" : s.visibleMoney(limit))).font(.caption).foregroundStyle(.secondary)
       } else {
         Text("Без ліміту").font(.caption).foregroundStyle(.secondary)
       }

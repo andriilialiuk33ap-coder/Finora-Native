@@ -104,7 +104,7 @@ struct IzanamiShell: View {
     @EnvironmentObject var s: Store
     var p: AppearancePreferences { s.db.preferences ?? .init() }
     var preset: FinamiDesign { FinamiDesign(rawValue: p.design ?? "Dark Classic") ?? .darkClassic }
-    var accent: Color { if let custom = finamiDesignAccent(p.designAccent) { return custom }; return (p.design == nil && p.theme == "Crimson") || p.theme == "Preset" ? preset.tint : IzanamiTheme.all.first(where: { $0.name == p.theme })?.color ?? preset.tint }
+    var accent: Color { finamiResolvedAccent(p) }
     var scheme: ColorScheme? { p.mode == "dark" ? .dark : p.mode == "light" ? .light : p.mode == "preset" ? preset.scheme : nil }
     var design: Font.Design { p.font == "rounded" ? .rounded : p.font == "serif" ? .serif : p.font == "monospaced" ? .monospaced : p.font == "preset" ? preset.font : .default }
     var body: some View {
@@ -142,64 +142,95 @@ struct IzanamiLabel: View {
 }
 struct AppearanceView: View {
     @EnvironmentObject var s: Store
+    @State private var studioChosen: FinamiDesign = .darkClassic
+    @State private var studioPro = false
+    @State private var studioInitialized = false
+    @State private var studioApplied = false
+
     func binding<T>(_ key: WritableKeyPath<AppearancePreferences,T>) -> Binding<T> {
         Binding(get: { (s.db.preferences ?? .init())[keyPath: key] }, set: { value in
             s.changeAppearance { p in p[keyPath: key] = value }
         })
     }
-    @State private var preview: FinamiDesign?
-    private func designRow(_ preset:FinamiDesign)->some View {
-        Button { preview=preset } label: {
-            HStack(alignment:.center,spacing:12) {
-                RoundedRectangle(cornerRadius:12).fill(preset.scheme == .dark ? Color(red:0.12,green:0.13,blue:0.15) : Color(red:0.94,green:0.95,blue:0.97)).overlay { Image(systemName:"creditcard.fill").foregroundStyle(preset.tint) }.frame(width:54,height:48)
-                VStack(alignment:.leading,spacing:4) { Text(preset.rawValue).font(.headline);Text(preset.description).font(.caption).foregroundStyle(.secondary) }
-                Spacer(minLength:4)
-                Image(systemName:s.db.preferences?.design == preset.rawValue ? "checkmark.circle.fill" : "chevron.right").foregroundStyle(.tint)
-            }.frame(minHeight:54)
-        }.buttonStyle(.plain)
+
+    private func initializeStudioIfNeeded() {
+        guard !studioInitialized else { return }
+        studioInitialized = true
+        let prefs = s.db.preferences ?? .init()
+        if let design = FinamiDesign(rawValue: prefs.design ?? "Dark Classic") {
+            if FinamiDesign.approved.contains(design) {
+                studioChosen = design
+            } else if let first = FinamiDesign.approved.first {
+                studioChosen = first
+            }
+        }
+        studioPro = prefs.designDashboard == "analytics"
     }
+
     var body: some View {
         Form {
+            Section {
+                FinamiStudioConfiguratorContent(chosen: $studioChosen, pro: $studioPro, applied: $studioApplied, embedded: true)
+            }
+
             Section("Головний екран") {
-                Picker("Компонування",selection:Binding(get:{s.db.preferences?.simpleHome == true},set:{v in s.changeAppearance{$0.simpleHome=v}})) { Text("Поточна").tag(false);Text("Спрощена").tag(true) }.pickerStyle(.segmented).accessibilityIdentifier("qa.home.layout")
-                Text("Поточні блоки та їх порядок збережено. Перемикання не змінює фінанси.").font(.caption).foregroundStyle(.secondary)
+                Picker("Компонування",selection:Binding(get:{s.db.preferences?.simpleHome == true},set:{v in s.changeAppearance{$0.simpleHome=v}})) {
+                    Text("Поточна").tag(false)
+                    Text("Спрощена").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("qa.home.layout")
+                Text("Перемикач змінює тільки структуру головної. Фінансові дані, приватність і блоки не перезаписуються.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 NavigationLink("Налаштувати поточні блоки") { DashboardSettings() }
             }
-            Section("Погоджені дизайни · Finami Studio") {
-                NavigationLink("Студія дизайну") { FinamiApprovedDesignStudio() }
-            }
-            Section("6.2 · Finami Design") {
-                ForEach(FinamiDesign.simplicity) { preset in designRow(preset) }
-                ForEach(FinamiDesign.revolution) { preset in designRow(preset) }
-                NavigationLink("Design Lab · власні стилі") { FinamiDesignLab() }
-            }
-            Section("Finami Design · нові стилі") {
-                ForEach(FinamiDesign.featured) { preset in designRow(preset) }
-            }
-            Section("Щільність та платежі") {
-                Toggle("Компактна сітка рахунків",isOn:Binding(get:{(s.db.preferences ?? .init()).finamiLayout == "grid"},set:{v in s.changeAppearance { $0.designLayout = v ? "grid" : "cards"; $0.modernAccountGrid=v }}))
-                Toggle("Щільніші відступи",isOn:Binding(get:{s.db.preferences?.modernCompactSpacing ?? true},set:{binding(\.modernCompactSpacing).wrappedValue=$0}))
-                Picker("Іконки платежів",selection:Binding(get:{s.db.preferences?.modernPaymentIcons ?? "black"},set:{binding(\.modernPaymentIcons).wrappedValue=$0})) { Text("Чорні · золото").tag("black"); Text("Кольорові").tag("color") }
-                Toggle("Загальна сума кредиту",isOn:Binding(get:{s.db.preferences?.modernPaymentTotal ?? true},set:{binding(\.modernPaymentTotal).wrappedValue=$0}))
-                Toggle("Щомісячний платіж",isOn:Binding(get:{s.db.preferences?.modernPaymentMonthly ?? true},set:{binding(\.modernPaymentMonthly).wrappedValue=$0}))
-                Toggle("Залишок боргу в платежах",isOn:Binding(get:{s.db.preferences?.modernPaymentRemaining ?? false},set:{binding(\.modernPaymentRemaining).wrappedValue=$0}))
-            }
+
             Section("Картки та приватність") {
-                Picker("Шаблон карток",selection:Binding(get:{s.db.preferences?.cardTemplate ?? "За дизайном"},set:{binding(\.cardTemplate).wrappedValue=$0})) {ForEach(FinamiCardTemplate.allCases){Text($0.rawValue).tag($0.rawValue)}}
+                FinamiAppearancePicker(kind: .template)
                 Toggle("Приховувати суми",isOn:Binding(get:{s.privateAmounts},set:{binding(\.hideAmounts).wrappedValue=$0}))
                 Toggle("Показувати доходи",isOn:Binding(get:{s.db.preferences?.showIncome ?? false},set:{binding(\.showIncome).wrappedValue=$0}))
                 Toggle("Показувати витрати",isOn:Binding(get:{s.db.preferences?.showExpenses ?? true},set:{binding(\.showExpenses).wrappedValue=$0}))
                 Toggle("Без діаграм на огляді",isOn:Binding(get:{s.db.preferences?.noCharts ?? true},set:{binding(\.noCharts).wrappedValue=$0}))
             }
-            Section("Акцент") { FinamiAccentPicker() }
-            Picker("Режим", selection: binding(\.mode)) { Text("За дизайном").tag("preset"); Text("Системний").tag("system"); Text("Темний").tag("dark"); Text("Світлий").tag("light") }
-            Picker("Шрифт", selection: binding(\.font)) { Text("За дизайном").tag("preset"); Text("Системний").tag("default"); Text("Rounded").tag("rounded"); Text("Serif").tag("serif"); Text("Monospaced").tag("monospaced") }
-            Toggle("Великі іконки", isOn: binding(\.largeIcons))
-            Toggle("Яскраве підсвічування", isOn: binding(\.glow))
-            Toggle("Кольорові акценти", isOn: Binding(get:{s.db.preferences?.colorfulDashboard ?? true},set:{binding(\.colorfulDashboard).wrappedValue=$0}))
-        }.navigationTitle("Finami Design").sheet(item:$preview) { selected in NavigationStack { VStack(spacing:18) { FinamiDesignPreview(design:selected); Text(selected.description).foregroundStyle(.secondary); Button("Застосувати дизайн") { s.changeAppearance { p in p.applyFinamiDesign(selected.rawValue) };preview=nil }.buttonStyle(.borderedProminent);Spacer() }.padding().navigationTitle(selected.rawValue).toolbar{Button("Скасувати"){preview=nil}} } }
+
+            Section("Акцент") {
+                FinamiAccentPicker()
+            }
+
+            Section("Інтерфейс") {
+                FinamiAppearancePicker(kind: .mode)
+                FinamiAppearancePicker(kind: .font)
+                Toggle("Великі іконки", isOn: binding(\.largeIcons))
+                Toggle("Яскраве підсвічування", isOn: binding(\.glow))
+                Toggle("Кольорові акценти", isOn: Binding(get:{s.db.preferences?.colorfulDashboard ?? true},set:{binding(\.colorfulDashboard).wrappedValue=$0}))
+            }
+
+            Section("Додатково") {
+                NavigationLink("Розширені параметри та мої пресети") { FinamiDesignLab() }
+            }
+            Section("Щільність та платежі") {
+                Toggle("Компактна сітка рахунків",isOn:Binding(get:{(s.db.preferences ?? .init()).finamiLayout == "grid"},set:{v in s.changeAppearance { $0.designLayout = v ? "grid" : "cards"; $0.modernAccountGrid = v }}))
+                Toggle("Щільніші відступи",isOn:Binding(get:{s.db.preferences?.modernCompactSpacing ?? true},set:{binding(\.modernCompactSpacing).wrappedValue=$0}))
+                Picker("Іконки платежів",selection:Binding(get:{s.db.preferences?.modernPaymentIcons ?? "black"},set:{binding(\.modernPaymentIcons).wrappedValue=$0})) {
+                    Text("Чорні · золото").tag("black")
+                    Text("Кольорові").tag("color")
+                }
+                Toggle("Загальна сума кредиту",isOn:Binding(get:{s.db.preferences?.modernPaymentTotal ?? true},set:{binding(\.modernPaymentTotal).wrappedValue=$0}))
+                Toggle("Щомісячний платіж",isOn:Binding(get:{s.db.preferences?.modernPaymentMonthly ?? true},set:{binding(\.modernPaymentMonthly).wrappedValue=$0}))
+                Toggle("Залишок боргу в платежах",isOn:Binding(get:{s.db.preferences?.modernPaymentRemaining ?? false},set:{binding(\.modernPaymentRemaining).wrappedValue=$0}))
+            }
+        }
+        .accessibilityIdentifier("qa.design.settings")
+        .scrollContentBackground(.hidden)
+        .background(finamiScreenBackground(s.db.preferences))
+        .navigationTitle("Finami Design")
+        .onAppear { initializeStudioIfNeeded() }
+        .onChange(of: studioChosen) { _ in studioApplied = false }
+        .onChange(of: studioPro) { _ in studioApplied = false }
     }
 }
+
 enum OperationSort: String, CaseIterable {
     case newest = "Спочатку нові", oldest = "Спочатку старі", largest = "Сума ↓", smallest = "Сума ↑", category = "Категорія А–Я", name = "Назва А–Я"
     func orders(_ a: Operation, _ b: Operation) -> Bool {
@@ -312,6 +343,12 @@ struct DashboardItem: Codable, Identifiable {
     static var defaults: [Self] { DashboardKind.allCases.map { k in
         .init(kind: k, enabled: [.ownFunds,.categories,.obligations,.recent].contains(k), size: [.balance,.ownFunds,.categories,.obligations,.creditPortfolio,.recent].contains(k) ? .large : .medium)
     } }
+    static func resolved(_ id: String, in stored: [Self]?) -> Self? {
+        if let item = stored?.first(where: { $0.id == id }) { return item }
+        guard var item = defaults.first(where: { $0.id == id }) else { return nil }
+        if stored != nil { item.enabled = false }
+        return item
+    }
     static func merged(_ stored: [Self]?) -> [Self] {
         guard let stored else { return defaults }
         var seen=Set<String>()

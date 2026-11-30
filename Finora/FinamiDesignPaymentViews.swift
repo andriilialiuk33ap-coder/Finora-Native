@@ -105,6 +105,11 @@ struct FinamiSubscriptionDesign: View {
     private var p: AppearancePreferences { s.db.preferences ?? .init() }
     private var masked: Bool { environmentMasked || s.privateAmounts || (p.designHiddenSubscriptions ?? []).contains(record.id) }
     private func money(_ v: Int64) -> String { masked ? "••••" : s.visibleMoney(v,record.currency) }
+    private func estimate(annual: Bool) -> String {
+        guard !masked else { return "••••" }
+        guard let value = FinamiDesignPolicy.subscriptionEstimate([(record.amount, record.period.rawValue)], annual: annual) else { return "Недоступно" }
+        return money(value)
+    }
     private var brand: (String, Color) {
         let n = record.name.lowercased()
         if n.contains("netflix") { return ("N", .red) }; if n.contains("youtube") { return ("▶", .red) }; if n.contains("spotify") { return ("≋", .green) }; if n.contains("icloud") { return ("☁", .blue) }; return ("", .purple)
@@ -126,8 +131,8 @@ struct FinamiSubscriptionDesign: View {
             if !collapsed && !compact {
                 Text(record.period.rawValue + (record.automatic ? " · Автосписання" : "")).font(.caption).foregroundStyle(.secondary)
                 if style == "premiumCards" || style == "subscriptionPro" {
-                    LabeledContent("Місячна оцінка", value: money(FinamiDesignPolicy.safeMinor(Double(record.amount)*FinamiDesignPolicy.annualFactor(record.period.rawValue)/12))).font(.caption)
-                    LabeledContent("Річна оцінка", value: money(FinamiDesignPolicy.safeMinor(Double(record.amount)*FinamiDesignPolicy.annualFactor(record.period.rawValue)))).font(.caption)
+                    LabeledContent("Місячна оцінка", value: estimate(annual: false)).font(.caption)
+                    LabeledContent("Річна оцінка", value: estimate(annual: true)).font(.caption)
                 }
                 if style == "billingCycle" && record.active, let start = Calendar.current.date(byAdding: record.period.component, value: -record.period.step, to: record.next), record.next > start {
                     ProgressView(value: max(0,min(1,Date().timeIntervalSince(start)/record.next.timeIntervalSince(start)))).tint(tint)

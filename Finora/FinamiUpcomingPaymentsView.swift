@@ -8,6 +8,7 @@ struct FinamiAllUpcomingPayments: View {
     var maskAmounts = false
     @State private var selected: FinamiPayment?
     @State private var removing: FinamiPayment?
+    @State private var search = ""
 
     init(filter: String = "all", maskAmounts: Bool = false) {
         self.filter = filter
@@ -24,10 +25,13 @@ struct FinamiAllUpcomingPayments: View {
         }
     }
     var body: some View {
+        let all = payments
+        let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let visible = term.isEmpty ? all : all.filter { $0.name.localizedCaseInsensitiveContains(term) || $0.kind.localizedCaseInsensitiveContains(term) }
         List {
-            Section("Усього: \(payments.count)") {
-                if payments.isEmpty { Text("Немає запланованих платежів").foregroundStyle(.secondary) }
-                ForEach(payments) { p in
+            Section(term.isEmpty ? "Усього: \(all.count)" : "Знайдено: \(visible.count) з \(all.count)") {
+                if visible.isEmpty { Text(term.isEmpty ? "Немає запланованих платежів" : "Нічого не знайдено").foregroundStyle(.secondary) }
+                ForEach(visible) { p in
                     Button { selected = p } label: {
                         HStack {
                             if let data = s.db.paymentPhotos?[p.id], let image = FinamiImageCache.shared.image(data) { Image(uiImage: image).resizable().scaledToFill().frame(width: 36, height: 36).clipShape(RoundedRectangle(cornerRadius: 8)) } else { FinamiBrandTile(name: p.name, icon: p.subscription ? "repeat" : "creditcard.fill", tint: .indigo, side: 36) }
@@ -51,7 +55,7 @@ struct FinamiAllUpcomingPayments: View {
             }
             if filter == "all" || filter == "installments" { NavigationLink("Усі розстрочки, включно зі сплаченими") { Obligations(kind: .installment).environment(\.finamiMask, maskAmounts) } }
             NavigationLink("Календар платежів") { CalendarView().environment(\.finamiMask, maskAmounts) }
-        }.navigationTitle("Усі платежі")
+        }.navigationTitle("Усі платежі").searchable(text: $search, prompt: "Назва або тип платежу")
         .sheet(item: $selected) { p in FinamiPaymentDetails(payment: p).environment(\.finamiMask, maskAmounts || (s.db.preferences?.designHiddenSubscriptions ?? []).contains(p.id)) }
         .confirmationDialog("Видалити розстрочку з активного плану?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
             Button("Видалити в архів", role: .destructive) {

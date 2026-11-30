@@ -42,12 +42,9 @@ struct FinamiScanView: View {
                     Text("Finami Scan").font(.title.bold())
                     Text("Додай скриншот банку. Перевір розпізнані дані перед збереженням.").foregroundStyle(.secondary)
                 }.padding(.vertical, 12)
-                Picker("Тип імпорту", selection: $mode) { ForEach(FinamiScanMode.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.menu).disabled(busy)
+                FinamiOperationSelection(title: "Тип імпорту", identifier: "qa.scan.mode", groups: [FinamiSelectionGroup(id: "modes", title: "", options: FinamiScanMode.allCases.map { FinamiSelectionOption(id: $0, title: $0.rawValue, icon: "doc.viewfinder") })], selection: $mode).disabled(busy)
                 if mode == .installment {
-                    Picker("Банк для OCR", selection: $chosenBank) {
-                        Text("Автоматично").tag("")
-                        ForEach(FinamiOCRProfiles.banks, id: \.self) { Text($0).tag($0) }
-                    }.disabled(busy)
+                    FinamiStringSelection(title: "Банк для OCR", identifier: "qa.scan.bank", options: [FinamiSelectionOption(id: "", title: "Автоматично", icon: "sparkles")] + FinamiOCRProfiles.banks.map { FinamiSelectionOption(id: $0, title: $0, icon: "building.columns") }, selection: $chosenBank, searchable: true).disabled(busy)
                     NavigationLink("Вивчені підписи OCR") { FinamiOCRRulesView() }
                 }
                 PhotosPicker(selection: $selections, maxSelectionCount: 10, matching: .images) { Label("Обрати скриншоти", systemImage: "photo.on.rectangle.angled") }.disabled(busy)
@@ -329,7 +326,7 @@ private struct ScanTransactionsReview: View {
             ScanSourceSection(photo: photo)
             Section {
                 Text("Вибери операції для імпорту та підтвердь їхні дату, суму, тип і рахунок. Перекази між власними рахунками краще записувати через звичайний редактор переказів.").font(.caption)
-                Picker("Рахунок для всіх сум цієї валюти", selection: $commonAccount) { Text("Не застосовувати").tag(""); ForEach(s.db.accounts) { Text($0.name + " · " + $0.code).tag($0.id) } }
+                FinamiOperationAccountPicker(title: "Рахунок для всіх сум цієї валюти", identifier: "qa.scan.common.account", accounts: s.db.accounts, selection: $commonAccount, allowEmpty: true, showsBalances: false, emptyTitle: "Не застосовувати")
                 Button("Застосувати рахунок до чернеток") {
                     guard let account = s.db.accounts.first(where: { $0.id == commonAccount }) else { return }
                     for i in rows.indices where rows[i].currency == account.code || rows[i].currency.isEmpty {
@@ -342,15 +339,12 @@ private struct ScanTransactionsReview: View {
                     Toggle("Імпортувати цю операцію", isOn: $row.chosen)
                     TextField("Магазин / примітка", text: $row.note)
                     FinamiField("Сума", text: $row.amount, keyboard: .decimalPad)
-                    Picker("Валюта", selection: $row.currency) { Text("Вибрати").tag(""); Text("UAH").tag("UAH"); Text("USD").tag("USD") }
+                    FinamiStringSelection(title: "Валюта", identifier: "qa.scan.row.currency." + row.id, options: [FinamiSelectionOption(id: "", title: "Вибрати"), FinamiSelectionOption(id: "UAH", title: "Гривня · UAH"), FinamiSelectionOption(id: "USD", title: "Долар · USD")], selection: $row.currency)
                     if row.currency == "USD" { FinamiField("Курс гривні за USD", text: $row.rate, keyboard: .decimalPad) }
-                    Picker("Тип", selection: $row.direction) { Text("Вибрати").tag(""); ForEach(kinds) { Text($0.title).tag($0.rawValue) } }
-                    Picker("Рахунок", selection: $row.account) {
-                        Text("Вибрати").tag("")
-                        ForEach(s.db.accounts.filter { $0.code == row.currency }) { Text($0.name).tag($0.id) }
-                    }
+                    FinamiStringSelection(title: "Тип", identifier: "qa.scan.row.type." + row.id, options: [FinamiSelectionOption(id: "", title: "Вибрати")] + kinds.map { FinamiSelectionOption(id: $0.rawValue, title: $0.title) }, selection: $row.direction)
+                    FinamiOperationAccountPicker(title: "Рахунок", identifier: "qa.scan.row.account." + row.id, accounts: s.db.accounts.filter { $0.code == row.currency }, selection: $row.account, allowEmpty: true, showsBalances: false, emptyTitle: "Вибрати")
                     if row.kind?.isReportCategory == true {
-                        Picker("Категорія", selection: $row.category) { ForEach(categories(row), id: \.self) { Text($0).tag($0) } }
+                        FinamiStringSelection(title: "Категорія", identifier: "qa.scan.row.category." + row.id, options: categories(row).map { FinamiSelectionOption(id: $0, title: $0) }, selection: $row.category, searchable: true)
                         Button("Запропонувати категорію") { if let k = row.kind { row.category = suggestedCategory(row.note, kind: k, database: s.db) } }
                     }
                     if row.kind == .expense, let service = FinamiScanParser.monthlySubscription(row.note) {
@@ -390,13 +384,13 @@ private struct ScanTransactionsReview: View {
             }
         }.navigationTitle("Перевірка операцій").onAppear {
             guard !initialized else { return }; initialized = true
+            let accounts = s.db.accounts.map { a in
+                (id: a.id, name: a.name, bankName: a.bankName ?? "", currency: a.code, masks: finamiAccountMasks(a))
+            }
             for i in rows.indices {
                 if rows[i].rate.isEmpty { rows[i].rate = s.db.currencyPreferences?.usdRate ?? "" }
                 if let kind = rows[i].kind, kind.isReportCategory { rows[i].category = suggestedCategory(rows[i].note, kind: kind, database: s.db) }
-                let accounts = s.db.accounts.map { a in
-                    (id: a.id, name: a.name, bankName: a.bankName ?? "", currency: a.code, masks: finamiAccountMasks(a))
-                }
-                if let account = FinamiScanParser.matchingAccount(bank: photo.bank, suffix: FinamiScanParser.cardSuffix(photo.lines), currency: rows[i].currency, accounts: accounts) {
+                if let account = FinamiScanParser.matchingAccount(bank: photo.bank, lines: photo.lines, currency: rows[i].currency, accounts: accounts) {
                     rows[i].account = account
                 }
             }
@@ -776,7 +770,7 @@ private struct ScanBalanceReview: View {
         Form {
             ScanSourceSection(photo: photo)
             Section("Рахунок для звірки") {
-                Picker("Рахунок", selection: $accountID) { Text("Вибрати").tag(""); ForEach(s.db.accounts) { Text($0.name + " · " + $0.code).tag($0.id) } }
+                FinamiOperationAccountPicker(title: "Рахунок", identifier: "qa.scan.balance.account", accounts: s.db.accounts, selection: $accountID, allowEmpty: true, showsBalances: false, emptyTitle: "Вибрати")
                 if let a = account { LabeledContent("Поточний чистий баланс Finami", value: s.visibleMoney(s.nativeBalance(a), a.code)) }
             }
             if let a = account {

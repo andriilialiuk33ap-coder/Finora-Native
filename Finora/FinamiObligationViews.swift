@@ -68,7 +68,7 @@ struct Obligations: View {
           }
         }
       }
-    }.confirmationDialog("Прибрати розстрочку з активного плану?", isPresented: Binding(get: { remove != nil }, set: { if !$0 { remove = nil } }), titleVisibility: .visible) {
+    }.modifier(FinamiOriginalListSurface()).confirmationDialog("Прибрати розстрочку з активного плану?", isPresented: Binding(get: { remove != nil }, set: { if !$0 { remove = nil } }), titleVisibility: .visible) {
       Button("Видалити в архів", role: .destructive) { if let o = remove { moveToArchive(o) }; remove = nil }
       Button("Скасувати", role: .cancel) { remove = nil }
     } message: { Text("Банківські операції та історія сплати залишаться. Майбутні платежі й нагадування буде прибрано. Розстрочку можна відновити з архіву.") }
@@ -166,9 +166,7 @@ struct ObligationEditor: View {
           if o.kind != .goal {
             Toggle("Також записати операцію", isOn: $log)
             if log {
-              Picker("Рахунок", selection: $account) {
-                ForEach(s.db.accounts.filter{$0.code == "UAH"}) { Text($0.name).tag($0.id) }
-              }
+              FinamiOperationAccountPicker(title: "Рахунок", identifier: "qa.obligation.account", accounts: s.db.accounts.filter { $0.code == "UAH" }, selection: $account, showsBalances: false)
             }
           }
           Text(

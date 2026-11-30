@@ -4,6 +4,7 @@ struct Reports: View {
     @EnvironmentObject var s: Store
     @State private var date = Date()
     @State private var settings = false
+    @State private var groupedCategories = false
     @State private var accountSettings: FinamiAccountReportSelection?
     private var prefs: AppearancePreferences { s.db.preferences ?? .init() }
     private var annual: Bool { prefs.reportsPeriod != "month" }
@@ -30,9 +31,14 @@ struct Reports: View {
         let snapshot = s.reportSnapshot(date: date, annual: annual, account: selectedAccount == "all" ? nil : selectedAccount)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: (s.db.preferences ?? .init()).finamiSpacing) {
-                controls
-                ForEach(prefs.designOrderedReportBlocks, id: \.self) { key in
-                    reportBlock(key, snapshot)
+                if snapshot.hasValidPeriod {
+                    controls
+                    ForEach(prefs.designOrderedReportBlocks, id: \.self) { key in
+                        reportBlock(key, snapshot)
+                    }
+                } else {
+                    Text("Не вдалося визначити період звіту.").foregroundStyle(.secondary)
+                    Button("Повернутися до поточного періоду") { date = Date() }
                 }
             }.padding()
         }.background(finamiScreenBackground(s.db.preferences)).navigationTitle("Звіти")
@@ -128,6 +134,30 @@ struct Reports: View {
     }
     private func categories(_ x: FinamiReportSnapshot) -> some View {
         FinamiReportPanel(title: "Категорії витрат", icon: "tag.fill", tint: .orange, hidden: hidden("categories")) {
+            Picker("Рівень категорій", selection: $groupedCategories) {
+                Text("Категорії").tag(false)
+                Text("Групи").tag(true)
+            }.pickerStyle(.segmented).accessibilityIdentifier("qa.reports.category.level")
+            if groupedCategories { groupCategories(x) }
+            else { leafCategories(x) }
+        }
+    }
+    @ViewBuilder private func groupCategories(_ x: FinamiReportSnapshot) -> some View {
+        if let groups = FinamiCategoryHierarchy.reportGroups(x.categories, parents: s.db.categoryParents ?? [:]) {
+            if groups.isEmpty { Text("Немає витрат за період").foregroundStyle(.secondary) }
+            ForEach(groups, id: \.name) { group in
+                DisclosureGroup {
+                    ForEach(group.categories, id: \.self) { name in
+                        categoryLink(name, amount: x.categories[name] ?? 0, snapshot: x)
+                    }
+                } label: {
+                    reportRow(group.name, amount: group.amount, icon: "folder", tint: .orange)
+                }
+            }
+            Text("Групи об’єднують наявні категорії. Повернення враховано; бюджети підкатегорій не змінюються.").font(.caption).foregroundStyle(.secondary)
+        } else { Text("Не вдалося безпечно підсумувати групи. Переглянь окремі категорії.").foregroundStyle(.secondary) }
+    }
+    @ViewBuilder private func leafCategories(_ x: FinamiReportSnapshot) -> some View {
             let rows = x.sortedCategories
             let limit = max(1, min(prefs.reportsCategoryLimit ?? 10, 100))
             if rows.isEmpty { Text("Немає витрат за період").font(.subheadline).foregroundStyle(.secondary) }
@@ -147,7 +177,6 @@ struct Reports: View {
             }
             if rows.count > limit { reportRow("Інші категорії", amount: rows.dropFirst(limit).reduce(0) { $0 + $1.value }, icon: "ellipsis", tint: .secondary) }
             Text("Повернення зменшують витрати відповідної категорії.").font(.caption).foregroundStyle(.secondary)
-        }
     }
     private func categoryLink(_ category: String, amount: Int64, snapshot: FinamiReportSnapshot) -> some View {
         NavigationLink {

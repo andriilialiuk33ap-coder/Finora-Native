@@ -1,19 +1,71 @@
 import SwiftUI
+import UIKit
 
-func finamiDesignAccent(_ key: String?) -> Color? {
-    switch key {
-    case "gold": return Color(red:0.82,green:0.68,blue:0.44)
-    case "blue": return .blue
-    case "emerald": return .teal
-    case "rose": return .pink
-    case "violet": return .purple
-    case "silver": return .gray
-    case "red": return .red
-    case "cyan": return .cyan
-    default: return nil
+func finamiPaletteColor(_ hex: UInt32) -> Color {
+    Color(red: Double((hex >> 16) & 255) / 255, green: Double((hex >> 8) & 255) / 255, blue: Double(hex & 255) / 255)
+}
+
+func finamiAdaptivePaletteColor(light: UInt32, dark: UInt32) -> Color {
+    Color(uiColor: UIColor { traits in
+        let hex = traits.userInterfaceStyle == .dark ? dark : light
+        return UIColor(red: CGFloat((hex >> 16) & 255) / 255, green: CGFloat((hex >> 8) & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
+    })
+}
+
+func finamiOriginalBackground(_ design: FinamiDesign, scheme: ColorScheme) -> Color {
+    switch design {
+    case .neoClassic: return finamiPaletteColor(scheme == .dark ? 0x211B17 : 0xFAF6F1)
+    case .graphitePro: return finamiPaletteColor(scheme == .dark ? 0x0B0B0D : 0xF4F2EE)
+    case .softGlass: return finamiPaletteColor(scheme == .dark ? 0x24151F : 0xFFF2F3)
+    case .sapphireBlue: return finamiPaletteColor(scheme == .dark ? 0x081529 : 0xEAF2FF)
+    case .obsidianBlack: return finamiPaletteColor(scheme == .dark ? 0x000000 : 0xF2F3F5)
+    default: return Color(uiColor: .systemGroupedBackground)
     }
 }
+
+// Stable stored keys: palette changes do not require a database migration.
+private struct FinamiAccentOption: Identifiable {
+    let key: String
+    let title: String
+    let detail: String
+    let color: Color
+    var id: String { key }
+    static let all: [Self] = [
+        .init(key: "gold", title: "Золотий", detail: "Теплий металевий", color: Color(red: 0.86, green: 0.71, blue: 0.40)),
+        .init(key: "blue", title: "Синій", detail: "Кобальтовий", color: Color(red: 0.23, green: 0.46, blue: 0.95)),
+        .init(key: "emerald", title: "Смарагдовий", detail: "Насичений зелений", color: Color(red: 0.10, green: 0.73, blue: 0.56)),
+        .init(key: "rose", title: "Рожевий", detail: "Ягідний", color: Color(red: 0.95, green: 0.33, blue: 0.55)),
+        .init(key: "violet", title: "Фіолетовий", detail: "Аметистовий", color: Color(red: 0.57, green: 0.39, blue: 0.94)),
+        .init(key: "silver", title: "Срібний", detail: "Холодний нейтральний", color: Color(red: 0.64, green: 0.67, blue: 0.74)),
+        .init(key: "red", title: "Червоний", detail: "Рубіновий", color: Color(red: 0.90, green: 0.24, blue: 0.24)),
+        .init(key: "cyan", title: "Бірюзовий", detail: "Морська хвиля", color: Color(red: 0.12, green: 0.74, blue: 0.76))
+    ]
+    static let byKey = Dictionary(uniqueKeysWithValues: all.map { ($0.key, $0) })
+}
+func finamiDesignAccent(_ key: String?) -> Color? {
+    guard let key else { return nil }
+    return FinamiAccentOption.byKey[key]?.color
+}
+
+// Shared by the root tint and the appearance sheet. Legacy overrides remain readable.
+func finamiResolvedAccent(_ p: AppearancePreferences) -> Color {
+    let preset = FinamiDesign(rawValue: p.design ?? "Dark Classic") ?? .darkClassic
+    if let custom = finamiDesignAccent(p.designAccent) { return custom }
+    if (p.design == nil && p.theme == "Crimson") || p.theme == "Preset" { return preset.tint }
+    return IzanamiTheme.all.first(where: { $0.name == p.theme })?.color ?? preset.tint
+}
+
 func finamiDesignSurface(_ design: FinamiDesign, scheme: ColorScheme) -> Color {
+    if design.isOriginalNext {
+        switch design {
+        case .neoClassic: return finamiPaletteColor(scheme == .dark ? 0x342B25 : 0xFFFDF9)
+        case .graphitePro: return finamiPaletteColor(scheme == .dark ? 0x1A1C20 : 0xFFFFFF)
+        case .softGlass: return finamiPaletteColor(scheme == .dark ? 0x38232F : 0xFFF9F8)
+        case .sapphireBlue: return finamiPaletteColor(scheme == .dark ? 0x142B49 : 0xF8FBFF)
+        case .obsidianBlack: return finamiPaletteColor(scheme == .dark ? 0x151518 : 0xFFFFFF)
+        default: break
+        }
+    }
     guard scheme == .dark else {
         switch design {
         case .finamiCrimson: return .white
@@ -43,7 +95,9 @@ struct FinamiScreenBackground: View {
     var preferences: AppearancePreferences?
     var body: some View {
         let theme = FinamiDesign(rawValue:preferences?.design ?? "Dark Classic") ?? .darkClassic
-        if scheme == .dark {
+        if theme.isOriginalNext {
+            finamiOriginalBackground(theme, scheme: scheme)
+        } else if scheme == .dark {
             switch theme {
             case .bentoFocus: Color(red:0.035,green:0.08,blue:0.075)
             case .auroraGlass: Color(red:0.06,green:0.09,blue:0.17)
@@ -68,6 +122,15 @@ struct FinamiScreenBackground: View {
     }
 }
 func finamiScreenBackground(_ preferences: AppearancePreferences?) -> some View { FinamiScreenBackground(preferences:preferences) }
+
+struct FinamiOriginalListSurface: ViewModifier {
+    @EnvironmentObject private var s: Store
+    @ViewBuilder func body(content: Content) -> some View {
+        if FinamiDesign(rawValue: s.db.preferences?.design ?? "")?.isOriginalNext == true {
+            content.scrollContentBackground(.hidden).background(finamiScreenBackground(s.db.preferences))
+        } else { content }
+    }
+}
 
 // Reusable picker; all writes are appearance-only.
 struct FinamiComponentStylePicker: View {
@@ -162,9 +225,7 @@ struct FinamiDesignLab: View {
                 Text("Індивідуальний стиль рахунку можна вибрати в меню його картки. Два нові стилі операцій позначено Preview.").font(.caption).foregroundStyle(.secondary)
             }
             Section("Кольори та картки") {
-                Picker("Шаблон карток", selection: binding(\.cardTemplate, "За дизайном")) {
-                    ForEach(FinamiCardTemplate.allCases) { Text($0.rawValue).tag($0.rawValue) }
-                }.accessibilityIdentifier("qa.design.template")
+                FinamiAppearancePicker(kind: .template)
                 Text("Загальний шаблон діє на блоки без персонального оформлення. Aurora Balance — стиль за дизайном для верхньої картки.").font(.caption).foregroundStyle(.secondary)
                 FinamiAccentPicker()
                 HStack { Text("Радіус карток");Spacer();Text("\(p.designRadius ?? Int(design.corner)) pt").monospacedDigit() }
@@ -198,29 +259,170 @@ struct FinamiDesignLab: View {
     }
 }
 
-// Both appearance screens edit the same setting. Selecting the preset also
-// clears the older theme override; an existing legacy theme remains readable.
-struct FinamiAccentPicker: View {
+// Native sheet shared by appearance settings. Selection commits only on an explicit tap.
+private struct FinamiAppearanceChoice: Identifiable {
+    let id: String
+    let title: String
+    var detail = ""
+    var icon = "circle"
+}
+
+enum FinamiAppearanceChoiceKind: String {
+    case accent, mode, font, template
+    var title: String {
+        switch self {
+        case .accent: return "Акцент"
+        case .mode: return "Режим"
+        case .font: return "Шрифт"
+        case .template: return "Шаблон карток"
+        }
+    }
+    var hint: String {
+        switch self {
+        case .accent: return "Вибери колір кнопок та акцентів."
+        case .mode: return "Світла або темна тема незалежно від макета."
+        case .font: return "Зразки шрифтів на демонстраційних числах."
+        case .template: return "Загальний шаблон для карток, які підтримують це налаштування."
+        }
+    }
+    fileprivate var choices: [FinamiAppearanceChoice] {
+        switch self {
+        case .accent:
+            return [.init(id: "preset", title: "За стилем", detail: "Колір обраного дизайну")] + FinamiAccentOption.all.map { .init(id: $0.key, title: $0.title, detail: $0.detail) }
+        case .mode:
+            return [.init(id: "preset", title: "За дизайном", detail: "Режим обраного стилю", icon: "paintpalette"),
+                    .init(id: "system", title: "Системний", detail: "Як у налаштуваннях iPhone", icon: "iphone"),
+                    .init(id: "light", title: "Світлий", icon: "sun.max"), .init(id: "dark", title: "Темний", icon: "moon.stars")]
+        case .font:
+            return [.init(id: "preset", title: "За дизайном"), .init(id: "default", title: "Системний"),
+                    .init(id: "rounded", title: "Rounded", detail: "Округлі форми"), .init(id: "serif", title: "Serif", detail: "Із засічками"), .init(id: "monospaced", title: "Monospaced", detail: "Однакова ширина символів")]
+        case .template:
+            return FinamiCardTemplate.allCases.map { .init(id: $0.rawValue, title: $0.rawValue) }
+        }
+    }
+    func current(_ p: AppearancePreferences) -> String {
+        switch self {
+        case .accent: return p.designAccent ?? (p.theme == "Preset" ? "preset" : "legacy")
+        case .mode: return p.mode
+        case .font: return p.font
+        case .template: return p.cardTemplate ?? FinamiCardTemplate.automatic.rawValue
+        }
+    }
+    func apply(_ key: String, to p: inout AppearancePreferences) {
+        guard choices.contains(where: { $0.id == key }) else { return }
+        switch self {
+        case .accent: p.selectFinamiAccent(key)
+        case .mode: p.mode = key
+        case .font: p.font = key
+        case .template: p.cardTemplate = key
+        }
+    }
+}
+
+struct FinamiAppearancePicker: View {
     @EnvironmentObject private var s: Store
-    private var selection: Binding<String> {
-        Binding(get: {
-            let p = s.db.preferences ?? .init()
-            return p.designAccent ?? (p.theme == "Preset" ? "preset" : "legacy")
-        }, set: { value in
-            guard value != "legacy" else { return }
-            s.changeAppearance { p in p.selectFinamiAccent(value) }
-        })
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var showing = false
+    let kind: FinamiAppearanceChoiceKind
+    private var p: AppearancePreferences { s.db.preferences ?? .init() }
+    private var design: FinamiDesign { FinamiDesign(rawValue: p.design ?? "Dark Classic") ?? .darkClassic }
+    private var selected: String { kind.current(p) }
+    private var selectedTitle: String {
+        if kind == .accent && selected == "legacy" { return "Попередній акцент" }
+        return kind.choices.first(where: { $0.id == selected })?.title ?? selected
     }
+    private var identifier: String { "qa.design." + kind.rawValue }
     var body: some View {
-        Picker("Акцент", selection: selection) {
-            Text("За стилем").tag("preset")
-            if selection.wrappedValue == "legacy" { Text("Попередній акцент").tag("legacy") }
-            ForEach(FinamiDesignPolicy.accents, id: \.self) { key in
-                Label(title(key), systemImage: "circle.fill").foregroundStyle(finamiDesignAccent(key) ?? .primary).tag(key)
+        Button { showing = true } label: {
+            HStack(spacing: 8) {
+                Text(kind.title).foregroundStyle(.primary)
+                Spacer(minLength: 4)
+                if kind == .accent { swatch(finamiResolvedAccent(p)) }
+                Text(selectedTitle).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            }.frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(kind.title)
+        .accessibilityValue(selectedTitle)
+        .accessibilityIdentifier(identifier)
+        .sheet(isPresented: $showing) {
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(kind.hint).font(.subheadline).foregroundStyle(.secondary)
+                        ForEach(kind.choices) { choice in
+                            Button {
+                                if s.changeAppearance({ prefs in kind.apply(choice.id, to: &prefs) }) { showing = false }
+                            } label: { choiceRow(choice) }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(choice.title)
+                            .accessibilityAddTraits(selected == choice.id ? .isSelected : [])
+                            .accessibilityIdentifier(identifier + ".option." + choice.id)
+                        }
+                    }.padding()
+                }
+                .background(finamiScreenBackground(p))
+                .navigationTitle(kind.title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Скасувати") { showing = false }.accessibilityIdentifier("qa.design.sheet.cancel") } }
             }
-        }.accessibilityIdentifier("qa.design.accent")
+            .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
     }
-    private func title(_ key: String) -> String {
-        ["gold":"Золотий", "blue":"Синій", "emerald":"Смарагдовий", "rose":"Рожевий", "violet":"Фіолетовий", "silver":"Срібний", "red":"Червоний", "cyan":"Бірюзовий"][key] ?? key
+    private func swatch(_ color: Color) -> some View {
+        Circle().fill(color).frame(width: 24, height: 24)
+            .overlay { Circle().strokeBorder(Color.primary.opacity(0.16), lineWidth: 1) }
+            .accessibilityHidden(true)
     }
+    private func choiceRow(_ choice: FinamiAppearanceChoice) -> some View {
+        HStack(spacing: 12) {
+            sample(choice).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(choice.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                if !choice.detail.isEmpty { Text(choice.detail).font(.caption).foregroundStyle(.secondary) }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: selected == choice.id ? "checkmark.circle.fill" : "circle")
+                .foregroundStyle(selected == choice.id ? finamiResolvedAccent(p) : Color.secondary)
+                .accessibilityHidden(true)
+        }
+        .padding(12).frame(minHeight: 52)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(selected == choice.id ? finamiResolvedAccent(p) : Color.primary.opacity(0.07), lineWidth: 1).allowsHitTesting(false) }
+        .contentShape(Rectangle())
+    }
+    @ViewBuilder private func sample(_ choice: FinamiAppearanceChoice) -> some View {
+        switch kind {
+        case .accent:
+            swatch(finamiDesignAccent(choice.id) ?? design.tint).frame(width: 54)
+        case .mode:
+            let dark = choice.id == "dark" || (choice.id == "preset" && design.scheme == .dark)
+            if choice.id == "system" {
+                Image(systemName: choice.icon).foregroundStyle(.primary).frame(width: 54, height: 36)
+            } else {
+                Image(systemName: choice.icon).foregroundStyle(dark ? Color.white : Color.black)
+                    .frame(width: 54, height: 36).background(dark ? Color(white: 0.15) : Color.white, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Color.secondary.opacity(0.35)) }
+            }
+        case .font:
+            Text("Aa 42").font(.system(.subheadline, design: sampleFont(choice.id)).weight(.semibold)).frame(minWidth: 54, minHeight: 36)
+        case .template:
+            Image(systemName: "creditcard.fill").foregroundStyle(.primary).frame(width: 54, height: 36)
+                .modifier(FinamiCardStyle(tint: finamiResolvedAccent(p), template: choice.id))
+        }
+    }
+    private func sampleFont(_ key: String) -> Font.Design {
+        switch key {
+        case "rounded": return .rounded
+        case "serif": return .serif
+        case "monospaced": return .monospaced
+        case "preset": return design.font
+        default: return .default
+        }
+    }
+}
+
+struct FinamiAccentPicker: View {
+    var body: some View { FinamiAppearancePicker(kind: .accent) }
 }

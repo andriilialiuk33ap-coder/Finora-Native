@@ -32,7 +32,8 @@ func finamiStatementConflict(_ batch:BankBatch, account:Account, accounts:[Accou
 // A confirmed balance at a specific instant anchors the opening without erasing historical rows.
 func finamiOpeningForAnchor(account:Account, operations:[Operation], net:Int64, at:Date) -> Int64? {
     var zero=account;zero.opening=0;zero.reconciliationDate=nil;zero.reconciliationNet=nil
-    let movement=FinamiLedgerIndex(operations:operations).balanceAt(zero,date:at)
+    guard let ledger = FinamiLedgerIndex(checking: operations, accounts: [zero]) else { return nil }
+    let movement = ledger.balanceAt(zero,date:at)
     let (opening,overflow)=net.subtractingReportingOverflow(movement)
     return !overflow && opening >= -1_000_000_000_000 && opening <= 1_000_000_000_000 ? opening:nil
 }
@@ -104,6 +105,21 @@ struct FinamiBalanceUndo: Codable {
     func restore(current:[Operation]) -> [Operation]? {current==after ? before:nil}
 }
 
+// View-local cache only. Live payload and history must match at commit.
+struct FinamiBalanceUndoCache {
+    private var payload: Data?
+    private var decoded: FinamiBalanceUndo?
+    mutating func refresh(_ data: Data?) {
+        guard payload != data else { return }
+        payload = data
+        decoded = data.flatMap { try? JSONDecoder().decode(FinamiBalanceUndo.self, from: $0) }
+    }
+    func active(data: Data?, current: [Operation]) -> FinamiBalanceUndo? {
+        guard payload == data, let decoded, decoded.restore(current: current) != nil else { return nil }
+        return decoded
+    }
+}
+
 func finamiFXRateText(_ rate:Decimal)->String {var input=rate;var rounded=Decimal();NSDecimalRound(&rounded,&input,8,.plain);return NSDecimalNumber(decimal:rounded).stringValue}
 
 func finamiGroupedTransfersPreserved(before:[Operation],after:[Operation])->Bool {
@@ -127,29 +143,55 @@ func finamiRedundantFXAdjustment(_ o:Operation,original:Operation,grouped:Operat
 func finamiIsRefundCandidate(_ o:Operation)->Bool {
     o.kind == .refund || (o.kind == .unclassifiedCredit && (o.bankType ?? "").range(of:"повернення",options:.caseInsensitive) != nil)
 }
+// A malformed linked entry blocks its original, never a fabricated balance.
+private func finamiRefundCapacityUsed(_ operations: [Operation], excluding: String) -> (used: [String: Int64], blocked: Set<String>) {
+    var used: [String: Int64] = [:]
+    var blocked = Set<String>()
+    for operation in operations where operation.id != excluding {
+        guard let id = operation.refundOriginalID, !blocked.contains(id) else { continue }
+        let amount = operation.sourceMinor ?? operation.amount
+        guard operation.kind == .refund || operation.isReimbursement,
+              amount > 0, amount <= FinamiLedgerBounds.amountLimit else {
+            blocked.insert(id); continue
+        }
+        let (sum, overflow) = (used[id] ?? 0).addingReportingOverflow(amount)
+        guard !overflow, sum <= FinamiLedgerBounds.amountLimit else {
+            blocked.insert(id); continue
+        }
+        used[id] = sum
+    }
+    return (used, blocked)
+}
 // Match and link only after user confirmation. This changes report categorization, never the ledger sign.
 func finamiRefundChoices(_ refund:Operation,operations:[Operation],merchantKey:(String)->String)->[Operation] {
-    let key=merchantKey(refund.note)
-    guard finamiIsRefundCandidate(refund),!key.isEmpty,refund.signedNative>0 else{return []}
-    var amounts:[String:Int64]=[:]
-    for o in operations where o.id != refund.id {if let id=o.refundOriginalID {amounts[id,default:0] += o.signedNative}}
-    return operations.filter{o in o.kind == .expense && o.account==refund.account && o.date<=refund.date && merchantKey(o.note)==key && -o.signedNative >= refund.signedNative+(amounts[o.id] ?? 0)}.sorted{$0.date>$1.date}
+    let key = merchantKey(refund.note)
+    let amount = refund.sourceMinor ?? refund.amount
+    guard finamiIsRefundCandidate(refund), !key.isEmpty, amount > 0,
+          amount <= FinamiLedgerBounds.amountLimit else { return [] }
+    let capacity = finamiRefundCapacityUsed(operations, excluding: refund.id)
+    return operations.filter { original in
+        let total = original.sourceMinor ?? original.amount
+        guard original.kind == .expense, original.id != refund.id,
+              original.account == refund.account, original.date <= refund.date,
+              merchantKey(original.note) == key, !capacity.blocked.contains(original.id),
+              total > 0, total <= FinamiLedgerBounds.amountLimit, amount <= total else { return false }
+        return (capacity.used[original.id] ?? 0) <= total - amount
+    }.sorted { $0.date > $1.date }
 }
-// A compensation is a distinct incoming operation, not a new debit or a bank refund.
+// A compensation is a distinct incoming operation, not a new debit or bank refund.
 // Require a same-currency UAH original, and share the cap with actual refunds.
 func finamiCompensationChoices(_ receipt: Operation, operations: [Operation], accounts: [Account]) -> [Operation] {
-    guard accounts.contains(where: { $0.id == receipt.account && $0.code == "UAH" }) else { return [] }
+    guard accounts.contains(where: { $0.id == receipt.account && $0.code == "UAH" }),
+          receipt.amount > 0, receipt.amount <= FinamiLedgerBounds.amountLimit,
+          (receipt.sourceMinor ?? receipt.amount) == receipt.amount else { return [] }
     let uah = Set(accounts.filter { $0.code == "UAH" }.map(\.id))
-    var used: [String:Int64] = [:]
-    for o in operations where o.id != receipt.id {
-        if let id = o.refundOriginalID {
-            let (sum, overflow) = (used[id] ?? 0).addingReportingOverflow(max(0,o.signedNative))
-            used[id] = overflow ? Int64.max : sum
-        }
-    }
+    let capacity = finamiRefundCapacityUsed(operations, excluding: receipt.id)
     return operations.filter { original in
-        uah.contains(original.account) && finamiCanCompensate(receipt, original) &&
-        (used[original.id] ?? 0) <= original.amount - receipt.amount
+        guard uah.contains(original.account), !capacity.blocked.contains(original.id),
+              original.amount > 0, original.amount <= FinamiLedgerBounds.amountLimit,
+              (original.sourceMinor ?? original.amount) == original.amount,
+              finamiCanCompensate(receipt, original) else { return false }
+        return (capacity.used[original.id] ?? 0) <= original.amount - receipt.amount
     }.sorted { $0.date > $1.date }
 }
 // Available is not necessarily the accounting balance: holds and reserved funds may differ.

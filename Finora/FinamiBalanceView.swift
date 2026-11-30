@@ -12,6 +12,7 @@ struct FinamiBalanceView: View {
     @State private var confirm=false
     @State private var savedAnchor = false
     @State private var confirmedVersion:UInt64? = nil
+    @State private var undoCache = FinamiBalanceUndoCache()
     @State private var anchorDate=Date()
     @State private var anchorText=""
     @State private var anchorKind="net"
@@ -72,7 +73,7 @@ struct FinamiBalanceView: View {
             if mode=="group" {groupSection} else {destinationSection}
             if mode=="move" {batchSection}
             if mode=="anchor" {anchorSection} else {selectionSection;previewSection}
-            if let data=s.db.reconciliationUndo,let undo=try? JSONDecoder().decode(FinamiBalanceUndo.self,from:data),undo.restore(current:s.db.operations) != nil {
+            if undoCache.active(data: s.db.reconciliationUndo, current: s.db.operations) != nil {
                 Section("Скасування") {Button("Скасувати останню звірку",role:.destructive){undoLast()};Text("Доступно, доки історія операцій не змінилася.").font(.caption)}
             }
         }
@@ -95,7 +96,11 @@ struct FinamiBalanceView: View {
             }
         }
         .navigationTitle(mode == "anchor" ? "Звірити баланс" : "Розумна звірка")
-        .onAppear { if mode=="anchor",anchorAccount?.isCredit == true,anchorText.isEmpty,usedText.isEmpty { anchorKind="components" } }
+        .onAppear {
+            undoCache.refresh(s.db.reconciliationUndo)
+            if mode=="anchor",anchorAccount?.isCredit == true,anchorText.isEmpty,usedText.isEmpty { anchorKind="components" }
+        }
+        .onChange(of: s.db.reconciliationUndo) { data in undoCache.refresh(data) }
         .onChange(of:mode){_ in savedAnchor=false;selected=[];destination=""}
         .onChange(of:batch){_ in selected=[]}
         .onChange(of:destination){_ in savedAnchor=false;anchorText="";availableText="";ownText="0";usedText="";anchorKind=anchorAccount?.isCredit == true ? "components" : "net";acceptEstimate=false}
@@ -110,7 +115,7 @@ struct FinamiBalanceView: View {
         .confirmationDialog("Підтвердити зміни фінансової бази?",isPresented:$confirm){Button("Застосувати"){apply()}}
     }
     private var groupSection:some View {Section("Валютний переказ") {
-        Picker("Переказ USD → UAH",selection:$transferID){Text("Обрати").tag("");ForEach(transfers){o in Text(o.date.formatted(date:.abbreviated,time:.shortened)+" · "+s.visibleMoney(o.sourceMinor ?? 0,"USD")).tag(o.id)}}
+        Picker("Переказ USD → UAH",selection:$transferID){Text("Обрати").tag("");ForEach(transfers){o in Text(o.date.formatted(date:.abbreviated,time:.shortened)+" · "+(s.operationAmountsMasked(o) ? "••••" : s.visibleMoney(o.sourceMinor ?? 0,"USD"))).tag(o.id)}}
         if let t=transfer {Text("Призначення: "+s.accountName(t.destination));Text("Вибери лише банківські зарахування, які дійсно є частинами цього обміну, навіть якщо вони помилково на іншому рахунку. Усі ключі залишаться у переказі. Окремі комісії не видаляються автоматично.").font(.caption)}
     }}
     private var destinationSection:some View {Section("Рахунок") {Picker("Рахунок",selection:$destination){Text("Обрати").tag("");ForEach(banks){a in Text(a.name).tag(a.id)}}.accessibilityIdentifier("qa.reconcile.account")}}
@@ -120,19 +125,27 @@ struct FinamiBalanceView: View {
         if mode=="move" {Button("Вибрати всі з пакета"){selected=Set(candidates.map(\.id))}}
         if mode=="group",!groupSuggestion.isEmpty {Button("Запропонована група · \(groupSuggestion.count) рядків"){selected=Set(groupSuggestion.map(\.id))};Text("Суми близькі до ручного переказу. Перевір усі зарахування перед підтвердженням.").font(.caption)}
         Button("Очистити вибір"){selected=[]}
-        ForEach(candidates){o in Toggle(isOn:Binding(get:{selected.contains(o.id)},set:{if $0 {selected.insert(o.id)}else{selected.remove(o.id)}})){VStack(alignment:.leading){Text(o.note.isEmpty ? o.kind.title:finamiMerchantDisplay(o.note));Text(s.accountName(o.account)+" · "+o.date.formatted(date:.abbreviated,time:.shortened)+" · "+s.visibleMoney(o.signedNative)).font(.caption)}}}
+        ForEach(candidates){o in Toggle(isOn:Binding(get:{selected.contains(o.id)},set:{if $0 {selected.insert(o.id)}else{selected.remove(o.id)}})){VStack(alignment:.leading){Text(o.note.isEmpty ? o.kind.title:finamiMerchantDisplay(o.note));Text(s.accountName(o.account)+" · "+o.date.formatted(date:.abbreviated,time:.shortened)+" · "+(s.operationAmountsMasked(o) ? "••••" : s.visibleMoney(o.signedNative))).font(.caption)}}}
     }}
     @ViewBuilder private var previewSection:some View {if let p=proposal {Section("Баланси до → після") {
-        let old=FinamiLedgerIndex(operations:s.db.operations),new=FinamiLedgerIndex(operations:p)
-        ForEach(s.db.accounts.filter{old.balance($0) != new.balance($0)}) {a in VStack(alignment:.leading){Text(a.name);Text(s.visibleMoney(old.balance(a),a.code)+" → "+s.visibleMoney(new.balance(a),a.code)).font(.caption)}}
+        if let new = FinamiLedgerIndex(checking: p, accounts: s.db.accounts) {
+        let old = FinamiLedgerIndex(operations: s.db.operations, accounts: s.db.accounts)
+        if s.privacyPolicy.masksAggregates {
+            Text("Числові зміни балансу приховано.").font(.caption).foregroundStyle(.secondary)
+        } else {
+            ForEach(s.db.accounts.filter{old.balance($0) != new.balance($0)}) {a in VStack(alignment:.leading){Text(a.name);Text(s.visibleMoney(old.balance(a),a.code)+" → "+s.visibleMoney(new.balance(a),a.code)).font(.caption)}}
+        }
         if mode=="group",let t=transfer,let grouped=p.first(where:{$0.id==t.id}) {
-            LabeledContent("Фактичне зарахування",value:s.visibleMoney(grouped.destinationMinor ?? grouped.amount))
+            LabeledContent("Фактичне зарахування",value:s.privacyPolicy.masksAggregates ? "••••" : s.visibleMoney(grouped.destinationMinor ?? grouped.amount))
             if !adjustmentCandidates.isEmpty {
-                Picker("Ручна різниця курсу",selection:$redundantAdjustment){Text("Залишити всі комісії").tag("");ForEach(adjustmentCandidates){o in Text("Вже враховано: "+s.visibleMoney(o.amount)+" · "+o.note).tag(o.id)}}
+                Picker("Ручна різниця курсу",selection:$redundantAdjustment){Text("Залишити всі комісії").tag("");ForEach(adjustmentCandidates){o in Text("Вже враховано: "+(s.privacyPolicy.masksAggregates ? "••••" : s.visibleMoney(o.amount))+" · "+o.note).tag(o.id)}}
                 Text("Вилучай ручну різницю лише якщо це та сама різниця, вже врахована у фактичному зарахуванні, а не окрема комісія біржі.").font(.caption)
             }
         }
         Button("Підтвердити звірку"){confirmedVersion=s.databaseVersion;confirm=true}
+        } else {
+            Label("Чернетка перевищує безпечні фінансові межі. Звірку не можна зберегти.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+        }
     }}}
     private var anchorSection:some View {Section("Контрольний баланс на дату") {
         DatePicker("Дата і час",selection:$anchorDate,in:...Date())
@@ -210,10 +223,16 @@ struct FinamiBalanceView: View {
             }
             return
         }
-        guard let p=proposal,let data=try? JSONEncoder().encode(FinamiBalanceUndo(before:s.db.operations,after:p)) else{return}
+        guard let p=proposal, FinamiLedgerBounds.supports(operations: p, accounts: s.db.accounts),let data=try? JSONEncoder().encode(FinamiBalanceUndo(before:s.db.operations,after:p)) else{return}
         if s.change({$0.operations=p;$0.reconciliationUndo=data}) {selected=[];transferID=""}
     }
-    private func undoLast(){guard let data=s.db.reconciliationUndo,let undo=try? JSONDecoder().decode(FinamiBalanceUndo.self,from:data),let restored=undo.restore(current:s.db.operations) else{return};s.change{$0.operations=restored;$0.reconciliationUndo=nil}}
+    private func undoLast() {
+        guard let undo = undoCache.active(data: s.db.reconciliationUndo, current: s.db.operations) else {
+            s.error = "Історія або запис звірки змінилися. Скасування недоступне."
+            return
+        }
+        s.change { $0.operations = undo.before; $0.reconciliationUndo = nil }
+    }
 }
 
 struct FinamiFXEditor:View {
