@@ -59,3 +59,4 @@ bash Tests/check-build118.sh
 bash Tests/check-build119.sh
 bash Tests/check-build120.sh
 bash Tests/check-build121.sh
+bash Tests/check-build122.sh

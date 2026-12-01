@@ -157,16 +157,50 @@ final class FinamiUITests: XCTestCase {
             app.swipeUp(); capture("design-module-" + key + "-below")
         }
     }
+    // Titles about overspending reveal something about hidden amounts.
+    private var revealingText: XCUIElement {
+        let words = ["перевищ", "не вистачить", "більше, ніж отримано"]
+        let rules = words.map { NSPredicate(format: "label CONTAINS[c] %@", $0) }
+        return app.descendants(matching: .any).matching(NSCompoundPredicate(orPredicateWithSubpredicates: rules)).firstMatch
+    }
     func testNewHomesHideAmountsAndCharts() {
-        launchConcept("horizon", ["--finami-qa-masked-account"])
-        let total = homeElement("qa.home.total")
-        visible(total); XCTAssertTrue(total.label.contains("••••"))
-        XCTAssertFalse(homeElement("qa.horizon.chart").exists, "A chart would show hidden amounts")
-        capture("design-flow-hidden")
-        launchConcept("split", ["--finami-qa-masked-account"])
-        let closing = homeElement("qa.split.closing")
-        visible(closing); XCTAssertTrue(closing.label.contains("••••"))
-        capture("design-module-hidden")
+        // With visible amounts the same data shows these titles, so the checks below really test something.
+        for key in ["mosaic", "stack"] {
+            launchConcept(key, ["--finami-qa-overspent"])
+            visible(homeElement("qa.home.total"))
+            visible(revealingText)
+            capture("design-overspent-" + key)
+        }
+        for key in ["horizon", "route", "stack", "bars", "mosaic", "heat", "levels", "split"] {
+            launchConcept(key, ["--finami-qa-overspent", "--finami-qa-masked-account"])
+            let total = homeElement("qa.home.total")
+            visible(total); XCTAssertTrue(total.label.contains("••••"), key + " must hide its total")
+            XCTAssertFalse(revealingText.exists, key + " must not reveal that too much was spent")
+            if key == "horizon" { XCTAssertFalse(homeElement("qa.horizon.chart").exists, "A chart would show hidden amounts") }
+            if key == "stack" { visible(homeElement("qa.stack.hidden")) }
+            if key == "split" {
+                let closing = homeElement("qa.split.closing")
+                visible(closing); XCTAssertTrue(closing.label.contains("••••"))
+            }
+            capture("design-hidden-" + key)
+        }
+    }
+    func testCategoryOrderIsHiddenInOlderDesigns() {
+        for key in ["original", "bento"] {
+            launchConcept(key, ["--finami-qa-masked-account"])
+            let note = homeElement("qa.categories.hidden")
+            for _ in 0..<10 { if note.exists { break }; app.swipeUp() }
+            visible(note); capture("categories-hidden-" + key)
+        }
+    }
+    func testPaymentWithoutRateStaysOnNewHomes() {
+        for key in ["horizon", "route", "mosaic", "heat", "levels", "split"] {
+            launchConcept(key, ["--finami-qa-dollar-payment"])
+            visible(homeElement("qa.home.total"))
+            let payment = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "QA Dollars")).firstMatch
+            visible(payment)
+            capture("design-dollars-" + key)
+        }
     }
     func testWalletCardSelectionPersists() {
         launchConcept("wallet")

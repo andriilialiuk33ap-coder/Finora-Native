@@ -82,6 +82,7 @@ check(compared == 2_160, "all 2160 daily balances are the same, with transfers, 
 check(FinamiLedgerIndex(operations: []).balances(Account(id: "a", name: "A"), at: []).isEmpty, "no moments, no balances")
 
 // The example of the mockups.
+func toPay(_ plan: FinamiHomePlan) -> Int64 { plan.rows.filter(\.isPayment).reduce(0) { $0 - $1.event.amount } }
 let daily: [Int64] = [620, 410, 5200, 350, 780, 940, 1430, 1120, 460, 870, 390, 720, 1010, 1687, 1000, 640, 312, 1061]
 let primary = Account(id: "main", name: "Main", opening: 3_930_000), savings = Account(id: "savings", name: "Savings", opening: 1_800_000)
 let coins = Account(id: "wallet", name: "Cash", opening: 435_000), credit = Account(id: "credit", name: "Credit", opening: -360_000, accountType: "credit", creditLimit: 3_000_000)
@@ -105,9 +106,9 @@ func history(_ operations: [Operation], _ accounts: [Account] = accounts, rate: 
 }
 let payments = [due("laptop", "Laptop", 150_000, at(11, 20)), due("music", "Netflix", 17_900, at(11, 23)), due("internet", "Internet", 30_000, at(11, 25))]
 let example = plan(base(journal), payments), home = FinamiHomePlan(example, month: month)!
-check(home.opening == 8_465_000 && home.closing == 8_267_100 && home.payments == 197_900, "84 650 today, 82 671 after payments of 1 979")
+check(home.opening == 8_465_000 && home.closing == 8_267_100 && toPay(home) == 197_900, "84 650 today, 82 671 after payments of 1 979")
 check(home.rows.map(\.balance) == [8_315_000, 8_297_100, 8_267_100] && home.rows.allSatisfy(\.isPayment), "the balance after every payment")
-check(home.days.count == 13 && home.days.first! == home.opening && home.days.last! == home.closing && home.unknown == 0, "every day until the end of the month, without daily spending")
+check(home.days.count == 13 && home.days.first! == home.opening && home.days.last! == home.closing && home.isComplete, "every day until the end of the month, without daily spending")
 let past = history(journal)
 check(past.values.count == 18 && past.values[9] == 9_147_000 && past.values[17] == home.opening, "91 470 at the end of the 10th, and the same money today as in the forecast")
 
@@ -118,11 +119,11 @@ check(afterMonth.closing == home.closing && history(december).values == past.val
 let planned = journal + [Operation(id: "planned", kind: .expense, amount: 10_000, date: at(11, 24), note: "Shoes", account: "main")]
 let withPlanned = FinamiHomePlan(plan(base(planned), payments), month: month)!
 check(withPlanned.opening == home.opening && withPlanned.closing == home.closing - 10_000 && withPlanned.rows.count == 4, "an operation on the 24th is in the forecast and not in today")
-check(withPlanned.rows.filter { !$0.isPayment }.map(\.event.operation) == ["planned"] && withPlanned.payments == 197_900, "and it is not a payment")
+check(withPlanned.rows.filter { !$0.isPayment }.map(\.event.operation) == ["planned"] && toPay(withPlanned) == 197_900, "and it is not a payment")
 let recorded = journal + [Operation(id: "music", kind: .expense, amount: 17_900, date: at(11, 23), note: "Netflix", account: "main")]
 check(FinamiHomePlan(plan(base(recorded), payments), month: month)!.closing == home.closing, "a payment that is already in the journal is counted once")
 let late = FinamiHomePlan(plan(base(journal), [due("late", "Late", 20_000, at(11, 12))]), month: month)!
-check(late.opening == 8_465_000 && late.days[0] == 8_445_000 && late.rows[0].event.kind == .overdue && late.payments == 20_000, "a missed payment is expected today")
+check(late.opening == 8_465_000 && late.days[0] == 8_445_000 && late.rows[0].event.kind == .overdue && toPay(late) == 20_000, "a missed payment is expected today")
 check(FinamiHomePlan(plan(base(journal), []), month: month)!.rows.isEmpty, "without payments nothing changes")
 
 // Nothing incomplete or old is shown as a forecast.
