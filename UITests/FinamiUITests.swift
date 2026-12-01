@@ -116,10 +116,16 @@ final class FinamiUITests: XCTestCase {
         let selected = app.staticTexts["qa.wallet.selected.qa-concept-cash"]
         visible(selected); capture("wallet-cash-selected")
         app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch()
+        // The fixture itself must survive the relaunch; distinguish that from selection loss.
+        visible(app.staticTexts["qa.wallet.total"])
         visible(selected)
         let other = app.buttons["qa.wallet.account.qa-concept-card"]
         visible(other); other.tap()
-        visible(app.staticTexts["qa.wallet.selected.qa-concept-card"])
+        let cardSelected = app.staticTexts["qa.wallet.selected.qa-concept-card"]
+        visible(cardSelected)
+        app.terminate(); app.launch()
+        visible(app.staticTexts["qa.wallet.total"])
+        visible(cardSelected)
     }
     func testAccountVisibilityHidesAndShowsOnHome() {
         launchConcept("wallet", ["--finami-qa-hidden-account"])

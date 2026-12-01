@@ -22,6 +22,18 @@ enum FinamiQAFixtures {
           }
         }
     }
+    // Store calls this only after validation and refund-link synchronization.
+    // A selection in @AppStorage alone does not write the synthetic ledger.
+    // Persist the initial fixture so a launch without --finami-qa-reset can reopen it.
+    static func persistIfMissing(_ loaded: Database, file: URL, arguments: [String] = ProcessInfo.processInfo.arguments) throws {
+        guard arguments.contains("--finami-qa"),
+              file.deletingLastPathComponent().lastPathComponent == "FinamiUITestData",
+              !FileManager.default.fileExists(atPath: file.path) else { return }
+        try FinamiDiskWriteGate.withLock(file: file) {
+            guard !FileManager.default.fileExists(atPath: file.path) else { return }
+            try JSONEncoder().encode(loaded).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        }
+    }
     static func populate(_ loaded: inout Database, file: URL) throws {
         let manager = FileManager.default
         if ProcessInfo.processInfo.arguments.contains("--finami-qa"), !manager.fileExists(atPath:file.path) {

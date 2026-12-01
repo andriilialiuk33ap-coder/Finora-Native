@@ -20,6 +20,8 @@ import Foundation
 SWIFT
 # Compile the actual production method, not a duplicate implementation.
 sed -n '/^  func loadDatabase() async {/,/^  @discardableResult func change/p' Finora/FinamiStore.swift | sed '$d' >> "$tmp/Load.swift"
+# Compile the real simulator-only persistence method with the existing model fixtures.
+{ echo 'import Foundation'; echo 'enum FinamiQAFixtures {'; sed -n '/^    static func persistIfMissing(/,/^    static func populate(/p' Finora/FinamiQAFixtures.swift | sed '$d'; echo '}'; } > "$tmp/QAPersistence.swift"
 cat >> "$tmp/Load.swift" <<'SWIFT'
 }
 @main struct Harness {
@@ -93,8 +95,32 @@ cat >> "$tmp/Load.swift" <<'SWIFT'
     await reopened.loadDatabase()
     precondition(reopened.db.scanFileHashes == migrated.db.scanFileHashes && reopened.db.scanImages == nil)
     print("PASS: actual startup reopens migrated database without remigration")
+    // A synthetic wallet may only change AppStorage, not the ledger.
+    let qaFolder = folder.appendingPathComponent("FinamiUITestData", isDirectory: true)
+    try FileManager.default.createDirectory(at: qaFolder, withIntermediateDirectories: true)
+    let qaURL = qaFolder.appendingPathComponent("Finora.json")
+    var qa = Database(); qa.budget = 12345
+    qa.accounts = [Account(id: "qa-card", name: "QA card"), Account(id: "qa-cash", name: "QA cash")]
+    qa.preferences = AppearancePreferences(); qa.preferences?.theme = "Wallet Stack"
+    try FinamiQAFixtures.persistIfMissing(qa, file: qaURL, arguments: ["--finami-qa", "--finami-qa-reset"])
+    let qaReopened = Store(qaURL)
+    await qaReopened.loadDatabase()
+    precondition(qaReopened.ready && qaReopened.db.accounts.map(\.id) == ["qa-card", "qa-cash"] && qaReopened.db.preferences?.theme == "Wallet Stack" && qaReopened.db.budget == 12345)
+    print("PASS: synthetic QA ledger and appearance survive reopening without a financial mutation")
+    let qaBytes = try Data(contentsOf: qaURL)
+    qa.budget = 999
+    try FinamiQAFixtures.persistIfMissing(qa, file: qaURL, arguments: ["--finami-qa"])
+    let unchangedQA = try Data(contentsOf: qaURL)
+    precondition(unchangedQA == qaBytes)
+    print("PASS: an existing QA ledger is never overwritten by the seed")
+    let nonQAURL = folder.appendingPathComponent("not-qa.json")
+    try FinamiQAFixtures.persistIfMissing(qa, file: nonQAURL, arguments: ["--finami-qa"])
+    let noArgumentURL = qaFolder.appendingPathComponent("no-argument.json")
+    try FinamiQAFixtures.persistIfMissing(qa, file: noArgumentURL, arguments: [])
+    precondition(!FileManager.default.fileExists(atPath: nonQAURL.path) && !FileManager.default.fileExists(atPath: noArgumentURL.path))
+    print("PASS: QA persistence is restricted to QA arguments and directory")
   }
 }
 SWIFT
-swiftc -swift-version 5 -warnings-as-errors "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/AutomationCore.swift Finora/FinamiScanCore.swift Finora/FinamiDatabaseSafety.swift Finora/FinamiAppearanceStorage.swift Finora/FinamiScanFiles.swift Finora/FinamiScanStorage.swift Finora/FinamiSnapshotPolicy.swift Tests/StorageTestSupport.swift "$tmp/Load.swift" -o "$tmp/load"
+swiftc -swift-version 5 -warnings-as-errors "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/AutomationCore.swift Finora/FinamiScanCore.swift Finora/FinamiDatabaseSafety.swift Finora/FinamiAppearanceStorage.swift Finora/FinamiScanFiles.swift Finora/FinamiScanStorage.swift Finora/FinamiSnapshotPolicy.swift Tests/StorageTestSupport.swift "$tmp/QAPersistence.swift" "$tmp/Load.swift" -o "$tmp/load"
 "$tmp/load"

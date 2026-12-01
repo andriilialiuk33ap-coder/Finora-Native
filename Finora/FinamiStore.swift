@@ -259,6 +259,9 @@ import UserNotifications
         try FinamiDatabaseSafety.validate(loaded)
         // Restore derived report labels using the same rules as JSON restore.
         guard finamiSynchronizeRefundLinks(&loaded.operations) else { throw FinamiDatabaseSafety.Failure.refundLink }
+        #if DEBUG && targetEnvironment(simulator)
+        try FinamiQAFixtures.persistIfMissing(loaded, file: file)
+        #endif
         let (migrated, migrationWarning) = FinamiScanStorage.migrateOnLoad(loaded, file: file)
         let warnings = [warning, migrationWarning].compactMap { $0 }.joined(separator: " · ")
         return (migrated, warnings.isEmpty ? nil : warnings)
