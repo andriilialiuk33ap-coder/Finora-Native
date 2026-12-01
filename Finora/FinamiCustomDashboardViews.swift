@@ -298,13 +298,15 @@ struct DashboardTile: View {
         }
     }
     var categoryGroups: [(key: String, value: Int64)] {
-        metrics.categories.filter { item.categorySelection?.contains($0.key) ?? true }
+        // Even the order of the categories would reveal something about hidden amounts.
+        masked ? [] : metrics.categories.filter { item.categorySelection?.contains($0.key) ?? true }
     }
     var categories: some View {
         let groups = categoryGroups
         let total = groups.reduce(Int64(0)) { $0 + $1.value }
         return VStack(alignment: .leading, spacing: 11) {
-            if groups.isEmpty { detail("Немає витрат за період") }
+            if masked { detail(finamiHiddenCategoriesText).accessibilityIdentifier("qa.categories.hidden") }
+            else if groups.isEmpty { detail("Немає витрат за період") }
             else if compact { amount(item.categorySelection == nil ? exp : total); detail("Категорій: \(groups.count)") }
             else {
                 amount(item.categorySelection == nil ? exp : total)

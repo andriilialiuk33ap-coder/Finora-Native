@@ -68,6 +68,10 @@ struct FinamiCashSnapshot: Equatable {
     // One-time income dated today or earlier. It is not added either.
     var past = 0
     var unknown = 0
+    // Scheduled payments that are a part of unknown. unpriced: the journal does not confirm them, so they are still to be paid.
+    // unpricedRecorded: it does. Only the cautious forecast would count them again.
+    var unpriced: [String] = []
+    var unpricedRecorded = 0
     // false: a date could not be calculated, so there is no forecast at all.
     var complete = true
     var movable: [FinamiCashEvent] = []
@@ -214,8 +218,12 @@ func finamiCashPlan(_ input: FinamiCashInput, calendar: Calendar = .current, isC
             let recorded = Set(pairs.filter(\.confirmed).map(\.record))
             expenses.removeAll { $0.operation.map { recorded.contains($0) } ?? false }
             for item in due {
-                guard let value = item.value else { result.unknown += 1; continue }
                 let late = item.record.date < base.today, known = confirmed.contains(item.record.id)
+                guard let value = item.value else {
+                    result.unknown += 1
+                    if known { result.unpricedRecorded += 1 } else { result.unpriced.append(item.record.id) }
+                    continue
+                }
                 if known { result.matched.append(item.title) } else {
                     if similar.contains(item.record.id) { result.similar.append(item.title) }
                     let (sum, overflow) = result.payments.addingReportingOverflow(value)

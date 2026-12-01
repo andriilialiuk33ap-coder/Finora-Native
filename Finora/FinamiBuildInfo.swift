@@ -1,7 +1,7 @@
 import Foundation
 
 enum FinamiBuildInfo {
-    static let edition = "Development Candidate · Original Design 4.0 · Build 121"
+    static let edition = "Development Candidate · Original Design 4.0 · Build 122"
     static var version: String {
         let b = Bundle.main
         let version = b.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"

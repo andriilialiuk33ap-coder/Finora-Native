@@ -175,14 +175,17 @@ struct FinamiConceptDashboard: View {
         }
     }
     private func categories(_ item: DashboardItem) -> some View {
-        let groups = metrics.categories.filter { item.categorySelection?.contains($0.key) ?? true }
+        // Even the order of the categories would reveal something about hidden amounts.
+        let hidden = masked(item)
+        let groups = hidden ? [] : metrics.categories.filter { item.categorySelection?.contains($0.key) ?? true }
         let count = max(1,min(30,item.categoryCount ?? (item.size == .large ? 10 : 4)))
         let visible = Array(groups.prefix(count))
         let total = groups.reduce(Int64(0)) { $0 + $1.value }
         return VStack(alignment:.leading,spacing:11) {
             header(item,pro ? "Категорії та ліміти" : "Категорії витрат")
-            if pro { HStack { Text("КАТЕГОРІЯ / ЛІМІТ"); Spacer(); Text("СУМА / СТАТУС") }.font(.caption2.weight(.semibold)).foregroundStyle(.secondary) }
-            if groups.isEmpty { Text("Немає витрат за період").font(.caption).foregroundStyle(.secondary) }
+            if pro && !hidden { HStack { Text("КАТЕГОРІЯ / ЛІМІТ"); Spacer(); Text("СУМА / СТАТУС") }.font(.caption2.weight(.semibold)).foregroundStyle(.secondary) }
+            if hidden { Text(finamiHiddenCategoriesText).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("qa.categories.hidden") }
+            else if groups.isEmpty { Text("Немає витрат за період").font(.caption).foregroundStyle(.secondary) }
             else {
                 Text(value(item.categorySelection == nil ? metrics.expense : total,item)).font(.title2.bold()).monospacedDigit()
                 if design == .bentoFocus && !masked(item) && s.db.preferences?.noCharts == false && total > 0 {

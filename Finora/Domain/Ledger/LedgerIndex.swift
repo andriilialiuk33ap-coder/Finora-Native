@@ -48,6 +48,8 @@ struct FinamiLedgerIndex {
   private var histories: [String: [Operation]] = [:]
   private var anchors: [String: Date] = [:]
   private var anchoredDeltas: [String: Int64] = [:]
+  // The latest date of every account, also of bank parts.
+  private var latest: [String: Date] = [:]
   // For Store data that already passed FinamiDatabaseSafety. For an unvalidated
   // proposal use checking:accounts: and query only those checked accounts.
   init?(checking operations: [Operation], accounts: [Account]) {
@@ -66,6 +68,9 @@ struct FinamiLedgerIndex {
   // Current and historical positions use exactly the same native movement rules.
   private mutating func record(_ o: Operation, account: String) {
     histories[account, default: []].append(o)
+    var last = o.date
+    for part in o.groupedBankParts ?? [] { last = max(last, part.date) }
+    if last > (latest[account] ?? .distantPast) { latest[account] = last }
     deltas[account, default: 0] += Self.movement(o, account: account, after: nil, until: nil)
     if let anchor = anchors[account] {
       anchoredDeltas[account, default: 0] += Self.movement(o, account: account, after: anchor, until: nil)
@@ -96,6 +101,12 @@ struct FinamiLedgerIndex {
       return net-rows.reduce(0){$0+Self.movement($1,account:a.id,after:date,until:anchor)}
     }
     return a.opening+rows.reduce(0){$0+Self.movement($1,account:a.id,after:nil,until:date)}
+  }
+  /// The same as balanceAt. Usually nothing is dated after today, and then the history is not read again. Without later
+  /// operations the balance cannot change, so this is also true before a control balance with a later date.
+  func balanceUntil(_ a: Account, date: Date) -> Int64 {
+    if let last = latest[a.id], last > date { return balanceAt(a, date: date) }
+    return balance(a)
   }
   func history(_ id: String) -> [Operation] { histories[id] ?? [] }
 }
