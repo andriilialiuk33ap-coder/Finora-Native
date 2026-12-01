@@ -27,7 +27,7 @@ struct FinamiBankContractSnapshot: Codable, Equatable {
   var opened: Date?
   var finalDue: Date?
 }
-struct Obligation: Codable, Identifiable {
+struct Obligation: Codable, Identifiable, Equatable {
   var id = UUID().uuidString
   var kind: ObligationKind = .goal
   var name = ""
@@ -36,6 +36,8 @@ struct Obligation: Codable, Identifiable {
   var monthly: Int64 = 0
   var due = Date()
   var creditContractSuffix: String? = nil
+  // See FinamiContractIdentity. nil = not known, so the digits alone confirm nothing.
+  var creditBank: String? = nil
   var scanFingerprint: String? = nil
   var scanImageID: String? = nil
   var scanSourceIDs: [String]? = nil
@@ -43,6 +45,8 @@ struct Obligation: Codable, Identifiable {
   var confirmedSchedule: [FinamiScheduleRow]? = nil
   var currentDuePaid: Int64? = nil
   var bankContractSnapshot: FinamiBankContractSnapshot? = nil
+  // Agreed payment day (29...31) while a shorter month shows an earlier date. nil = the day of due.
+  var dueDay: Int? = nil
   var remaining: Int64 { max(0, target - paid) }
   var nextCharge: Int64 {
     if let rows = confirmedSchedule { return rows.first?.amount ?? 0 }
@@ -101,4 +105,10 @@ struct FinamiObligationUndo: Codable {
   var renewedReminders: [PersonalReminder]
   var beforeSchedule: [FinamiScheduleRow]? = nil
   var afterSchedule: [FinamiScheduleRow]? = nil
+  // Missing in records saved before Build 108. Present even when both days are nil.
+  var dueDay: FinamiDueDayUndo? = nil
+}
+struct FinamiDueDayUndo: Codable, Equatable {
+  var before: Int?
+  var after: Int?
 }

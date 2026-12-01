@@ -398,7 +398,7 @@ struct BankReview: View {
     }
     func category(_ row: BankRow) -> String {
         let k = kind(row); guard k.isReportCategory else {return "Без категорії"}
-        let byName = suggestedCategory(row.note,kind:k,database:s.db)
+        let byName = s.smartCategory(row.note, kind: k)
         if byName != "Без категорії" {return byName}
         let allowed = k == .income ? s.db.incomeCategories.filter { !(s.db.hiddenIncomeCategories ?? []).contains($0) } : s.db.expenseCategories.filter { !(s.db.hiddenExpenseCategories ?? []).contains($0) }
         if let c = row.categoryHint, allowed.contains(c) {return c}
@@ -449,15 +449,19 @@ struct ReceiptScanView: View {
             PhotosPicker(selection:$item,matching:.images){Label("Обрати фото або скриншот",systemImage:"photo.on.rectangle")}
             if busy {ProgressView()};TextField("Магазин",text:$merchant);TextField("Сума, грн",text:$amount).keyboardType(.decimalPad)
             if !recognized.isEmpty {Section("Розпізнаний текст"){Text(recognized).font(.caption).textSelection(.enabled)}}
-            Button("Перевірити та створити витрату"){guard let n=cents(amount),n>0 else{return};edit=Operation(kind:.expense,amount:n,category:suggestedCategory(merchant,kind:.expense,database:s.db),note:merchant,account:s.db.accounts.first(where:{$0.code == "UAH"})?.id ?? cash)}.disabled((cents(amount) ?? 0)<=0)
+            Button("Перевірити та створити витрату"){guard let n=cents(amount),n>0 else{return};edit=Operation(kind:.expense,amount:n,category:s.smartCategory(merchant, kind: .expense),note:merchant,account:s.db.accounts.first(where:{$0.code == "UAH"})?.id ?? cash)}.disabled((cents(amount) ?? 0)<=0)
             Text("Розпізнавання Vision на пристрої. Перевір суму та дату перед збереженням. Якщо платіж уже є у виписці, не створюй другий.").font(.caption)
-        }.navigationTitle("Сканер чеків").sheet(item:$edit){OpEditor(original:$0)}.onChange(of:item){new in guard let new else{return};busy=true;Task{defer{busy=false};do{guard let data=try await new.loadTransferable(type:Data.self),data.count<=25_000_000 else{throw BankFailure.format};let lines=try await Task.detached(priority:.userInitiated){() throws -> [String] in let req=VNRecognizeTextRequest();req.recognitionLevel = .accurate;let available=try req.supportedRecognitionLanguages();req.recognitionLanguages=["uk-UA","en-US","ru-RU"].filter{available.contains($0)};try VNImageRequestHandler(data:data,options:[:]).perform([req]);return (req.results ?? []).compactMap{$0.topCandidates(1).first?.string}}.value;recognized=lines.joined(separator:"\n");merchant=lines.first ?? "";amount="";for line in lines where ["сума","разом","total","всього","усього","до сплати"].contains(where:{line.lowercased().contains($0)}) {if let match=line.range(of:#"\d+[,.]\d{2}(?!\d)"#,options:.regularExpression){amount=String(line[match])}}}catch{s.error=error.localizedDescription}} }
+        }.navigationTitle("Сканер чеків").sheet(item:$edit){OpEditor(.new($0))}.onChange(of:item){new in guard let new else{return};busy=true;Task{defer{busy=false};do{guard let data=try await new.loadTransferable(type:Data.self),data.count<=25_000_000 else{throw BankFailure.format};let lines=try await Task.detached(priority:.userInitiated){() throws -> [String] in let req=VNRecognizeTextRequest();req.recognitionLevel = .accurate;let available=try req.supportedRecognitionLanguages();req.recognitionLanguages=["uk-UA","en-US","ru-RU"].filter{available.contains($0)};try VNImageRequestHandler(data:data,options:[:]).perform([req]);return (req.results ?? []).compactMap{$0.topCandidates(1).first?.string}}.value;recognized=lines.joined(separator:"\n");merchant=lines.first ?? "";amount="";for line in lines where ["сума","разом","total","всього","усього","до сплати"].contains(where:{line.lowercased().contains($0)}) {if let match=line.range(of:#"\d+[,.]\d{2}(?!\d)"#,options:.regularExpression){amount=String(line[match])}}}catch{s.error=error.localizedDescription}} }
     }
 }
 
 struct BankImportHistory: View {
     @EnvironmentObject var s:Store
-    @State private var pending:String?;@State private var confirm=false
+    @State private var pending:String?;@State private var confirm=false;@State private var saving=false
+    private func removeBatch(_ id:String) {
+        guard !saving else {return}
+        if s.startSaving({$0.operations.removeAll{$0.importBatch==id}},completion:{_ in saving=false}) {saving=true}
+    }
     struct BatchGroup:Identifiable {let id:String;let operations:[Operation]}
     var batches:[BatchGroup] { Dictionary(grouping:s.db.operations.filter{$0.importBatch != nil},by:{$0.importBatch ?? ""}).map{BatchGroup(id:$0.key,operations:$0.value)}.sorted{($0.operations.map(\.date).max() ?? .distantPast)>($1.operations.map(\.date).max() ?? .distantPast)} }
     var body:some View {
@@ -469,6 +473,6 @@ struct BankImportHistory: View {
                     VStack(alignment:.leading,spacing:8){Text(first.sourceBank ?? first.captureSource ?? "Виписка").font(.headline);Text("\(group.count) операцій · \(s.accountName(first.account))").font(.caption);if let d=group.map(\.date).max(){Text("Остання операція: \(d.formatted(date:.abbreviated,time:.omitted))").font(.caption)};Button("Скасувати імпорт",role:.destructive){pending=id;confirm=true}}
                 }
             }
-        }.navigationTitle("Історія імпорту").confirmationDialog("Видалити всі операції пакета, включно з відредагованими?",isPresented:$confirm){Button("Видалити пакет",role:.destructive){if let id=pending { if s.db.operations.contains(where:{($0.mergedImportBatches ?? []).contains(id)}) {s.error="Пакет містить звірений переказ. Щоб не видалити обидві сторони, віднови попередню копію або перевір операцію окремо."} else {s.change{$0.operations.removeAll{$0.importBatch==id}}} };pending=nil};Button("Скасувати",role:.cancel){pending=nil}}
+        }.finamiSaving(saving).navigationTitle("Історія імпорту").confirmationDialog("Видалити всі операції пакета, включно з відредагованими?",isPresented:$confirm){Button("Видалити пакет",role:.destructive){if let id=pending { if s.db.operations.contains(where:{($0.mergedImportBatches ?? []).contains(id)}) {s.error="Пакет містить звірений переказ. Щоб не видалити обидві сторони, віднови попередню копію або перевір операцію окремо."} else {removeBatch(id)} };pending=nil};Button("Скасувати",role:.cancel){pending=nil}}
     }
 }

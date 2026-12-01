@@ -32,7 +32,7 @@ struct FinamiAuditView: View {
             }
             if !incomes.isEmpty { incomeSection }
             Section("Можливі старі оплати") { ForEach(s.db.obligations.filter{$0.kind == .installment}) { o in historicalRow(o) } }
-        }.navigationTitle("Якість фінансових даних").sheet(item:$operation){OpEditor(original:$0)}
+        }.navigationTitle("Якість фінансових даних").sheet(item:$operation){OpEditor(.saved($0))}
         .confirmationDialog("Підтвердити, що всі запропоновані зарахування є доходами?",isPresented:$confirmIncome){Button("Підтвердити"){applyIncome()}}
         .confirmationDialog("Об’єднати два підтверджені записи переказу? Баланси залишаться незмінними.",isPresented:Binding(get:{selectedPair != nil},set:{if !$0 {selectedPair=nil}})){Button("Об’єднати переказ"){mergePair()}}
         .confirmationDialog("Підтвердити, що ця оплата ВЖЕ врахована в поточному залишку розстрочки? Сума боргу, дата й баланс рахунку не зміняться.",isPresented:Binding(get:{oldPayment != nil},set:{if !$0 {oldPayment=nil}})){Button("Додати лише до історії"){linkHistorical()}}

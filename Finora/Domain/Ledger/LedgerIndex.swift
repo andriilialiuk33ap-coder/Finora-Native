@@ -71,8 +71,8 @@ struct FinamiLedgerIndex {
       anchoredDeltas[account, default: 0] += Self.movement(o, account: account, after: anchor, until: nil)
     }
   }
-  // Bank legs retain their actual timestamps for historical balances.
-  private static func movement(_ o:Operation,account:String,after:Date?,until:Date?)->Int64 {
+  // Bank legs retain their actual timestamps for historical balances. Cash Flow uses the same rule for one day.
+  static func movement(_ o:Operation,account:String,after:Date?,until:Date?)->Int64 {
     func includes(_ date:Date)->Bool {(after.map{date>$0} ?? true) && (until.map{date<=$0} ?? true)}
     var value:Int64=0
     if o.account==account,includes(o.date){value += o.signedNative}

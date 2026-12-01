@@ -46,10 +46,11 @@ struct FinamiCategoryGroup: Identifiable {
     let suggestion: String
 }
 func finamiCategoryGroups(operations:[Operation], expense:[String], income:[String], learned:[String:String]) -> [FinamiCategoryGroup] {
+    let rules = FinamiMerchantRules(learned)
     let unknown = operations.filter{($0.kind == .expense || $0.kind == .income) && ["Без категорії","Інше",""].contains($0.category) && !finamiMerchantKey($0.note).isEmpty}
     return Dictionary(grouping:unknown){$0.kind.rawValue+":"+finamiMerchantKey($0.note)}.compactMap { key, rows in
         guard let first=rows.first else{return nil}; let allowed=first.kind == .income ? income : expense
-        let proposals=Set(rows.map {finamiIntelligentCategory($0.note,kind:$0.kind,allowed:allowed,learned:learned)})
+        let proposals=Set(rows.map {finamiIntelligentCategory($0.note,kind:$0.kind,allowed:allowed,rules:rules)})
         return FinamiCategoryGroup(id:key,merchant:finamiMerchantKey(first.note),kind:first.kind,ids:rows.map(\.id),suggestion:proposals.count==1 ? (proposals.first ?? "Без категорії") : "Без категорії")
     }.sorted{ $0.ids.count == $1.ids.count ? $0.id<$1.id : $0.ids.count>$1.ids.count }
 }
@@ -84,7 +85,9 @@ func finamiHistoricalPaymentRecord(obligation:Obligation,operation:Operation,acc
 }
 
 func finamiContractMatches(obligation:Obligation,operation:Operation)->Bool {
-    let expected=obligation.creditContractSuffix ?? "", found=operation.creditContractSuffix ?? ""
-    if expected.count==4,found.count==4 {return expected==found}
+    // Only candidates for a manual check, so equal digits are enough while a bank is not known.
+    let expected=FinamiContractIdentity(bank:obligation.creditBank,suffix:obligation.creditContractSuffix)
+    let found=FinamiContractIdentity(bank:operation.sourceBank,suffix:operation.creditContractSuffix)
+    if !expected.suffix.isEmpty,!found.suffix.isEmpty {return expected.relation(to:found) != .different}
     return obligation.monthly>0 && (operation.sourceMinor ?? operation.amount)==obligation.monthly
 }

@@ -5,12 +5,12 @@ struct CapturedPayment: Codable, Identifiable, Equatable, Sendable {
     var id = UUID().uuidString
     var date = Date()
     var account: String
-    let currency: String
-    let minor: Int64
+    var currency: String
+    var minor: Int64
     let merchant: String
     let source: String
-    let incoming: Bool
-    let clearPurchase: Bool
+    var incoming: Bool
+    var clearPurchase: Bool
     // Optional for decoding events from Preview 4. Contains no raw SMS text.
     var messageFingerprint: String? = nil
     var cardSuffix: String? = nil
@@ -19,6 +19,31 @@ struct CapturedPayment: Codable, Identifiable, Equatable, Sendable {
     var reportedAvailable: Int64? = nil
     // Only an explicit income label is retained, never the original message.
     var incomeHint: Bool? = nil
+    // The fields below mark events that need a person. Such events are never posted automatically.
+    // No usable amount: minor stays 0 until the amount is entered during review.
+    var amountMissing: Bool? = nil
+    // Short received amount such as "10.00 EUR". Shown as a hint, never read as money again.
+    var amountHint: String? = nil
+    // A number without a currency takes the currency of the chosen account.
+    var currencyAssumed: Bool? = nil
+    // The text does not say whether the money was debited or credited.
+    var directionUnknown: Bool? = nil
+    // The account found from the message itself. Only this account may receive the reported balance, whatever
+    // account a person or an earlier answer chooses for the operation later.
+    var balanceAccount: String? = nil
+    // One-way hash of the words of a bank message, without any digit. Finds earlier answers to similar messages.
+    var templateKey: String? = nil
+    // The unresolved Wallet card key. Set only while the event is being reviewed, never written to the queue.
+    var walletKey: String? = nil
+    // Which rules marked this event. Events queued by an older build decode as nil and always need a person.
+    static let currentRules = 108
+    var rules: Int? = CapturedPayment.currentRules
+    // The balance reported by the bank is in the old currency, so it cannot follow the event into another one.
+    mutating func changeCurrency(to code: String) {
+        guard currency != code else { return }
+        currency = code
+        reportedAvailable = nil
+    }
 }
 enum CaptureError: LocalizedError {
     case invalid, invalidWalletAmount, invalidWalletCurrency, invalidWalletAccount, unsafeMessage, nonPayment, ambiguous, storage
@@ -35,15 +60,239 @@ enum CaptureError: LocalizedError {
         }
     }
 }
+// MARK: - Reading amounts
+
+// Every pattern is a single-line literal with a bounded look-behind, as ICU requires.
+// Tests/check-build107-capture.sh covers them; keep new bank formats there as synthetic samples.
+private enum CapturePattern {
+    // 1 234,56 · 1,234.56 · 1.234,56 · 1234.56. Digits of a short card mask ("4*35 500.00") never join the amount.
+    static let number = #"(?:(?<![*•●])\d{1,3}(?:[ '’]\d{3})+(?:[.,]\d{1,2})?|\d{1,3}(?:,\d{3})+\.\d{1,2}|\d{1,3}(?:\.\d{3})+,\d{1,2}|\d+(?:[.,]\d{1,2})?)"#
+    static let currency = #"(?:UAH|USD|грн\.?|гривень|гривні|hrn\.?|₴|US\$|\$)"#
+    // A time ("12:30 500 грн") or a date never joins the amount either.
+    static let amountFirst = #"(?i)(?<![\d.,])(?<!\d[/:-])([+-]?)(\#(number))\s*(\#(currency))(?![\p{L}\d])"#
+    static let currencyFirst = #"(?i)(?<![\p{L}\d])([+-]?)(\#(currency))\s*([+-]?)(\#(number))(?![\p{L}\d]|[.,/:-]\d)"#
+    static let foreignAmount = #"(?i)(?<![\p{L}\d.,])\d[\d .,]{0,14}(?:EUR|PLN|GBP|CHF|CZK|TRY|RON|HUF|€|£|zł|₺)(?!\p{L})|[€£₺]\s?\d"#
+    static let walletAmount = #"^([+-]?)\s*([\p{L}\p{Sc}.]{0,8})\s*([+-]?)\s*(\d(?:[\d .,'’]*\d)?)\s*([\p{L}\p{Sc}.]{0,8})$"#
+
+    // Reference amounts next to their label. They are never the operation itself.
+    // The currency is required and a card mask may not stand in between ("Баланс картки *1234 500 грн").
+    static let gap = #"[^\d+.;|*•●…-]{0,24}"#
+    static let money = #"(?:\#(currency)\s*[+-]?\#(number)|[+-]? ?\#(number)\s*\#(currency)(?![\p{L}\d]))"#
+    static let balance = #"(?:баланс\p{L}{0,3}|бал\.|залиш(?:ок|ку|ком|илось|илося)|доступно|доступн(?:ий|а|і) (?:залишок|сума|кошти|ліміт|баланс)|кредитний ліміт|кред\.? ?ліміт|остаток|balance|bal\.|available|dostupno|zal[iy]shok|ostatok)"#
+    static let balanceLabel = #"(?i)(?<!\p{L})\#(balance)(?!\p{L})"#
+    static let balanceAmount = #"(?i)(?<!\p{L})\#(balance)(?!\p{L})\#(gap)\#(money)(?![\p{L}\d]|[.,/:-]\d)"#
+    static let rate = #"(?i)(?<!\p{L})(?:курс\p{L}{0,3}|rate|kurs)(?!\p{L})\#(gap)\#(money)"#
+    static let freeOfCharge = #"(?i)(?<!\p{L})(?:без комісії|(?:комісі\p{L}{1,2}|commission|fee|komis\p{L}{1,4})(?!\p{L})\#(gap)0(?:[.,]0{1,2})?(?:\s*\#(currency))?(?![\p{L}\d]|[.,]\d))"#
+    static let sideAmount = #"(?i)(?<!\p{L})(?:комісі\p{L}{1,2}|кешб[еє]к\p{L}{0,3}|бонус\p{L}{0,3}|ліміт\p{L}{0,3}|борг\p{L}{0,2}|заборгован\p{L}{1,5}|commission|fee|cash ?back|bonus|limit|debt|komis\p{L}{1,4})(?!\p{L})\#(gap)\#(money)(?![\p{L}\d]|[.,/:-]\d)"#
+
+    // Operation words, matched in lowercased text. Latin words must stand alone: "coffee" is not a fee.
+    static let planned = #"(?<!\p{L})(?:(?:буде|будуть|очікується|очікуються|заплановано|запланован(?:а|ий|е|і)) (?:списан\p{L}{1,3}|оплат\p{L}{1,2}|оплачен\p{L}{1,2}|покупк\p{L}{1,2}|зарахован\p{L}{1,2}|зарахуван\p{L}{1,2}|нарахован\p{L}{1,2})|(?:оплата|покупка|купівля|сплата|списання|зарахування|повернення) (?:буде|відбудеться|очікується|запланован(?:а|е|о))(?: \p{L}+)?|(?:purchase|payment|debit|refund) (?:will be|is scheduled|scheduled)(?: \p{L}+)?|(?:scheduled|upcoming) (?:purchase|payment|debit|refund)|(?:oplata|pokupka) bude(?: \p{L}+)?)(?!\p{L})"#
+    static let debit = #"покупка|купівля|оплата|сплачено|списання|списано|(?<!\p{L})(?:оплачено|сплата|зняття|витрата|purchase|payment|repayment|paid|spent|withdrawal|debited|debit(?! card)|oplata|oplacheno|splacheno|splata|pokupka|kup[iy]vl(?:ya|ia|ja)|sp[iy]san(?:o|nya|nia|nja|ie)|zn(?:ya|ia|ja)tt(?:ya|ia|ja))(?!\p{L})"#
+    static let credit = #"зарахування|зараховано|надходження|поповнення|поповнено|повернення|(?<!\p{L})(?:отримано|нараховано|credited|received|refund(?:s|ed)?|zara(?:h|kh)uvann(?:ya|ia|ja)|zara(?:h|kh)ovano|nad(?:h|kh)odzhenn(?:ya|ia|ja)|popovnenn(?:ya|ia|ja)|popovneno|povernenn(?:ya|ia|ja))(?!\p{L})"#
+    static let movement = #"переказ|перерахуван|(?<!\p{L})(?:transfer|perekaz|perevod)(?!\p{L})"#
+    static let purchase = #"покупка|купівля|оплата|сплачено|(?<!\p{L})(?:оплачено|purchase|paid|oplata|oplacheno|splacheno|pokupka|kup[iy]vl(?:ya|ia|ja))(?!\p{L})"#
+    static let notPurchase = #"переказ|перерахуван|погашення|готівк|кредит|комісі|авторизаці|заблокован|позик|зняття|(?<!\p{L})(?:transfer\p{L}{0,4}|repay\p{L}{0,6}|withdraw\p{L}{0,4}|atm|loans?|commission|fees?|authori[sz]\p{L}{0,6}|hold|perekaz|perevod|pogashenn(?:ya|ia|ja)|[gh]otivk\p{L}{0,3}|kredyt\p{L}{0,4}|komis\p{L}{1,4}|zn(?:ya|ia|ja)tt(?:ya|ia|ja))(?!\p{L})"#
+    // A masked credit-card label does not make a normal purchase a credit repayment.
+    static let cardLabel = #"(?:(?:кредитн|дебетов)\p{L}{1,3} )?(?:карт\p{L}{1,4}|рахун\p{L}{2,4})\s*(?::\s*[•*●… .\d]+|:?\s*[•*●xх…]+\s*\d{4})"#
+
+    // Security codes and operations that did not happen.
+    static let bankNameOTP = #"(?<![\p{L}\d])otp[ -]?(?:bank|банк)"#
+    static let refused = #"одноразов|код підтвердж|код подтвержд|код авторизац|код для|код операції|пароль|не повідомляйте|не передавайте|не сообщайте|відхилен|отклон[её]н|неуспіш|скасован|отмен[её]н|відмов|отказано|недостатньо коштів|недостаточно средств|не вдал|не проведен|не виконан|не списан|не ?сплачен|не ?оплачен|(?<!\p{L})не (?:(?:була?|було|були) )?(?:здійсн|пройш|відбул|прийнят|проведен|виконан|списан|сплачен|оплачен)|анульован|verification code|security code|password|one-time|declined|rejected|failed|cancell?ed|(?<!\p{L})(?:voided|unsuccessful|not (?:been )?(?:completed|paid|processed|charged|debited))(?!\p{L})|insufficient funds|(?<!\p{L})(?:parol|odnoraz|kod (?:pidtv|avtor|dl)|vidkhyl|vidhyl|vidmov|skasov|nedostatn|ne (?:bula )?(?:zd[iy]{1,2}sn|pro[iy]shl|v[iy]dbul|proveden|vykonan)|ne povidoml|ne peredav)|(?<![\p{L}\d])otp|(?<![\p{L}\d])3-?ds(?![\p{L}\d])|3-?d[ -]?secure|(?<![\p{L}\d])(?<!mcc[ -])(?:код|code|kod|пін|pin|cvv2?|cvc2?)(?![\p{L}\d])\s*[№#=:-]?\s*\d{4,8}(?!\d)"#
+
+    // Automatic posting needs proof that the purchase is finished. A list of bad words can never be complete, so every
+    // word about the operation must be one of these. Any other wording goes to review. "рахунок" alone may be a bill.
+    static let settledWord = #"^(?:uah|usd|us|грн|гривень|гривні|hrn|оплата|покупка|купівля|оплачено|сплачено|списано|списання|успішн(?:о|а|ий)|проведен(?:о|а)|виконан(?:о|а)|здійснен(?:о|а)|підтверджен(?:о|а)|завершен(?:о|а)|карт(?:ка|ки|ці|ку|кою)|рахун(?:ку|ка|ком)|кредитн(?:а|ої|ій|у|ою)|дебетов(?:а|ої|ій|у|ою)|товарів|послуг|сум(?:а|у|і)|дата|час|термінал|інтернет|mcc|код|[аaвузіо]|на|із|зі|та|об|apple|google|pay|visa|mastercard|банк|bank|пумб|pumb|отп|otp|приват|приватбанк|privatbank|monobank|монобанк|abank|purchase|paid|payment|card|account|credit|debit|amount|date|time|success(?:ful|fully)|completed|approved|confirmed|with|by|at|in|on|from|of|the|your|and|oplata|oplacheno|splacheno|pokupka|kup[iy]vl(?:ya|ia|ja)|uspishno|kartk(?:a|y|oyu|oiu))$"#
+    // Only a label with its mask describes a card. "Рахунок:" without one may be a bill, so the word stays in the check.
+    static let maskedCard = #"(?:(?:кредитн|дебетов)\p{L}{1,3} )?(?:карт\p{L}{1,4}|рахун\p{L}{2,4})\s*:?\s*(?:[•*●xх…]+|\.{2,})\s*\d{4}(?!\d)"#
+    // Checked in the whole text as well: a status may hide where the shop name is expected.
+    static let unsettled = #"(?<!\p{L})(?:не|ні|буд(?:е|уть)|відбудеться|очіку\p{L}+|запланован\p{L}+|планов\p{L}+|обробк\p{L}+|обробц\p{L}+|обробля\p{L}+|нагад\p{L}+|підтверд(?:іть|ьте|ити|ження)|потрібн\p{L}+|необхідн\p{L}+|завтра|помилк\p{L}+|неможлив\p{L}+|незаверш\p{L}+|непідтвердж\p{L}+|нездійсн\p{L}+|зупин\p{L}+|призупин\p{L}+|відклад\p{L}+|відкликан\p{L}+|до сплати|рахунок (?:на|до|за)|ne|bude|budut|ochiku\p{L}+|zaplan\p{L}+|pomylk\p{L}+|zavtra|not|never|cannot|will|pending|processing|scheduled|upcoming|reminder|unpaid|unconfirmed|unsettled|expired|reversed|reversal|estimated|awaiting|requested)(?!\p{L})|(?<=\p{L})n['’]t(?!\p{L})"#
+
+    // Signs of a card operation, used only when the text has no single clear operation word.
+    static let shortMask = #"(?<![\p{L}\d])(?:\d\*\d{2}(?!\d)|[*•●]+\s?\d{4}(?!\d))"#
+    static let time = #"(?<![\d:])(?:[01]?\d|2[0-3]):[0-5]\d(?!\d)"#
+}
+private final class CaptureRegexCache: @unchecked Sendable {
+    static let shared = CaptureRegexCache()
+    private let lock = NSLock()
+    private var compiled: [String: NSRegularExpression] = [:]
+    // Only pattern literals reach the cache, never message text, so it stays small and holds nothing private.
+    func regex(_ pattern: String) -> NSRegularExpression? {
+        lock.lock()
+        defer { lock.unlock() }
+        if let ready = compiled[pattern] { return ready }
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        compiled[pattern] = regex
+        return regex
+    }
+}
+private func captureHas(_ pattern: String, in text: String) -> Bool {
+    CaptureRegexCache.shared.regex(pattern)?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+}
+// The separator keeps the remaining parts apart, so they cannot merge into a new amount or merchant.
+private func captureStrip(_ pattern: String, from text: String) -> String {
+    guard let regex = CaptureRegexCache.shared.regex(pattern) else { return text }
+    return regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: " | ")
+}
+private func captureMatches(_ pattern: String, in text: String) -> [NSTextCheckingResult] {
+    CaptureRegexCache.shared.regex(pattern)?.matches(in: text, range: NSRange(text.startIndex..., in: text)) ?? []
+}
+private func captureGroup(_ match: NSTextCheckingResult, _ index: Int, in text: String) -> String {
+    Range(match.range(at: index), in: text).map { String(text[$0]) } ?? ""
+}
+// Banks mix in invisible direction marks, a typographic minus and a Latin "i" inside Ukrainian words.
+// The reader sees ordinary text, so the parser should too. Fingerprints keep using the original text.
+func finamiCaptureReadable(_ text: String) -> String {
+    let visible: String.UnicodeScalarView = text.unicodeScalars.filter { $0.properties.generalCategory != .format }
+    return String(visible)
+        .replacingOccurrences(of: "−", with: "-")
+        .replacingOccurrences(of: #"(?<=[а-яєіїґА-ЯЄІЇҐ])i|i(?=[а-яєіїґ])"#, with: "і", options: .regularExpression)
+        .replacingOccurrences(of: #"(?<=[А-ЯЄІЇҐ])I|I(?=[А-ЯЄІЇҐ])"#, with: "І", options: .regularExpression)
+}
+// "1.234" can mean thousands or a fraction, so it is not read at all.
+func finamiAmountMinor(_ token: String) -> Int64? {
+    let compact = token.filter { !$0.isWhitespace && $0 != "'" && $0 != "’" }
+    if captureHas(#"^\d+(?:[.,](?:\d{1,2}|\d{4,}))?$"#, in: compact) { return bankMinor(compact) }
+    if captureHas(#"^\d{1,3}(?:,\d{3})+\.\d{1,2}$"#, in: compact) { return bankMinor(compact.replacingOccurrences(of: ",", with: "")) }
+    if captureHas(#"^\d{1,3}(?:\.\d{3})+,\d{1,2}$"#, in: compact) { return bankMinor(compact.replacingOccurrences(of: ".", with: "")) }
+    if captureHas(#"^\d{1,3}(?:(?:,\d{3}){2,}|(?:\.\d{3}){2,})$"#, in: compact) { return bankMinor(compact.filter { $0.isNumber }) }
+    return nil
+}
+// An unknown sign stays unknown instead of silently becoming hryvnias.
+func finamiCurrencyCode(_ raw: String) -> String? {
+    let token = raw.uppercased().filter { !$0.isWhitespace && !".()".contains($0) }
+    switch token {
+    case "₴", "ГРН", "ГРИВНЯ", "ГРИВНІ", "ГРИВЕНЬ", "HRN", "UAH", "980": return "UAH"
+    case "$", "US$", "USD", "840": return "USD"
+    case "€", "EUR", "ЄВРО", "978": return "EUR"
+    case "£", "GBP", "826": return "GBP"
+    case "ZŁ", "PLN", "985": return "PLN"
+    default: return token.count == 3 && token.allSatisfy { $0.isASCII && $0.isLetter } ? token : nil
+    }
+}
+struct FinamiCaptureAmount: Equatable {
+    let minor: Int64?   // nil: the number cannot be read as money without guessing
+    let currency: String
+    let sign: Int       // -1, 0 or 1, exactly as written
+}
+func finamiCaptureAmounts(_ text: String) -> [FinamiCaptureAmount] {
+    struct Found { let range: NSRange; let number: NSRange; let amount: FinamiCaptureAmount }
+    func found(_ pattern: String, signs: [Int], number: Int, currency: Int) -> [Found] {
+        captureMatches(pattern, in: text).map { match in
+            let sign = signs.map { captureGroup(match, $0, in: text) }.joined()
+            let code = finamiCurrencyCode(captureGroup(match, currency, in: text)) ?? "UAH"
+            let amount = FinamiCaptureAmount(minor: finamiAmountMinor(captureGroup(match, number, in: text)), currency: code,
+                                             sign: sign.contains("-") ? -1 : sign.contains("+") ? 1 : 0)
+            return Found(range: match.range, number: match.range(at: number), amount: amount)
+        }
+    }
+    // "125 ₴ 40" and "₴125 40" share the sign with a neighbouring number, so the more frequent style wins.
+    let after = found(CapturePattern.amountFirst, signs: [1], number: 2, currency: 3)
+    let before = found(CapturePattern.currencyFirst, signs: [1, 3], number: 4, currency: 2)
+    let main = after.count >= before.count ? after : before
+    let other = after.count >= before.count ? before : after
+    let separate = other.filter { item in
+        !main.contains { $0.range.location < item.range.location + item.range.length && item.range.location < $0.range.location + $0.range.length }
+    }
+    return main.map { item -> FinamiCaptureAmount in
+        // One number between two different currencies: "UAH 125.50 USD".
+        let conflict = other.contains { $0.number.location == item.number.location && $0.amount.currency != item.amount.currency }
+        return conflict ? FinamiCaptureAmount(minor: nil, currency: item.amount.currency, sign: item.amount.sign) : item.amount
+    } + separate.map(\.amount)
+}
+// exact is false when the amount was repeated or other labelled amounts had to be left out.
+private func captureOperationAmount(_ operation: String) -> (amount: FinamiCaptureAmount, exact: Bool)? {
+    func single(_ amounts: [FinamiCaptureAmount]) -> FinamiCaptureAmount? {
+        guard let first = amounts.first, amounts.allSatisfy({ $0.minor == first.minor && $0.currency == first.currency }) else { return nil }
+        let signs = Set(amounts.map(\.sign).filter { $0 != 0 })
+        guard signs.count <= 1 else { return nil }
+        return FinamiCaptureAmount(minor: first.minor, currency: first.currency, sign: signs.first ?? 0)
+    }
+    let all = finamiCaptureAmounts(operation)
+    if let amount = single(all) { return (amount, all.count == 1) }
+    if let amount = single(finamiCaptureAmounts(captureStrip(CapturePattern.sideAmount, from: operation))) { return (amount, false) }
+    return nil
+}
+
+// MARK: - Apple Pay
+
 func captureWallet(amount: Double, merchant: String, account: String, currency: String) throws -> CapturedPayment {
-    let rawCode = currency.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-    let code = ["₴": "UAH", "ГРН": "UAH", "ГРН.": "UAH", "$": "USD"][rawCode] ?? rawCode
+    let code = finamiCurrencyCode(currency) ?? ""
     guard !account.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw CaptureError.invalidWalletAccount }
     guard ["UAH", "USD"].contains(code) else { throw CaptureError.invalidWalletCurrency }
     guard amount.isFinite, amount > 0, amount <= 10_000_000_000,
           let minor = bankMinor(String(amount)), minor > 0 else { throw CaptureError.invalidWalletAmount }
     return CapturedPayment(account:account.trimmingCharacters(in:.whitespacesAndNewlines),currency:code,minor:minor,merchant:String(bankRedact(merchant).prefix(160)),source:"Apple Pay",incoming:false,clearPurchase:true)
 }
+// Shortcuts passes the Wallet amount as text in the iPhone's region format: "125,50 ₴", "UAH 125.50", "€10.00".
+// minor is nil without a usable positive amount, currency is nil for a bare number.
+func finamiWalletAmount(_ raw: String) -> (minor: Int64?, currency: String?) {
+    let text = finamiCaptureReadable(bankClean(raw))
+    // Only the exact format is money. "not paid 125 UAH" or "125 UAH (estimated)" may not be a payment at all.
+    guard let match = captureMatches(CapturePattern.walletAmount, in: text).first else { return (nil, nil) }
+    let signs = [2, 5].map { captureGroup(match, $0, in: text) }.filter { !$0.isEmpty }
+    let currencies = Set(signs.map { finamiCurrencyCode($0) ?? $0.uppercased() })
+    guard currencies.count <= 1 else { return (nil, nil) }
+    // A written sign may mean a refund, so a person decides.
+    let signed = !(captureGroup(match, 1, in: text) + captureGroup(match, 3, in: text)).isEmpty
+    guard !signed, let minor = finamiAmountMinor(captureGroup(match, 4, in: text)), minor > 0 else { return (nil, currencies.first) }
+    return (minor, currencies.first)
+}
+// A hint is rebuilt from one amount and a known currency. The received text itself is never stored.
+private let captureHintCurrencies: Set<String> = ["UAH", "USD", "EUR", "PLN", "GBP", "CHF", "CZK", "TRY", "RON", "HUF", "BGN", "SEK", "NOK", "DKK", "CAD", "AUD", "JPY", "CNY", "GEL", "MDL", "ILS", "AED", "EGP", "THB", "KZT", "ARS"]
+private func captureHintText(_ minor: Int64, _ currency: String) -> String {
+    let cents = minor % 100
+    return String(minor / 100) + (cents < 10 ? ".0" : ".") + String(cents) + " " + currency
+}
+private func captureAmountHint(_ text: String) -> String? {
+    // A long digit group may be a card or account number; its last digits must not look like an amount.
+    guard text.count <= 64, !captureHas(#"\d(?:[ -]?\d){8,}"#, in: text) else { return nil }
+    let exact = finamiWalletAmount(text)
+    if let minor = exact.minor, let currency = exact.currency {
+        return captureHintCurrencies.contains(currency) ? captureHintText(minor, currency) : nil
+    }
+    let labelled = finamiCaptureAmounts(text)
+    guard labelled.count == 1, let amount = labelled.first, let minor = amount.minor, minor > 0 else { return nil }
+    return captureHintText(minor, amount.currency)
+}
+// Wallet has already confirmed the payment, so nothing here may drop it. Community reports show blank
+// merchants and zero amounts; such an event waits in the inbox until its amount is entered by hand.
+func finamiWalletPayment(amount: String?, merchant: String?, account: String?, currency: String?) -> CapturedPayment {
+    let received = finamiCaptureReadable(bankClean(amount ?? ""))
+    let declared = bankClean(currency ?? "")
+    let parsed = finamiWalletAmount(received)
+    // The currency written next to the amount wins over the fixed field of the shortcut.
+    let code = parsed.currency ?? (declared.isEmpty ? nil : finamiCurrencyCode(declared) ?? declared.uppercased())
+    let supported = code == "UAH" || code == "USD"
+    let usable = supported || code == nil ? parsed.minor : nil
+    let accountCode = bankClean(account ?? "")
+    var event = CapturedPayment(account: accountCode.isEmpty ? "wallet:unresolved" : accountCode,
+                                currency: code == "USD" ? "USD" : "UAH", minor: usable ?? 0,
+                                merchant: String(bankRedact(merchant ?? "").prefix(160)), source: "Apple Pay",
+                                incoming: false, clearPurchase: supported && usable != nil)
+    if !supported { event.currencyAssumed = true }
+    if usable == nil {
+        event.amountMissing = true
+        event.amountHint = captureAmountHint(parsed.currency == nil && !declared.isEmpty ? received + " " + declared : received)
+    }
+    return event
+}
+// A purchase in another currency is debited at the bank's rate, which the notification does not contain.
+// Ask for the debited amount instead of converting it. A bare number is already in the card's currency.
+func finamiCaptureInAccountCurrency(_ event: CapturedPayment, code: String) -> CapturedPayment {
+    guard event.currency != code else { return event }
+    var local = event
+    local.changeCurrency(to: code)
+    if event.currencyAssumed != true && event.amountMissing != true {
+        local.amountHint = captureHintText(event.minor, event.currency)
+        local.minor = 0
+        local.amountMissing = true
+        local.clearPurchase = false
+    }
+    return local
+}
+
+// MARK: - Bank messages
+
 // Shortcuts may expose the notification title and body separately.
 func captureBankNotification(title: String?, body: String, account: String) throws -> CapturedPayment {
     let header = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -57,62 +306,112 @@ func finamiExplicitIncome(_ text: String) -> Bool {
     guard lower.range(of: label, options: .regularExpression) != nil else { return false }
     return !["повернення", "refund", "поповнення", "поповнено", "переказ", "transfer", "погашення", "видача кредиту", "кредитні кошти", "доступний кешбек", "можливий кешбек", "до ", "бонус за", "отримайте", "нарахуємо", "очікується"].contains { lower.contains($0) }
 }
+// Security codes and operations that did not happen must never become a payment, whatever else the text says.
+func finamiCaptureRefused(_ text: String) -> Bool {
+    // OTP Bank is a bank; a separate "OTP" is a one-time password.
+    let lower = text.lowercased().replacingOccurrences(of: CapturePattern.bankNameOTP, with: "банк", options: .regularExpression)
+    return captureHas(CapturePattern.refused, in: lower)
+}
+// True only when every word about the operation is known and nothing, not even the shop name, says that the
+// payment failed, is planned or still waits. details is the text without the merchant.
+private func captureSettled(_ details: String, message: String) -> Bool {
+    guard !captureHas(CapturePattern.unsettled, in: message.lowercased()) else { return false }
+    let status = captureStrip(CapturePattern.maskedCard, from: details.lowercased())
+    return captureMatches(#"\p{L}+"#, in: status).allSatisfy { captureHas(CapturePattern.settledWord, in: captureGroup($0, 0, in: status)) }
+}
+// Amounts, cards, dates and times consist of digits, so they never take part. The text cannot be restored from the
+// hash, and any other wording, including another status, gives another key. Each card keeps its own answers.
+func captureTemplateKey(_ text: String, suffix: String?) -> String? {
+    let lower = text.lowercased()
+    let words = captureMatches(#"\p{L}+"#, in: lower).map { captureGroup($0, 0, in: lower) }
+    guard words.count >= 2 else { return nil }
+    return captureSHA256(Array(("finami-template-v1|" + (suffix ?? "") + "|" + words.joined(separator: " ")).utf8))
+}
 func captureMessage(_ text: String, account: String) throws -> CapturedPayment {
     let account = account.trimmingCharacters(in:.whitespacesAndNewlines)
     guard !account.isEmpty, text.count <= 4000 else {throw CaptureError.invalid}
     let normalized = bankClean(text)
-    let lower = normalized.lowercased()
-    let securityText = lower.replacingOccurrences(of: "otp bank", with: "банк").replacingOccurrences(of: "otpbank", with: "банк")
-    guard !["otp", "одноразов", "код підтвердж", "код авторизац", "verification code", "password", "пароль", "не повідомляйте", "не передавайте", "one-time", "security code", "код для", "код операції", "declined", "відхилен", "неуспіш", "скасован", "відмов", "недостатньо коштів", "failed"].contains(where:{securityText.contains($0)}) else {throw CaptureError.unsafeMessage}
-    let purchase = ["покупка","купівля","оплата","purchase","payment","списання","списано","сплачено","paid","debit"].contains{lower.contains($0)}
+    let readable = finamiCaptureReadable(normalized)
+    guard !finamiCaptureRefused(readable) else {throw CaptureError.unsafeMessage}
+    // Balances, limits, rates and a zero fee are reference amounts, wherever the bank puts them.
+    let charged = captureStrip(CapturePattern.rate, from: captureStrip(CapturePattern.freeOfCharge, from: readable))
+    let unbalanced = captureStrip(CapturePattern.balanceAmount, from: charged)
+    // A label that is left has no readable amount beside it. As before, ignore everything after it.
+    let payment = unbalanced.range(of: CapturePattern.balanceLabel, options: .regularExpression).map { String(unbalanced[..<$0.lowerBound]) } ?? unbalanced
+    let words = captureStrip(CapturePattern.planned, from: payment.lowercased())
     let explicitIncome = finamiExplicitIncome(normalized)
-    let incoming = explicitIncome || ["зарахування","зараховано","надходження","поповнення","поповнено","credited","received","refund","повернення"].contains{lower.contains($0)}
-    guard purchase || incoming else {throw CaptureError.nonPayment}
-    guard purchase != incoming else {throw CaptureError.ambiguous}
-    // Ignore the available-balance suffix, not the transaction itself. Multiple amounts before it require manual entry.
-    let balancePattern = #"(?i)(?:\b(?:balance|available)\b|баланс|залишок|доступно|доступний ліміт|кредитний ліміт)"#
-    let payment = normalized.range(of:balancePattern, options:.regularExpression).map{String(normalized[..<$0.lowerBound])} ?? normalized
-    let pattern = #"(?i)(?<![\d.,])([+-]?\d+(?:[ ]\d{3})*(?:[.,]\d{1,2})?)\s*(UAH|USD|грн\.?|₴|\$)(?![\p{L}\d])"#
-    guard let regex = try? NSRegularExpression(pattern:pattern) else { throw CaptureError.ambiguous }
-    let matches = regex.matches(in:payment,range:NSRange(payment.startIndex...,in:payment))
-    guard matches.count == 1, let match = matches.first, let ar = Range(match.range(at:1),in:payment), let cr = Range(match.range(at:2),in:payment), let minor = bankMinor(String(payment[ar])), minor != 0, minor >= -1_000_000_000_000, minor <= 1_000_000_000_000 else {throw CaptureError.ambiguous}
-    let code = String(payment[cr]).uppercased(); let currency = code == "USD" || code == "$" ? "USD":"UAH"
+    let debit = captureHas(CapturePattern.debit, in: words)
+    let credit = explicitIncome || captureHas(CapturePattern.credit, in: words)
+    // Several different operation amounts still require manual entry.
+    guard let reading = captureOperationAmount(payment), let minor = reading.amount.minor, minor > 0, minor <= 1_000_000_000_000 else {
+        throw debit || credit ? CaptureError.ambiguous : CaptureError.nonPayment
+    }
+    let currency = reading.amount.currency
+    let sign = reading.amount.sign
+    // Only an explicitly labelled card ending is kept. A bare "*1234" helps only when no account was given.
+    let masks = finamiCardSuffixes(readable, unlabelled: account.lowercased() == "auto")
+    let hasBalance = captureHas(CapturePattern.balanceAmount, in: charged)
+    let hasCard = !masks.isEmpty || captureHas(CapturePattern.shortMask, in: readable)
+    let hasTime = captureHas(CapturePattern.time, in: readable)
+    let incoming: Bool
+    var directionUnknown = false
+    if debit != credit {
+        guard !(credit && sign < 0) else {throw CaptureError.ambiguous}
+        incoming = credit
+    } else {
+        // "Переказ", contradictory words or none at all. The text must still look like a card operation,
+        // and only a written sign decides the direction. Otherwise the user chooses it during review.
+        let confirmed: Bool
+        if debit || captureHas(CapturePattern.movement, in: words) { confirmed = hasBalance || hasCard || hasTime }
+        else if sign != 0 { confirmed = hasBalance || hasCard }
+        else { confirmed = hasBalance && (hasCard || hasTime) }
+        guard confirmed else { throw debit ? CaptureError.ambiguous : CaptureError.nonPayment }
+        incoming = sign > 0
+        directionUnknown = sign == 0
+    }
     // Extract only an explicitly labelled merchant, never arbitrary private SMS contents.
+    // Shop numbers such as "АТБ 512" are fine; longer digit groups may be an account.
     let merchantPattern = #"(?i)(?:merchant|магазин|торговець|продавець)\s*[:=]\s*([^;|]+)"#
     var merchant = ""
-    if let merchantRegex = try? NSRegularExpression(pattern: merchantPattern), let m = merchantRegex.firstMatch(in:payment,range:NSRange(payment.startIndex...,in:payment)), let r = Range(m.range(at:1),in:payment) {
-        let candidate = String(payment[r]); if !candidate.contains(where:{$0.isNumber}) {merchant = String(bankRedact(candidate).prefix(160))}
+    var details = payment
+    if let m = captureMatches(merchantPattern, in: payment).first {
+        let candidate = captureGroup(m, 1, in: payment)
+        details = details.replacingOccurrences(of: captureGroup(m, 0, in: payment), with: " | ")
+        if !captureHas(#"\d(?:[ -]?\d){5,}"#, in: candidate) { merchant = String(bankRedact(candidate).prefix(160)) }
     }
     // PUMB sends title, amount, merchant, date and card metadata as separate lines.
     // Only a bounded merchant segment before an explicit transaction date is accepted.
     let pumbPattern = #"(?i)(?:купівля|покупка)\s+[+-]?\d+(?:[ ]\d{3})*(?:[.,]\d{1,2})?\s*(?:UAH|USD|грн\.?|₴|\$)\s+([^;|]+?)\s+(\d{2}[-.]\d{2}[-.]\d{4}\s+\d{2}:\d{2})(?!\d)"#
     var transactionDate: Date? = nil
-    if let pumbRegex = try? NSRegularExpression(pattern: pumbPattern), let m = pumbRegex.firstMatch(in: payment, range: NSRange(payment.startIndex..., in: payment)),
-       let mr = Range(m.range(at: 1), in: payment), let dr = Range(m.range(at: 2), in: payment) {
-        let candidate = String(payment[mr])
-        if candidate.count <= 160 && candidate.range(of: #"(?i)(?:рахунок|картка|доступно|баланс|\d{6,})"#, options: .regularExpression) == nil {
+    if let m = captureMatches(pumbPattern, in: payment).first {
+        let candidate = captureGroup(m, 1, in: payment)
+        if candidate.count <= 160 && !captureHas(#"(?i)(?:рахунок|картка|доступно|баланс|\d{6,})"#, in: candidate) {
             if merchant.isEmpty { merchant = bankRedact(candidate) }
-            transactionDate = bankDate(String(payment[dr]).replacingOccurrences(of: "-", with: "."))
+            details = details.replacingOccurrences(of: candidate, with: " | ")
+            transactionDate = bankDate(captureGroup(m, 2, in: payment).replacingOccurrences(of: "-", with: "."))
         }
     }
-    if transactionDate == nil, let dateRegex = try? NSRegularExpression(pattern: #"(?<!\d)\d{2}[-.]\d{2}[-.]\d{4}\s+\d{2}:\d{2}(?!\d)"#),
-       let m = dateRegex.firstMatch(in: payment, range: NSRange(payment.startIndex..., in: payment)), let r = Range(m.range, in: payment) {
-        transactionDate = bankDate(String(payment[r]).replacingOccurrences(of: "-", with: "."))
+    if transactionDate == nil, let m = captureMatches(#"(?<!\d)\d{2}[-.]\d{2}[-.]\d{4}\s+\d{2}:\d{2}(?!\d)"#, in: payment).first {
+        transactionDate = bankDate(captureGroup(m, 0, in: payment).replacingOccurrences(of: "-", with: "."))
     }
-    // A masked credit-card label does not make a normal purchase a credit repayment.
-    let paymentLower = payment.lowercased().replacingOccurrences(of: #"(?:кредитна картка|дебетова картка|картка|рахунок)\s*:\s*[•*… .\d]+"#, with: "", options: .regularExpression)
-    guard !incoming || minor > 0 else {throw CaptureError.ambiguous}
-    let transfer = ["переказ","transfer","погашення","repayment","готівк","withdrawal","кредит","loan","комісія","fee","авторизація","authorization","hold","заблоковано"].contains{paymentLower.contains($0)}
-    let explicitPurchase = ["покупка","купівля","purchase","оплата","сплачено","paid"].contains{paymentLower.contains($0)}
-    var event = CapturedPayment(account:account,currency:currency,minor:abs(minor),merchant:merchant,source:"Bank message",incoming:incoming,clearPurchase:purchase && explicitPurchase && !transfer && !merchant.isEmpty)
+    // Automatic posting needs one plain purchase: one amount in one currency, no transfer, loan, cash or fee.
+    let purchaseWords = captureStrip(CapturePattern.cardLabel, from: words)
+    let transfer = captureHas(CapturePattern.notPurchase, in: purchaseWords)
+    let explicitPurchase = captureHas(CapturePattern.purchase, in: purchaseWords)
+    let foreign = captureHas(CapturePattern.foreignAmount, in: payment)
+    let plain = debit && !credit && explicitPurchase && !transfer && !foreign && reading.exact && sign <= 0 && captureSettled(details, message: readable)
+    var event = CapturedPayment(account:account,currency:currency,minor:minor,merchant:merchant,source:"Bank message",incoming:incoming,clearPurchase:plain && !merchant.isEmpty)
+    if directionUnknown { event.directionUnknown = true }
     if explicitIncome && incoming { event.incomeHint = true }
     if let transactionDate { event.date = transactionDate }
+    // Always the original text: fingerprints saved by earlier builds must still block a delayed replay.
     event.messageFingerprint = captureMessageFingerprint(account:account, text:normalized)
-    let masks = finamiCardSuffixes(normalized)
     event.cardSuffix = masks.count == 1 ? masks.first : nil
     event.ambiguousCard = masks.count > 1 ? true : nil
     event.reportedAvailable = finamiReportedAvailable(normalized, currency: currency)
+    if event.reportedAvailable != nil { event.balanceAccount = account }
     event.bankHint = finamiBankHint(normalized)
+    event.templateKey = captureTemplateKey(payment, suffix: event.cardSuffix)
     return event
 }
 // The notification action must complete silently on missing or rejected input.
@@ -131,27 +430,37 @@ enum FinamiNotificationStatus: String, Codable {
         }
     }
     static func display(_ raw: String) -> String { Self(rawValue: raw)?.label ?? "Ще не було викликів" }
+    init(error: Error) {
+        switch error as? CaptureError {
+        case .unsafeMessage: self = .ignored
+        case .nonPayment: self = .missingPaymentType
+        case .ambiguous: self = .ambiguous
+        case .storage: self = .storageError
+        default: self = .invalid
+        }
+    }
 }
 struct FinamiNotificationResult {
     let status: FinamiNotificationStatus
     let event: CapturedPayment?
 }
 func finamiPrepareNotification(title: String?, body: String?, account: String?, bank: String? = nil) -> FinamiNotificationResult {
-    let body = body?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    guard !body.isEmpty else { return .init(status: .empty, event: nil) }
+    let heading = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let content = body?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    // Some banks put the whole message into the title.
+    guard !heading.isEmpty || !content.isEmpty else { return .init(status: .empty, event: nil) }
     let rawAccount = account?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     let code = rawAccount.isEmpty || rawAccount.lowercased() == "auto" ? "auto" : rawAccount
     do {
-        var event = try captureBankNotification(title: title, body: body, account: code)
+        var event = try captureBankNotification(title: content.isEmpty ? nil : heading, body: content.isEmpty ? heading : content, account: code)
         if let supplied = bank.flatMap(finamiBankHint) {
             if let inferred = event.bankHint, inferred != supplied { return .init(status: .ambiguous, event: nil) }
             event.bankHint = supplied
+            // Two banks may use the same words.
+            event.templateKey = event.templateKey.map { captureSHA256(Array((supplied + "|" + $0).utf8)) }
         }
         return .init(status: .queued, event: event)
-    } catch CaptureError.unsafeMessage { return .init(status: .ignored, event: nil) }
-    catch CaptureError.nonPayment { return .init(status: .missingPaymentType, event: nil) }
-    catch CaptureError.ambiguous { return .init(status: .ambiguous, event: nil) }
-    catch { return .init(status: .invalid, event: nil) }
+    } catch { return .init(status: FinamiNotificationStatus(error: error), event: nil) }
 }
 // Inject the queue writer for regression tests. No rejected input can reach disk.
 @discardableResult func finamiHandleNotification(title: String?, body: String?, account: String?, bank: String? = nil, enqueue: (CapturedPayment) throws -> Void) -> FinamiNotificationStatus {
@@ -246,7 +555,9 @@ enum CaptureInbox {
         var unreadable = 0
     }
     private static func valid(_ event: CapturedPayment) -> Bool {
-        UUID(uuidString: event.id) != nil && event.minor > 0 && event.minor <= 1_000_000_000_000 &&
+        // Only an event that explicitly asks for an amount may have none, and it can never be a clear purchase.
+        let amountValid = event.amountMissing == true ? event.minor == 0 && !event.clearPurchase : event.minor > 0 && event.minor <= 1_000_000_000_000
+        return UUID(uuidString: event.id) != nil && amountValid && (event.amountHint?.count ?? 0) <= 64 &&
         ["UAH", "USD"].contains(event.currency) && event.date.timeIntervalSinceReferenceDate.isFinite &&
         (event.reportedAvailable.map { $0 >= 0 && $0 <= 1_000_000_000_000 } ?? true)
     }
@@ -260,8 +571,10 @@ enum CaptureInbox {
                 guard values.isRegularFile == true, values.isSymbolicLink != true, let size = values.fileSize, size <= maxEventBytes else { throw CaptureError.storage }
                 let data = try Data(contentsOf: url)
                 guard data.count <= maxEventBytes else { throw CaptureError.storage }
-                let event = try JSONDecoder().decode(CapturedPayment.self, from: data)
+                var event = try JSONDecoder().decode(CapturedPayment.self, from: data)
                 guard valid(event), url.lastPathComponent == event.id + ".json" else { throw CaptureError.storage }
+                // A hint saved by Build 107 may still hold received text. Show only its amount and currency.
+                event.amountHint = event.amountHint.flatMap(captureAmountHint)
                 result.events.append(event)
             } catch { result.unreadable += 1 }
         }
@@ -301,18 +614,34 @@ func finamiBankShortcutURL(_ override: String) -> URL? {
 }
 
 // Only a labelled, masked suffix is accepted. Never keep full card numbers.
-func finamiCardSuffixes(_ text: String) -> Set<String> {
-    let pattern = #"(?i)(?:картка|картки|карта|рахунок|card|account)\s*:?\s*[*•●xX]{1,}\s*(\d{4})(?!\d)"#
-    guard let re = try? NSRegularExpression(pattern: pattern) else { return [] }
-    let values = Set(re.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { m in Range(m.range(at: 1), in: text).map { String(text[$0]) } })
-    return values
+// All grammatical cases of the label count ("карткою *1234", "з рахунку •1234").
+// An unlabelled mask is a fallback for automatic routing and must be the only one in the text.
+func finamiCardSuffixes(_ text: String, unlabelled: Bool = false) -> Set<String> {
+    func values(_ pattern: String) -> Set<String> { Set(captureMatches(pattern, in: text).map { captureGroup($0, 1, in: text) }) }
+    let labelled = values(#"(?i)(?:карт(?:ка|ки|ці|ку|кою|а|и|і|у|ою)|рахун(?:ок|ку|ка|ком)|card|account)\s*:?\s*(?:[*•●xXхХ…]+|\.{2,})\s*(\d{4})(?!\d)"#)
+    guard labelled.isEmpty && unlabelled else { return labelled }
+    let loose = values(#"(?<![\p{L}\d])[*•●]+\s?(\d{4})(?!\d)"#)
+    return loose.count == 1 ? loose : []
 }
 func finamiCardSuffix(_ text: String) -> String? { let values = finamiCardSuffixes(text); return values.count == 1 ? values.first : nil }
+// Whole names only: "Альфа-Банк" is not А-Банк, and "Приватна клініка" is not ПриватБанк.
 func finamiBankHint(_ text: String) -> String? {
     let lower = text.lowercased()
-    let candidates: [(String,[String])] = [("pumb",["пумб","pumb"]),("otp",["отп","otp bank","otpbank"]),("privat",["приват","privat"]),("mono",["monobank","монобанк"]),("abank",["а-банк","a-bank","abank"])]
-    let found = candidates.filter { item in item.1.contains { lower.contains($0) } }
+    let candidates: [(String,String)] = [
+        ("pumb", #"(?<![\p{L}\d])(?:пумб|pumb)"#),
+        ("otp", #"(?<![\p{L}\d])(?:отп|otp)(?:[ -]?(?:банк|bank)|(?![\p{L}\d]))"#),
+        ("privat", #"(?<![\p{L}\d])(?:приват|privat)(?:[ -]?(?:банк|bank|24)|(?![\p{L}\d]))"#),
+        ("mono", #"(?<![\p{L}\d])(?:monobank|монобанк)"#),
+        ("abank", #"(?<![\p{L}\d-])[аa][-–‑]?(?:банк|bank)"#)
+    ]
+    let found = candidates.filter { captureHas($0.1, in: lower) }
     return found.count == 1 ? found[0].0 : nil
+}
+// An account may be called just "Mono" or "А банк", while a message has to name its bank in full.
+func finamiAccountBank(bankName: String?, name: String) -> String? {
+    if let hint = finamiBankHint((bankName ?? "") + " " + name) { return hint }
+    let known: Set<String> = ["pumb", "abank", "otp", "mono", "privat"]
+    return [bankName ?? "", name].map(bankCanonicalName).first { known.contains($0) }
 }
 struct FinamiCaptureAccount {
     let id: String
@@ -332,6 +661,7 @@ func finamiWalletAccount(_ event: CapturedPayment, bindings: [String:String]) ->
     var routed = event
     if event.source == "Apple Pay" && event.account.hasPrefix("wallet:") {
         routed.account = bindings[event.account] ?? ""
+        if routed.account.isEmpty && event.account != "wallet:unresolved" { routed.walletKey = event.account }
     }
     return routed
 }
@@ -378,8 +708,7 @@ struct FinamiBalanceObservation: Codable {
 // Save it only as a comparison reference, not as an opening balance or transaction.
 func finamiReportedAvailable(_ text: String, currency: String) -> Int64? {
     let pattern = #"(?i)(?:доступно|доступна сума|available)\s*[:=]?\s*([+-]?\d+(?:[ ]\d{3})*(?:[.,]\d{1,2})?)\s*(UAH|USD|грн\.?|₴|\$)(?![\p{L}\d])"#
-    guard let re = try? NSRegularExpression(pattern: pattern) else { return nil }
-    let matches = re.matches(in: text, range: NSRange(text.startIndex..., in: text))
+    let matches = captureMatches(pattern, in: text)
     guard matches.count == 1, let m = matches.first, let ar = Range(m.range(at: 1), in: text), let cr = Range(m.range(at: 2), in: text) else { return nil }
     let token = String(text[cr]).uppercased(); let code = token == "USD" || token == "$" ? "USD" : "UAH"
     guard code == currency, let n = bankMinor(String(text[ar])), n >= 0 else { return nil }
@@ -389,7 +718,9 @@ func finamiReportedAvailable(_ text: String, currency: String) -> Int64? {
 // Diagnostics contain only a timestamp and a finite status code, never merchant,
 // account, amount, raw input or a replayable payment. Queue files remain separate.
 enum FinamiWalletAttemptStatus: String, Codable {
-    case queued, invalidAmount, invalidCurrency, invalidAccount, invalid, storageError
+    case queued, queuedWithoutAmount, invalidAmount, invalidCurrency, invalidAccount, invalid, storageError
+    var accepted: Bool { self == .queued || self == .queuedWithoutAmount }
+    static func display(_ raw: String) -> String { Self(rawValue: raw)?.label ?? "Ще не було викликів" }
     init(error: Error) {
         switch error as? CaptureError {
         case .invalidWalletAmount: self = .invalidAmount
@@ -401,6 +732,7 @@ enum FinamiWalletAttemptStatus: String, Codable {
     var label: String {
         switch self {
         case .queued: return "Прийнято в чергу"
+        case .queuedWithoutAmount: return "Прийнято без суми: вкажи її у Вхідних"
         case .invalidAmount: return "Некоректна або відсутня сума"
         case .invalidCurrency: return "Непідтримувана валюта"
         case .invalidAccount: return "Відсутній код рахунку"
@@ -409,38 +741,52 @@ enum FinamiWalletAttemptStatus: String, Codable {
         }
     }
 }
-struct FinamiWalletAttempt: Codable, Identifiable {
+struct FinamiAttempt<Status: Codable>: Codable, Identifiable {
     let id: UUID
     let date: Date
-    let status: FinamiWalletAttemptStatus
+    let status: Status
 }
-enum FinamiWalletJournal {
-    static func folder() throws -> URL {
+typealias FinamiWalletAttempt = FinamiAttempt<FinamiWalletAttemptStatus>
+typealias FinamiNotificationAttempt = FinamiAttempt<FinamiNotificationStatus>
+// Shared by both journals: the newest 100 entries of the last 30 days.
+private enum FinamiAttemptStore {
+    static func folder(_ name: String) throws -> URL {
         let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-        return base.appendingPathComponent("FinamiWalletDiagnostics", isDirectory: true)
+        return base.appendingPathComponent(name, isDirectory: true)
     }
     // Each invocation owns a unique file, so concurrent intents do not overwrite one another.
-    static func append(_ status: FinamiWalletAttemptStatus, in dir: URL, now: Date = Date()) throws {
+    static func append<Status: Codable>(_ status: Status, in dir: URL, now: Date) throws {
         let manager = FileManager.default
         try manager.createDirectory(at: dir, withIntermediateDirectories: true)
-        let entry = FinamiWalletAttempt(id: UUID(), date: now, status: status)
+        let entry = FinamiAttempt(id: UUID(), date: now, status: status)
         try JSONEncoder().encode(entry).write(to: dir.appendingPathComponent(entry.id.uuidString + ".json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         // Best-effort retention; a concurrent deletion must not invalidate the queue or its receipt.
-        let entries = try? read(in: dir)
+        let entries = try? read(Status.self, in: dir)
         for (index, old) in (entries ?? []).enumerated() where index >= 100 || now.timeIntervalSince(old.date) > 30 * 86400 {
             try? manager.removeItem(at: dir.appendingPathComponent(old.id.uuidString + ".json"))
         }
     }
-    static func read(in dir: URL) throws -> [FinamiWalletAttempt] {
+    static func read<Status: Codable>(_ type: Status.Type, in dir: URL) throws -> [FinamiAttempt<Status>] {
         let manager = FileManager.default
         guard manager.fileExists(atPath: dir.path) else { return [] }
         let files = try manager.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey], options: [.skipsHiddenFiles])
-        return files.compactMap { url -> FinamiWalletAttempt? in
+        return files.compactMap { url -> FinamiAttempt<Status>? in
             guard url.pathExtension == "json", let props = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]), props.isRegularFile == true, props.isSymbolicLink != true, let size = props.fileSize, size <= 2048,
                   let data = try? Data(contentsOf: url), data.count <= 2048,
-                  let entry = try? JSONDecoder().decode(FinamiWalletAttempt.self, from: data), entry.date.timeIntervalSinceReferenceDate.isFinite,
+                  let entry = try? JSONDecoder().decode(FinamiAttempt<Status>.self, from: data), entry.date.timeIntervalSinceReferenceDate.isFinite,
                   url.lastPathComponent == entry.id.uuidString + ".json" else { return nil }
             return entry
         }.sorted { $0.date == $1.date ? $0.id.uuidString < $1.id.uuidString : $0.date > $1.date }
     }
+}
+enum FinamiWalletJournal {
+    static func folder() throws -> URL { try FinamiAttemptStore.folder("FinamiWalletDiagnostics") }
+    static func append(_ status: FinamiWalletAttemptStatus, in dir: URL, now: Date = Date()) throws { try FinamiAttemptStore.append(status, in: dir, now: now) }
+    static func read(in dir: URL) throws -> [FinamiWalletAttempt] { try FinamiAttemptStore.read(FinamiWalletAttemptStatus.self, in: dir) }
+}
+// Bank notifications that were skipped used to leave no trace except the latest status.
+enum FinamiNotificationJournal {
+    static func folder() throws -> URL { try FinamiAttemptStore.folder("FinamiNotificationDiagnostics") }
+    static func append(_ status: FinamiNotificationStatus, in dir: URL, now: Date = Date()) throws { try FinamiAttemptStore.append(status, in: dir, now: now) }
+    static func read(in dir: URL) throws -> [FinamiNotificationAttempt] { try FinamiAttemptStore.read(FinamiNotificationStatus.self, in: dir) }
 }

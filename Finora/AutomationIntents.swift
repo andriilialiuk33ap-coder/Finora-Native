@@ -1,62 +1,97 @@
 import AppIntents
 import Foundation
+import UserNotifications
 
+// Every Wallet parameter is optional. With "Run Immediately" Shortcuts cannot ask for a missing value,
+// so a required one would end the run before perform() and leave no trace of the payment.
+// Names and types stay the same, so existing shortcuts keep their settings.
 struct CaptureWalletIntent: AppIntent {
     static var title: LocalizedStringResource = "Finami: Apple Pay"
     static var description: IntentDescription? = IntentDescription("Capture a Wallet payment / Записати оплату Wallet")
     static var openAppWhenRun: Bool = false
-    @Parameter(title:"Amount / Сума") var amount: Double
-    @Parameter(title:"Merchant / Продавець") var merchant: String
-    @Parameter(title:"Account code / Код рахунку") var account: String
-    @Parameter(title:"Currency / Валюта") var currency: String
+    @Parameter(title:"Amount / Сума") var amount: Double?
+    @Parameter(title:"Merchant / Продавець") var merchant: String?
+    @Parameter(title:"Account code / Код рахунку") var account: String?
+    @Parameter(title:"Currency / Валюта") var currency: String?
     static var parameterSummary: some ParameterSummary {
         Summary("Apple Pay: \(\.$amount) \(\.$currency), \(\.$merchant), \(\.$account)")
     }
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        try finamiQueueWallet(amount: amount, merchant: merchant, account: account, currency: currency)
-        return .result(dialog:"Payment captured. Open Finami to process it. / Оплату отримано. Відкрийте Finami для обробки.")
+        let complete = try finamiQueueWallet(amount: amount.map { String($0) }, merchant: merchant, account: account, currency: currency)
+        return .result(dialog: finamiWalletDialog(complete))
     }
 }
-private func finamiQueueWallet(amount: Double, merchant: String, account: String, currency: String) throws {
+private func finamiWalletDialog(_ complete: Bool) -> IntentDialog {
+    if complete { return "Payment captured. Open Finami to process it. / Оплату отримано. Відкрийте Finami для обробки." }
+    return "Payment captured without an amount. Enter it in the Finami inbox. / Оплату отримано без суми. Вкажіть її у Вхідних Finami."
+}
+// Returns false when the payment was saved without a usable amount.
+private func finamiQueueWallet(amount: String?, merchant: String?, account: String?, currency: String?) throws -> Bool {
     let defaults = UserDefaults.standard
     let now = Date().timeIntervalSince1970
-    defaults.set(now, forKey: "finami.lastWalletAttempt")
-    let event: CapturedPayment
-    do { event = try captureWallet(amount: amount, merchant: merchant, account: account, currency: currency) }
-    catch {
-        let status = FinamiWalletAttemptStatus(error: error)
+    func record(_ status: FinamiWalletAttemptStatus) {
         defaults.set(status.rawValue, forKey: "finami.lastWalletStatus")
         try? FinamiWalletJournal.append(status, in: FinamiWalletJournal.folder())
-        throw error
     }
+    defaults.set(now, forKey: "finami.lastWalletAttempt")
+    let event = finamiWalletPayment(amount: amount, merchant: merchant, account: account, currency: currency)
     do { try CaptureInbox.enqueue(event, in: CaptureInbox.folder()) }
-    catch {
-        defaults.set("storageError", forKey: "finami.lastWalletStatus")
-        try? FinamiWalletJournal.append(.storageError, in: FinamiWalletJournal.folder())
-        throw error
-    }
+    catch { record(.storageError); throw error }
+    let complete = event.amountMissing != true
     defaults.set(now, forKey: "finami.lastWalletCapture")
-    defaults.set("queued", forKey: "finami.lastWalletStatus")
-    try? FinamiWalletJournal.append(.queued, in: FinamiWalletJournal.folder())
+    record(complete ? .queued : .queuedWithoutAmount)
+    if !complete { finamiAskForWalletAmount() }
     FinamiCaptureBackground.schedule()
+    return complete
+}
+// Uses an already granted permission only and never asks for one. Contains no payment details.
+private func finamiAskForWalletAmount() {
+    let content = UNMutableNotificationContent()
+    content.title = "Finami"
+    content.body = "Оплата Apple Pay чекає на суму. Вкажи її у Вхідних операціях."
+    content.sound = .default
+    UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "finami-wallet-amount", content: content, trigger: nil)) { _ in }
+}
+// Wallet gives Shortcuts the amount as text in the iPhone's region format, such as "125,50 ₴".
+// Text accepts any variable, so the conversion to a number can no longer fail before perform().
+struct CaptureWalletTextIntent: AppIntent {
+    static var title: LocalizedStringResource = "Finami: Apple Pay · надійний запис"
+    static var description: IntentDescription? = IntentDescription("Приймає суму текстом разом із валютою. Оплату без суми або продавця збереже у Вхідних. Не передавайте повний номер картки.")
+    static var openAppWhenRun: Bool = false
+    @Parameter(title: "Сума") var amount: String?
+    @Parameter(title: "Продавець") var merchant: String?
+    @Parameter(title: "Картка") var card: String?
+    @Parameter(title: "Код рахунку (необов’язково)") var account: String?
+    static var parameterSummary: some ParameterSummary {
+        Summary("Записати Apple Pay: \(\.$amount), \(\.$merchant), \(\.$card)") {
+            \.$account
+        }
+    }
+    func perform() async throws -> some IntentResult {
+        // An explicit account code wins; otherwise the card name is matched with its saved binding.
+        let code = bankClean(account ?? "")
+        let target = code.isEmpty || code.lowercased() == "auto" ? card.flatMap { finamiWalletAliasKey($0) } : code
+        _ = try finamiQueueWallet(amount: amount, merchant: merchant, account: target, currency: nil)
+        return .result()
+    }
 }
 // A separate action keeps all existing per-account shortcuts compatible.
 struct CaptureWalletAliasIntent: AppIntent {
     static var title: LocalizedStringResource = "Finami: Apple Pay · прив’язка картки"
     static var description: IntentDescription? = IntentDescription("Передайте унікальну назву або маску картки, прив’язану в Finami. Не передавайте повний номер картки.")
     static var openAppWhenRun: Bool = false
-    @Parameter(title: "Сума") var amount: Double
-    @Parameter(title: "Продавець") var merchant: String
-    @Parameter(title: "Валюта") var currency: String
-    @Parameter(title: "Ключ картки") var cardKey: String
+    @Parameter(title: "Сума") var amount: Double?
+    @Parameter(title: "Продавець") var merchant: String?
+    @Parameter(title: "Валюта") var currency: String?
+    @Parameter(title: "Ключ картки") var cardKey: String?
     static var parameterSummary: some ParameterSummary {
         Summary("Apple Pay: \(\.$amount) \(\.$currency), \(\.$merchant), картка \(\.$cardKey)")
     }
     func perform() async throws -> some IntentResult & ProvidesDialog {
         // Unknown or missing key is intentionally queued for manual routing.
-        let key = finamiWalletAliasKey(cardKey) ?? "wallet:unresolved"
-        try finamiQueueWallet(amount: amount, merchant: merchant, account: key, currency: currency)
-        return .result(dialog: "Оплату отримано. Відкрийте Finami для обробки.")
+        let key = cardKey.flatMap { finamiWalletAliasKey($0) } ?? "wallet:unresolved"
+        let complete = try finamiQueueWallet(amount: amount.map { String($0) }, merchant: merchant, account: key, currency: currency)
+        return .result(dialog: finamiWalletDialog(complete))
     }
 }
 struct CaptureMessageIntent: AppIntent {
@@ -69,8 +104,14 @@ struct CaptureMessageIntent: AppIntent {
         Summary("Bank message: \(\.$message), \(\.$account)")
     }
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        let event = try captureMessage(message,account:account)
-        try CaptureInbox.enqueue(event,in:CaptureInbox.folder())
+        do {
+            let event = try captureMessage(message,account:account)
+            try CaptureInbox.enqueue(event,in:CaptureInbox.folder())
+        } catch {
+            try? FinamiNotificationJournal.append(FinamiNotificationStatus(error: error), in: FinamiNotificationJournal.folder())
+            throw error
+        }
+        try? FinamiNotificationJournal.append(.queued, in: FinamiNotificationJournal.folder())
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "finami.lastBankNotification")
         FinamiCaptureBackground.schedule()
         return .result(dialog:"Message captured. Open Finami to review. / Повідомлення отримано. Відкрийте Finami для перевірки.")
@@ -101,6 +142,8 @@ struct CaptureBankNotificationIntent: AppIntent {
         let now = Date().timeIntervalSince1970
         defaults.set(status.rawValue, forKey: "finami.lastNotificationStatus")
         defaults.set(now, forKey: "finami.lastNotificationAttempt")
+        // Time and status only. The latest status alone hid every skipped notification before it.
+        try? FinamiNotificationJournal.append(status, in: FinamiNotificationJournal.folder())
         if status == .queued { defaults.set(now, forKey: "finami.lastBankNotification"); FinamiCaptureBackground.schedule() }
         // No dialog or thrown parse error for an unattended automation.
         return .result()
@@ -122,6 +165,7 @@ struct FinamiShortcutCheckIntent: AppIntent {
 struct FinamiShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: CaptureBankNotificationIntent(), phrases: ["Record bank notification with \(.applicationName)"], shortTitle: "Сповіщення банку", systemImageName: "bell.badge")
+        AppShortcut(intent: CaptureWalletTextIntent(), phrases: ["Record Apple Pay with \(.applicationName)"], shortTitle: "Apple Pay · надійно", systemImageName: "wallet.pass")
         AppShortcut(intent: CaptureWalletIntent(), phrases: ["Record Wallet payment with \(.applicationName)"], shortTitle: "Apple Pay", systemImageName: "creditcard")
         AppShortcut(intent: CaptureWalletAliasIntent(), phrases: ["Record linked card payment with \(.applicationName)"], shortTitle: "Apple Pay · картка", systemImageName: "creditcard.fill")
         AppShortcut(intent: CaptureMessageIntent(), phrases: ["Record bank message with \(.applicationName)"], shortTitle: "Банківське SMS", systemImageName: "message")

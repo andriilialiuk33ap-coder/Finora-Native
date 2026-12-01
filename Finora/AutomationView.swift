@@ -3,189 +3,161 @@ import UIKit
 import AppIntents
 import UserNotifications
 
-struct CapturePreferences: Codable {
-    var walletAuto = false
-    var messageAuto = false
-    var notifySaved: Bool? = nil
-    var walletBindings: [String:String]? = nil
-}
-
-// Review-only identity index: amount/currency buckets limit the search, while
-// the existing account, direction, time and source rules remain authoritative.
-struct FinamiCaptureIdentityIndex {
-    private struct Key: Hashable { let currency: String; let amount: Int64; let incoming: Bool }
-    private struct Leg { let operation: Operation; let account: String; let date: Date; let bank: Bool }
-    private let currencies: [String: String]
-    private let paid: Set<String>
-    private var buckets: [Key: [Leg]] = [:]
-    init(operations: [Operation], accounts: [Account], paid: Set<String>) {
-        currencies = Dictionary(accounts.map { ($0.id, $0.code) }, uniquingKeysWith: { first, _ in first })
-        self.paid = paid
-        for operation in operations { insert(operation) }
-    }
-    mutating func insert(_ o: Operation) {
-        let currency = currencies[o.account] ?? o.entryCurrency ?? "UAH"
-        let bank = o.sourceBank != nil || o.bankKey != nil || paid.contains(o.id)
-        buckets[Key(currency: currency, amount: o.sourceMinor ?? o.amount, incoming: o.kind.incoming), default: []].append(Leg(operation: o, account: o.account, date: o.date, bank: bank))
-        if o.kind == .transfer, !o.destination.isEmpty, o.destination != o.account {
-            let targetCurrency = currencies[o.destination] ?? "UAH"
-            if let parts = o.groupedBankParts {
-                for part in parts {
-                    buckets[Key(currency: targetCurrency, amount: part.amount, incoming: true), default: []].append(Leg(operation: o, account: o.destination, date: part.date, bank: true))
-                }
-            } else {
-                buckets[Key(currency: targetCurrency, amount: o.destinationMinor ?? o.amount, incoming: true), default: []].append(Leg(operation: o, account: o.destination, date: o.date, bank: bank || o.destinationBankKey != nil))
-            }
-        }
-    }
-    func candidates(_ event: CapturedPayment) -> [Operation] {
-        let key = Key(currency: event.currency, amount: event.minor, incoming: event.incoming)
-        var seen = Set<String>()
-        return (buckets[key] ?? []).compactMap { leg in
-            let o = leg.operation
-            let matches = finamiCaptureAccountConflict(event, otherAccount: leg.account, otherCurrency: key.currency, otherAmount: key.amount, otherIncoming: key.incoming, otherDate: leg.date, otherSource: o.captureSource, otherMerchant: o.note) || capturePossibleDuplicate(event, otherAccount: leg.account, otherCurrency: key.currency, otherAmount: key.amount, otherIncoming: key.incoming, otherDate: leg.date, otherSource: o.captureSource, isBank: leg.bank)
-            return matches && seen.insert(o.id).inserted ? o : nil
-        }
-    }
-}
-
 @MainActor extension Store {
     func routedCapture(_ e: CapturedPayment) -> CapturedPayment {
-        var event = finamiWalletAccount(e, bindings: db.capturePreferences?.walletBindings ?? [:])
-        let accounts = db.accounts.map { a in FinamiCaptureAccount(id: a.id, currency: a.code, suffix: a.lastFour, bank: finamiBankHint((a.bankName ?? "") + " " + a.name), additionalMasks: Set((a.additionalCardMasks ?? []).filter { $0.count == 4 && $0.allSatisfy { $0.isASCII && $0.isNumber } })) }
-        event.account = finamiCaptureRoute(event, accounts: accounts) ?? ""
-        return event
+        FinamiCaptureBatch.routed(e, in: db, accounts: FinamiCaptureBatch.accounts(db))
     }
     func captureRepeat(_ e: CapturedPayment) -> Bool {
         captureRepeatedMessage(e,handled:db.captureMessageFingerprints ?? [])
     }
-    func captureMatch(_ e: CapturedPayment) -> Bool {
-        captureMatch(e, in: db)
-    }
-    private func captureIndex(_ database: Database) -> FinamiCaptureIdentityIndex {
-        FinamiCaptureIdentityIndex(operations: database.operations, accounts: database.accounts, paid: Set((database.paidRecords ?? []).compactMap(\.operationID)))
-    }
-    private func captureMatch(_ e: CapturedPayment, in database: Database) -> Bool {
-        captureRepeatedMessage(e, handled: database.captureMessageFingerprints ?? []) || !captureIndex(database).candidates(e).isEmpty
-    }
-    // Ranking changes presentation only: all previous candidates still block automatic posting.
+    func captureMatch(_ e: CapturedPayment) -> Bool { captureRepeat(e) || !captureIndex.candidates(e).isEmpty }
+    // All similar operations, the most likely first. A person can call the purchase a different one only for operations
+    // that are on the screen, so none of them is left out.
     func captureReviewCandidates(_ e: CapturedPayment) -> [Operation] {
         let merchant = finamiMerchantKey(e.merchant)
-        let candidates = captureIndex(db).candidates(e).map { operation in
+        let candidates = captureIndex.candidates(e).map { operation in
             (operation: operation, sameMerchant: !merchant.isEmpty && finamiMerchantKey(operation.note) == merchant, distance: abs(operation.date.timeIntervalSince(e.date)))
         }
         return candidates.sorted { lhs, rhs in
             if lhs.sameMerchant != rhs.sameMerchant { return lhs.sameMerchant }
             if lhs.distance != rhs.distance { return lhs.distance < rhs.distance }
             return lhs.operation.id < rhs.operation.id
-        }.prefix(5).map(\.operation)
+        }.map(\.operation)
     }
     func capturedOperation(_ e: CapturedPayment, kind: Kind) -> Operation? {
-        guard let a=db.accounts.first(where:{$0.id==e.account && $0.code==e.currency}), kind != .transfer, kind.incoming==e.incoming else {return nil}
-        let rate = a.code == "USD" ? currentRate : nil
-        let total: Int64
-        if a.code == "USD" {guard let rate, let value=fxMinor(e.minor,rate:rate),value>0 else{return nil};total=value}
-        else {total=e.minor}
-        let category = kind.isReportCategory ? suggestedCategory(e.merchant,kind:kind,database:db) : "Без категорії"
-        var o=Operation(id:e.id,kind:kind,amount:total,date:e.date,category:category,note:e.merchant.isEmpty ? e.source:e.merchant,account:a.id)
-        o.sourceMinor=e.minor; o.entryCurrency=a.code; o.originalAmount=e.minor; o.originalCurrency=a.code; o.exchangeRate=rate.map(fxString); o.captureSource=e.source
-        return o
+        FinamiCaptureBatch.operation(e, kind: kind, in: db, rate: currentRate, category: { smartCategory($0, kind: $1) })
     }
     func refreshCaptures(auto: Bool = true, inbox: URL? = nil) {
-        guard storageHealthy, !loading else { return }
+        // The background check is already working with this queue and will update the list itself.
+        guard storageHealthy, !loading, !captureRefreshInProgress else { return }
         do {
             let dir = try (inbox ?? CaptureInbox.folder())
-            applyCaptureScan(try CaptureInbox.scan(in: dir), in: dir, auto: auto)
+            let batch = FinamiCaptureBatch(try CaptureInbox.scan(in: dir), database: db, auto: auto, rate: currentRate, category: { smartCategory($0, kind: $1) })
+            // Store.change retains all existing validation, snapshots and atomic persistence.
+            finishCaptureBatch(batch, in: dir, saved: batch.accepted.isEmpty || change({ $0 = batch.staged }))
         } catch {
             if captureWarning != error.localizedDescription { captureWarning = error.localizedDescription }
         }
     }
-    // The foreground timer reads files outside the UI actor. On resume, use
-    // the live store and refuse to apply a scan prepared before a database change.
-    func refreshCapturesInBackground() async {
+    // The timer reads files, prepares the batch, checks and saves it outside the UI actor. A scan or a batch prepared before
+    // a database change is never applied. The next check starts again, and the events stay in the queue until then.
+    func refreshCapturesInBackground(inbox: URL? = nil) async {
         guard storageHealthy, !loading, !Task.isCancelled, !captureRefreshInProgress else { return }
         captureRefreshInProgress = true
         defer { captureRefreshInProgress = false }
-        let revision = databaseVersion
+        let revision = databaseVersion, database = db, rate = currentRate
+        // Both belong to exactly this database. After a failed save, the same queue can only fail again, so the timer waits.
+        // A new payment, a saved change or opening Automation still tries again at once.
+        let failed = captureRetry.flatMap { $0.version == revision && Date() < $0.after ? $0.queue : nil }
+        let idle = captureIdle.flatMap { $0.version == revision ? $0 : nil }
         do {
-            let (dir, scan) = try await Task.detached(priority: .utility) { () throws -> (URL, CaptureInbox.Scan) in
-                let dir = try CaptureInbox.folder()
-                return (dir, try CaptureInbox.scan(in: dir))
+            let (dir, scan, prepared) = try await Task.detached(priority: .utility) { () throws -> (URL, CaptureInbox.Scan, FinamiCaptureBatch?) in
+                let dir = try (inbox ?? CaptureInbox.folder())
+                let scan = try CaptureInbox.scan(in: dir)
+                if let failed, failed == scan.events.map(\.id) { return (dir, scan, nil) }
+                if let idle, idle.events == scan.events, idle.unreadable == scan.unreadable { return (dir, scan, nil) }
+                let rule = FinamiCategoryRule(database)
+                return (dir, scan, FinamiCaptureBatch(scan, database: database, auto: true, rate: rate, category: { rule.category($0, kind: $1) }))
             }.value
             guard !Task.isCancelled, storageHealthy, !loading, revision == databaseVersion else { return }
-            applyCaptureScan(scan, in: dir, auto: true)
+            guard let batch = prepared else {
+                if let idle, idle.events == scan.events { showCaptures(idle.pending, warnings: idle.warnings) }
+                return
+            }
+            var saved = true
+            if !batch.accepted.isEmpty {
+                switch await saveAutomatically(batch.staged, expectedVersion: revision) {
+                case .saved: break
+                case .failed: saved = false
+                // The whole batch is old, including its list for review.
+                case .postponed: return
+                }
+            }
+            // Also after a cancellation: the saved events must leave the queue.
+            finishCaptureBatch(batch, in: dir, saved: saved)
+            let nothing = batch.accepted.isEmpty && batch.finished.isEmpty
+            captureIdle = nothing ? FinamiCaptureIdle(events: scan.events, unreadable: scan.unreadable, version: revision, pending: batch.pending, warnings: batch.warnings) : nil
         } catch {
             guard !Task.isCancelled else { return }
             if captureWarning != error.localizedDescription { captureWarning = error.localizedDescription }
         }
     }
-    private func applyCaptureScan(_ scan: CaptureInbox.Scan, in dir: URL, auto: Bool) {
-            var warnings: [String] = []
-            if scan.unreadable > 0 { warnings.append("Не вдалося прочитати файли черги: \(scan.unreadable). Збережено для повторної спроби.") }
-            // Idle polling must not rebuild a ledger-sized index every time.
-            let handled = scan.events.isEmpty ? Set<String>() : Set(db.captureHandled ?? [])
-            let existing = scan.events.isEmpty ? Set<String>() : Set(db.operations.map(\.id))
-            var staged = db
-            var identity: FinamiCaptureIdentityIndex?
-            var accepted: [CapturedPayment] = []
-            var pending: [CapturedPayment] = []
-            func remove(_ e: CapturedPayment) {
-                do { try CaptureInbox.remove(e, in: dir) }
-                catch { warnings.append("Не вдалося очистити оброблений запис черги. Буде повторено.") }
-            }
-            for original in scan.events {
-                let e = routedCapture(original)
-                if handled.contains(e.id) || existing.contains(e.id) { remove(e); continue }
-                let p = db.capturePreferences ?? .init()
-                let enabled = e.source == "Apple Pay" ? p.walletAuto : p.messageAuto
-                guard auto, enabled, e.currency == "UAH", e.clearPurchase, !e.incoming,
-                      !captureRepeatedMessage(e, handled: staged.captureMessageFingerprints ?? []),
-                      let o = capturedOperation(e, kind: .expense) else { pending.append(e); continue }
-                if identity == nil { identity = captureIndex(staged) }
-                guard identity?.candidates(e).isEmpty == true else { pending.append(e); continue }
-                Self.recordCapture(e, operation: o, learn: false, in: &staged)
-                identity?.insert(o)
-                accepted.append(e)
-            }
-            if !accepted.isEmpty {
-                // Store.change retains all existing validation, snapshots and atomic persistence.
-                if change({ $0 = staged }) { for e in accepted { remove(e) } }
-                else {
-                    pending.append(contentsOf: accepted)
+    private func removeCaptured(_ e: CapturedPayment, in dir: URL, warnings: inout [String]) {
+        do { try CaptureInbox.remove(e, in: dir) }
+        catch { warnings.append("Не вдалося очистити оброблений запис черги. Буде повторено.") }
+    }
+    private func finishCaptureBatch(_ batch: FinamiCaptureBatch, in dir: URL, saved: Bool) {
+            var pending = batch.pending, warnings = batch.warnings
+            for e in batch.finished { removeCaptured(e, in: dir, warnings: &warnings) }
+            if !batch.accepted.isEmpty {
+                if saved {
+                    captureRetry = nil
+                    for e in batch.accepted { removeCaptured(e, in: dir, warnings: &warnings) }
+                } else {
+                    // A failed save shows an alert, and the timer runs every few seconds.
+                    captureRetry = (batch.queue, databaseVersion, Date().addingTimeInterval(600))
+                    pending.append(contentsOf: batch.accepted)
                     warnings.append("Пакет не збережено. Операції залишилися у черзі.")
                 }
             }
-            pending.sort { $0.date == $1.date ? $0.id < $1.id : $0.date < $1.date }
-            if capturePending != pending { capturePending = pending }
-            let warning = warnings.isEmpty ? nil : Array(Set(warnings)).sorted().joined(separator: "\n")
-            if captureWarning != warning { captureWarning = warning }
+            showCaptures(pending, warnings: warnings)
     }
-    private static func recordCapture(_ e: CapturedPayment, operation: Operation?, learn: Bool, in d: inout Database) {
-        guard !(d.captureHandled ?? []).contains(e.id) else { return }
-        if let operation, !d.operations.contains(where: { $0.id == e.id }) {
-            d.operations.append(operation)
-            if learn && (operation.kind == .expense || operation.kind == .income || operation.kind == .receipt) && operation.category != "Без категорії" && !e.merchant.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                var rules = d.merchantRules ?? [:]; finamiRememberMerchant(e.merchant, kind: operation.kind, category: operation.category, rules: &rules); d.merchantRules = rules
-            }
-            if let available = e.reportedAvailable, d.accounts.contains(where: { $0.id == operation.account && $0.code == e.currency }) {
-                var observations = d.balanceObservations ?? [:]
-                if observations[operation.account].map({ $0.date <= e.date }) ?? true { observations[operation.account] = FinamiBalanceObservation(accountID: operation.account, date: e.date, available: available, currency: e.currency) }
-                d.balanceObservations = observations
-            }
-        }
-        var handled = d.captureHandled ?? []; handled.append(e.id); d.captureHandled = handled
-        d.captureMessageFingerprints = captureRememberMessage(e, handled: d.captureMessageFingerprints ?? [])
+    private func showCaptures(_ events: [CapturedPayment], warnings: [String]) {
+        let pending = events.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date < $1.date }
+        if capturePending != pending { capturePending = pending }
+        let warning = warnings.isEmpty ? nil : Array(Set(warnings)).sorted().joined(separator: "\n")
+        if captureWarning != warning { captureWarning = warning }
     }
-    @discardableResult func finishCapture(_ e: CapturedPayment, operation: Operation?, allowSeparatePayment: Bool = false, learnMerchantCategory: Bool = false, inbox: URL? = nil) -> Bool {
-        // Recheck at commit, not just when a review screen was opened.
-        if operation != nil && !allowSeparatePayment && captureMatch(e) {
-            captureWarning="Можливий дублікат. Підтвердьте, що це окрема покупка."
+    // MARK: Answers given earlier
+
+    func captureSuggestion(_ e: CapturedPayment) -> FinamiCaptureLearning.Suggestion? {
+        FinamiCaptureLearning.suggestion(for: e, lessons: db.captureLessons?.items ?? [:], accounts: db.accounts, categories: { self.allowedCategories($0) })
+    }
+    private func suggestedCapture(_ e: CapturedPayment) -> FinamiCaptureState.Ready? {
+        FinamiCaptureBatch.suggested(e, in: db, rate: currentRate, category: { smartCategory($0, kind: $1) })
+    }
+    // The list may be older than the journal, lessons, accounts or categories. The command checks it once more when its
+    // turn comes, so only what would be suggested then is saved.
+    @discardableResult func confirmSuggestion(_ shown: FinamiCaptureState.Ready, inbox: URL? = nil, completion: @escaping @MainActor (Bool) -> Void = { _ in }) -> Bool {
+        guard let live = capturePending.first(where: { $0.id == shown.event.id }), suggestedCapture(live) == shown else {
+            captureWarning = "Підказка змінилася. Відкрий подію та перевір її."
             return false
         }
-        guard change({ d in Self.recordCapture(e, operation: operation, learn: learnMerchantCategory, in: &d) }) else { return false }
-        do {try CaptureInbox.remove(e,in:inbox ?? CaptureInbox.folder())} catch {captureWarning=error.localizedDescription}
-        capturePending.removeAll{$0.id==e.id}
-        return true
+        let answer = FinamiCaptureAnswer(event: shown.event, operation: shown.operation, remember: true, suggestion: (received: live, shown: shown))
+        return answerCapture(answer, inbox: inbox, completion: completion)
+    }
+    // One ledger index for the whole list. Building it for every row made a long inbox slow.
+    func captureStates() -> [String: FinamiCaptureState] {
+        guard !capturePending.isEmpty else { return [:] }
+        let index = captureIndex
+        let handled = db.captureMessageFingerprints ?? []
+        func blocked(_ e: CapturedPayment) -> Bool { captureRepeatedMessage(e, handled: handled) || !index.candidates(e).isEmpty }
+        var states: [String: FinamiCaptureState] = [:]
+        for e in capturePending {
+            var state = FinamiCaptureState(repeated: captureRepeatedMessage(e, handled: handled), duplicate: blocked(e))
+            // The completed event has another account or direction, so it is compared with the journal again.
+            if !state.duplicate, let ready = suggestedCapture(e), !blocked(ready.event) { state.ready = ready }
+            states[e.id] = state
+        }
+        return states
+    }
+    /// The answer of a person. Duplicates are checked with the newest data, and the event leaves the queue only after
+    /// the answer is on the disk. false: nothing has started, for example after a second tap.
+    @discardableResult func answerCapture(_ answer: FinamiCaptureAnswer, inbox: URL? = nil, completion: @escaping @MainActor (Bool) -> Void = { _ in }) -> Bool {
+        let id = answer.event.id
+        guard !captureAnswering.contains(id) else { return false }
+        captureAnswering.insert(id)
+        let started = perform(.answerCapture(answer), completion: { saved in
+            self.captureAnswering.remove(id)
+            if saved {
+                do { try CaptureInbox.remove(answer.event, in: inbox ?? CaptureInbox.folder()) }
+                catch { self.captureWarning = error.localizedDescription }
+                self.capturePending.removeAll { $0.id == id }
+            }
+            completion(saved)
+        })
+        if !started { captureAnswering.remove(id) }
+        return started
     }
 }
 
@@ -242,7 +214,7 @@ struct AutomationCenter: View {
     }
     private var walletBindingSection: some View {
         Section("Apple Pay · універсальна команда") {
-            Text("Стара дія Apple Pay з кодом рахунку залишається робочою. Для нової дії «Apple Pay · прив’язка картки» передай унікальний ключ картки з транзакції, якщо Команди його надають. Однакові назви не підходять; використовуй окремі команди або власні унікальні ключі. Не вводь повний номер картки.").font(.caption)
+            Text("Дії «Apple Pay · надійний запис» і «Apple Pay · прив’язка картки» впізнають картку за її назвою в Командах. Введи сюди ту саму назву й вибери рахунок. Якщо назви однакові, вкажи в дії «надійний запис» код рахунку. Стара дія з кодом рахунку теж працює. Не вводь повний номер картки.").font(.caption)
             TextField("Унікальний ключ картки", text: $walletKey).textInputAutocapitalization(.never).autocorrectionDisabled()
             Button("Прив’язати до вибраного рахунку") {
                 guard let key = finamiWalletAliasKey(walletKey), let chosen else {return}
@@ -328,8 +300,8 @@ struct AutomationCenter: View {
             LabeledContent("Тест дії Команд", value: stamp(lastShortcutCheck))
             LabeledContent("Останній прийом Apple Pay", value: stamp(lastWalletCapture))
             LabeledContent("Останній виклик Apple Pay", value: stamp(lastWalletAttempt))
-            Text(FinamiWalletAttemptStatus(rawValue: lastWalletStatus)?.label ?? FinamiNotificationStatus.display(lastWalletStatus)).font(.caption)
-            NavigationLink("Журнал викликів Apple Pay") { FinamiWalletJournalView() }
+            Text(FinamiWalletAttemptStatus.display(lastWalletStatus)).font(.caption)
+            NavigationLink("Журнал викликів Apple Pay") { FinamiAttemptJournalView.wallet }
             LabeledContent("Очікують перевірки", value: String(s.capturePending.count))
             LabeledContent("Остання фонова обробка", value: stamp(lastBackgroundCapture))
             if !backgroundSchedule.isEmpty { Text(backgroundSchedule == "requested" ? "Фонове оновлення запитано. Час запуску визначає iOS." : "Фонове оновлення недоступне або запит відхилено. Черга збережена.").font(.caption).foregroundStyle(.secondary) }
@@ -337,6 +309,7 @@ struct AutomationCenter: View {
             LabeledContent("Остання прийнята операція банку", value: stamp(lastBankNotification))
             LabeledContent("Останній виклик сповіщення", value: stamp(lastNotificationAttempt))
             Text(FinamiNotificationStatus.display(lastNotificationStatus)).font(.caption).accessibilityIdentifier("qa.automation.notificationStatus")
+            NavigationLink("Журнал банківських сповіщень") { FinamiAttemptJournalView.notifications }
             Text("Ручний запуск ▶ без справжнього сповіщення не створює операцію. Неплатіжні повідомлення пропускаються без діалогів; тут видно причину. Якщо немає типу операції, передай заголовок окремо. Для auto вкажи банк і маску картки.").font(.caption)
             Button { launchShortcuts() } label: { Label("Відкрити Команди для тесту", systemImage: "checkmark.shield") }
             Text("У Командах знайди Finami → Перевірка зв’язку і запусти її. Повернись сюди: час тесту має оновитися. Цей тест не додає витрату і не підтверджує роботу Wallet-тригера.").font(.caption)
@@ -356,6 +329,8 @@ struct AutomationCenter: View {
                 s.change { d in var p = d.capturePreferences ?? .init(); p.notifySaved = value; d.capturePreferences = p }
                 if value { Task { _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert,.sound]) } }
             }))
+            NavigationLink { FinamiLearnedAnswersView() } label: { LabeledContent("Навчені відповіді", value: String(s.db.captureLessons?.items.count ?? 0)) }.accessibilityIdentifier("qa.automation.lessons")
+            Text("Автоматично записуються лише завершені покупки з повністю зрозумілим текстом. Нове формулювання, заперечення або майбутній час залишають подію у Вхідних. Навчені відповіді тільки підказують і нічого не записують самі.").font(.caption)
             Text("Спочатку обидва вимкнені. Перевірте одну реальну покупку, потім увімкніть потрібний режим. Події зберігаються Командами без відкриття Finami. Обробка виконується при доступному фоновому запуску iOS або при наступному відкритті після розблокування. Невідомий магазин отримує категорію «Без категорії». Повторні повідомлення ніколи не додаються автоматично, навіть після перезапуску. Схожі платежі, доларові суми та неоднозначні рухи залишаються на перевірку. Не вмикайте одночасно кілька джерел для однієї картки без звірки.").font(.caption)
         }
     }
@@ -375,7 +350,11 @@ struct AutomationCenter: View {
             }.accessibilityIdentifier("qa.automation.testPUMB")
             TextField("Знеособлений приклад SMS",text:$sample,axis:.vertical)
             Button("Перевірити текст") {
-                do {let e=try captureMessage(sample,account:account);testResult=currencyMoney(e.minor,e.currency)+" · "+(e.incoming ? "Зарахування":"Списання")+" · "+(e.clearPurchase ? "Покупка":"Потрібна перевірка")}
+                do {
+                    let e = try captureMessage(sample, account: account)
+                    let direction = e.directionUnknown == true ? "Напрям не вказано" : e.incoming ? "Зарахування" : "Списання"
+                    testResult = [currencyMoney(e.minor, e.currency), direction, e.clearPurchase ? "Покупка" : "Потрібна перевірка"].joined(separator: " · ")
+                }
                 catch {testResult=error.localizedDescription}
             }.disabled(account.isEmpty)
             if !testResult.isEmpty {Text(testResult).font(.caption)}
@@ -392,31 +371,141 @@ struct CaptureReview: View {
     @State private var accountID = ""
     @State private var category = ""
     @State private var remember = true
-    private var selectedEvent: CapturedPayment { var e = event; e.account = accountID; return e }
+    @State private var rememberAnswer = true
+    @State private var bindCard = true
+    @State private var prepared = false
+    @State private var enteredAmount = ""
+    @State private var chosenIncoming: Bool?
+    private var needsAmount: Bool { event.amountMissing == true }
+    private var needsDirection: Bool { event.directionUnknown == true }
+    private var incoming: Bool { needsDirection ? chosenIncoming ?? false : event.incoming }
+    private var enteredMinor: Int64? {
+        guard let value = bankMinor(enteredAmount), value > 0, value <= 1_000_000_000_000 else { return nil }
+        return value
+    }
+    private var complete: Bool { (!needsAmount || enteredMinor != nil) && (!needsDirection || chosenIncoming != nil) }
+    // The received event plus the answers given here. Nothing is stored until the user saves it.
+    private var selectedEvent: CapturedPayment {
+        var e = event
+        e.account = accountID
+        e.incoming = incoming
+        if chosenIncoming != nil { e.directionUnknown = nil }
+        if needsAmount, let enteredMinor {
+            e.minor = enteredMinor
+            e.amountMissing = nil
+        }
+        // An amount without its own currency is in the currency of the chosen account.
+        if needsAmount || event.currencyAssumed == true, let account = s.db.accounts.first(where: { $0.id == accountID }) { e.changeCurrency(to: account.code) }
+        return e
+    }
+    private var accountChoices: [Account] {
+        needsAmount || event.currencyAssumed == true ? s.db.accounts : s.db.accounts.filter { $0.code == event.currency }
+    }
+    private var hint: FinamiCaptureLearning.Suggestion? { s.captureSuggestion(event) }
+    // An earlier answer fills in the form once. Everything stays editable and nothing is saved by itself.
+    private func prepare() {
+        // The form can appear again. That must not replace what the user has already chosen.
+        guard !prepared else { return }
+        prepared = true
+        accountID = event.account
+        kind = event.incoming ? (event.incomeHint == true ? .income : .unclassifiedCredit) : (event.clearPurchase || event.source == "Apple Pay") ? .expense : .unclassifiedDebit
+        guard let hint else { return }
+        if needsDirection { chosenIncoming = hint.kind.incoming }
+        if accountID.isEmpty && event.ambiguousCard != true { accountID = hint.account ?? "" }
+        kind = hint.kind
+        category = hint.category ?? ""
+    }
+    private func save() {
+        guard var o = s.capturedOperation(selectedEvent, kind: kind) else { return }
+        if kind.isReportCategory && categories.contains(category) { o.category = category }
+        if kind == .receipt { o.receiptTreatment = receiptTreatment }
+        finish(FinamiCaptureAnswer(event: selectedEvent, operation: o, separate: accepted, repeated: acceptedRepeat,
+                                   learn: remember && !category.isEmpty && category != "Без категорії",
+                                   remember: rememberAnswer, bindCard: bindCard && event.walletKey != nil))
+    }
+    private func finish(_ answer: FinamiCaptureAnswer) {
+        guard !saving else { return }
+        saving = s.answerCapture(answer, completion: { saved in
+            saving = false
+            if saved { dismiss() }
+        })
+    }
+    @ViewBuilder private var suggestionRow: some View {
+        if let hint {
+            VStack(alignment: .leading, spacing: 4) {
+                Label("Як минулого разу", systemImage: "sparkles").font(.subheadline.weight(.semibold))
+                Text([hint.kind.title, hint.category, hint.account.map { s.accountName($0) }].compactMap { $0 }.joined(separator: " · ")).font(.caption)
+                Text("Підтверджено: \(hint.confirmations). Перевір і зміни, якщо цього разу інакше.").font(.caption).foregroundStyle(.secondary)
+            }.accessibilityElement(children: .combine).accessibilityIdentifier("qa.capture.suggestion")
+        }
+    }
+    @ViewBuilder private var learningRows: some View {
+        if !kind.needsReview && FinamiCaptureLearning.key(for: event) != nil {
+            Toggle("Запам’ятати відповідь для схожих подій", isOn: $rememberAnswer).accessibilityIdentifier("qa.capture.remember")
+            Text("Наступного разу Finami підкаже цей самий варіант. Текст повідомлення й суми не зберігаються.").font(.caption).foregroundStyle(.secondary)
+        }
+        if event.walletKey != nil && !accountID.isEmpty {
+            Toggle("Прив’язати цю картку Apple Pay до рахунку", isOn: $bindCard)
+        }
+    }
     private var captureMasked: Bool { s.privacyPolicy.masksAggregates }
     private func captureMoney(_ minor: Int64, _ currency: String = "UAH") -> String { captureMasked ? "••••" : s.visibleMoney(minor, currency) }
     private var categories: [String] { kind == .receipt ? s.db.availableReceiptCategories : kind == .income ? s.db.incomeCategories : s.db.expenseCategories }
     @State private var receiptTreatment: FinamiReceiptTreatment = .pending
     @State private var confirm=false
     @State private var discard=false
-    @State private var separatePayment=false
-    private var allowed: [Kind] {Kind.allCases.filter{$0 != .transfer && $0.incoming==event.incoming}}
+    // What the person has called a different purchase. Anything else that is similar needs a new answer.
+    @State private var accepted: Set<FinamiSimilarRecord> = []
+    @State private var acceptedRepeat = false
+    @State private var saving = false
+    private func clearAccepted() { accepted = []; acceptedRepeat = false }
+    private var allowed: [Kind] {Kind.allCases.filter{$0 != .transfer && $0.incoming==incoming}}
+    @ViewBuilder private var amountRow: some View {
+        if needsAmount {
+            if let hint = event.amountHint { LabeledContent("Отримано", value: captureMasked ? "••••" : hint) }
+            FinamiField("Сума списання, " + selectedEvent.currency, text: $enteredAmount, keyboard: .decimalPad)
+                .onChange(of: enteredAmount) { _ in clearAccepted() }
+            Text(event.amountHint == nil ? "Сума не надійшла. Введи її з повідомлення банку або чека." : "Отримана сума в іншій валюті або форматі. Введи суму, яку банк списав із рахунку.").font(.caption).foregroundStyle(.secondary)
+        } else {
+            LabeledContent("Сума", value: captureMoney(event.minor, selectedEvent.currency))
+        }
+    }
+    @ViewBuilder private var directionRow: some View {
+        if needsDirection {
+            Picker("Напрям", selection: $chosenIncoming) {
+                Text("Вибрати").tag(Bool?.none)
+                Text("Списання").tag(Bool?.some(false))
+                Text("Зарахування").tag(Bool?.some(true))
+            }.accessibilityIdentifier("qa.capture.direction")
+                .onChange(of: chosenIncoming) { value in
+                    if let hint, hint.kind.incoming == value { kind = hint.kind }
+                    else { kind = value == true ? .unclassifiedCredit : .unclassifiedDebit }
+                    clearAccepted()
+                }
+            if chosenIncoming == nil { Text("У повідомленні не вказано напрям. Звір його з банком.").font(.caption).foregroundStyle(.orange) }
+        }
+    }
     var body: some View {
         let reviewCandidates = s.captureReviewCandidates(selectedEvent)
-        let duplicate = s.captureRepeat(event) || !reviewCandidates.isEmpty
+        let similar = Set(reviewCandidates.map { FinamiSimilarRecord($0) })
+        let repeated = s.captureRepeat(event)
+        let duplicate = repeated || !similar.isEmpty
+        let separate = duplicate && similar.isSubset(of: accepted) && (!repeated || acceptedRepeat)
         NavigationStack {
             Form {
+                suggestionRow
                 LabeledContent("Джерело",value:event.source)
-                FinamiOperationAccountPicker(title: "Рахунок", identifier: "qa.capture.account", accounts: s.db.accounts.filter { $0.code == event.currency }, selection: $accountID, allowEmpty: true, showsBalances: false)
+                FinamiOperationAccountPicker(title: "Рахунок", identifier: "qa.capture.account", accounts: accountChoices, selection: $accountID, allowEmpty: true, showsBalances: false)
                 if accountID.isEmpty { Text("Рахунок не визначено однозначно. Вибери його вручну.").foregroundStyle(.orange) }
-                LabeledContent("Сума",value:captureMoney(event.minor,event.currency))
+                amountRow
+                directionRow
                 LabeledContent("Дата",value:event.date.formatted(date:.abbreviated,time:.shortened))
-                if let available = event.reportedAvailable { LabeledContent("Доступно за даними банку", value: captureMoney(available, event.currency)); Text("Це довідкова сума, а не витрата.").font(.caption) }
+                if let available = event.reportedAvailable { LabeledContent("Доступно за даними банку", value: captureMoney(available, event.currency)); Text(event.balanceAccount == accountID ? "Це довідкова сума, а не витрата." : "Це довідкова сума іншого або невизначеного рахунку. Для вибраного рахунку її не буде збережено.").font(.caption).foregroundStyle(event.balanceAccount == accountID ? Color.primary : Color.orange) }
                 if !event.merchant.isEmpty {LabeledContent("Продавець",value:event.merchant)}
                 if event.incoming && event.incomeHint == true { Text("Явний тип доходу розпізнано. Підтвердьте, що це не переказ власних коштів.").font(.caption).foregroundStyle(.secondary) }
                 Picker("Тип",selection:$kind){ForEach(allowed){k in Text(k.title).tag(k)}}
                 if duplicate {
-                    Text(s.captureRepeat(event) ? "Такий самий текст повідомлення вже оброблено. Повтор не змінить баланс автоматично." : "Схожа операція вже є. Якщо це та сама покупка, відхиліть подію.").foregroundStyle(.orange)
+                    Text(repeated ? "Такий самий текст повідомлення вже оброблено. Повтор не змінить баланс автоматично." : "Схожа операція вже є. Якщо це та сама покупка, відхиліть подію.").foregroundStyle(.orange)
                     if !captureMasked {
                         ForEach(reviewCandidates) { candidate in
                             VStack(alignment: .leading, spacing: 4) {
@@ -425,25 +514,70 @@ struct CaptureReview: View {
                             }
                         }
                     }
-                    Toggle("Це інша, окрема покупка",isOn:$separatePayment)
+                    Toggle("Це інша, окрема покупка", isOn: Binding(get: { separate }, set: { value in
+                        accepted = value ? similar : []
+                        acceptedRepeat = value && repeated
+                    }))
                 }
                 if let o=s.capturedOperation(selectedEvent,kind:kind) {
                     if kind.isReportCategory {
                         Picker("Категорія", selection: $category) { Text("Автоматично: " + o.category).tag(""); ForEach(categories, id: \.self) { Text($0).tag($0) } }
+                        if category.isEmpty, let reason = s.categoryReason(event.merchant, kind: kind) { Text(reason).font(.caption).foregroundStyle(.secondary) }
                         if !event.merchant.isEmpty { Toggle("Запам’ятати категорію продавця", isOn: $remember) }
                     }
                     if kind == .receipt { Picker("У звітах", selection: $receiptTreatment) { ForEach(FinamiReceiptTreatment.unlinkedChoices) { Text($0.title).tag($0) } } }
                     if let rate=o.exchangeRate {LabeledContent("Курс UAH/USD (поточний)",value:captureMasked ? "••••" : rate);LabeledContent("Еквівалент",value:captureMoney(o.amount));Text("Після збереження можна виправити курс у редакторі операції.").font(.caption)}
                 }
-                else {Text("Рахунок видалено, валюта не збігається або немає курсу. Перевірте рахунок і курс. За потреби внесіть платіж вручну.").foregroundStyle(.orange)}
-                Button("Зберегти операцію"){confirm=true}.disabled(s.capturedOperation(selectedEvent,kind:kind)==nil || (duplicate && !separatePayment))
+                else if complete && !accountID.isEmpty {Text("Рахунок видалено, валюта не збігається або немає курсу. Перевірте рахунок і курс. За потреби внесіть платіж вручну.").foregroundStyle(.orange)}
+                learningRows
+                Button("Зберегти операцію"){confirm=true}.disabled(!complete || s.capturedOperation(selectedEvent,kind:kind)==nil || (duplicate && !separate))
                 Button("Відхилити подію",role:.destructive){discard=true}
-            }.navigationTitle("Перевірка платежу").navigationBarTitleDisplayMode(.inline)
-                .toolbar{ToolbarItem(placement:.cancellationAction){Button("Закрити"){dismiss()}}}
-                .onAppear{kind=event.incoming ? (event.incomeHint == true ? .income : .unclassifiedCredit) : event.clearPurchase ? .expense:.unclassifiedDebit; accountID=event.account}.onChange(of: kind) { _ in category=""; receiptTreatment = .pending }.onChange(of: category) { value in if kind == .receipt { receiptTreatment = FinamiReceiptTreatment.suggestion(value) } }.onChange(of: accountID) { _ in separatePayment=false }
-                .confirmationDialog("Зберегти платіж?",isPresented:$confirm){Button("Зберегти"){if var o=s.capturedOperation(selectedEvent,kind:kind) { if kind.isReportCategory && categories.contains(category) { o.category=category }; if kind == .receipt { o.receiptTreatment = receiptTreatment }; if s.finishCapture(selectedEvent,operation:o,allowSeparatePayment:separatePayment,learnMerchantCategory:remember && !category.isEmpty && category != "Без категорії") { dismiss() } }}}
-                .confirmationDialog("Відхилити без запису?",isPresented:$discard){Button("Відхилити",role:.destructive){if s.finishCapture(event,operation:nil){dismiss()}}}
+            }.finamiSaving(saving).navigationTitle("Перевірка платежу").navigationBarTitleDisplayMode(.inline)
+                .toolbar{ToolbarItem(placement:.cancellationAction){Button("Закрити"){dismiss()}.disabled(saving)}}
+                .interactiveDismissDisabled(saving)
+                .onAppear(perform: prepare).onChange(of: kind) { value in category = hint?.kind == value ? hint?.category ?? "" : ""; receiptTreatment = .pending }.onChange(of: category) { value in if kind == .receipt { receiptTreatment = FinamiReceiptTreatment.suggestion(value) } }.onChange(of: accountID) { _ in clearAccepted() }
+                .confirmationDialog("Зберегти платіж?",isPresented:$confirm){Button("Зберегти", action: save)}
+                .confirmationDialog("Відхилити без запису?",isPresented:$discard){Button("Відхилити",role:.destructive){finish(FinamiCaptureAnswer(event:event,operation:nil))}}
         }
+    }
+}
+
+// Only the answers are listed: there is no message text to show.
+struct FinamiLearnedAnswersView: View {
+    @EnvironmentObject private var s: Store
+    @State private var forgetAll = false
+    private var rows: [(key: String, value: FinamiCaptureLesson)] {
+        (s.db.captureLessons?.items ?? [:]).sorted { $0.value.updated == $1.value.updated ? $0.key < $1.key : $0.value.updated > $1.value.updated }
+    }
+    private func title(_ lesson: FinamiCaptureLesson) -> String {
+        [lesson.kind.title, lesson.category].compactMap { $0 }.joined(separator: " · ")
+    }
+    private func detail(_ key: String, _ lesson: FinamiCaptureLesson) -> String {
+        let source = key.hasPrefix("wallet:") ? "Apple Pay" : "Повідомлення банку"
+        return [source, lesson.account.map { s.accountName($0) }, "підтверджено: \(lesson.confirmations)"].compactMap { $0 }.joined(separator: " · ")
+    }
+    private func forget(_ keys: [String]) {
+        s.change { d in d.captureLessons?.remove(keys) }
+    }
+    var body: some View {
+        let rows = self.rows
+        List {
+            Section {
+                Text("Finami запам’ятовує, як ти уточнив подію, і підказує це для такого самого повідомлення або магазину. Суми, номери карток, дати й тексти не зберігаються. Якщо вибрати інший варіант, він замінить попередній.").font(.caption)
+                if rows.isEmpty { Text("Ще немає відповідей. Вони з’являться після уточнення подій у Вхідних операціях.").foregroundStyle(.secondary) }
+            }
+            ForEach(rows, id: \.key) { row in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title(row.value)).font(.subheadline.weight(.semibold))
+                    Text(detail(row.key, row.value)).font(.caption).foregroundStyle(.secondary)
+                    Text(row.value.updated.formatted(date: .abbreviated, time: .shortened)).font(.caption2).foregroundStyle(.secondary)
+                }.accessibilityElement(children: .combine)
+            }.onDelete { offsets in forget(offsets.map { rows[$0].key }) }
+            if !rows.isEmpty { Button("Забути всі відповіді", role: .destructive) { forgetAll = true } }
+        }.navigationTitle("Навчені відповіді").toolbar { EditButton() }
+            .confirmationDialog("Забути всі відповіді?", isPresented: $forgetAll, titleVisibility: .visible) {
+                Button("Забути", role: .destructive) { s.change { $0.captureLessons = nil } }
+            } message: { Text("Операції, категорії та правила магазинів не зміняться.") }
     }
 }
 
@@ -468,10 +602,12 @@ struct AutomationGuide: View {
         "У Finami → Рахунки створіть картку, перевірте валюту та кредитний ліміт. У Ще → Автоматизація виберіть цю картку і скопіюйте її код.",
         "Відкрийте Команди. У новому редакторі додайте тригер «Коли торкають картку»; у старішому — Автоматизація → + → Транзакція. Шукайте Wallet або Гаманець. Доступність залежить від iOS.",
         "Виберіть лише потрібну картку в When I tap / Коли торкаюся. Категорії та продавці — усі. Виберіть Run Immediately / Запускати негайно, якщо доступно.",
-        "Натисніть Далі → Нова порожня автоматизація → Додати дію. Знайдіть Finami: Apple Pay (пошук Finami). Якщо дія не відображається, відкрийте Finami після встановлення, закрийте й знову відкрийте Команди. Спробуйте запустити Finami: перевірка зв’язку; це безпечний тест, не покупка.",
-        "У Amount / Сума вставте змінну Shortcut Input / Вхідні дані команди. Торкніться змінної ще раз і виберіть властивість Amount, а не весь об’єкт. Merchant / Продавець — та сама змінна, властивість Merchant. Якщо поле продавця недоступне, введіть Apple Pay.",
-        "У Account code вставте скопійований код. У Currency впишіть UAH або USD відповідно до фактичної валюти суми. Для оплати в іншій валюті залиште автоматичне збереження вимкненим і звіряйте суму списання з банком. Не підставляйте курс навмання.",
-        "Збережіть автоматизацію. При наступній звичайній покупці відкрийте Finami → Операції → Вхідні операції. Звірте суму та картку. Після успішного тесту за бажанням увімкніть Apple Pay без підтвердження.",
+        "Краще додати дію вручну, а не з готового файлу команди: є повідомлення, що з файлу дозвіл «Завжди дозволяти» може не зберігатися. Якщо запит з’являється після кожної оплати, видаліть дію та додайте її вручну.",
+        "Натисніть Далі → Нова порожня автоматизація → Додати дію. Знайдіть «Finami: Apple Pay · надійний запис» (пошук Finami): вона приймає суму текстом разом із валютою. Якщо дія не відображається, відкрийте Finami після встановлення, закрийте й знову відкрийте Команди. Спробуйте запустити Finami: перевірка зв’язку; це безпечний тест, не покупка.",
+        "У Сума вставте змінну Shortcut Input / Вхідні дані команди. Торкніться змінної ще раз і виберіть властивість Amount, а не весь об’єкт. У Продавець — та сама змінна, властивість Merchant, у Картка — Card or Pass. Якщо властивості немає, залиште поле порожнім.",
+        "У Код рахунку вставте скопійований код. Без нього рахунок визначається за прив’язкою картки. Валюту вводити не потрібно. Якщо сума не надійшла або вона в іншій валюті, оплата чекатиме у Вхідних: введіть там суму, яку списав банк.",
+        "Стара дія «Finami: Apple Pay» працює далі, але приймає суму лише числом. Щоб перейти на нову, видаліть стару дію з автоматизації. Не залишайте обидві, інакше одна оплата потрапить у чергу двічі. Запуск кнопкою ▶ без оплати додасть порожню подію; її можна відхилити.",
+        "Збережіть автоматизацію та перевірте, що її ввімкнено. При наступній звичайній покупці відкрийте Finami → Операції → Вхідні операції. Звірте суму та картку. Після успішного тесту за бажанням увімкніть Apple Pay без підтвердження.",
         "Повторіть для кожної картки. Wallet-тригер не гарантує облік онлайн-покупок, фізичних карток, Apple Watch або завершення банківського списання. Звіряйте з випискою; помилкову подію відхиліть або виправте операцію."]
     static let messages=[
         "У банку увімкніть саме SMS про проведені операції, якщо банк пропонує їх. Не використовуйте SMS з кодами безпеки. Застосунок не читає історію SMS.",
@@ -497,26 +633,45 @@ struct AutomationGuide: View {
 }
 
 // Diagnostic data is independent of the ledger. Invalid inputs cannot be replayed as money.
-private struct FinamiWalletJournalView: View {
-    @State private var entries: [FinamiWalletAttempt] = []
+private struct FinamiAttemptJournalView: View {
+    struct Row: Identifiable {
+        let id: UUID
+        let date: Date
+        let label: String
+        let accepted: Bool
+    }
+    let title: String
+    let note: String
+    let load: () throws -> [Row]
+    @State private var rows: [Row] = []
     @State private var unavailable = false
+    static var wallet: FinamiAttemptJournalView {
+        FinamiAttemptJournalView(title: "Журнал Apple Pay", note: "Лише час і статус виклику. Прийняті платежі можна перевірити у Вхідних операціях. Якщо оплати немає в журналі, Команди не запустили дію: перевір, чи ввімкнена автоматизація. Журнал не створює фінансових операцій.", load: {
+            try FinamiWalletJournal.read(in: FinamiWalletJournal.folder()).map { Row(id: $0.id, date: $0.date, label: $0.status.label, accepted: $0.status.accepted) }
+        })
+    }
+    static var notifications: FinamiAttemptJournalView {
+        FinamiAttemptJournalView(title: "Журнал сповіщень", note: "Лише час і статус, без тексту й сум. Якщо оплату пропущено, перевір знеособлений приклад у тесті розпізнавання. Якщо її немає в журналі, Команди не передали сповіщення.", load: {
+            try FinamiNotificationJournal.read(in: FinamiNotificationJournal.folder()).map { Row(id: $0.id, date: $0.date, label: $0.status.label, accepted: $0.status == .queued) }
+        })
+    }
     private func reload() {
-        do { entries = Array(try FinamiWalletJournal.read(in: FinamiWalletJournal.folder()).prefix(100)); unavailable = false }
+        do { rows = Array(try load().prefix(100)); unavailable = false }
         catch { unavailable = true }
     }
     var body: some View {
         List {
             Section {
-                Text("Лише час і статус виклику. Прийняті платежі можна перевірити у Вхідних операціях. Якщо Команди не передали коректні дані, повтори дію з правильними параметрами — журнал не створює фінансових операцій.").font(.caption)
+                Text(note).font(.caption)
                 if unavailable { Text("Журнал недоступний. Спробуй оновити.").foregroundStyle(.orange) }
-                if entries.isEmpty && !unavailable { Text("Немає записів") }
+                if rows.isEmpty && !unavailable { Text("Немає записів") }
             }
-            ForEach(entries) { entry in
+            ForEach(rows) { row in
                 VStack(alignment: .leading, spacing: 4) {
-                    Label(entry.status.label, systemImage: entry.status == .queued ? "checkmark.circle" : "exclamationmark.circle")
-                    Text(entry.date.formatted(date: .abbreviated, time: .standard)).font(.caption).foregroundStyle(.secondary)
+                    Label(row.label, systemImage: row.accepted ? "checkmark.circle" : "exclamationmark.circle")
+                    Text(row.date.formatted(date: .abbreviated, time: .standard)).font(.caption).foregroundStyle(.secondary)
                 }
             }
-        }.navigationTitle("Журнал Apple Pay").onAppear(perform: reload).refreshable { reload() }
+        }.navigationTitle(title).onAppear(perform: reload).refreshable { reload() }
     }
 }

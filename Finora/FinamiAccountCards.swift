@@ -131,9 +131,9 @@ struct FinamiHomeAccountCard: View {
                     switch route {
                     case .settings: NavigationStack { FinamiHomeAccountSettings(accountID: a.id, closeButton: true) }
                     case .history: NavigationStack { HomeAccountHistory(accountID: a.id, blockMasked: isMasked(a)) }
-                    case .reconcile: NavigationStack { FinamiBalanceView(initialMode:"anchor",accountID:a.id).toolbar { ToolbarItem(placement:.cancellationAction) { Button("Готово") { self.route=nil } } } }
-                    case .edit(let account): AccountEditor(a: account)
-                    case .operation(let operation): OpEditor(original: operation, preserveAccount: true)
+                    case .reconcile: FinamiBalanceView(initialMode:"anchor",accountID:a.id).finamiInSheet { self.route = nil }
+                    case .edit(let account): AccountEditor(.saved(account))
+                    case .operation(let operation): OpEditor(.new(operation), preserveAccount: true)
                     }
                 }
         }
@@ -338,6 +338,7 @@ struct FinamiHomeAccountsSettings: View {
     }
     var body: some View {
         List {
+            Section { NavigationLink { FinamiAccountVisibilityView() } label: { Label("Які рахунки показувати", systemImage: "eye") }.accessibilityIdentifier("qa.home.accounts.visibility") }
             Section("Загальний стиль") {
                 FinamiComponentStylePicker(component: "accounts", title: "Design 3.0")
                 Picker("Шаблон", selection: Binding(get: { accountStyle(s.db.preferences?.homeAccountLayout).rawValue }, set: { v in s.changeAppearance { p in p.selectHomeAccountTemplate(v) } })) {

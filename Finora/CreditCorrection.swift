@@ -39,7 +39,7 @@ struct CreditImportCorrection: View {
                         VStack(alignment:.leading,spacing:5) {
                             Text(o.note.isEmpty ? "Без опису" : o.note).foregroundStyle(.primary)
                             Text(o.kind.title + " → " + proposed(o).title).font(.caption).foregroundStyle(.orange)
-                            Text(s.privateAmounts || s.db.accounts.first(where: {$0.id == o.account})?.hideAmounts == true ? "••••" : currencyMoney(o.sourceMinor ?? o.amount, s.db.accounts.first(where: {$0.id == o.account})?.code ?? "UAH")).font(.subheadline.bold()).monospacedDigit()
+                            Text(s.operationAmountsMasked(o) ? "••••" : currencyMoney(o.sourceMinor ?? o.amount, s.db.accounts.first(where: {$0.id == o.account})?.code ?? "UAH")).font(.subheadline.bold()).monospacedDigit()
                         }
                     }
                 }
@@ -54,7 +54,7 @@ struct CreditImportCorrection: View {
                 if pending.isEmpty {Text("Немає операцій")}
             }
         }.navigationTitle("Виправлення обліку")
-        .sheet(item:$edited) {OpEditor(original:$0)}
+        .sheet(item:$edited) {OpEditor(.saved($0))}
         .confirmationDialog("Застосувати зміни типів?",isPresented:$confirm) {
             Button("Застосувати") {
                 guard correctionVersion == s.databaseVersion, correctionAccount == account,

@@ -108,7 +108,7 @@ enum FinamiReceiptTreatment: String, Codable, CaseIterable, Identifiable {
   }
 }
 // Optional appearance data is intentionally independent of ledger balances.
-struct AccountCardOptions: Codable {
+struct AccountCardOptions: Codable, Equatable {
   var style: String? = nil
   var right: String? = nil
   var fields: [String]? = nil
@@ -117,7 +117,7 @@ struct AccountCardOptions: Codable {
   var order: Int? = nil
   var accent: String? = nil
 }
-struct Account: Codable, Identifiable {
+struct Account: Codable, Identifiable, Equatable {
   var id = UUID().uuidString
   var name: String
   var opening: Int64 = 0

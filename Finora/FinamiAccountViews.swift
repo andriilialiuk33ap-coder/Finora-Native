@@ -12,6 +12,7 @@ struct Accounts: View {
   @State private var conceptAccount: Account?
   @State private var configure = false
   @State private var reorder = false
+  @State private var visibility = false
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   var prefs: AppearancePreferences { s.db.preferences ?? .init() }
   var mode: String { prefs.accountsMode ?? "own" }
@@ -21,7 +22,12 @@ struct Accounts: View {
     let ordered = finamiOrderedAccounts(shown)
     ScrollView { LazyVStack(spacing: prefs.finamiSpacing) {
       FinamiAccountsBalance()
-      Button { reorder = true } label: { Label("Змінити порядок рахунків", systemImage: "arrow.up.arrow.down").font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, alignment: .leading).padding(12) }.buttonStyle(.plain).background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+      VStack(spacing: 8) {
+        Button { visibility = true } label: { Label("Які рахунки показувати", systemImage: "eye").font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal, 12).contentShape(Rectangle()) }.accessibilityIdentifier("qa.accounts.visibility")
+          .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+        Button { reorder = true } label: { Label("Змінити порядок рахунків", systemImage: "arrow.up.arrow.down").font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal, 12).contentShape(Rectangle()) }
+          .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+      }.buttonStyle(.plain)
       Picker("Розділ",selection:Binding(get:{mode},set:{v in update{$0.accountsMode=v}})){Text("Власні").tag("own");Text("Кредитні").tag("credit");Text("Усі").tag("all")}.pickerStyle(.segmented)
       if mode != "own" { FinamiCreditSummary(showLimit:prefs.accountsShowLimit ?? true,showUsed:prefs.accountsShowUsed ?? true,showAvailable:prefs.accountsShowAvailable ?? true).environment(\.finamiMask, prefs.accountsHideCredit == true) }
       if FinamiDesign(rawValue: prefs.design ?? "")?.usesConceptLayout != true {
@@ -60,7 +66,8 @@ struct Accounts: View {
         Button {configure=true} label:{Image(systemName:"slider.horizontal.3")}.accessibilityLabel("Налаштування рахунків")
         Button {edit=Account(name:"",accountType:"debit")} label:{Image(systemName:"plus.circle.fill")}.accessibilityLabel("Додати рахунок")
       }
-    }.sheet(item: $conceptAccount) { a in FinamiConceptAccountDetails(account: a, date: Date(), masked: prefs.accountsHideOwn == true || prefs.accountsHideCredit == true || a.hideAmounts == true, mode: mode) }.sheet(item:$edit){AccountEditor(a:$0)}.sheet(isPresented:$configure){NavigationStack{FinamiAccountSettings()}}.sheet(isPresented:$reorder){NavigationStack{FinamiOrderEditor(target: .accounts)}}
+    }.sheet(item: $conceptAccount) { a in FinamiConceptAccountDetails(account: a, date: Date(), masked: prefs.accountsHideOwn == true || prefs.accountsHideCredit == true || a.hideAmounts == true, mode: mode) }.sheet(item:$edit){AccountEditor(.new($0))}.sheet(isPresented:$configure){NavigationStack{FinamiAccountSettings()}}.sheet(isPresented:$reorder){NavigationStack{FinamiOrderEditor(target: .accounts)}}
+      .sheet(isPresented: $visibility) { FinamiAccountVisibilityView().finamiInSheet { visibility = false } }
   }
 }
 struct FinamiAccountSettings:View {
@@ -71,7 +78,7 @@ struct FinamiAccountSettings:View {
     Section("Відображення") {Picker("Картки",selection:binding(\.accountsLayout,"split")){Text("Дві половини").tag("split");Text("Один спільний блок").tag("full")};Toggle("Показати приховані рахунки",isOn:binding(\.accountsShowHidden,false));Toggle("Приховати власний баланс",isOn:binding(\.accountsHideOwn,false));Toggle("Приховати кредитний баланс",isOn:binding(\.accountsHideCredit,false));Toggle("Приховати всі суми",isOn:binding(\.hideAmounts,false))}
     Section("Кредитні показники") {Toggle("Загальний ліміт",isOn:binding(\.accountsShowLimit,true));Toggle("Використано",isOn:binding(\.accountsShowUsed,true));Toggle("Доступно",isOn:binding(\.accountsShowAvailable,true))}
     Section("Спільне оформлення рахунків") { NavigationLink("Змінити порядок рахунків") { FinamiOrderEditor(target: .accounts, closeButton: false) }; NavigationLink("Вигляд, показники та порядок") { FinamiHomeAccountsSettings() } }
-    Section("Рахунки") {ForEach(s.db.accounts){a in Toggle(a.name,isOn:Binding(get:{s.db.accounts.first(where:{$0.id==a.id})?.hiddenInAccounts != true},set:{v in s.change{d in if let i=d.accounts.firstIndex(where:{$0.id==a.id}){d.accounts[i].hiddenInAccounts = !v}}}))}}
+    Section("Рахунки") { NavigationLink { FinamiAccountVisibilityView() } label: { Label("Які рахунки показувати", systemImage: "eye") } }
   }.navigationTitle("Налаштування рахунків").toolbar{ToolbarItem(placement:.confirmationAction){Button("Готово"){dismiss()}}} }
 }
 struct CreditAccountRow: View {
@@ -109,6 +116,12 @@ struct AccountEditor: View {
   @State private var actualMode = "net"
   @State private var ownText = "0"
   @State private var usedText = "0"
+  @State private var prepared = false
+  @State private var saving = false
+  @State private var conflicts: FinamiEditConflictGuard<Account>
+  private var draft: FinamiEditorDraft<Account> {
+    FinamiEditorDraft(value: a, fields: [opening, limitText, masksText, actualText, ownText, usedText, actualMode, correctBalance ? "1" : "0"])
+  }
   var validLimit: Bool { !a.isCredit || (bankMinor(limitText).map{$0>=0} ?? false) }
   var newOpening: Int64? {
     guard correctBalance else {
@@ -137,7 +150,34 @@ struct AccountEditor: View {
     FinamiField("Використано кредиту, \(a.code)", text: $usedText, keyboard: .decimalPad)
     Text("Для одного чистого балансу введи власні кошти або використаний кредит; друге поле залиш нульовим. Для окремих кредитних договорів потрібен окремий рахунок.").font(.caption)
   }
-  init(a: Account) {
+  private func save() {
+    guard !saving, let n = newOpening, validLimit else { return }
+    // Only this copy changes, so the next attempt after a failed save starts from the same data.
+    var a = self.a
+    var balance: FinamiBankBalance?
+    if correctBalance {
+      let entered: Int64?
+      if a.isCredit && actualMode == "components" { entered = enteredCardNet }
+      else if a.isCredit && actualMode == "available" { entered = bankMinor(actualText).flatMap { finamiEstimatedNetFromAvailable($0, limit: bankMinor(limitText) ?? 0) } }
+      else { entered = bankMinor(actualText) }
+      guard let net = entered else { s.error = "Уточни чистий баланс або використаний кредит. Нуль доступного не визначає борг."; return }
+      // The command calculates the opening balance, because the journal can still change before its turn.
+      balance = FinamiBankBalance(net: net, date: Date(), estimated: actualMode == "available" && a.isCredit)
+    } else {
+      if a.opening != n { a.reconciliationDate = nil; a.reconciliationNet = nil; a.reconciliationEstimated = nil }
+      a.opening = n
+    }
+    a.statementIBAN = bankNormalizedIBAN(a.statementIBAN ?? "")
+    a.additionalCardMasks = Array(Set(masksText.split(separator:",").map{String($0).trimmingCharacters(in:.whitespacesAndNewlines)}.filter{$0.count==4 && $0.allSatisfy{$0.isASCII && $0.isNumber}})).sorted()
+    a.creditLimit = a.isCredit ? bankMinor(limitText) : nil
+    saving = s.perform(.saveAccount(a, balance: balance, conflicts)) { saved in
+      saving = false
+      if saved { dismiss() }
+    }
+  }
+  init(_ edit: FinamiEdit<Account>) {
+    let a = edit.record
+    _conflicts = State(initialValue: FinamiEditConflictGuard(edit))
     _a = State(initialValue: a)
     _opening = State(initialValue: amountText(a.opening))
     _limitText = State(initialValue:amountText(a.limit))
@@ -177,41 +217,18 @@ struct AccountEditor: View {
         if a.code == "USD" && s.currentRate == nil {Text("Спочатку вкажи поточний курс у Ще → Валюти.").foregroundStyle(.orange)}
         Text("Якщо вже винен банку, введи від’ємний чистий баланс. Невикористаний ліміт не є початковим балансом.").font(.caption)
       }.navigationTitle("Рахунок").onAppear {
-        if let old=s.db.accounts.first(where:{$0.id==a.id}) {let n=s.nativeBalance(old);actualText=amountText(n);ownText=amountText(max(0,n));usedText=amountText(max(0,-n))}
+        // Once: returning from another screen must not replace what the user has entered.
+        guard !prepared else { return }
+        prepared = true
+        if let old=s.db.accounts.first(where:{$0.id==a.id}) {let n=s.balance(old,at:Date());actualText=amountText(n);ownText=amountText(max(0,n));usedText=amountText(max(0,-n))}
         else if a.bankName == nil && a.accountType == nil {a.accountType="debit"}
-      }.toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("Скасувати") { dismiss() } }
+      }.finamiSaving(saving).toolbar {
         ToolbarItem(placement: .confirmationAction) {
-          Button("Зберегти") {
-            guard let n = newOpening, validLimit else { return }
-            if correctBalance {
-              let net:Int64?
-              if a.isCredit && actualMode == "components" { net=enteredCardNet }
-              else if a.isCredit && actualMode == "available" { net=bankMinor(actualText).flatMap { finamiEstimatedNetFromAvailable($0,limit:bankMinor(limitText) ?? 0) } }
-              else { net=bankMinor(actualText) }
-              let now=Date()
-              guard let actual=net,let adjusted=finamiOpeningForAnchor(account:a,operations:s.db.operations,net:actual,at:now) else { s.error="Уточни чистий баланс або використаний кредит. Нуль доступного не визначає борг.";return }
-              a.opening=adjusted;a.reconciliationDate=now;a.reconciliationNet=actual;a.reconciliationEstimated=(actualMode == "available" && a.isCredit)
-            } else {
-              if a.opening != n {a.reconciliationDate=nil;a.reconciliationNet=nil;a.reconciliationEstimated=nil}
-              a.opening=n
-            }
-            a.statementIBAN = bankNormalizedIBAN(a.statementIBAN ?? "")
-            a.additionalCardMasks = Array(Set(masksText.split(separator:",").map{String($0).trimmingCharacters(in:.whitespacesAndNewlines)}.filter{$0.count==4 && $0.allSatisfy{$0.isASCII && $0.isNumber}})).sorted()
-            a.creditLimit = a.isCredit ? bankMinor(limitText) : nil
-            if s.change({ d in
-              if let i = d.accounts.firstIndex(where: { $0.id == a.id }) {
-                d.accounts[i] = a
-              } else {
-                d.accounts.append(a)
-              }
-            }) {
-              dismiss()
-            }
-          }.disabled(
+          Button("Зберегти", action: save).disabled(
             a.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (!(a.statementIBAN ?? "").trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && bankNormalizedIBAN(a.statementIBAN ?? "") == nil) || newOpening == nil || !validLimit || (a.code == "USD" && s.currentRate == nil))
         }
       }
+      .finamiEditor(draft, ready: prepared, saving: saving) { dismiss() }
     }
   }
 }

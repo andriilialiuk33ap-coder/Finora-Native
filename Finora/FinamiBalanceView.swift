@@ -12,6 +12,9 @@ struct FinamiBalanceView: View {
     @State private var confirm=false
     @State private var savedAnchor = false
     @State private var confirmedVersion:UInt64? = nil
+    // The account as it was when the control balance was confirmed.
+    @State private var confirmedAccount:Account? = nil
+    @State private var saving = false
     @State private var undoCache = FinamiBalanceUndoCache()
     @State private var anchorDate=Date()
     @State private var anchorText=""
@@ -95,6 +98,7 @@ struct FinamiBalanceView: View {
                 .background(.regularMaterial)
             }
         }
+        .finamiSaving(saving)
         .navigationTitle(mode == "anchor" ? "Звірити баланс" : "Розумна звірка")
         .onAppear {
             undoCache.refresh(s.db.reconciliationUndo)
@@ -187,7 +191,7 @@ struct FinamiBalanceView: View {
                 Button("Зберегти контрольний баланс") {
                     savedAnchor = false
                     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                    confirmedVersion = s.databaseVersion
+                    confirmedAccount = a
                     confirm = true
                 }.accessibilityIdentifier("qa.reconcile.save")
             }
@@ -201,28 +205,23 @@ struct FinamiBalanceView: View {
             .accessibilityValue(value)
             .accessibilityIdentifier(identifier)
     }
-    private func apply(){
-        guard confirmedVersion==s.databaseVersion else {s.error="Дані змінилися. Перевір та підтвердь звірку повторно.";return}
-        if mode == "anchor" {
-            savedAnchor = false
-            guard let a = anchorAccount, let net = anchorNet,
-                  let i = s.db.accounts.firstIndex(where: { $0.id == a.id }),
-                  let updated = finamiAnchoredAccount(a, operations: s.db.operations, net: net, at: anchorDate, estimated: anchorKind == "estimate") else {
-                s.error = "Не вдалося підготувати контрольний баланс. Перевір рахунок, дату та суми."
-                return
-            }
-            savedAnchor = s.change { d in
-                d.accounts[i] = updated
-                if let available = bankMinor(availableText), available >= 0 {
-                    var values = d.balanceObservations ?? [:]
-                    if values[a.id].map({ $0.date <= anchorDate }) ?? true {
-                        values[a.id] = FinamiBalanceObservation(accountID: a.id, date: anchorDate, available: available, currency: a.code)
-                    }
-                    d.balanceObservations = values
-                }
-            }
+    // Only this account is compared. Its opening balance is calculated with the newest journal.
+    private func saveAnchor() {
+        savedAnchor = false
+        guard !saving, let account = confirmedAccount, account.id == destination, let net = anchorNet else {
+            s.error = "Не вдалося підготувати контрольний баланс. Перевір рахунок, дату та суми."
             return
         }
+        let available = bankMinor(availableText).flatMap { $0 >= 0 ? $0 : nil }
+        let balance = FinamiBankBalance(net: net, date: anchorDate, estimated: anchorKind == "estimate")
+        saving = s.perform(.reconcileAccount(account, balance, available: available)) { saved in
+            saving = false
+            savedAnchor = saved
+        }
+    }
+    private func apply(){
+        if mode == "anchor" { saveAnchor(); return }
+        guard confirmedVersion==s.databaseVersion else {s.error="Дані змінилися. Перевір та підтвердь звірку повторно.";return}
         guard let p=proposal, FinamiLedgerBounds.supports(operations: p, accounts: s.db.accounts),let data=try? JSONEncoder().encode(FinamiBalanceUndo(before:s.db.operations,after:p)) else{return}
         if s.change({$0.operations=p;$0.reconciliationUndo=data}) {selected=[];transferID=""}
     }
@@ -245,6 +244,14 @@ struct FinamiFXEditor:View {
     @State private var feeMode="fixed"
     @State private var received=""
     @State private var date=Date()
+    @State private var saving=false
+    private func save() {
+        guard !saving,let operations=draft else{return}
+        saving=s.perform(.addOperations(operations,currencies:[source:"USD",destination:"UAH"])) {saved in
+            saving=false
+            if saved {dismiss()}
+        }
+    }
     private var amounts:FinamiFXAmounts? {
         guard let g=bankMinor(gross),let r=bankMinor(received),let entered=bankMinor(fee) else{return nil}
         var f=entered
@@ -255,6 +262,6 @@ struct FinamiFXEditor:View {
     var body:some View {Form {
         Section("Рахунки") {Picker("Звідки USD",selection:$source){Text("Обрати").tag("");ForEach(s.db.accounts.filter{$0.code=="USD"}){Text($0.name).tag($0.id)}};Picker("Куди UAH",selection:$destination){Text("Обрати").tag("");ForEach(s.db.accounts.filter{$0.code=="UAH"}){Text($0.name).tag($0.id)}};DatePicker("Дата і час",selection:$date,in:...Date())}
         Section("Суми") {FinamiField("Віддано USD разом з комісією",text:$gross,keyboard:.decimalPad);Picker("Тип комісії",selection:$feeMode){Text("USD").tag("fixed");Text("Відсоток").tag("percent")};FinamiField(feeMode=="fixed" ? "Комісія USD":"Комісія, %",text:$fee,keyboard:.decimalPad);FinamiField("Фактично отримано UAH",text:$received,keyboard:.decimalPad);if let a=amounts {LabeledContent("Комісія",value:s.visibleMoney(a.feeUSD,"USD"));LabeledContent("Чистий обмін",value:s.visibleMoney(a.netUSD,"USD"));LabeledContent("Фактичний курс",value:fxString(a.rate))}}
-        Section {Text("Створює внутрішній переказ та, за потреби, окрему витрату комісії. Не створює зарплату повторно. Для вже імпортованих надходжень використовуй групову звірку.").font(.caption);Button("Записати обмін"){guard let d=draft else{return};if s.change({$0.operations.append(contentsOf:d)}){dismiss()}}.disabled(draft==nil)}
-    }.navigationTitle("Обмін валют")}
+        Section {Text("Створює внутрішній переказ та, за потреби, окрему витрату комісії. Не створює зарплату повторно. Для вже імпортованих надходжень використовуй групову звірку.").font(.caption);Button("Записати обмін",action:save).disabled(saving || draft==nil)}
+    }.finamiSaving(saving).navigationTitle("Обмін валют")}
 }

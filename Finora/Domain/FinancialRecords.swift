@@ -13,6 +13,15 @@ struct FinamiExchangeRecord: Codable, Identifiable, Equatable {
   var note = ""
   var linkedReceiptIDs: [String]? = nil
 }
+// Expected money for Cash Flow only. It is never an operation and never changes a balance.
+struct FinamiExpectedIncome: Codable, Identifiable, Equatable {
+  var id = UUID().uuidString
+  var name = ""
+  var amount: Int64 = 0
+  // The first date. A monthly income keeps its day, also after a shorter month.
+  var date = Date()
+  var monthly = false
+}
 struct FinamiPartnerGroup: Codable, Identifiable, Equatable {
   var id = UUID().uuidString
   var name = ""

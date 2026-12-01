@@ -11,6 +11,49 @@ let incomeDefaults = [
   "💼 Зарплата", "💻 Підробіток", "🏢 Бізнес", "🎁 Подарунок", "↩️ Повернення", "💵 Кешбек", "📈 Відсотки",
   "Без категорії", "Інше",
 ]
+/// How the user resolved one kind of incoming event. The key is a hash; the message itself is never stored.
+struct FinamiCaptureLesson: Codable, Equatable {
+  var kind: Kind
+  var category: String?
+  var account: String?
+  var confirmations: Int
+  var updated: Date
+  // "Clarify" is not an answer, and a transfer needs a second account that a lesson does not have.
+  func isValid(key: String) -> Bool {
+    key.range(of: #"^(?:message|wallet):[0-9a-f]{64}$"#, options: .regularExpression) != nil
+      && !kind.needsReview && kind != .transfer && (1...999).contains(confirmations)
+      && updated.timeIntervalSinceReferenceDate.isFinite
+      && (category.map { !$0.isEmpty && $0.count <= 120 } ?? true) && (account.map { !$0.isEmpty && $0.count <= 128 } ?? true)
+  }
+}
+/// Hints must never block access to financial data. A damaged or foreign backup therefore still opens:
+/// entries that are unreadable or invalid are left out while reading, and only the newest ones are kept.
+struct FinamiCaptureLessons: Codable, Equatable {
+  static let limit = 500
+  private struct Entry: Decodable {
+    let lesson: FinamiCaptureLesson?
+    init(from decoder: Decoder) throws { lesson = try? FinamiCaptureLesson(from: decoder) }
+  }
+  private(set) var items: [String: FinamiCaptureLesson]
+
+  init(_ items: [String: FinamiCaptureLesson] = [:]) {
+    let valid = items.filter { $0.value.isValid(key: $0.key) }
+    guard valid.count > Self.limit else { self.items = valid; return }
+    let newest = valid.sorted { $0.value.updated == $1.value.updated ? $0.key < $1.key : $0.value.updated > $1.value.updated }
+    self.items = Dictionary(uniqueKeysWithValues: newest.prefix(Self.limit).map { ($0.key, $0.value) })
+  }
+  init(from decoder: Decoder) throws {
+    let entries = (try? decoder.singleValueContainer().decode([String: Entry].self)) ?? [:]
+    self.init(entries.compactMapValues(\.lesson))
+  }
+  // The same plain dictionary as in Build 108.
+  func encode(to encoder: Encoder) throws {
+    var container = encoder.singleValueContainer()
+    try container.encode(items)
+  }
+  mutating func remove(_ keys: [String]) { for key in keys { items[key] = nil } }
+  var isValid: Bool { items.count <= Self.limit && items.allSatisfy { $0.value.isValid(key: $0.key) } }
+}
 struct Database: Codable {
   var accounts = [Account(id: cash, name: "Готівка")]
   var operations: [Operation] = []
@@ -34,6 +77,7 @@ struct Database: Codable {
   var captureHandled: [String]? = nil
   var balanceObservations: [String: FinamiBalanceObservation]? = nil
   var captureMessageFingerprints: [String]? = nil
+  var captureLessons: FinamiCaptureLessons? = nil
   var hiddenExpenseCategories: [String]? = nil
   var hiddenIncomeCategories: [String]? = nil
   var categoryParents: [String: String]? = nil
