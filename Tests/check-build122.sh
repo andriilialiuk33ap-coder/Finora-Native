@@ -71,7 +71,9 @@ check(items(home(makePlan([early, last])), [early, last]).map(\.balance) == [990
 
 // With a rate.
 let priced = home(makePlan(due, rate: 40)), pricedList = items(priced, due)
-check(priced.isComplete && priced.missing == nil && pricedList.map(\.converted) == [false, true, false] && pricedList[1].amount == -80_000, "with a rate, the amount is in hryvnia and marked as converted")
+let pricedMarks: [Bool] = pricedList.map { $0.converted }
+check(priced.isComplete && priced.missing == nil, "with a rate nothing is missing")
+check(pricedMarks == [false, true, false] && pricedList[1].amount == -80_000, "the amount is in hryvnia and marked as converted")
 check(text(pricedList) == "120000 UAH" && pricedList.allSatisfy { $0.balance != nil && $0.due != nil }, "one total, all balances and a payment behind every row")
 
 // A payment that is already in the journal.
@@ -93,7 +95,10 @@ check(both.unknownMoney == 1 && both.unpriced.count == 1 && both.missing == "Б�
 // All dates, also without a plan.
 let weekly = [4, 11, 18, 25].map { FinamiHomeDue(id: "weekly|\($0)", title: "Weekly", date: at(11, $0), amount: 1_000, currency: "UAH") }
 let hidden = items(nil, weekly.reversed())
-check(hidden.map { cal.component(.day, from: $0.date) } == [18, 18, 18, 25] && hidden.map(\.late) == [true, true, false, false], "every date of a weekly payment, and missed ones today")
+let hiddenDays: [Int] = hidden.map { cal.component(.day, from: $0.date) }
+let hiddenLate: [Bool] = hidden.map { $0.late }
+check(hiddenDays == [18, 18, 18, 25], "every date of a weekly payment: \(hiddenDays)")
+check(hiddenLate == [true, true, false, false], "missed ones are expected today")
 check(Set(hidden.map(\.id)).count == 4 && hidden.allSatisfy { $0.balance == nil && $0.isPayment }, "with different identifiers and without balances")
 check(Set(items(home(makePlan(weekly)), weekly).map(\.id)) == Set(hidden.map(\.id)), "the same dates with a plan")
 let planned = Operation(id: "planned", kind: .expense, amount: 5_000, date: at(11, 24), note: "Shoes", account: "card")
@@ -163,7 +168,10 @@ check(FinamiLedgerIndex(operations: []).balanceUntil(card, date: now) == 1_000_0
 // Hidden amounts.
 func limit(_ spent: Int64, _ planned: Int64) -> FinamiDailyLimit? { FinamiDailyLimit(budget: 100_000, spent: spent, spentToday: 0, planned: planned, now: now, calendar: cal) }
 let figures = [limit(10_000, 0), limit(90_000, 20_000), limit(150_000, 0)].map { FinamiBudgetFigure($0)! }
-check(figures.map(\.title) == ["Лишилося в бюджеті", "Із запланованим не вистачить", "Бюджет перевищено"] && figures.map(\.amount) == [90_000, 10_000, 50_000], "three visible states")
+let figureTitles: [String] = figures.map { $0.title }
+let figureAmounts: [Int64] = figures.map { $0.amount }
+check(figureTitles == ["Лишилося в бюджеті", "Із запланованим не вистачить", "Бюджет перевищено"], "three visible states")
+check(figureAmounts == [90_000, 10_000, 50_000], "and their amounts")
 let neutral = FinamiBudgetFigure.hidden
 check(neutral.title == "Місячний бюджет" && neutral.amount == 0 && neutral.budget == 0 && neutral.fraction == 0 && !figures.contains(neutral), "the hidden one has no amounts and none of their titles")
 check(FinamiBudgetFigure(nil) == nil, "no budget")

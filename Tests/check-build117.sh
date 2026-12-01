@@ -31,11 +31,25 @@ struct FinamiCommand {
     let run: @Sendable (inout Database) throws -> Void
     func apply(to d: inout Database) throws { try run(&d) }
 }
-/// How long a check takes and whether it rejects the database.
+/// How long a check takes, whether it rejects the database, and whether the next one has to wait.
 final class Checks: @unchecked Sendable {
     static let shared = Checks()
     private let lock = NSLock()
-    private var delay = 0.0, rejects = false
+    private var delay = 0.0, rejects = false, reached = false
+    private var gate: DispatchSemaphore?
+    /// Stops only the next check until the returned action. The order of two saves must not depend on how long a pause
+    /// takes: on a busy computer, a pause of 0.1 s can be longer than a check of 0.2 s.
+    func holdNext() -> () -> Void {
+        let gate = DispatchSemaphore(value: 0)
+        lock.lock(); defer { lock.unlock() }
+        self.gate = gate
+        reached = false
+        return { gate.signal() }
+    }
+    var isHeld: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return reached
+    }
     func set(delay: Double = 0, rejects: Bool = false) {
         lock.lock(); defer { lock.unlock() }
         self.delay = delay
@@ -43,8 +57,11 @@ final class Checks: @unchecked Sendable {
     }
     func run() throws {
         lock.lock()
-        let delay = self.delay, rejects = self.rejects
+        let delay = self.delay, rejects = self.rejects, gate = self.gate
+        self.gate = nil
+        if gate != nil { reached = true }
         lock.unlock()
+        gate?.wait()
         if delay > 0 { Thread.sleep(forTimeInterval: delay) }
         if rejects { throw Rejected() }
     }
@@ -84,7 +101,14 @@ enum FinamiMutationPreparation {
     var writeBusyMessage = "busy"
     /// Every write must hold the reminders first and release them afterwards.
     var reminderSteps: [String] = []
-    func holdReminders(for candidate: Database, restored: Bool) { reminderSteps.append(restored ? "hold restored" : "hold") }
+    /// Runs once when a write begins: the database is reserved, and its file is not replaced yet.
+    var onWrite: (@MainActor () -> Void)?
+    func holdReminders(for candidate: Database, restored: Bool) {
+        reminderSteps.append(restored ? "hold restored" : "hold")
+        let action = onWrite
+        onWrite = nil
+        action?()
+    }
     func releaseReminders(saved: Bool) { reminderSteps.append(saved ? "saved" : "refused") }
     func launch() { checkUnfinishedSaves() }
     var waitingSaves = 0
@@ -106,21 +130,31 @@ extension FinamiLocalList {
     var items: [String] { (try? read()) ?? ["unreadable"] }
     func put(_ items: [String]) { try! write(items) }
 }
-func check(_ condition: Bool, _ label: String) {
-    guard condition else { Swift.print("FAIL: " + label); exit(1) }
+/// details: only for a failure, so the log says what was wrong.
+func check(_ condition: Bool, _ label: String, _ details: @autoclosure () -> String = "") {
+    guard condition else {
+        let text = details()
+        Swift.print("FAIL: " + label + (text.isEmpty ? "" : " | " + text))
+        exit(1)
+    }
     Swift.print("PASS: " + label)
 }
-/// Another process holds the database file. Returns the action that lets it go.
+/// Another process holds the database file. Returns the action that lets it go. The file is free when the action ends, so
+/// the next save never depends on how soon the other thread continues.
 func holdFile(_ url: URL) -> () -> Void {
-    let entered = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+    let entered = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0), free = DispatchSemaphore(value: 0)
     Thread.detachNewThread {
         _ = try? FinamiDiskWriteGate.withLock(file: url) { () -> Void in
             entered.signal()
             release.wait()
         }
+        free.signal()
     }
     entered.wait()
-    return { release.signal() }
+    return {
+        release.signal()
+        free.wait()
+    }
 }
 @main struct Harness {
     @MainActor static func main() async throws {
@@ -189,34 +223,42 @@ func holdFile(_ url: URL) -> () -> Void {
             let candidate = draft, version = store.mutationVersion
             return Task { @MainActor in await store.saveAutomatically(candidate, expectedVersion: version) }
         }
+        /// The automatic save has started and stays at the preparation of its copy until release.
+        func held(_ operation: Int) async -> (save: Task<Store.AutomaticSave, Never>, release: () -> Void) {
+            let release = Checks.shared.holdNext()
+            let save = automatic(operation)
+            await wait { Checks.shared.isHeld }
+            check(Checks.shared.isHeld, "the copy with \(operation) is being prepared")
+            return (save, release)
+        }
         store.error = nil
-        let first = automatic(1_001)
-        await pause()
+        let first = await held(1_001)
         check(store.change { $0.operations.append(5) } && store.error == nil, "a person can save while an automatic copy is being prepared")
-        var outcome = await first.value
-        check(outcome == .postponed && store.error == nil && disk() == [1, 2, 3, 4, 5], "the person wins, and the old copy is dropped without a message")
+        first.release()
+        var outcome = await first.save.value
+        check(outcome == .postponed && store.error == nil && disk() == [1, 2, 3, 4, 5], "the person wins, and the old copy is dropped without a message", "\(outcome) \(disk())")
         outcome = await automatic(1_001).value
         check(outcome == .saved && disk() == [1, 2, 3, 4, 5, 1_001] && store.db.operations == disk() && FinamiSavedNotification.posted == 1, "the next attempt keeps both changes")
-        let reserved = automatic(1_002)
-        await pause()
+        let reserved = await held(1_002)
         results = []
         check(store.startSaving({ $0.operations.append(6) }, completion: { results.append($0) }), "a background save of a person starts as well")
-        outcome = await reserved.value
+        reserved.release()
+        outcome = await reserved.save.value
         await wait { !results.isEmpty }
-        check(outcome == .postponed && results == [true] && disk() == [1, 2, 3, 4, 5, 1_001, 6], "and it wins too")
-        let cancelled = automatic(1_003)
-        await pause()
-        cancelled.cancel()
-        outcome = await cancelled.value
-        check(outcome == .postponed && !disk().contains(1_003), "a cancelled automatic save writes nothing")
+        check(outcome == .postponed && results == [true] && disk() == [1, 2, 3, 4, 5, 1_001, 6], "and it wins too", "\(outcome) \(results) \(disk())")
+        let cancelled = await held(1_003)
+        cancelled.save.cancel()
+        cancelled.release()
+        outcome = await cancelled.save.value
+        check(outcome == .postponed && !disk().contains(1_003), "a cancelled automatic save writes nothing", "\(outcome) \(disk())")
         outcome = await store.saveAutomatically(store.db, expectedVersion: store.mutationVersion &- 1)
         check(outcome == .postponed, "data read before another change is never saved")
         Checks.shared.set(delay: 0.3, rejects: true)
-        let old = automatic(1_004)
-        await pause()
+        let old = await held(1_004)
         check(store.change { $0.operations.append(7) }, "another change during a check that will fail")
-        outcome = await old.value
-        check(outcome == .postponed && store.error == nil, "a rejected copy of older data shows no error")
+        old.release()
+        outcome = await old.save.value
+        check(outcome == .postponed && store.error == nil, "a rejected copy of older data shows no error", "\(outcome) \(store.error ?? "no error")")
         outcome = await automatic(1_005).value
         check(outcome == .failed && store.error == "rejected" && !disk().contains(1_005), "a rejected copy of current data does")
         Checks.shared.set()
@@ -305,15 +347,25 @@ func holdFile(_ url: URL) -> () -> Void {
         release()
         await pause()
         check(order == ["blocked false"] && store.db.operations == [1, 2, 3, 4, 5, 6] && disk() == store.db.operations && marks.items.isEmpty, "a failed write changes nothing and leaves no mark")
-        Checks.shared.set(delay: 0.2)
-        order = []
-        let capture = automatic(1_010)
-        await pause()
-        check(store.perform(append(8), completion: { order.append("person \($0)") }), "a command starts while an automatic copy is being prepared")
-        outcome = await capture.value
-        await wait { order.count == 1 }
-        check(outcome == .postponed && order == ["person true"] && disk() == [1, 2, 3, 4, 5, 6, 8], "the person wins again")
         Checks.shared.set()
+        order = []
+        let capture = await held(1_010)
+        check(store.perform(append(8), completion: { order.append("person \($0)") }), "a command starts while an automatic copy is being prepared")
+        capture.release()
+        outcome = await capture.save.value
+        await wait { order.count == 1 }
+        check(outcome == .postponed && order == ["person true"] && disk() == [1, 2, 3, 4, 5, 6, 8], "the person wins again", "\(outcome) \(order) \(disk())")
+        // The other correct order: the file is already being replaced, so the command waits, and both changes are kept.
+        order = []
+        var joined = false, behind = 0
+        store.onWrite = {
+            joined = store.perform(append(9), completion: { order.append("person \($0)") })
+            behind = store.waitingSaves
+        }
+        outcome = await automatic(1_011).value
+        check(joined && behind == 1 && outcome == .saved, "a command waits while an automatic copy is being written", "\(joined) \(behind) \(outcome)")
+        await wait { order.count == 1 }
+        check(order == ["person true"] && disk() == [1, 2, 3, 4, 5, 6, 8, 1_011, 9] && store.db.operations == disk(), "then both changes are saved", "\(order) \(disk())")
         order = []
         let many = (20..<40).map { $0 }
         for value in many { check(store.perform(append(value), completion: { order.append("\(value) \($0)") }), "command \(value)") }
