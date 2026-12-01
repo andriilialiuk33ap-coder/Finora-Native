@@ -26,6 +26,10 @@ struct DataFile { let data: Data }
     var appearanceURL: URL { url.deletingLastPathComponent().appendingPathComponent("FinamiAppearance.json") }
     init(_ url: URL) { self.url = url }
     func save(_ copy: Database, force: Bool = false) -> Bool { write(copy, forceSnapshot: force) }
+    // Tested in check-build117.sh and check-build118.sh.
+    func holdReminders(for candidate: Database, restored: Bool) {}
+    func releaseReminders(saved: Bool) {}
+    func startNextCommand() {}
     func saveBackground(_ copy: Database, expected: UInt64) async throws -> Bool { await commitInBackground(copy, data: try JSONEncoder().encode(copy), expectedVersion: expected) }
 SWIFT
 # Compile actual production storage methods, not copies. Only UI/model dependencies are fixtures.

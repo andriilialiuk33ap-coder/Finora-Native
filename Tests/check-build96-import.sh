@@ -58,5 +58,5 @@ check(firstCapture.1 == 1, "ordinary mutation counts new captures only")
 let repeatCapture = try FinamiMutationPreparation.prepare(before: fresh, candidate: fresh)
 check(repeatCapture.1 == 0, "repeat does not notify again")
 SWIFT
-swiftc -swift-version 5 -warnings-as-errors "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiScanCore.swift Finora/AutomationCore.swift Finora/FinamiDatabaseSafety.swift Finora/FinamiPaymentCore.swift Finora/FinamiBalanceCore.swift Finora/FinamiImportPreparation.swift "$tmp/main.swift" -o "$tmp/test"
+swiftc -swift-version 5 -warnings-as-errors "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiScanCore.swift Finora/AutomationCore.swift Finora/FinamiDatabaseSafety.swift Finora/FinamiPaymentCore.swift Finora/FinamiBalanceCore.swift Finora/FinamiImportPreparation.swift "$tmp/main.swift" Finora/FinamiRecurrence.swift -o "$tmp/test"
 "$tmp/test"

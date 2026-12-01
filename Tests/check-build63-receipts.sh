@@ -193,5 +193,5 @@ undoCache104.refresh(nil)
 check(undoCache104.active(data:nil,current:undo104.after)==nil,"undo clears removed payload")
 
 SWIFT
-swiftc -O -warnings-as-errors "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiScanCore.swift Finora/AutomationCore.swift Finora/FinamiCategoryCore.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiPaymentCore.swift Finora/FinamiQualityCore.swift Finora/FinamiReportCore.swift Finora/FinamiExportCore.swift Finora/FinamiExportReport.swift Finora/FinamiNextCore.swift Finora/FinamiBalanceCore.swift "$tmp/main.swift" -o "$tmp/test"
+swiftc -O -warnings-as-errors "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiScanCore.swift Finora/AutomationCore.swift Finora/FinamiCategoryCore.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiPaymentCore.swift Finora/FinamiQualityCore.swift Finora/FinamiReportCore.swift Finora/FinamiExportCore.swift Finora/FinamiExportReport.swift Finora/FinamiNextCore.swift Finora/FinamiBalanceCore.swift "$tmp/main.swift" Finora/FinamiRecurrence.swift -o "$tmp/test"
 "$tmp/test"

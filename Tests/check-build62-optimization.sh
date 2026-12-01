@@ -82,5 +82,5 @@ let metrics = FinamiDashboardMetrics(operations:rows)
 check(metrics.income == rows.reduce(0){$0 + ($1.kind == .income ? $1.amount : 0)} && metrics.expense == rows.reduce(0){$0+$1.expenseValue},"100k financial overview equals reference sums")
 print(String(format:"BENCH: 100,000 operations; index build %.2f ms; 48 indexed queries %.2f ms; reference %.2f ms (Linux)",build*1000,fastTime*1000,slowTime*1000))
 SWIFT
-swiftc -O -warnings-as-errors "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiScanCore.swift Finora/AutomationCore.swift Finora/FinamiCategoryCore.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiPaymentCore.swift Finora/FinamiQualityCore.swift "$tmp/main.swift" -o "$tmp/test"
+swiftc -O -warnings-as-errors "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiScanCore.swift Finora/AutomationCore.swift Finora/FinamiCategoryCore.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiPaymentCore.swift Finora/FinamiQualityCore.swift "$tmp/main.swift" Finora/FinamiRecurrence.swift -o "$tmp/test"
 "$tmp/test"

@@ -3,16 +3,26 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 grep -qx "// END_PAYMENT_STORE_CORE" Finora/FinamiPayments.swift
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-{ echo 'import Foundation'; cat Finora/Domain/Ledger/LedgerModels.swift Finora/Domain/Ledger/LedgerIndex.swift Finora/Domain/PaymentModels.swift Finora/Domain/FinancialRecords.swift Finora/Domain/Database.swift; sed -n '/^enum OperationSort:/,/^func ruleKey/p' Finora/IzanamiFeatures.swift | sed '$d'; grep '^func ruleKey(' Finora/IzanamiFeatures.swift; sed -n '/^enum SubscriptionPeriod:/,/^func currencyMoney/p' Finora/IzanamiFeatures.swift | sed '$d'; sed -n '/^struct FinamiPayment:/,/^\/\/ END_PAYMENT_STORE_CORE$/p' Finora/FinamiPayments.swift | sed '$d'; cat <<'SWIFT'
+{ echo 'import Foundation'; cat Finora/Domain/Ledger/LedgerModels.swift Finora/Domain/Ledger/LedgerIndex.swift Finora/Domain/PaymentModels.swift Finora/Domain/FinancialRecords.swift Finora/Domain/Database.swift; sed -n '/^enum OperationSort:/,/^func ruleKey/p' Finora/IzanamiFeatures.swift | sed '$d'; grep '^func ruleKey(' Finora/IzanamiFeatures.swift; sed -n '/^enum SubscriptionPeriod:/,/^func currencyMoney/p' Finora/IzanamiFeatures.swift | sed '$d'; sed -n '/^extension Store {/,/^\/\/ END_PAYMENT_STORE_CORE$/p' Finora/FinamiPayments.swift | sed '$d'; cat <<'SWIFT'
 struct DashboardItem: Codable {}
 struct AppearancePreferences: Codable { var theme = "old" }
 struct ForecastPreferences: Codable {}
 struct CapturePreferences: Codable {}
 struct PersonalReminder: Codable { var id = UUID().uuidString; var title = ""; var date = Date(); var linkedID: String? = nil }
-@MainActor enum ReminderScheduler { static func cancel(_ r: PersonalReminder) {}; static func schedule(_ r: PersonalReminder) async throws {} }
 @MainActor final class Store {
     var db=Database(); var error: String?; var currentRate: Decimal?; var failWrite=false
+    var upcomingPayments: [FinamiPayment] { makeUpcomingPayments() }
     func change(_ update:(inout Database)->Void)->Bool { if failWrite {return false};var copy=db;update(&copy);guard finamiLinkedOperationsPreserved(before:db,after:copy), finamiPaymentIntegrityPreserved(beforeOperations:db.operations,beforeAccounts:db.accounts,beforeRecords:db.paidRecords ?? [],afterOperations:copy.operations,afterAccounts:copy.accounts,afterRecords:copy.paidRecords ?? []) else{return false};db=copy;return true }
+    // The steps of a typed command: the real rule with a copy of the newest data, the complete check and one write.
+    private func run(_ action:(inout Database) throws -> Void)->Bool { var copy=db;do {try action(&copy)} catch {self.error=error.localizedDescription;return false};return change{$0=copy} }
+    func confirmPayment(_ payment: FinamiPayment, mode: FinamiPaymentMode, accountID: String, operationID: String, paidDate: Date, kind: Kind, allowSeparate: Bool = false, operationDraft: Operation? = nil, learnCategory: Bool = false, actualAmount: Int64? = nil) -> Bool {
+        let amount=actualAmount ?? payment.amount, records=db.paidRecords ?? []
+        // Everything that is on the screen when the person calls this payment a different one.
+        let similar=finamiRecentSubscriptionPayments(records,paymentID:payment.id,currency:payment.currency,amount:amount,date:paidDate).map{FinamiSimilarRecord($0)}+finamiEligiblePaymentOperations(db.operations,records:records,account:accountID,currency:payment.currency,amount:amount,date:paidDate).map{FinamiSimilarRecord($0)}
+        let request=FinamiPaymentRequest(payment:payment,mode:mode,paidDate:paidDate,accountID:accountID,existing:db.operations.first{$0.id==operationID},kind:kind,amount:actualAmount,separate:allowSeparate ? Set(similar) : [],draft:operationDraft,learnCategory:learnCategory)
+        return run { try finamiConfirmPayment(request,in:&$0) }
+    }
+    func undoObligationPayment(_ id: String)->Bool { run { try finamiUndoPayment(id,in:&$0) } }
 }
 SWIFT
 } > "$tmp/Models.swift"
@@ -31,7 +41,7 @@ import Foundation
             scheduleStore.db.obligations = [Obligation(kind:.installment,name:"Irregular",target:10000,monthly:5000,due:start,confirmedSchedule:rows)]
             let first = scheduleStore.upcomingPayments[0]
             check(first.amount == 2500 && first.date == start, "confirmed first installment uses bank amount")
-            let occurrences = first.occurrences(component:.month,step:1,interval:.init(start:start,end:later.addingTimeInterval(86400)))
+            let occurrences = first.occurrences(in:.init(start:start,end:later.addingTimeInterval(86400))) ?? []
             check(occurrences.map(\.amount) == [2500,7500] && occurrences.map(\.date) == [start,later], "calendar and export share exact irregular dates")
             check(!scheduleStore.confirmPayment(first,mode:.markOnly,accountID:"",operationID:"",paidDate:start,kind:.expense,actualAmount:3000), "ambiguous extra partial payment rejected")
             check(scheduleStore.confirmPayment(first,mode:.markOnly,accountID:"",operationID:"",paidDate:start,kind:.expense,actualAmount:500), "confirmed installment partial payment")
@@ -44,6 +54,32 @@ import Foundation
                 check(scheduleStore.undoObligationPayment(record.id), "confirmed schedule undo")
                 check(scheduleStore.upcomingPayments[0].amount == 2000 && scheduleStore.db.operations.isEmpty, "undo restores row without fake ledger debit")
             } else { preconditionFailure("missing undo record") }
+            // Build 111: every total uses one list. A missed weekly payment is overdue and does not hide the next ones.
+            let calendar = Calendar.current
+            func local(_ month: Int, _ day: Int) -> Date { calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: 12))! }
+            let weeklyStore = Store()
+            weeklyStore.db.subscriptions = [SubscriptionRecord(id: "weekly", name: "Weekly", amount: 10000, period: .week, next: local(11, 25))]
+            let december = weeklyStore.dueThisMonth(currency: "UAH", now: local(12, 1))
+            check(december?.planned == 50000 && december?.overdue == 10000 && december?.overdueCount == 1, "missed payment is separate from five planned ones")
+            check(weeklyStore.scheduledThisMonth(currency: "UAH", now: local(12, 1)) == 50000 && weeklyStore.scheduledThisMonth(currency: "USD", now: local(12, 1)) == 0, "monthly total keeps currencies apart")
+            let month = calendar.dateInterval(of: .month, for: local(12, 1))!
+            check(weeklyStore.upcomingPayments[0].occurrences(in: month)?.count == 5 && weeklyStore.duePayments(before: month.end)?.count == 6, "calendar and totals use the same dates")
+            weeklyStore.db.subscriptions?.append(SubscriptionRecord(id: "broken", name: "Broken", amount: 100, currency: "USD", next: Date(timeIntervalSinceReferenceDate: -.greatestFiniteMagnitude)))
+            check(weeklyStore.duePayments(before: month.end) == nil && weeklyStore.scheduledThisMonth(currency: "USD", now: local(12, 1)) == nil, "an impossible schedule gives no total")
+            check(weeklyStore.scheduledThisMonth(currency: "UAH", now: local(12, 1)) == 50000, "another currency is still complete")
+        }
+        do {
+            let monthEnd = Calendar.current.date(from: DateComponents(year: 2026, month: 1, day: 31, hour: 12))!
+            let endStore = Store()
+            endStore.db.obligations = [Obligation(kind:.installment,name:"Month end",target:30000,monthly:10000,due:monthEnd)]
+            let due = endStore.upcomingPayments[0]
+            check(endStore.confirmPayment(due,mode:.markOnly,accountID:"",operationID:"",paidDate:monthEnd,kind:.expense), "payment on the 31st")
+            check(Calendar.current.component(.day,from:endStore.db.obligations[0].due) == 28 && endStore.db.obligations[0].dueDay == 31, "short month keeps the agreed day")
+            let record = endStore.db.paidRecords!.last!
+            endStore.db.obligations[0].dueDay = nil
+            check(!endStore.canUndoObligationPayment(record.id), "undo is refused after the agreed day has changed")
+            endStore.db.obligations[0].dueDay = 31
+            check(endStore.undoObligationPayment(record.id) && endStore.db.obligations[0].due == monthEnd && endStore.db.obligations[0].dueDay == nil, "undo restores the date and the agreed day")
         }
         let partialDate = Date().addingTimeInterval(-3600)
         let partialAccount=Account(id:"partial",name:"Test",opening:100000)
@@ -217,5 +253,5 @@ import Foundation
     }
 }
 SWIFT
-swiftc -O -warnings-as-errors "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiScanCore.swift Finora/AutomationCore.swift Finora/FinamiCore.swift Finora/FinamiPaymentCore.swift Finora/FinamiStatementMatch.swift Finora/FinamiAppearanceStorage.swift Finora/FinamiHistoryQuery.swift Finora/FinamiIntelligenceCore.swift "$tmp/Harness.swift" -o "$tmp/test"
+swiftc -O -warnings-as-errors "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiScanCore.swift Finora/AutomationCore.swift Finora/FinamiCore.swift Finora/FinamiPaymentCore.swift Finora/FinamiEditConflict.swift Finora/FinamiSimilarRecord.swift Finora/FinamiPaymentPlan.swift Finora/FinamiStatementMatch.swift Finora/FinamiAppearanceStorage.swift Finora/FinamiHistoryQuery.swift Finora/FinamiIntelligenceCore.swift "$tmp/Harness.swift" Finora/FinamiRecurrence.swift -o "$tmp/test"
 "$tmp/test"

@@ -45,12 +45,12 @@ check(rec.difference==0 && rec.laterOperations==1,"historical reconciliation exc
 check(finamiReconcile(account:b,operations:movements,observedAt:day(2026,11,2),reported:20000).difference==0,"credit and incoming transfer at observation")
 check(finamiReconcile(account:a,operations:movements,observedAt:day(2026,11,2),reported:93500).difference == -500,"difference remains explicit, no ledger mutation")
 let dec=DateInterval(start:day(2026,12,1),end:day(2027,1,1))
-let schedule=finamiPlannedOccurrences(id:"loan",start:day(2026,11,7),amount:10000,remaining:15000,component:.month,step:1,interval:dec,calendar:cal)
+let schedule=finamiPlannedOccurrences(id:"loan",start:day(2026,11,7),amount:10000,remaining:15000,component:.month,step:1,interval:dec,calendar:cal)!
 check(schedule.count==1 && schedule[0].amount==5000 && schedule[0].projected,"last installment capped; forecast is not payable")
-let week=finamiPlannedOccurrences(id:"sub",start:day(2026,12,1),amount:500,remaining:nil,component:.day,step:7,interval:dec,calendar:cal)
+let week=finamiPlannedOccurrences(id:"sub",start:day(2026,12,1),amount:500,remaining:nil,component:.day,step:7,interval:dec,calendar:cal)!
 check(week.count==5 && !week[0].projected && week.dropFirst().allSatisfy(\.projected),"weekly recurrence and one current payable event")
 let january=DateInterval(start:day(2027,1,1),end:day(2027,2,1))
-check(finamiPlannedOccurrences(id:"loan",start:day(2026,11,7),amount:10000,remaining:15000,component:.month,step:1,interval:january,calendar:cal).isEmpty,"closed installment no future forecast")
+check(finamiPlannedOccurrences(id:"loan",start:day(2026,11,7),amount:10000,remaining:15000,component:.month,step:1,interval:january,calendar:cal)?.isEmpty == true,"closed installment no future forecast")
 var totals=FinamiReportTotals(); totals.add(Operation(kind:.income,amount:100));totals.add(Operation(kind:.movementIn,amount:200));totals.add(Operation(kind:.refund,amount:50));totals.add(Operation(kind:.creditDraw,amount:300));totals.add(Operation(kind:.unclassifiedCredit,amount:400))
 check(totals.income==100 && totals.incoming==1050,"gross incoming separate from true income")
 let current=DateInterval(start:day(2026,11,1),end:day(2026,12,1)), prior=DateInterval(start:day(2026,10,1),end:day(2026,11,1))
@@ -71,5 +71,5 @@ check(FinamiWidgetSnapshot.decode(data,now:day(2026,11,26))==snap,"widget summar
 check(FinamiWidgetSnapshot.decode(data,now:day(2026,11,27))==nil,"widget summary expires after 24h")
 check(FinamiWidgetSnapshot.decode(Data(),now:day(2026,11,26))==nil,"invalidated or corrupted widget file hides financial data")
 SWIFT
-swiftc -warnings-as-errors "$tmp/Models.swift" Finora/MoneyCore.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiReportCore.swift WidgetShared/FinamiWidgetData.swift "$tmp/main.swift" -o "$tmp/test"
+swiftc -warnings-as-errors "$tmp/Models.swift" Finora/MoneyCore.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiReportCore.swift WidgetShared/FinamiWidgetData.swift "$tmp/main.swift" Finora/FinamiRecurrence.swift -o "$tmp/test"
 "$tmp/test"

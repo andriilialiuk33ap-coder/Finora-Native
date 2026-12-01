@@ -12,6 +12,8 @@ import Foundation
   var ready = false
   var loading = true
   var loadingStarted = false
+  var marksRead = 0
+  func checkUnfinishedSaves() { marksRead += ready && loading ? 1 : 100 }
   let url: URL
   var appearanceURL: URL { url.deletingLastPathComponent().appendingPathComponent("FinamiAppearance.json") }
   init(_ url: URL) { self.url = url }
@@ -27,7 +29,7 @@ cat >> "$tmp/Load.swift" <<'SWIFT'
     let url = folder.appendingPathComponent("Finora.json")
     let fresh = Store(url)
     await fresh.loadDatabase()
-    precondition(fresh.ready && !fresh.loading && fresh.error == nil)
+    precondition(fresh.ready && !fresh.loading && fresh.error == nil && fresh.marksRead == 1)
     print("PASS: fresh database opens")
     var db = Database(); db.budget = 42
     try JSONEncoder().encode(db).write(to: url)
@@ -39,7 +41,7 @@ cat >> "$tmp/Load.swift" <<'SWIFT'
     try broken.write(to: url)
     let invalid = Store(url)
     await invalid.loadDatabase()
-    precondition(!invalid.ready && !invalid.loading && invalid.error?.contains("Запис заблоковано") == true)
+    precondition(!invalid.ready && !invalid.loading && invalid.error?.contains("Запис заблоковано") == true && invalid.marksRead == 0)
     let unchanged = try Data(contentsOf: url)
     precondition(unchanged == broken)
     print("PASS: corrupt database reports error, blocks writes and preserves original file")

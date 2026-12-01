@@ -42,3 +42,19 @@ bash Tests/check-build96-import.sh
 bash Tests/check-build99-wallet-journal.sh
 
 bash Tests/check-build99-statement-match.sh
+
+bash Tests/check-build107-capture.sh
+bash Tests/check-build107-schedule.sh
+bash Tests/check-build108-capture.sh
+bash Tests/check-build108-assistant.sh
+bash Tests/check-build109.sh
+bash Tests/check-build111.sh
+bash Tests/check-build112.sh
+bash Tests/check-build113.sh
+bash Tests/check-build114.sh
+bash Tests/check-build115.sh
+bash Tests/check-build116.sh
+bash Tests/check-build117.sh
+bash Tests/check-build118.sh
+bash Tests/check-build119.sh
+bash Tests/check-build120.sh

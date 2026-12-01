@@ -47,9 +47,9 @@ let group=finamiCategoryGroups(operations:[Operation(kind:.expense,amount:1,cate
 check(group.count==1 && group[0].ids.count==2 && group[0].suggestion=="Зоомагазини","bulk review groups unknown records only")
 var cal=Calendar(identifier:.gregorian);cal.timeZone=TimeZone(secondsFromGMT:0)!
 let start=cal.date(from:.init(year:2027,month:1,day:4))!,end=cal.date(from:.init(year:2027,month:5,day:1))!
-let plan=finamiPlannedOccurrences(id:"sample",start:start,amount:700,remaining:2500,subsequentAmount:1000,component:.month,step:1,interval:.init(start:start,end:end),calendar:cal)
+let plan=finamiPlannedOccurrences(id:"sample",start:start,amount:700,remaining:2500,subsequentAmount:1000,component:.month,step:1,interval:.init(start:start,end:end),calendar:cal)!
 check(plan.map(\.amount)==[700,1000,800],"calendar future payments use normal amount after partial")
-check(finamiScheduledAmounts(start:start,amount:700,remaining:2500,subsequentAmount:1000,component:.month,step:1,from:start,until:end,calendar:cal)==[700,1000,800],"forecast agrees with calendar")
+check(FinamiDueTotals(plan,today:start)?.planned==2500,"forecast agrees with calendar")
 var loan=Obligation(kind:.installment,name:"Sample",target:3000,paid:0,monthly:1000,due:start)
 check(finamiApplyInstallment(&loan,scheduled:start,amount:300,calendar:cal) && loan.nextCharge==700 && loan.due==start,"partial installment retains due date")
 let saved=try JSONEncoder().encode(loan);let decoded=try JSONDecoder().decode(Obligation.self,from:saved)
@@ -76,7 +76,7 @@ if CommandLine.arguments.count>2 {
     print("LOCAL BACKUP: decoded \(db.operations.count) operations; \(findings.count) audit groups; \(categories.filter{$0.suggestion != "Без категорії"}.reduce(0){$0+$1.ids.count}) proposed assignments in limited test dictionary")
 }
 SWIFT
-swiftc -warnings-as-errors "$tmp/Models.swift" Finora/MoneyCore.swift Finora/FinamiScanCore.swift Finora/BankCore.swift Finora/FinamiCore.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiPaymentCore.swift Finora/FinamiAuditCore.swift Finora/FinamiExportCore.swift "$tmp/main.swift" -o "$tmp/test"
+swiftc -warnings-as-errors "$tmp/Models.swift" Finora/MoneyCore.swift Finora/FinamiScanCore.swift Finora/BankCore.swift Finora/FinamiCore.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiPaymentCore.swift Finora/FinamiContractIdentity.swift Finora/FinamiAuditCore.swift Finora/FinamiExportCore.swift "$tmp/main.swift" Finora/FinamiRecurrence.swift -o "$tmp/test"
 # The payment core refers to Database; lightweight model provided below in generated models.
 "$tmp/test" "$tmp/workbook" "$@"
 python3 - "$tmp/workbook" <<'PY'

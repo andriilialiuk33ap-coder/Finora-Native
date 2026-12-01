@@ -88,5 +88,5 @@ check(computed.reduce(0){$0+$1.count}==100_000 && computed.reduce(0){$0+$1.expen
 print("BENCH: 100k monthly rollup Linux: \(Int(Date().timeIntervalSince(before)*1000)) ms")
 
 SWIFT
-swiftc -swift-version 5 -warnings-as-errors "$tmp/Models.swift" Finora/MoneyCore.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiNextCore.swift "$tmp/main.swift" -o "$tmp/test"
+swiftc -swift-version 5 -warnings-as-errors "$tmp/Models.swift" Finora/MoneyCore.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiNextCore.swift "$tmp/main.swift" Finora/FinamiRecurrence.swift -o "$tmp/test"
 "$tmp/test"

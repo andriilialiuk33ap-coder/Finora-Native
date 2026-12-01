@@ -35,17 +35,59 @@ SWIFT
 swiftc "$tmp/Models.swift" "$tmp/main.swift" -o "$tmp/model-test"
 "$tmp/model-test"
 # Compile the actual non-UI Store extension against a small in-memory persistence adapter.
-{ echo 'import Foundation'; cat Finora/Domain/Ledger/LedgerModels.swift Finora/Domain/Ledger/LedgerIndex.swift Finora/Domain/PaymentModels.swift Finora/Domain/FinancialRecords.swift Finora/Domain/Database.swift; sed -n '/^struct CapturePreferences:/,/^struct AutomationCenter:/p' Finora/AutomationView.swift | sed '$d'; cat <<'SWIFT'
+{ echo 'import Foundation'; cat Finora/Domain/Ledger/LedgerModels.swift Finora/Domain/Ledger/LedgerIndex.swift Finora/Domain/PaymentModels.swift Finora/Domain/FinancialRecords.swift Finora/Domain/Database.swift; sed -n '/^@MainActor extension Store {/,/^struct AutomationCenter:/p' Finora/AutomationView.swift | sed '$d'; cat <<'SWIFT'
 struct DashboardItem: Codable {}
 struct AppearancePreferences: Codable {}
 struct SubscriptionRecord: Codable {}
 struct PersonalReminder: Codable {}
 struct ForecastPreferences: Codable {}
-func suggestedCategory(_ merchant: String,kind: Kind,database: Database) -> String {"Без категорії"}
+// Counts the events whose category is needed, also outside the main thread.
+final class FinamiCategoryRule {
+    static let lock = NSLock()
+    static var asked = 0, main = 0
+    init(_ database: Database) {}
+    func category(_ note: String, kind: Kind) -> String {
+        Self.lock.lock(); defer { Self.lock.unlock() }
+        Self.asked += 1
+        if Thread.isMainThread { Self.main += 1 }
+        return "Без категорії"
+    }
+}
+func finamiAllowedCategories(_ kind: Kind, database: Database) -> [String] {database.expenseCategories}
+// The other commands are tested with the real models in check-build118.sh and check-build119.sh.
+enum FinamiCommand { case answerCapture(FinamiCaptureAnswer) }
 @MainActor final class Store {
+    var error: String?
+    var captureAnswering: Set<String> = []
+    var captureIndex: FinamiCaptureIdentityIndex { FinamiCaptureBatch.index(db) }
+    /// Keeps the results of started commands until the test asks for them.
+    var holdResults = false
+    var held: [() -> Void] = []
+    func perform(_ command: FinamiCommand, completion: @escaping @MainActor (Bool) -> Void) -> Bool {
+        let answer: FinamiCaptureAnswer
+        switch command { case .answerCapture(let value): answer = value }
+        let run: () -> Void = {
+            var copy = self.db
+            do { try answer.apply(to: &copy) } catch { self.error = error.localizedDescription; completion(false); return }
+            completion(self.change { $0 = copy })
+        }
+        if holdResults { held.append(run) } else { run() }
+        return true
+    }
+    func finishCapture(_ e: CapturedPayment, operation: Operation?, allowSeparatePayment: Bool = false, rememberAnswer: Bool = false, bindWalletCard: Bool = false, inbox: URL? = nil) -> Bool {
+        var result = false
+        let similar = allowSeparatePayment ? Set(captureReviewCandidates(e).map { FinamiSimilarRecord($0) }) : []
+        let answer = FinamiCaptureAnswer(event: e, operation: operation, separate: similar, repeated: allowSeparatePayment, remember: rememberAnswer, bindCard: bindWalletCard)
+        answerCapture(answer, inbox: inbox, completion: { result = $0 })
+        return result
+    }
+    func smartCategory(_ merchant: String,kind: Kind) -> String {"Без категорії"}
+    func allowedCategories(_ kind: Kind) -> [String] {db.expenseCategories}
     var db=Database()
     var capturePending:[CapturedPayment]=[]
     var captureRefreshInProgress=false
+    var captureRetry:(queue:[String],version:UInt64,after:Date)?=nil
+    var captureIdle:FinamiCaptureIdle?=nil
     var captureWarning:String?=nil
     var currentRate:Decimal?=nil
     var failWrite=false
@@ -57,13 +99,20 @@ func suggestedCategory(_ merchant: String,kind: Kind,database: Database) -> Stri
         if failWrite {return false}
         var copy=db;update(&copy);db=copy;writes += 1;return true
     }
+    enum AutomaticSave { case saved, postponed, failed }
+    var automatic: AutomaticSave?
+    func saveAutomatically(_ candidate: Database, expectedVersion: UInt64) async -> AutomaticSave {
+        if let automatic { return automatic }
+        guard expectedVersion == databaseVersion else { return .postponed }
+        return change({ $0 = candidate }) ? .saved : .failed
+    }
 }
 SWIFT
 } > "$tmp/CaptureModels.swift"
 cat > "$tmp/CaptureHarness.swift" <<'SWIFT'
 import Foundation
 @main struct CaptureHarness {
-    @MainActor static func main() throws {
+    @MainActor static func main() async throws {
         let dir=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
         defer {try? FileManager.default.removeItem(at:dir)}
         let s=Store();s.db.capturePreferences=CapturePreferences(walletAuto:true,messageAuto:true)
@@ -172,12 +221,163 @@ import Foundation
         batch.refreshCaptures(inbox:dir)
         precondition(batch.captureWarning == nil && batch.capturePending.count == 2)
         print("PASS: warning clears after queue file is repaired")
+        // Build 107: incomplete events wait for a person, whatever automatic modes are enabled.
+        let partial = Store(); partial.db.capturePreferences = CapturePreferences(walletAuto:true,messageAuto:true)
+        let partialDir = dir.appendingPathComponent("partial",isDirectory:true)
+        let blank = finamiWalletPayment(amount:"0.0",merchant:" ",account:cash,currency:"UAH")
+        let abroad = finamiWalletPayment(amount:"$12.05",merchant:"Cafe",account:cash,currency:"UAH")
+        let unclear = try captureMessage("Переказ 77 UAH. Картка *1234. Баланс 500 UAH",account:cash)
+        for e in [blank,abroad,unclear] { try CaptureInbox.enqueue(e,in:partialDir) }
+        partial.refreshCaptures(inbox:partialDir)
+        precondition(partial.db.operations.isEmpty && partial.writes == 0 && partial.capturePending.count == 3)
+        let converted = partial.capturePending.first { $0.id == abroad.id }!
+        precondition(converted.account == cash && converted.currency == "UAH" && converted.amountMissing == true && converted.amountHint == "12.05 USD")
+        precondition(partial.capturePending.allSatisfy { partial.capturedOperation($0,kind:.expense) == nil })
+        var filled = partial.capturePending.first { $0.id == blank.id }!; filled.minor = 4550; filled.amountMissing = nil
+        precondition(partial.finishCapture(filled,operation:partial.capturedOperation(filled,kind:.expense),inbox:partialDir))
+        precondition(partial.db.operations.map(\.amount) == [4550] && partial.capturePending.count == 2)
+        precondition(try! CaptureInbox.scan(in:partialDir).events.count == 2)
+        print("PASS: missing amount, foreign amount and unknown direction wait for review; entered amount is saved once")
+        // Build 108: an event marked by an older parser is never posted without a person.
+        let upgraded = Store(); upgraded.db.capturePreferences = CapturePreferences(walletAuto:true,messageAuto:true)
+        let upgradedDir = dir.appendingPathComponent("upgraded",isDirectory:true)
+        var earlier = try captureWallet(amount:33,merchant:"Old",account:cash,currency:"UAH"); earlier.rules = nil
+        try CaptureInbox.enqueue(earlier,in:upgradedDir)
+        upgraded.refreshCaptures(inbox:upgradedDir)
+        precondition(upgraded.db.operations.isEmpty && upgraded.capturePending.map(\.id) == [earlier.id])
+        precondition(finamiCaptureReasons(upgraded.capturePending[0],state:.init()) == ["Отримано попередньою версією, перевір"])
+        print("PASS: events of an older parser wait for review")
+        // Learned answers complete a similar event, but only the user saves it.
+        let taught = Store(); taught.db.capturePreferences = CapturePreferences(walletAuto:true,messageAuto:true)
+        let taughtDir = dir.appendingPathComponent("taught",isDirectory:true)
+        func transferText(_ amount: String) -> String { "Переказ " + amount + " UAH. Картка *1234. Баланс 500 UAH" }
+        let question = try captureMessage(transferText("77"),account:cash)
+        try CaptureInbox.enqueue(question,in:taughtDir); taught.refreshCaptures(inbox:taughtDir)
+        precondition(taught.captureStates()[question.id]?.ready == nil)
+        var answered = taught.capturePending[0]; answered.account = cash; answered.directionUnknown = nil
+        precondition(answered.templateKey == question.templateKey)
+        precondition(taught.finishCapture(answered,operation:taught.capturedOperation(answered,kind:.expense),rememberAnswer:true,inbox:taughtDir))
+        precondition(taught.db.captureLessons?.items.count == 1 && taught.db.operations.count == 1)
+        taught.db.accounts[0].lastFour = "1234"
+        let next = try captureMessage(transferText("88"),account:cash)
+        try CaptureInbox.enqueue(next,in:taughtDir); taught.refreshCaptures(inbox:taughtDir)
+        precondition(taught.db.operations.count == 1 && taught.capturePending.count == 1)
+        let ready = taught.captureStates()[next.id]!.ready!
+        precondition(ready.operation.kind == .expense && ready.operation.amount == 8800 && ready.event.directionUnknown == nil && ready.confirmations == 1)
+        // Build 109: a suggestion that no longer holds is not saved, even if its button is still visible.
+        let savedLessons = taught.db.captureLessons
+        taught.db.captureLessons = nil
+        precondition(!taught.confirmSuggestion(ready,inbox:taughtDir) && taught.db.operations.count == 1 && taught.captureWarning != nil)
+        taught.db.captureLessons = savedLessons
+        // Build 119: until the answer is on the disk, the event stays, and a second tap is not a second answer.
+        taught.holdResults = true
+        precondition(taught.confirmSuggestion(ready,inbox:taughtDir) && !taught.confirmSuggestion(ready,inbox:taughtDir))
+        let waitingEvents = try CaptureInbox.read(in:taughtDir)
+        precondition(taught.held.count == 1 && taught.captureAnswering == [next.id] && taught.db.operations.count == 1)
+        precondition(waitingEvents.map(\.id) == [next.id] && taught.capturePending.map(\.id) == [next.id])
+        taught.holdResults = false
+        for run in taught.held { run() }
+        let afterAnswer = try CaptureInbox.read(in:taughtDir)
+        precondition(afterAnswer.isEmpty && taught.captureAnswering.isEmpty && taught.capturePending.isEmpty)
+        precondition(!taught.confirmSuggestion(ready,inbox:taughtDir))
+        precondition(taught.db.operations.count == 2 && taught.db.captureLessons?.items.values.first?.confirmations == 2)
+        let restoredLessons = try JSONDecoder().decode(Database.self,from:JSONEncoder().encode(taught.db))
+        precondition(restoredLessons.captureLessons == taught.db.captureLessons)
+        print("PASS: an earlier answer is offered, never posted by itself, counted and saved")
+        // An unknown Apple Pay card is linked only when the user asks, and an existing link is kept.
+        var walletCard = try captureWallet(amount:12,merchant:"Cafe",account:"wallet:new",currency:"UAH")
+        walletCard = taught.routedCapture(walletCard)
+        precondition(walletCard.account.isEmpty && walletCard.walletKey == "wallet:new")
+        walletCard.account = cash
+        precondition(taught.finishCapture(walletCard,operation:taught.capturedOperation(walletCard,kind:.expense),allowSeparatePayment:true,bindWalletCard:true,inbox:taughtDir))
+        precondition(taught.db.capturePreferences?.walletBindings == ["wallet:new":cash] && taught.db.capturePreferences?.walletAuto == true)
+        print("PASS: reviewed Apple Pay card is linked to its account")
+        // Build 109: a reported balance stays with the account of its message. The account is changed directly here,
+        // without any screen, between two accounts in the same currency.
+        func balanceStore() throws -> (Store, CapturedPayment, URL) {
+            let store = Store()
+            store.db.accounts = [Account(id:"first",name:"First"),Account(id:"second",name:"Second")]
+            let folder = dir.appendingPathComponent(UUID().uuidString,isDirectory:true)
+            try CaptureInbox.enqueue(captureMessage("Оплата 100 UAH; Магазин: Test; Доступно: 500 UAH",account:"first"),in:folder)
+            store.refreshCaptures(inbox:folder)
+            return (store,store.capturePending[0],folder)
+        }
+        let (kept,keptEvent,keptDir) = try balanceStore()
+        precondition(keptEvent.reportedAvailable == 50000 && keptEvent.balanceAccount == "first")
+        precondition(kept.finishCapture(keptEvent,operation:kept.capturedOperation(keptEvent,kind:.expense),inbox:keptDir))
+        precondition(kept.db.balanceObservations?["first"]?.available == 50000 && kept.db.balanceObservations?.count == 1)
+        let (changedStore,changedEvent,changedDir) = try balanceStore()
+        var elsewhere = changedEvent; elsewhere.account = "second"
+        precondition(changedStore.finishCapture(elsewhere,operation:changedStore.capturedOperation(elsewhere,kind:.expense),inbox:changedDir))
+        precondition(changedStore.db.operations.map(\.account) == ["second"] && (changedStore.db.balanceObservations ?? [:]).isEmpty)
+        let unknownBalance = Store()
+        unknownBalance.db.accounts = [Account(id:"first",name:"First")]
+        var unrouted = unknownBalance.routedCapture(try captureMessage("Оплата 100 UAH; Магазин: Test; Доступно: 500 UAH",account:"auto"))
+        precondition(unrouted.account.isEmpty && unrouted.balanceAccount == nil)
+        unrouted.account = "first"
+        precondition(unknownBalance.finishCapture(unrouted,operation:unknownBalance.capturedOperation(unrouted,kind:.expense),inbox:changedDir))
+        precondition(unknownBalance.db.operations.count == 1 && (unknownBalance.db.balanceObservations ?? [:]).isEmpty)
+        print("PASS: a reported balance never moves to another or guessed account")
         // Legacy databases missing new optional fields still decode.
         let old=try JSONDecoder().decode(Database.self,from:JSONEncoder().encode(Database()))
         precondition(old.captureMessageFingerprints==nil)
+        // Build 117: the background check. Events leave the queue only after they are saved.
+        FinamiCategoryRule.asked = 0; FinamiCategoryRule.main = 0
+        let quiet = Store(); quiet.db.capturePreferences = CapturePreferences(walletAuto:true,messageAuto:true)
+        let quietDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+        defer {try? FileManager.default.removeItem(at:quietDir)}
+        let quietEvent = try captureWallet(amount:31,merchant:"Quiet",account:cash,currency:"UAH")
+        try CaptureInbox.enqueue(quietEvent,in:quietDir)
+        quiet.automatic = .postponed
+        await quiet.refreshCapturesInBackground(inbox:quietDir)
+        let afterPostponed = try CaptureInbox.read(in:quietDir)
+        precondition(quiet.writes == 0 && afterPostponed == [quietEvent] && quiet.capturePending.isEmpty && quiet.captureWarning == nil && quiet.captureRetry == nil && !quiet.captureRefreshInProgress)
+        print("PASS: a postponed batch changes nothing and shows nothing")
+        quiet.captureRefreshInProgress = true; quiet.refreshCaptures(inbox:quietDir)
+        precondition(quiet.writes == 0 && quiet.capturePending.isEmpty)
+        quiet.captureRefreshInProgress = false; quiet.automatic = .failed
+        await quiet.refreshCapturesInBackground(inbox:quietDir)
+        let afterFailed = try CaptureInbox.read(in:quietDir)
+        precondition(afterFailed == [quietEvent] && quiet.capturePending.count == 1 && quiet.captureWarning != nil && quiet.captureRetry != nil)
+        quiet.automatic = nil
+        await quiet.refreshCapturesInBackground(inbox:quietDir)
+        precondition(quiet.writes == 0)
+        quiet.captureRetry = nil
+        await quiet.refreshCapturesInBackground(inbox:quietDir)
+        let afterSaved = try CaptureInbox.read(in:quietDir)
+        precondition(quiet.writes == 1 && quiet.db.operations.count == 1 && afterSaved.isEmpty && quiet.capturePending.isEmpty && quiet.captureWarning == nil)
+        print("PASS: a failed batch stays queued and waits, and a saved one leaves the queue")
+        // Build 118: the whole batch is prepared outside the main thread, and an unchanged suspicious event costs nothing.
+        precondition(FinamiCategoryRule.asked == 3 && FinamiCategoryRule.main == 0)
+        let copyOfSaved = CapturedPayment(date:quietEvent.date,account:quietEvent.account,currency:quietEvent.currency,minor:quietEvent.minor,merchant:quietEvent.merchant,source:quietEvent.source,incoming:false,clearPurchase:true)
+        try CaptureInbox.enqueue(copyOfSaved,in:quietDir)
+        await quiet.refreshCapturesInBackground(inbox:quietDir)
+        precondition(quiet.writes == 1 && quiet.capturePending.map(\.id) == [copyOfSaved.id] && quiet.captureIdle?.events.map(\.id) == [copyOfSaved.id])
+        precondition(FinamiCategoryRule.asked == 3)
+        quiet.capturePending = []; quiet.captureWarning = "old"
+        quiet.captureIdle = quiet.captureIdle.map { FinamiCaptureIdle(events:$0.events,unreadable:$0.unreadable,version:$0.version,pending:$0.pending,warnings:["remembered"]) }
+        await quiet.refreshCapturesInBackground(inbox:quietDir)
+        precondition(quiet.capturePending.map(\.id) == [copyOfSaved.id] && quiet.captureWarning == "remembered")
+        let newer = try captureWallet(amount:77,merchant:"Newer",account:cash,currency:"UAH")
+        try CaptureInbox.enqueue(newer,in:quietDir)
+        await quiet.refreshCapturesInBackground(inbox:quietDir)
+        let afterNewer = try CaptureInbox.read(in:quietDir)
+        precondition(quiet.writes == 2 && quiet.db.operations.count == 2 && afterNewer.map(\.id) == [copyOfSaved.id] && quiet.captureWarning == nil && quiet.captureIdle == nil)
+        try CaptureInbox.enqueue(newer,in:quietDir)
+        await quiet.refreshCapturesInBackground(inbox:quietDir)
+        let afterOld = try CaptureInbox.read(in:quietDir)
+        precondition(quiet.writes == 2 && afterOld.map(\.id) == [copyOfSaved.id])
+        try Data("broken".utf8).write(to:quietDir.appendingPathComponent("broken.json"))
+        await quiet.refreshCapturesInBackground(inbox:quietDir)
+        precondition(quiet.captureWarning?.contains("1") == true && quiet.captureIdle?.unreadable == 1)
+        _ = quiet.change { $0.budget = 5 }
+        quiet.db.operations.removeAll(); _ = quiet.change { $0.budget = 6 }
+        await quiet.refreshCapturesInBackground(inbox:quietDir)
+        precondition(quiet.db.operations.map(\.id) == [copyOfSaved.id] && FinamiCategoryRule.main == 0)
+        print("PASS: the batch is prepared in the background, and the same queue and database are not checked twice")
         print("PASS: actual Store duplicate guard, replay after restart, explicit separate purchase, failed persistence retry, database compatibility")
     }
 }
 SWIFT
-swiftc Finora/FinamiIntelligenceCore.swift Finora/BankCore.swift Finora/FinamiScanCore.swift Finora/MoneyCore.swift Finora/AutomationCore.swift "$tmp/CaptureModels.swift" "$tmp/CaptureHarness.swift" -o "$tmp/capture-test"
+swiftc Finora/FinamiIntelligenceCore.swift Finora/BankCore.swift Finora/FinamiScanCore.swift Finora/MoneyCore.swift Finora/AutomationCore.swift "$tmp/CaptureModels.swift" "$tmp/CaptureHarness.swift" Finora/FinamiRecurrence.swift Finora/FinamiCaptureLearning.swift Finora/FinamiEditConflict.swift Finora/FinamiSimilarRecord.swift Finora/FinamiCaptureCore.swift -o "$tmp/capture-test"
 "$tmp/capture-test"
