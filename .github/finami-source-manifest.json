@@ -57,7 +57,7 @@
     "Finora/FinamiBrandCore.swift": "3060dca9438d450b44d911ff6d031a862f620ce2dad8ba1ab4aa30c2bb382ca3",
     "Finora/FinamiBrandViews.swift": "c4e1606231e8563da6af7e2703cbe09b589b824aa4e38de18947a603c9c0ecf8",
     "Finora/FinamiBudgetViews.swift": "a60ca5c8f966a25362354392773106630b0fc2b2bb5d954c5d8b26a5a09a187b",
-    "Finora/FinamiBuildInfo.swift": "0547502125be80250a441e69edd651b9d4c739534e9a55a7dbabc5ca7053a04c",
+    "Finora/FinamiBuildInfo.swift": "9e5bacc4fcafcd61e28b53dbce72ed723671397025abe771d741ffb713becd62",
     "Finora/FinamiCaptureBackground.swift": "aa389822db359870384f56d2705b2d391af8b669c675a0e317df9f6a286ba77f",
     "Finora/FinamiCaptureCore.swift": "bf5430da6b9f9d1e7a385fec098362ff0bc8323fa06f3c132e417dd2423a0e75",
     "Finora/FinamiCaptureLearning.swift": "8e9a47d334643a308a534868d01d4304ac24a86ee85bf7c16af3576feea354a4",
@@ -90,7 +90,7 @@
     "Finora/FinamiExportCore.swift": "edfa5d88ba519aa2b801a3de1eec903753e01bdd1d63e2b99521e0879ba17dde",
     "Finora/FinamiExportReport.swift": "30fc70664e55ee8f53eaa229ddd18093929d24c2ae80b7e39e9d3ccee3f378aa",
     "Finora/FinamiExportView.swift": "3469ff44104e002f65b9def4aa5377ee8ef0f5e17cb8fba1b40c51b9979b23b5",
-    "Finora/FinamiFlowHomes.swift": "ea7b94b3151ac36163d918cedbac006d00ee80d2b574a647517c40d6fb668adf",
+    "Finora/FinamiFlowHomes.swift": "c93ba5189e75d045c8041d1ea9e51f58abbad5e11398403d23509ef68c90d2a9",
     "Finora/FinamiFusionCrystal.swift": "5e1eea81ad984a743ed3507c9a80ba166963a77c473bdeff85135c322431d32b",
     "Finora/FinamiGlobalSearch.swift": "743e089e9c71b9a738297babf96b39ff3454a2aa0fb841de4e3a757d37390910",
     "Finora/FinamiGroupedCategoryPicker.swift": "13dae3a3081843bfd7c54d94684a7d2cde047d32a4c7281600f0f67766925dd1",
@@ -98,7 +98,7 @@
     "Finora/FinamiHealthView.swift": "03be50506ff232e5cd47883975bdd16fdc964504f4520f01f9dcdda690c388d3",
     "Finora/FinamiHistoryQuery.swift": "b5615f994b1bd1446b6fcd7236eb4b8e553b96cca542b167722c9183e22ca2c4",
     "Finora/FinamiHomeCore.swift": "5ca7bb2e3534f67c46ee64d46e6245b4b61225b63c175264a180f8eb0c9b8129",
-    "Finora/FinamiHomeParts.swift": "1c61d1a13a61c15a7604440711111e0187a940c4b4e64eb4cb344b6202d99cdc",
+    "Finora/FinamiHomeParts.swift": "b335cc88fb0c3f5ed0e30ccefcdd736ceddb4b582a17ec6788387c9d5b53a964",
     "Finora/FinamiHomeThumbnails.swift": "c39717c45195430b46f522e94fc339d393214bf4ea00127f3a5a94a4f0a4b955",
     "Finora/FinamiHomeViews.swift": "aa100dd9caa243902917e6166ec705badbdbb2d52f957e0610eea0aa4340169a",
     "Finora/FinamiImageCache.swift": "cd30bd1e5e151b2835f2c03e408b29dc637860967c08f657d7b60a34a87e4cf5",
@@ -193,7 +193,7 @@
     "Tests/check-build119.sh": "75283132217d7ec42b859033e5dba5d91d1295b9c9cdd9923acc8a46711fc02a",
     "Tests/check-build120.sh": "c25b6a8dcb997368e46596a68b3b8b5295a2690321b5477f29ef936d22efaf44",
     "Tests/check-build121.sh": "53db485255b8ad515b15ecbee5ad160748960670e9e605abdeff23b75397edcd",
-    "Tests/check-build122.sh": "d405b3c9e88eb93a308813cf8f1cc771bf685312825754622c538634d7247ff9",
+    "Tests/check-build122.sh": "6beb3472d7cda1cb4049b7915373b85ae1db9dac6ae7405657659210fe2d8db1",
     "Tests/check-build51.sh": "02ce37148795e7e7ba8333974ccd25719edef535991df3bf0e5bdadfb390c544",
     "Tests/check-build52.sh": "a9d6bec31a53b0ed6ba6d2904f3d27644b4d1efd1ad4135fc76f613fe36f1b50",
     "Tests/check-build53.sh": "a1b4bec3780c1589a9528d95aa6884d5160720b233337f8ceadd265978b3ed64",
@@ -239,10 +239,10 @@
     "Tests/main.swift": "749e7d8be5e7df1be038a83c7f10a916df67969c8cb94ce7b9995d66a0446728",
     "Tests/model-safety-fixture.sh": "a48ea74ec70ac0ef3e5086a5ba803e817dec67124935e08c2719ac0124e79869",
     "Tests/run-regression.sh": "3b6144899507869186797ba220a2c8de6736599897d437901ad4eb2ee813f98a",
-    "UITests/FinamiUITests.swift": "bcb88fbefe5d4b29325b87c5897c2e73bd064f1401489ff00e331bbe7e3ea4ad",
+    "UITests/FinamiUITests.swift": "3113f0379335c3c772272eb42cf705a953bc28b6f03e534b22a7e5e986cb1c15",
     "WidgetShared/FinamiWidgetData.swift": "15d16556875bc4a82a88bea2c87a42fbbd953d6f511a58ad1120619a7ed4fee8",
     "project-widget-groups.yml": "2a0f5cccf0fa89c56ac42f6cc4904d044964c8e2b9b40eafd1711e4aaad20d4f",
-    "project.yml": "67c4f8ffd73b073cd391a83a8241a227cf714bb94d7a720c14b95b9e78c0a56d"
+    "project.yml": "df50e27f11ecb8c18f77b3280641bc129aa67a6ebd49c57a150c6a835e2916a5"
   },
   "schema": 1
 }
