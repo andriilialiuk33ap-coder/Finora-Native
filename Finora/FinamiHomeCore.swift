@@ -60,20 +60,29 @@ extension FinamiLedgerIndex {
 struct FinamiOwnHistory: Equatable {
     // Own money in hryvnia at the end of every day until today.
     let values: [Int64]
-    // Accounts without a known value in hryvnia. They are in none of the values.
+    // Accounts without a known value in hryvnia. They are in none of the values, so the values must not be shown.
     let unknown: Int
+    // Some values are in another currency. Earlier days use the current rate too.
+    var converted = false
+    var isComplete: Bool { unknown == 0 }
+    /// nil: there is nothing to explain.
+    var note: String? {
+        if !isComplete { return "Залишки за минулі дні не показано: немає курсу для частини коштів." }
+        return converted ? "Залишки за минулі дні перераховано за поточним курсом." : nil
+    }
 }
 /// accounts: only those in the totals. Credit is never own money. nil only when it was cancelled.
 func finamiOwnHistory(ledger: FinamiLedgerIndex, accounts: [Account], moments: [Date], rate: Decimal?, isCancelled: () -> Bool = { false }) -> FinamiOwnHistory? {
-    var values = Array(repeating: Int64(0), count: moments.count), unknown = 0
+    var values = Array(repeating: Int64(0), count: moments.count), unknown = 0, converted = false
     for account in accounts {
         if isCancelled() { return nil }
         let own = ledger.balances(account, at: moments).map { finamiCashValue(max(0, $0), account.code, rate: rate) }
         let known = own.compactMap { $0 }
         guard known.count == own.count else { unknown += 1; continue }
+        if account.code != "UAH" && known.contains(where: { $0 != 0 }) { converted = true }
         for (index, value) in known.enumerated() { values[index] += value }
     }
-    return FinamiOwnHistory(values: values, unknown: unknown)
+    return FinamiOwnHistory(values: values, unknown: unknown, converted: converted)
 }
 
 // MARK: Until the end of the month
@@ -97,8 +106,11 @@ struct FinamiHomePlan: Equatable {
     let rows: [Row]
     // The ends of today and of all later days.
     let days: [Int64]
-    // Values that cannot be converted to hryvnia.
-    let unknown: Int
+    // Unpaid dates without a known value in hryvnia. They are in no balance, but they stay in the list.
+    let unpriced: Set<String>
+    // Accounts and recorded operations without a known value. This has nothing to do with payments.
+    let unknownMoney: Int
+    var isComplete: Bool { unpriced.isEmpty && unknownMoney == 0 }
 
     /// nil: another day or month, or no complete forecast. A part of it would look like a correct balance.
     init?(_ plan: FinamiCashPlan, month: FinamiHomeMonth) {
@@ -118,17 +130,139 @@ struct FinamiHomePlan: Equatable {
         self.closing = balance
         self.rows = rows
         self.days = line.result.days.map(\.balance)
-        self.unknown = plan.snapshot.unknown
+        self.unpriced = Set(plan.snapshot.unpriced)
+        self.unknownMoney = max(0, plan.snapshot.unknown - plan.snapshot.unpriced.count - plan.snapshot.unpricedRecorded)
     }
-    /// A positive number. nil when the sum would overflow.
-    var payments: Int64? {
-        var total: Int64 = 0
-        for row in rows where row.isPayment {
-            let (sum, overflow) = total.subtractingReportingOverflow(row.event.amount)
-            guard !overflow else { return nil }
-            total = sum
+    /// What the closing balance includes. An empty text: nothing changes.
+    var reason: String {
+        if rows.isEmpty { return "" }
+        let payments = rows.filter { $0.isPayment }.count
+        return payments == rows.count ? finamiAfterPayments(payments) : "після платежів і записаних операцій"
+    }
+    /// What the closing balance does not include. Payments and other money are named separately.
+    var missing: String? {
+        var parts: [String] = []
+        if !unpriced.isEmpty { parts.append("Без курсу не враховано платежів: \(unpriced.count).") }
+        if unknownMoney > 0 { parts.append("Частину рахунків або операцій не переведено в гривні.") }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+}
+/// "після 1 платежу", "після 3 платежів".
+func finamiAfterPayments(_ count: Int) -> String {
+    "після \(count) " + (count % 10 == 1 && count % 100 != 11 ? "платежу" : "платежів")
+}
+
+/// One unpaid date of a payment, in its own currency.
+struct FinamiHomeDue: Equatable {
+    let id: String
+    let title: String
+    let date: Date
+    let amount: Int64
+    let currency: String
+}
+/// A payment or a recorded operation until the end of the month.
+struct FinamiHomeItem: Identifiable, Equatable {
+    let id: String
+    let title: String
+    // A missed payment is expected today.
+    let date: Date
+    // Already signed.
+    let amount: Int64
+    let currency: String
+    // From another currency at the current rate.
+    let converted: Bool
+    // Own money after it. nil: something before it or the item itself has no known value.
+    let balance: Int64?
+    let late: Bool
+    // Exactly one of them, except for a payment that is not in the schedule any more.
+    let due: String?
+    let operation: String?
+    let isPayment: Bool
+}
+/// due: every unpaid date until the end of the month, not only the nearest one of each payment. Without a plan, for example
+/// with hidden amounts, the result is all these dates. A plan leaves out the payments that the journal confirms and adds
+/// balances and recorded operations. A payment without a rate is never lost.
+func finamiHomeItems(_ plan: FinamiHomePlan?, due: [FinamiHomeDue], today: Date, calendar: Calendar = .current) -> [FinamiHomeItem] {
+    let dates = due.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date < $1.date }
+    func item(_ due: FinamiHomeDue) -> FinamiHomeItem {
+        let late = due.date < today
+        return FinamiHomeItem(id: "payment-" + due.id, title: due.title, date: late ? today : due.date, amount: -due.amount, currency: due.currency,
+                              converted: false, balance: nil, late: late, due: due.id, operation: nil, isPayment: true)
+    }
+    guard let plan else { return dates.map { item($0) } }
+    let known = Dictionary(dates.map { ("payment-" + $0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    var waiting = dates.filter { plan.unpriced.contains($0.id) }.map { item($0) }[...]
+    var result: [FinamiHomeItem] = [], complete = plan.unknownMoney == 0
+    for row in plan.rows {
+        let event = row.event, day = calendar.startOfDay(for: event.date)
+        // Before everything else of its day, so no later balance looks complete.
+        while let next = waiting.first, calendar.startOfDay(for: next.date) <= day {
+            result.append(next)
+            waiting.removeFirst()
+            complete = false
         }
-        return total
+        let source = row.isPayment ? known[event.id] : nil
+        let foreign = source.map { $0.currency != "UAH" } ?? false
+        result.append(FinamiHomeItem(id: event.id, title: event.title, date: event.date, amount: event.amount, currency: "UAH", converted: foreign,
+                                     balance: complete ? row.balance : nil, late: event.kind == .overdue, due: source?.id,
+                                     operation: event.operation, isPayment: row.isPayment))
+    }
+    result.append(contentsOf: waiting)
+    return result
+}
+/// Everything that is still to be paid. Amounts without a rate stay in their own currency. nil: a sum would overflow.
+func finamiPaymentTotals(_ items: [FinamiHomeItem]) -> [String: Int64]? {
+    var result: [String: Int64] = [:]
+    for item in items where item.isPayment {
+        let (sum, overflow) = (result[item.currency] ?? 0).subtractingReportingOverflow(item.amount)
+        guard !overflow else { return nil }
+        result[item.currency] = sum
+    }
+    return result
+}
+/// "300 ₴ + 20 USD". Hryvnia is first.
+func finamiTotalsText(_ totals: [String: Int64], money: (Int64, String) -> String) -> String {
+    let codes = totals.keys.sorted { first, second in
+        if first == "UAH" || second == "UAH" { return first == "UAH" && second != "UAH" }
+        return first < second
+    }
+    return codes.isEmpty ? money(0, "UAH") : codes.map { money(totals[$0] ?? 0, $0) }.joined(separator: " + ")
+}
+
+// MARK: Hidden amounts
+
+/// The order of categories is also information about amounts.
+let finamiHiddenCategoriesText = "Частину сум приховано, тому категорії не порівнюються."
+
+/// What is left of the monthly budget, in words and as an amount.
+struct FinamiBudgetFigure: Equatable {
+    let title: String
+    let amount: Int64
+    let budget: Int64
+    let fraction: Double
+    private init(title: String, amount: Int64, budget: Int64, fraction: Double) {
+        self.title = title
+        self.amount = amount
+        self.budget = budget
+        self.fraction = fraction
+    }
+    /// For hidden amounts. All other titles say something about them.
+    static let hidden = FinamiBudgetFigure(title: "Місячний бюджет", amount: 0, budget: 0, fraction: 0)
+    /// Only for visible amounts. nil: there is no budget.
+    init?(_ limit: FinamiDailyLimit?) {
+        guard let limit else { return nil }
+        let title: String, amount: Int64
+        if limit.remaining >= 0 {
+            title = "Лишилося в бюджеті"
+            amount = limit.remaining
+        } else if limit.overspent {
+            title = "Бюджет перевищено"
+            amount = limit.spent - limit.budget
+        } else {
+            title = "Із запланованим не вистачить"
+            amount = -limit.remaining
+        }
+        self.init(title: title, amount: amount, budget: limit.budget, fraction: min(1, max(0, Double(limit.remaining) / Double(limit.budget))))
     }
 }
 
@@ -171,8 +305,10 @@ struct FinamiMonthParts: Equatable {
         let amount: Int64
         // More than one: the rest of the categories together.
         let categories: Int
-        var id: String { categories == 1 ? title : "rest" }
+        // A category can have any name, so every kind of part has its own prefix.
+        var id: String { categories == 1 ? "category|" + title : "rest|" }
     }
+    static let remainderID = "remainder|"
     let income: Int64
     let spent: Int64
     let parts: [Part]

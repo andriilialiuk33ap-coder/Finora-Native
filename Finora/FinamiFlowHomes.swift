@@ -7,7 +7,7 @@ import SwiftUI
 /// Own money on every day until today, and then its known changes until the end of the month.
 struct FinamiHorizonChart: View {
     let history: [Int64]
-    // The ends of today and of all later days, after payments.
+    // The ends of today and of all later days, after payments. Empty: the forecast is not complete, so it has no line.
     let later: [Int64]
     let month: FinamiHomeMonth
     let palette: FinamiHomePalette
@@ -62,8 +62,8 @@ struct FinamiHorizonChart: View {
     private var summary: String {
         let first = finamiShortMoney(history.first ?? 0)
         let now = finamiShortMoney(history.last ?? 0)
-        let last = finamiShortMoney(later.last ?? 0)
-        return "Власні кошти. 1 числа \(first), сьогодні \(now), наприкінці місяця \(last)"
+        let last = later.last.map { ", наприкінці місяця \(finamiShortMoney($0))" } ?? ""
+        return "Власні кошти. 1 числа \(first), сьогодні \(now)\(last)"
     }
     private var drawing: some View {
         GeometryReader { geometry in
@@ -120,8 +120,16 @@ struct FinamiHorizonHome: View {
     }
     @ViewBuilder private func chart(_ timeline: FinamiTimeline) -> some View {
         if s.homeGraphics {
-            if let plan = timeline.plan, let history = timeline.history, history.values.count == month.day, history.values.last == plan.opening {
-                FinamiHorizonChart(history: history.values, later: plan.days, month: month, palette: palette, accent: finamiResolvedAccent(s.db.preferences ?? .init()))
+            if let plan = timeline.plan, let history = timeline.history {
+                // The past and the forecast can be incomplete separately.
+                if history.isComplete && history.values.count == month.day && history.values.last == plan.opening {
+                    FinamiHorizonChart(history: history.values, later: plan.isComplete ? plan.days : [], month: month, palette: palette,
+                                       accent: finamiResolvedAccent(s.db.preferences ?? .init()))
+                }
+                if let note = history.note {
+                    Text(note).font(.footnote).foregroundStyle(palette.muted).fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("qa.home.history.note")
+                }
             } else if !timeline.failed {
                 // The same height, so the screen does not jump after a change.
                 Color.clear.frame(height: 206).accessibilityHidden(true)
@@ -129,8 +137,7 @@ struct FinamiHorizonHome: View {
         }
     }
     private func upcoming(_ timeline: FinamiTimeline) -> some View {
-        let total = timeline.plan?.payments.map { finamiShortMoney($0) }
-        return FinamiHomeEvents(title: "Попереду", rows: s.homeRows(timeline, month: month), total: total, palette: palette, open: open)
+        FinamiHomeEvents(title: "Попереду", schedule: s.homeSchedule(timeline, month: month), palette: palette, open: open)
             .padding(16).background(palette.surface, in: RoundedRectangle(cornerRadius: 24))
     }
     var body: some View {
@@ -217,8 +224,8 @@ struct FinamiRouteHome: View {
     }
     private func balance(_ operation: Operation, _ timeline: FinamiTimeline) -> String? {
         let index = Calendar.current.component(.day, from: operation.date) - 1
-        guard let values = timeline.history?.values, values.indices.contains(index) else { return nil }
-        return "Наприкінці дня " + finamiShortMoney(values[index])
+        guard let history = timeline.history, history.isComplete, history.values.indices.contains(index) else { return nil }
+        return "Наприкінці дня " + finamiShortMoney(history.values[index])
     }
     private func income(_ operation: Operation, _ timeline: FinamiTimeline) -> some View {
         let title = operation.note.isEmpty ? operation.category : finamiMerchantDisplay(operation.note)
@@ -258,23 +265,29 @@ struct FinamiRouteHome: View {
             }.buttonStyle(.plain)
         }
     }
-    private func end(_ timeline: FinamiTimeline, hidden: Int) -> some View {
+    private func end(_ timeline: FinamiTimeline, _ schedule: FinamiHomeSchedule, hidden: Int) -> some View {
         FinamiRouteStop(day: "\(month.days)", place: .last, palette: palette, accent: accent) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Кінець місяця").font(.body)
                 Text(finamiForecastText(timeline, month: month)).font(.footnote).foregroundStyle(palette.muted).fixedSize(horizontal: false, vertical: true)
                 if hidden > 0 { Text("Ще подій: \(hidden)").font(.footnote).foregroundStyle(palette.muted) }
+                if !schedule.isComplete { Text(FinamiHomeSchedule.failure).font(.footnote).fixedSize(horizontal: false, vertical: true) }
             }.padding(.vertical, 8)
         }
     }
     var body: some View {
         FinamiTimelineLoader(month: month, needsHistory: true) { timeline in
-            let rows = s.homeRows(timeline, month: month)
+            let schedule = s.homeSchedule(timeline, month: month)
+            let past = incomes
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(incomes) { income($0, timeline) }
+                if !past.isEmpty, let note = timeline.history?.note {
+                    Text(note).font(.footnote).foregroundStyle(palette.muted).fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("qa.home.history.note")
+                }
+                ForEach(past) { income($0, timeline) }
                 todayStop
-                ForEach(Array(rows.prefix(6))) { event($0) }
-                end(timeline, hidden: max(0, rows.count - 6))
+                ForEach(Array(schedule.rows.prefix(6))) { event($0) }
+                end(timeline, schedule, hidden: max(0, schedule.rows.count - 6))
                 FinamiHomeAllPayments(palette: palette)
             }
         }
@@ -319,14 +332,19 @@ struct FinamiStackHome: View {
 
     private func pieces(_ parts: FinamiMonthParts) -> [FinamiStackColumn.Piece] {
         var result: [FinamiStackColumn.Piece] = []
-        if showsIncome && parts.remainder > 0 { result.append(.init(id: "left", amount: parts.remainder, color: palette.fill(0).color)) }
+        if showsIncome && parts.remainder > 0 { result.append(.init(id: FinamiMonthParts.remainderID, amount: parts.remainder, color: palette.fill(0).color)) }
         for (index, part) in parts.parts.enumerated() { result.append(.init(id: part.id, amount: part.amount, color: color(index))) }
         return result
     }
-    @ViewBuilder private func header(_ parts: FinamiMonthParts) -> some View {
+    // nil: the amounts are hidden.
+    private func headerAmount(_ parts: FinamiMonthParts?) -> String {
+        guard let parts else { return "••••" }
+        return s.homeMoney(showsIncome ? parts.income : parts.spent)
+    }
+    @ViewBuilder private func header(_ parts: FinamiMonthParts?) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(showsIncome ? "Отримано цього місяця" : "Витрачено цього місяця").font(.subheadline).foregroundStyle(palette.muted)
-            FinamiHomeAmount(text: s.homeMoney(showsIncome ? parts.income : parts.spent), size: 34).accessibilityIdentifier("qa.home.total")
+            FinamiHomeAmount(text: headerAmount(parts), size: 34).accessibilityIdentifier("qa.home.total")
             if !showsIncome {
                 Button("Показати доходи й залишок") { s.changeAppearance { $0.showIncome = true } }
                     .font(.subheadline.weight(.semibold)).buttonStyle(.plain).frame(minHeight: 44)
@@ -373,18 +391,23 @@ struct FinamiStackHome: View {
         } else { details(parts) }
     }
     var body: some View {
-        let parts = FinamiMonthParts(s.month(today).filter { $0.date < month.tomorrow })
-        let rows = s.homeRows(FinamiTimeline(), month: month)
+        // Hidden: no remainder, no titles that depend on it and no order of categories.
+        let parts: FinamiMonthParts? = s.aggregatesMasked ? nil : FinamiMonthParts(s.month(today).filter { $0.date < month.tomorrow })
+        let schedule = s.homeSchedule(FinamiTimeline(), month: month)
         VStack(alignment: .leading, spacing: 16) {
             header(parts)
-            composition(parts)
+            if let parts { composition(parts) }
+            else {
+                Text(finamiHiddenCategoriesText).font(.subheadline).foregroundStyle(palette.muted)
+                    .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("qa.stack.hidden")
+            }
             VStack(alignment: .leading, spacing: 0) {
                 Button { shell.selectTab(2) } label: {
                     FinamiHomePair(title: "Власні кошти", value: s.homeMoney(s.totalOwnFunds), muted: palette.muted)
                         .frame(minHeight: 54).contentShape(Rectangle())
                 }.buttonStyle(.plain)
                 FinamiHomeRule(color: palette.line).padding(.bottom, 12)
-                FinamiHomeEvents(title: "Найближчі платежі", rows: rows, limit: 2, palette: palette, open: open)
+                FinamiHomeEvents(title: "Найближчі платежі", schedule: schedule, paymentsOnly: true, showsTotal: false, limit: 2, palette: palette, open: open)
             }.padding(16).background(palette.surface, in: RoundedRectangle(cornerRadius: 24))
         }
     }
@@ -452,7 +475,7 @@ struct FinamiBarsHome: View {
         let accounts = s.homeAccounts
         let debit = accounts.filter { !$0.isCredit }
         let credits = accounts.filter { $0.isCredit }
-        let largest = debit.map { length($0) }.max() ?? 0
+        let largest: Int64 = s.homeGraphics ? debit.map { length($0) }.max() ?? 0 : 0
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Власні кошти").font(.subheadline).foregroundStyle(palette.muted)

@@ -25,7 +25,7 @@ private struct FinamiBudgetTile: View {
     var size: CGFloat = 23
     var minHeight: CGFloat = 60
     @ViewBuilder private var label: some View {
-        if let figure = FinamiBudgetFigure(s.dailyLimit(today)) {
+        if let figure = s.homeBudget(today) {
             VStack(alignment: .leading, spacing: 8) {
                 FinamiHomeFigure(title: figure.title, value: s.homeMoney(figure.amount), size: size, muted: muted)
                 if s.homeGraphics { FinamiHomeProgress(fraction: figure.fraction, fill: ink, track: ink.opacity(0.22)) }
@@ -40,11 +40,6 @@ private struct FinamiBudgetTile: View {
             label.frame(minHeight: minHeight).finamiHomeTile(color, ink: ink)
         }.buttonStyle(.plain).accessibilityIdentifier("qa.home.budget")
     }
-}
-private func finamiPaymentsTotal(_ timeline: FinamiTimeline) -> String {
-    if timeline.masked { return "••••" }
-    if timeline.updating { return "…" }
-    return timeline.plan?.payments.map { finamiShortMoney($0) } ?? "Перевір дати"
 }
 
 // MARK: - Мозаїка
@@ -111,37 +106,39 @@ struct FinamiMosaicHome: View {
         }.frame(height: 84, alignment: .bottom).accessibilityHidden(true)
     }
     private var chart: some View {
-        let days = finamiDaySpending(s.month(today), month: month)
-        return Button { shell.selectTab(3) } label: {
+        Button { shell.selectTab(3) } label: {
             VStack(alignment: .leading, spacing: 12) {
                 FinamiHomePair(title: "Витрати за день", detail: "Від 1 числа до сьогодні", value: s.homeMoney(s.monthSpending(today).actual), muted: palette.muted)
-                if s.homeGraphics { bars(days) }
+                if s.homeGraphics { bars(finamiDaySpending(s.month(today), month: month)) }
             }.finamiHomeTile(palette.surface, ink: palette.ink)
         }.buttonStyle(.plain).accessibilityHint("Відкрити звіти")
     }
-    @ViewBuilder private func nextPayment(_ row: FinamiHomeRow?) -> some View {
-        if let row {
+    @ViewBuilder private func nextPayment(_ schedule: FinamiHomeSchedule) -> some View {
+        if let row = schedule.payments.first {
             Button { row.open(open) } label: {
                 FinamiHomeFigure(title: "\(row.late ? "Прострочено" : finamiMonthDay(row.date)), \(row.title)", value: row.amount, size: 20, muted: palette.muted)
                     .frame(minHeight: 60).finamiHomeTile(palette.surface, ink: palette.ink)
             }.buttonStyle(.plain)
         } else {
-            FinamiHomeFigure(title: "До кінця місяця", value: "Без платежів", size: 20, muted: palette.muted)
+            FinamiHomeFigure(title: "До кінця місяця", value: schedule.isComplete ? "Без платежів" : "Перевір дати", size: 20, muted: palette.muted)
                 .frame(minHeight: 60).finamiHomeTile(palette.surface, ink: palette.ink)
         }
     }
-    private func allPayments(_ timeline: FinamiTimeline, count: Int) -> some View {
-        NavigationLink { FinamiAllUpcomingPayments(maskAmounts: s.privateAmounts) } label: {
-            FinamiHomeFigure(title: "Платежів до \(finamiMonthDay(month.lastDay)): \(count)", value: finamiPaymentsTotal(timeline), size: 20, muted: palette.muted)
+    private func allPayments(_ schedule: FinamiHomeSchedule) -> some View {
+        let last = finamiMonthDay(month.lastDay)
+        // An incomplete number of payments would look like the real one.
+        let title = schedule.isComplete ? "Платежів до \(last): \(schedule.payments.count)" : "Платежі до \(last)"
+        return NavigationLink { FinamiAllUpcomingPayments(maskAmounts: s.privateAmounts) } label: {
+            FinamiHomeFigure(title: title, value: schedule.total, size: 20, detail: schedule.isComplete ? schedule.note : FinamiHomeSchedule.failure, muted: palette.muted)
                 .frame(minHeight: 60).finamiHomeTile(palette.surface, ink: palette.ink)
         }.buttonStyle(.plain)
     }
     private var payments: some View {
         FinamiTimelineLoader(month: month) { timeline in
-            let rows = s.homeRows(timeline, month: month, paymentsOnly: true)
+            let schedule = s.homeSchedule(timeline, month: month)
             FinamiHomeColumns {
-                nextPayment(rows.first)
-                allPayments(timeline, count: rows.count)
+                nextPayment(schedule)
+                allPayments(schedule)
             }
         }
     }
@@ -178,9 +175,13 @@ struct FinamiHeatHome: View {
         let level = finamiHeatLevel(days[day - 1], limits: limits)
         return level == 0 ? nil : palette.fill(level - 1)
     }
+    // days is empty for hidden amounts.
+    private func spending(_ day: Int, _ days: [Int64]) -> String {
+        days.indices.contains(day - 1) ? s.homeMoney(days[day - 1]) : "••••"
+    }
     private func label(_ day: Int, _ days: [Int64], planned: Bool) -> String {
         let name = month.date(day).map { finamiMonthDay($0) } ?? "\(day)"
-        let spent = days.indices.contains(day - 1) ? ", витрати " + s.homeMoney(days[day - 1]) : ""
+        let spent = day <= month.day ? ", витрати " + spending(day, days) : ""
         let first = day == month.day ? "Сьогодні, " : ""
         let last = planned ? ", є заплановане" : ""
         return first + name + spent + last
@@ -258,20 +259,28 @@ struct FinamiHeatHome: View {
         }.padding(.horizontal, 8).padding(.vertical, 12)
             .background(palette.surface, in: RoundedRectangle(cornerRadius: 16))
     }
-    @ViewBuilder private func content(_ rows: [FinamiHomeRow], ink: Color) -> some View {
-        if day <= month.day, let date = month.date(day) {
-            FinamiHomeOperations(operations: s.operations(on: date), limit: 4, ink: ink, open: open)
-        } else {
-            let planned = rows.filter { !$0.late && finamiDayNumber($0.date) == "\(day)" }
-            if planned.isEmpty { Text("Нічого не заплановано").font(.subheadline).frame(minHeight: 44) }
-            ForEach(planned) { row in
-                Button { row.open(open) } label: {
-                    FinamiHomePair(title: row.title, value: row.amount, muted: ink).frame(minHeight: 44).contentShape(Rectangle())
-                }.buttonStyle(.plain)
-            }
+    private func plannedRow(_ row: FinamiHomeRow, ink: Color) -> some View {
+        Button { row.open(open) } label: {
+            FinamiHomePair(title: row.title, detail: row.late ? "Прострочено" : "Запланований платіж", value: row.amount, muted: ink)
+                .frame(minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+    // Operations come from the journal, so recorded later ones are here with hidden amounts too. Today can have both
+    // operations and payments.
+    @ViewBuilder private func content(_ schedule: FinamiHomeSchedule, ink: Color) -> some View {
+        let operations = month.date(day).map { s.operations(on: $0) } ?? []
+        let planned = day < month.day ? [] : schedule.payments.filter { finamiDayNumber($0.date) == "\(day)" }
+        if day <= month.day || !operations.isEmpty {
+            FinamiHomeOperations(operations: operations, limit: 4, ink: ink, open: open)
+        }
+        ForEach(planned) { plannedRow($0, ink: ink) }
+        if day >= month.day && !schedule.isComplete {
+            Text(FinamiHomeSchedule.failure).font(.footnote).fixedSize(horizontal: false, vertical: true)
+        } else if day > month.day && operations.isEmpty && planned.isEmpty {
+            Text("Нічого не заплановано").font(.subheadline).frame(minHeight: 44)
         }
     }
-    private func panel(_ days: [Int64], _ limits: [Int64], _ rows: [FinamiHomeRow]) -> some View {
+    private func panel(_ days: [Int64], _ limits: [Int64], _ schedule: FinamiHomeSchedule) -> some View {
         let fill = self.fill(day, days, limits)
         let ink = fill?.ink ?? palette.ink
         let name = month.date(day).map { finamiMonthDay($0) } ?? ""
@@ -279,9 +288,9 @@ struct FinamiHeatHome: View {
             HStack(alignment: .firstTextBaseline) {
                 Text(day == month.day ? "Сьогодні, " + name : name).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityAddTraits(.isHeader).accessibilityIdentifier("qa.heat.selected")
-                if days.indices.contains(day - 1) { Text(s.homeMoney(days[day - 1])).font(.title3.weight(.semibold)).monospacedDigit() }
+                if day <= month.day { Text(spending(day, days)).font(.title3.weight(.semibold)).monospacedDigit() }
             }
-            content(rows, ink: ink)
+            content(schedule, ink: ink)
         }.finamiHomeTile(fill?.color ?? palette.surface, ink: ink)
     }
     private var header: some View {
@@ -299,16 +308,21 @@ struct FinamiHeatHome: View {
             FinamiBudgetTile(today: today, color: palette.surface, ink: palette.ink, muted: palette.muted)
         }
     }
+    private func plannedDays(_ schedule: FinamiHomeSchedule) -> Set<Int> {
+        let payments = schedule.payments.map { $0.date }
+        let recorded = s.month(today).map { $0.date }.filter { $0 >= month.tomorrow }
+        return Set((payments + recorded).map { Calendar.current.component(.day, from: $0) })
+    }
     var body: some View {
-        let days = finamiDaySpending(s.month(today), month: month)
-        let limits = finamiHeatLimits(days)
+        // Nothing is calculated only to be hidden.
+        let days: [Int64] = s.aggregatesMasked ? [] : finamiDaySpending(s.month(today), month: month)
+        let limits: [Int64] = s.homeGraphics ? finamiHeatLimits(days) : []
         FinamiTimelineLoader(month: month) { timeline in
-            let rows = s.homeRows(timeline, month: month)
-            let planned = Set(rows.filter { !$0.late && $0.date >= month.today }.compactMap { Int(finamiDayNumber($0.date)) })
+            let schedule = s.homeSchedule(timeline, month: month)
             VStack(alignment: .leading, spacing: 8) {
                 header
-                calendar(days, limits, planned: planned)
-                panel(days, limits, rows)
+                calendar(days, limits, planned: plannedDays(schedule))
+                panel(days, limits, schedule)
                 tiles
             }
         }
@@ -342,7 +356,7 @@ struct FinamiLevelsHome: View {
     }
     private var levels: [FinamiHomeLevel] {
         var result: [FinamiHomeLevel] = []
-        if let budget = FinamiBudgetFigure(s.dailyLimit(today)) {
+        if let budget = s.homeBudget(today) {
             result.append(FinamiHomeLevel(kind: .budget, title: budget.title, value: budget.amount, total: budget.budget, fraction: budget.fraction))
         }
         let limit = s.totalCreditLimit
@@ -431,8 +445,8 @@ struct FinamiLevelsHome: View {
     }
     private var payments: some View {
         FinamiTimelineLoader(month: month) { timeline in
-            FinamiHomeEvents(title: "Платежі до " + finamiMonthDay(month.lastDay), rows: s.homeRows(timeline, month: month, paymentsOnly: true),
-                             total: finamiPaymentsTotal(timeline), limit: 3, palette: palette, open: open)
+            FinamiHomeEvents(title: "Платежі до " + finamiMonthDay(month.lastDay), schedule: s.homeSchedule(timeline, month: month),
+                             paymentsOnly: true, limit: 3, palette: palette, open: open)
                 .finamiHomeTile(palette.surface, ink: palette.ink)
         }
     }
@@ -518,10 +532,9 @@ struct FinamiSplitHome: View {
     }
     private func reason(_ timeline: FinamiTimeline) -> String {
         guard let plan = timeline.plan else { return finamiForecastText(timeline, month: month) }
-        let payments = plan.rows.filter { $0.isPayment }.count
-        let missing = plan.unknown > 0 ? ". Не всі суми переведено в гривні" : ""
-        if plan.rows.isEmpty { return "Запланованих змін немає" + missing }
-        return (payments == plan.rows.count ? finamiAfterPayments(payments) : "після платежів і операцій") + missing
+        if plan.rows.isEmpty && plan.isComplete { return "Запланованих змін немає" }
+        let parts: [String] = [plan.reason, plan.missing ?? ""]
+        return parts.filter { !$0.isEmpty }.joined(separator: ". ")
     }
     @ViewBuilder private func eventCell(_ index: Int, _ rows: [FinamiHomeRow]) -> some View {
         if rows.indices.contains(index) {
@@ -533,14 +546,15 @@ struct FinamiSplitHome: View {
     }
     @ViewBuilder private var budgetCell: some View {
         NavigationLink { Budgets() } label: {
-            if let figure = FinamiBudgetFigure(s.dailyLimit(today)) {
+            if let figure = s.homeBudget(today) {
                 line(figure.title, s.homeMoney(figure.amount), size: 26, detail: "із " + s.homeMoney(figure.budget), muted: later.ink)
             } else {
                 line("Місячний бюджет", "Задати", size: 26, muted: later.ink)
             }
         }.buttonStyle(.plain).accessibilityIdentifier("qa.home.budget")
     }
-    @ViewBuilder private func laterCell(_ index: Int, _ timeline: FinamiTimeline, _ rows: [FinamiHomeRow]) -> some View {
+    @ViewBuilder private func laterCell(_ index: Int, _ timeline: FinamiTimeline, _ schedule: FinamiHomeSchedule) -> some View {
+        let rows = schedule.rows
         switch index {
         case 0:
             VStack(alignment: .leading, spacing: 10) {
@@ -556,6 +570,7 @@ struct FinamiSplitHome: View {
             VStack(alignment: .leading, spacing: 2) {
                 if rows.count > 3 { Text("Ще подій: \(rows.count - 3)").font(.subheadline.weight(.semibold)) }
                 Text("Щоденні витрати не враховано").font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                if !schedule.isComplete { Text(FinamiHomeSchedule.failure).font(.footnote).fixedSize(horizontal: false, vertical: true) }
             }
         default: budgetCell
         }
@@ -575,14 +590,14 @@ struct FinamiSplitHome: View {
     private func now(_ index: Int) -> some View {
         half(nowCell(index), palette.surface, ink: palette.ink, rule: palette.line, first: index == 0)
     }
-    private func after(_ index: Int, _ timeline: FinamiTimeline, _ rows: [FinamiHomeRow]) -> some View {
-        half(laterCell(index, timeline, rows), later.color, ink: later.ink, rule: palette.track, first: index == 0)
+    private func after(_ index: Int, _ timeline: FinamiTimeline, _ schedule: FinamiHomeSchedule) -> some View {
+        half(laterCell(index, timeline, schedule), later.color, ink: later.ink, rule: palette.track, first: index == 0)
     }
-    @ViewBuilder private func panels(_ timeline: FinamiTimeline, _ rows: [FinamiHomeRow]) -> some View {
+    @ViewBuilder private func panels(_ timeline: FinamiTimeline, _ schedule: FinamiHomeSchedule) -> some View {
         if typeSize.isAccessibilitySize {
             VStack(spacing: 0) {
                 ForEach(0..<count, id: \.self) { now($0) }
-                ForEach(0..<count, id: \.self) { after($0, timeline, rows) }
+                ForEach(0..<count, id: \.self) { after($0, timeline, schedule) }
             }
         } else {
             // Both halves of a row have the same height, so the rows of the two panels stay on one line.
@@ -590,7 +605,7 @@ struct FinamiSplitHome: View {
                 ForEach(0..<count, id: \.self) { index in
                     HStack(spacing: 0) {
                         now(index)
-                        after(index, timeline, rows)
+                        after(index, timeline, schedule)
                     }.fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -598,7 +613,7 @@ struct FinamiSplitHome: View {
     }
     var body: some View {
         FinamiTimelineLoader(month: month) { timeline in
-            panels(timeline, s.homeRows(timeline, month: month))
+            panels(timeline, s.homeSchedule(timeline, month: month))
                 .clipShape(RoundedRectangle(cornerRadius: 20))
             FinamiHomeAllPayments(palette: palette)
         }

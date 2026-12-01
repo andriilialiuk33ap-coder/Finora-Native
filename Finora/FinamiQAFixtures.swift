@@ -71,6 +71,14 @@ enum FinamiQAFixtures {
                         loaded.operations.append(Operation(id: "qa-cash-later", kind: .income, amount: 5000000, date: later, category: "💼 Зарплата", note: "QA Later income", account: "qa-concept-card"))
                     }
                 }
+                // More than the budget and the income, so the titles about it are really tested.
+                if args.contains("--finami-qa-overspent") {
+                    loaded.operations.append(Operation(kind: .expense, amount: 500000, category: "🏠 Дім", note: "QA Repair", account: "qa-concept-card"))
+                }
+                // Due today, so it is always in this month. There is no exchange rate.
+                if args.contains("--finami-qa-dollar-payment") {
+                    loaded.subscriptions?.append(SubscriptionRecord(id: "qa-dollar-sub", name: "QA Dollars", amount: 2000, currency: "USD", next: Date()))
+                }
                 loaded.budget = 180000
                 loaded.dashboard = [.ownFunds, .accounts, .subscriptions, .installments, .categories, .recent, .cashflow, .budget, .statistics, .fees, .savings].map { DashboardItem(kind: $0, enabled: true, size: .medium) }
             }

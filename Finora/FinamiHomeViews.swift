@@ -113,7 +113,7 @@ struct Breakdown: View {
     let total = groups.reduce(Int64(0)) { $0 + $1.value }
     if store.aggregatesMasked {
       // Even the order of the categories would reveal something about hidden amounts.
-      Text("Частину сум приховано, тому категорії не порівнюються.").font(.caption).foregroundStyle(.secondary)
+      Text(finamiHiddenCategoriesText).font(.caption).foregroundStyle(.secondary)
     } else if total == 0 {
       Text("Немає витрат за період").foregroundStyle(.secondary)
     } else {

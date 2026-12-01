@@ -166,6 +166,7 @@ struct FinamiHomeRow: Identifiable {
     // Own money after it. nil: not known or hidden.
     let balance: String?
     let late: Bool
+    let isPayment: Bool
     let payment: FinamiPayment?
     let operation: String?
 
@@ -173,31 +174,67 @@ struct FinamiHomeRow: Identifiable {
         if let payment { actions.payment(payment) } else if let operation { actions.recorded(operation) }
     }
 }
+/// All rows until the end of the month and what is known about them.
+struct FinamiHomeSchedule {
+    let rows: [FinamiHomeRow]
+    // false: the dates of at least one payment cannot be calculated. There can be more payments than in rows.
+    let isComplete: Bool
+    // Payments in every currency. Hidden or unknown totals are texts too.
+    let total: String
+    // Why there is no single total in hryvnia.
+    let note: String?
+    var payments: [FinamiHomeRow] { rows.filter { $0.isPayment } }
+    static let failure = "Не всі дати платежів вдалося порахувати. Перевір їх."
+}
 @MainActor extension Store {
-    private func nearestRow(_ payment: FinamiPayment) -> FinamiHomeRow {
-        let amount = paymentMasked(payment.id) ? "••••" : "−\(finamiShortMoney(payment.amount, payment.currency))"
-        let kind = payment.subscription ? "subscription" : "obligation"
-        return FinamiHomeRow(id: "\(kind)|\(payment.id)", date: payment.date, title: payment.name, amount: amount,
-                             balance: nil, late: payment.overdue, payment: payment, operation: nil)
+    private func homeRow(_ item: FinamiHomeItem, payment: FinamiPayment?) -> FinamiHomeRow {
+        let hidden = payment.map { paymentMasked($0.id) } ?? false
+        // A payment in another currency is converted at the current rate.
+        let about = item.converted ? "≈ " : ""
+        let sign = item.amount < 0 ? "−" : "+"
+        let amount = hidden ? "••••" : "\(about)\(sign)\(finamiShortMoney(abs(item.amount), item.currency))"
+        return FinamiHomeRow(id: item.id, date: item.date, title: item.title, amount: amount, balance: item.balance.map { finamiShortMoney($0) },
+                             late: item.late, isPayment: item.isPayment, payment: payment, operation: item.operation)
     }
-    /// Without a plan, for example with hidden amounts, these are the nearest payments with their own privacy.
-    func homeRows(_ timeline: FinamiTimeline, month: FinamiHomeMonth, paymentsOnly: Bool = false) -> [FinamiHomeRow] {
-        let payments = upcomingPayments
-        guard let plan = timeline.plan else {
-            return payments.filter { $0.date < month.end && $0.amount > 0 }.map { nearestRow($0) }
+    private func homeTotal(_ timeline: FinamiTimeline, _ items: [FinamiHomeItem]) -> String {
+        if timeline.masked || aggregatesMasked { return "••••" }
+        if timeline.updating { return "…" }
+        guard timeline.plan != nil, let totals = finamiPaymentTotals(items) else { return "Перевір дати" }
+        return finamiTotalsText(totals) { finamiShortMoney($0, $1) }
+    }
+    /// Every unpaid date until the end of the month. Without a plan, for example with hidden amounts, the rows have no
+    /// balances and every payment keeps its own privacy.
+    func homeSchedule(_ timeline: FinamiTimeline, month: FinamiHomeMonth) -> FinamiHomeSchedule {
+        guard let due = duePayments(before: month.end) else {
+            // Only the nearest date of each payment is known.
+            let nearest = upcomingPayments.filter { $0.date < month.end && $0.amount > 0 }
+            let rows = nearest.enumerated().map { index, payment -> FinamiHomeRow in
+                let item = FinamiHomeItem(id: "nearest-\(index)-\(payment.id)", title: payment.name.isEmpty ? payment.kind : payment.name,
+                                          date: max(payment.date, month.today), amount: -payment.amount, currency: payment.currency, converted: false,
+                                          balance: nil, late: payment.date < month.today, due: nil, operation: nil, isPayment: true)
+                return homeRow(item, payment: payment)
+            }
+            return FinamiHomeSchedule(rows: rows, isComplete: false, total: aggregatesMasked ? "••••" : "Перевір дати", note: nil)
         }
-        return plan.rows.compactMap { row -> FinamiHomeRow? in
-            if paymentsOnly && !row.isPayment { return nil }
-            let event = row.event
-            let payment: FinamiPayment? = row.isPayment ? payments.first(where: { event.id.hasPrefix("payment-\($0.id)|") }) : nil
-            // A payment in another currency is converted at the current rate.
-            let foreign = payment.map { $0.currency != "UAH" } ?? false
-            let about = foreign ? "≈ " : ""
-            let sign = event.amount < 0 ? "−" : "+"
-            let amount = "\(about)\(sign)\(finamiShortMoney(abs(event.amount)))"
-            return FinamiHomeRow(id: event.id, date: event.date, title: event.title, amount: amount,
-                                 balance: finamiShortMoney(row.balance), late: event.kind == .overdue, payment: payment, operation: event.operation)
+        let payments = Dictionary(due.map { ($0.occurrence.id, $0.payment) }, uniquingKeysWith: { first, _ in first })
+        let dates = due.map { entry -> FinamiHomeDue in
+            let payment = entry.payment
+            return FinamiHomeDue(id: entry.occurrence.id, title: payment.name.isEmpty ? payment.kind : payment.name, date: entry.occurrence.date,
+                                 amount: entry.occurrence.amount, currency: payment.currency)
         }
+        let items = finamiHomeItems(timeline.plan, due: dates, today: month.today)
+        let rows = items.map { item -> FinamiHomeRow in
+            let payment: FinamiPayment? = item.due.flatMap { payments[$0] }
+            return homeRow(item, payment: payment)
+        }
+        let unpriced = timeline.plan?.unpriced.count ?? 0
+        let note = unpriced > 0 ? "Платежі без курсу не переведено в гривні: \(unpriced)" : nil
+        return FinamiHomeSchedule(rows: rows, isComplete: true, total: homeTotal(timeline, items), note: note)
+    }
+    /// nil: there is no budget. Nothing is calculated only to be hidden.
+    func homeBudget(_ today: Date) -> FinamiBudgetFigure? {
+        if aggregatesMasked { return db.budget > 0 ? FinamiBudgetFigure.hidden : nil }
+        return FinamiBudgetFigure(dailyLimit(today))
     }
 }
 
@@ -205,22 +242,17 @@ func finamiMonthDay(_ date: Date) -> String {
     date.formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "uk_UA")))
 }
 func finamiDayNumber(_ date: Date) -> String { String(Calendar.current.component(.day, from: date)) }
-/// "після 1 платежу", "після 3 платежів".
-func finamiAfterPayments(_ count: Int) -> String {
-    "після \(count) " + (count % 10 == 1 && count % 100 != 11 ? "платежу" : "платежів")
-}
-/// One sentence about the balance at the end of the month. It also names everything that is missing from it.
+/// The balance at the end of the month. It also names everything that is missing from it.
 func finamiForecastText(_ timeline: FinamiTimeline, month: FinamiHomeMonth) -> String {
     if timeline.masked { return "Суми приховано" }
     guard let plan = timeline.plan else {
         return timeline.updating ? "Прогноз оновлюється…" : "Прогноз недоступний: перевір дати платежів"
     }
     let last = finamiMonthDay(month.lastDay)
-    let count = plan.rows.filter(\.isPayment).count
-    let missing = plan.unknown > 0 ? ". Без сум, які не вдалося перевести в гривні" : ""
-    if plan.rows.isEmpty { return "До \(last) немає запланованих змін\(missing)" }
-    let reason = count == plan.rows.count ? finamiAfterPayments(count) : "після платежів і записаних операцій"
-    return "\(finamiShortMoney(plan.closing)) на \(last) \(reason), без щоденних витрат\(missing)"
+    if plan.rows.isEmpty && plan.isComplete { return "До \(last) немає запланованих змін" }
+    let reason = plan.reason.isEmpty ? "" : " \(plan.reason)"
+    let missing = plan.missing.map { ". \($0)" } ?? ""
+    return "\(finamiShortMoney(plan.closing)) на \(last)\(reason), без щоденних витрат\(missing)"
 }
 
 // MARK: - Small parts
@@ -330,29 +362,16 @@ struct FinamiTodayFunds: View {
     var size: CGFloat = 46
     var title = "Власні кошти сьогодні"
     var body: some View {
-        let value = s.ownFundsToday(today)
+        // Nothing is calculated only to be hidden.
+        let value: Int64? = s.aggregatesMasked ? nil : s.ownFundsToday(today)
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.subheadline).foregroundStyle(muted)
-            FinamiHomeAmount(text: s.homeMoney(value), size: size).accessibilityIdentifier("qa.home.total")
-            if !s.aggregatesMasked && value != s.totalOwnFunds {
+            FinamiHomeAmount(text: value.map { finamiShortMoney($0) } ?? "••••", size: size).accessibilityIdentifier("qa.home.total")
+            if let value, value != s.totalOwnFunds {
                 Text("Разом із пізнішими операціями " + finamiShortMoney(s.totalOwnFunds)).font(.footnote).foregroundStyle(muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-    }
-}
-/// What is left of the monthly budget, in words and as an amount. nil: there is no budget.
-struct FinamiBudgetFigure {
-    let title: String
-    let amount: Int64
-    let budget: Int64
-    let fraction: Double
-    init?(_ limit: FinamiDailyLimit?) {
-        guard let limit else { return nil }
-        title = limit.remaining < 0 ? (limit.overspent ? "Бюджет перевищено" : "Із запланованим не вистачить") : "Лишилося в бюджеті"
-        amount = limit.remaining < 0 ? (limit.overspent ? limit.spent - limit.budget : -limit.remaining) : limit.remaining
-        budget = limit.budget
-        fraction = min(1, max(0, Double(limit.remaining) / Double(limit.budget)))
     }
 }
 struct FinamiHomeEventButton: View {
@@ -372,19 +391,26 @@ struct FinamiHomeEventButton: View {
 struct FinamiHomeEvents: View {
     @EnvironmentObject private var s: Store
     let title: String
-    let rows: [FinamiHomeRow]
-    var total: String? = nil
+    let schedule: FinamiHomeSchedule
+    var paymentsOnly = false
+    var showsTotal = true
     var limit = 4
     let palette: FinamiHomePalette
     let open: FinamiHomeOpen
     var body: some View {
+        let rows = paymentsOnly ? schedule.payments : schedule.rows
         let shown = Array(rows.prefix(limit))
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
                 Text(title).font(.headline).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
-                if let total { Text(total).font(.subheadline).foregroundStyle(palette.muted).monospacedDigit() }
+                if showsTotal { Text(schedule.total).font(.subheadline).foregroundStyle(palette.muted).monospacedDigit() }
             }.padding(.bottom, 4)
-            if shown.isEmpty {
+            if showsTotal, let note = schedule.note {
+                Text(note).font(.footnote).foregroundStyle(palette.muted).fixedSize(horizontal: false, vertical: true).padding(.bottom, 4)
+            }
+            if !schedule.isComplete {
+                Text(FinamiHomeSchedule.failure).font(.footnote).fixedSize(horizontal: false, vertical: true).padding(.bottom, 4)
+            } else if shown.isEmpty {
                 Text("Запланованих платежів немає").font(.subheadline).foregroundStyle(palette.muted).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             }
             ForEach(shown) { row in
