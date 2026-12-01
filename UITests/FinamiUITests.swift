@@ -128,7 +128,16 @@ final class FinamiUITests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(tab.frame.width, 43.5); XCTAssertGreaterThanOrEqual(tab.frame.height, 43.5)
                 XCTAssertTrue(screen.contains(tab.frame), title + " must fit on the screen")
             }
-            if key == "horizon" { visible(homeElement("qa.horizon.chart")) }
+            if key == "horizon" {
+                let found = homeElement("qa.horizon.chart").waitForExistence(timeout: 15)
+                if !found { capture("design-flow-horizon-missing") }
+                // The forecast and the history come separately, so the message says which of them is missing.
+                let state = ["qa.home.forecast", "qa.home.history.note"].map { identifier -> String in
+                    let element = homeElement(identifier)
+                    return identifier + ": " + (element.exists ? element.label : "absent")
+                }
+                XCTAssertTrue(found, "The chart is missing. " + state.joined(separator: "; "))
+            }
             capture("design-flow-" + key)
             app.swipeUp(); capture("design-flow-" + key + "-below")
         }
@@ -149,10 +158,12 @@ final class FinamiUITests: XCTestCase {
             }
             capture("design-module-" + key)
             if key == "heat" {
-                let first = app.buttons["qa.heat.day.1"]
-                visible(first); first.tap()
-                let selected = app.staticTexts["qa.heat.selected"]
-                visible(selected); XCTAssertTrue(selected.label.contains("1 "), "The panel must show the chosen day")
+                // Always another day: on the 1st, a tap on the 1st would change nothing.
+                let target = Calendar.current.component(.day, from: Date()) == 1 ? 2 : 1
+                let button = app.buttons["qa.heat.day.\(target)"]
+                visible(button); button.tap()
+                let chosen = app.staticTexts.matching(NSPredicate(format: "identifier == %@ AND label BEGINSWITH %@", "qa.heat.selected", "\(target) ")).firstMatch
+                visible(chosen); capture("design-module-heat-day")
             }
             app.swipeUp(); capture("design-module-" + key + "-below")
         }

@@ -91,6 +91,7 @@ struct FinamiHorizonChart: View {
     var body: some View {
         VStack(spacing: 2) { drawing; labels }
             .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isImage)
             .accessibilityLabel(summary)
             .accessibilityIdentifier("qa.horizon.chart")
     }
@@ -146,6 +147,7 @@ struct FinamiHorizonHome: View {
                 VStack(alignment: .leading, spacing: 4) {
                     FinamiTodayFunds(today: today, muted: palette.muted, size: 50)
                     Text(finamiForecastText(timeline, month: month)).font(.subheadline).foregroundStyle(palette.muted).fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("qa.home.forecast")
                 }
                 chart(timeline)
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 12) { ForEach(s.homeAccounts) { cell($0) } }

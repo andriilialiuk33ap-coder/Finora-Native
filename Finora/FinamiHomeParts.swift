@@ -133,17 +133,20 @@ struct FinamiTimelineLoader<Content: View>: View {
         guard let value = await s.ownHistory(request.month), !Task.isCancelled else { return }
         shown = Shown(request: request, history: value)
     }
-    private func timeline(_ plan: FinamiCashPlan?, _ old: Bool, _ current: Request) -> FinamiTimeline {
+    private func timeline(_ plan: FinamiCashPlan?, _ old: Bool, _ history: FinamiOwnHistory?) -> FinamiTimeline {
         if s.aggregatesMasked { return FinamiTimeline(masked: true) }
         // Around midnight, the plan can belong to another day for a moment.
         guard let plan, !old, plan.today == month.today || plan.snapshot.flow == nil else { return FinamiTimeline(updating: true) }
-        let history = current.active && shown?.request == current ? shown?.history : nil
         return FinamiTimeline(plan: FinamiHomePlan(plan, month: month), history: history)
     }
     var body: some View {
         let current = request
+        // Read here and not in the closure below. The closure runs inside FinamiCashLoader and needs the history only
+        // after the forecast. If the history was ready first, nothing had read it yet, so this view was not updated and
+        // the closure kept an empty one.
+        let history = current.active && shown?.request == current ? shown?.history : nil
         FinamiCashLoader(settings: finamiMonthScenario(month), masked: false) { plan, old in
-            content(timeline(plan, old, current))
+            content(timeline(plan, old, history))
         }
         .task(id: current) { await update(current) }
     }

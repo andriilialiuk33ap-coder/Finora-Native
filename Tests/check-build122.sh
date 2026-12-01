@@ -18,7 +18,13 @@ fi
 if grep -nE 'upcomingPayments' Finora/FinamiFlowHomes.swift Finora/FinamiModuleHomes.swift; then
   echo "FAIL: upcomingPayments has only the nearest date of every payment. Use homeSchedule"; exit 1
 fi
-echo "PASS: hidden titles and orders, and all payment dates"
+# SwiftUI updates a view only for the state that its body has read. A closure that another view runs later is too late.
+loader=$(sed -n '/^struct FinamiTimelineLoader</,/^}/p' Finora/FinamiHomeParts.swift)
+if ! grep -q 'let history = current.active && shown?.request == current ? shown?.history : nil' <<< "$loader" \
+   || sed -n '/private func timeline(/,/^    }/p' <<< "$loader" | grep 'shown'; then
+  echo "FAIL: FinamiTimelineLoader has to read its history in body"; exit 1
+fi
+echo "PASS: hidden titles and orders, all payment dates, and the history is read in body"
 
 source Tests/model-safety-fixture.sh
 finami_safety_models > "$tmp/HomeModels.swift"
