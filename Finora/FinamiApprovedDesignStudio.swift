@@ -121,7 +121,8 @@ struct FinamiDesignThumbnail: View {
     var body: some View {
         let scale = width / canvas.width
         Group {
-            if design == .dailyLimit { dailyLimit } else if design == .walletStack { wallet } else { modular }
+            if let palette = FinamiHomePalette.of(design, scheme) { FinamiHomeThumbnail(design: design, palette: palette) }
+            else if design == .dailyLimit { dailyLimit } else if design == .walletStack { wallet } else { modular }
         }
         .frame(width: canvas.width, height: canvas.height)
         .clipShape(RoundedRectangle(cornerRadius: 22))
@@ -161,6 +162,14 @@ struct FinamiDesignGallery: View {
         switch design {
         case .dailyLimit: return "Перше, що видно: скільки ще можна витратити сьогодні. Далі заплановані платежі та сьогоднішні операції. Потрібен місячний бюджет."
         case .walletStack: return "Рахунки лежать стопкою. Торкнися картки, щоб побачити її залишок, операції та швидкі дії."
+        case .horizon: return "Лінія показує, як змінювалися власні кошти і що залишиться після платежів до кінця місяця."
+        case .monthRoute: return "Доходи, сьогоднішній день і майбутні платежі йдуть один за одним. Біля них видно залишок."
+        case .monthStack: return "Колонка показує, скільки отримано, на що витрачено і що залишилося. Доходи можна ввімкнути на головній."
+        case .accountBars: return "Що більше грошей на рахунку, то довша смуга. Кредит показано окремо."
+        case .mosaic: return "Кошти, бюджет, кредит, витрати за день і платежі в блоках різного розміру."
+        case .heatMap: return "Колір дня показує витрати. Торкнися дня, щоб побачити його операції або заплановані платежі."
+        case .levels: return "Три колонки: залишок бюджету, вільний кредит і найближча ціль. Показано лише те, що є у твоїх даних."
+        case .nowAndLater: return "Ліворуч сьогоднішній день, праворуч кінець місяця після платежів. Щоденні витрати не враховано."
         case .darkClassic: return "Звичний вигляд Finami без змін."
         case .finamiCrimson: return "Контрастний світлий стиль із малиновим акцентом."
         case .auroraGlass: return "Скляні поверхні та м’які світлі переходи."
@@ -228,6 +237,14 @@ struct FinamiDesignGallery: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Основні").font(.headline).accessibilityAddTraits(.isHeader)
                 row(FinamiDesign.primary)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Потік").font(.headline).accessibilityAddTraits(.isHeader)
+                row(FinamiDesign.flow)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Модулі").font(.headline).accessibilityAddTraits(.isHeader)
+                row(FinamiDesign.modules)
             }
             VStack(alignment: .leading, spacing: 10) {
                 othersToggle

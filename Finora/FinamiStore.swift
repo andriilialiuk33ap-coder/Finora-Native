@@ -68,6 +68,16 @@ import UserNotifications
           cachedCash.day == Calendar.current.startOfDay(for: now) else { return nil }
     return cachedCash.value
   }
+  private var cachedOwnToday: (revision: UInt64, day: Date, value: Int64)?
+  /// At the end of today, the same moment as in Cash Flow. totalOwnFunds also has operations with a later date.
+  func ownFundsToday(_ now: Date = Date()) -> Int64 {
+    let calendar = Calendar.current, day = calendar.startOfDay(for: now)
+    if let cachedOwnToday, cachedOwnToday.revision == financialRevision, cachedOwnToday.day == day { return cachedOwnToday.value }
+    let moment = (calendar.date(byAdding: .day, value: 1, to: day) ?? day.addingTimeInterval(86_400)).addingTimeInterval(-0.001)
+    let value = includedAccounts.reduce(Int64(0)) { $0 + uah(max(0, balance($1, at: moment)), account: $1) }
+    cachedOwnToday = (financialRevision, day, value)
+    return value
+  }
   private var cachedPlans: [(revision: UInt64, day: Date, settings: ForecastPreferences, plan: FinamiCashPlan)] = []
   /// The complete forecast of one scenario. Other financial data and other days are dropped, never reused.
   func knownCashPlan(_ settings: ForecastPreferences, now: Date = Date()) -> FinamiCashPlan? {

@@ -86,7 +86,7 @@ private struct FinamiDashedLine: Shape {
 }
 
 /// Groups creation and capture in one menu. Most designs have two tabs on each side of a centred "+" and open
-/// Reports from the home screen and from «Ще». «Ліміт дня» and «Гаманець» keep all five tabs of their mockups.
+/// Reports from the home screen and from «Ще». «Ліміт дня», «Гаманець» and «Модулі» have all five tabs of their mockups.
 struct FinamiConceptNavigation: View {
     @Binding var selection: Int
     // Owned by Root: a home screen with its own "+" opens the same sheet.
@@ -185,14 +185,82 @@ struct FinamiConceptNavigation: View {
             .overlay(alignment: .top) { FinamiDashedLine().stroke(palette.line, style: StrokeStyle(lineWidth: 1, dash: [4, 4])).frame(height: 1).padding(.horizontal, 22).allowsHitTesting(false) }
             .background(palette.dock, ignoresSafeAreaEdges: .bottom)
     }
-    var body: some View {
-        Group {
+    // «Потік»: a full-width bar with the "+" exactly in the middle.
+    private func flowTab(_ index: Int, _ palette: FinamiHomePalette) -> some View {
+        let selected = selection == index
+        return Button { select(index) } label: {
+            VStack(spacing: 4) {
+                Image(systemName: tabs[index].1).font(.system(size: 20, weight: selected ? .semibold : .regular)).frame(height: 24)
+                Text(tabs[index].0).font(.caption2.weight(selected ? .bold : .medium)).lineLimit(1).minimumScaleFactor(0.65)
+            }
+            .foregroundStyle(selected ? palette.ink : palette.muted)
+            .frame(maxWidth: .infinity, minHeight: 52).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(tabs[index].0)
+            .accessibilityAddTraits(selected ? .isSelected : []).accessibilityIdentifier("qa.tab.\(index)")
+    }
+    private func flowDock(_ palette: FinamiHomePalette) -> some View {
+        HStack(spacing: 0) {
+            flowTab(0, palette)
+            flowTab(1, palette)
+            Button { showingActions = true } label: {
+                Image(systemName: "plus").font(.title2.weight(.semibold)).foregroundStyle(finamiOnAccent(s.db.preferences, scheme: scheme))
+                    .frame(width: 56, height: 56).background(accent, in: Circle())
+                    .frame(maxWidth: .infinity).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel("Додати операцію").accessibilityIdentifier("qa.concept.add")
+            flowTab(2, palette)
+            flowTab(4, palette)
+        }.padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 4)
+            .overlay(alignment: .top) { Rectangle().fill(palette.line).frame(height: 1).allowsHitTesting(false) }
+            .background(palette.surface, ignoresSafeAreaEdges: .bottom)
+    }
+    // «Модулі»: a wide button above five tabs.
+    private func moduleTabs(_ palette: FinamiHomePalette, titled: Bool) -> some View {
+        HStack(spacing: 0) {
+            ForEach(tabs.indices, id: \.self) { index in
+                let selected = selection == index
+                Button { select(index) } label: {
+                    Group {
+                        if titled { Text(tabs[index].0).font(.footnote.weight(selected ? .semibold : .medium)).lineLimit(1).fixedSize().padding(.horizontal, 4) }
+                        else { Image(systemName: tabs[index].1).font(.system(size: 19, weight: selected ? .semibold : .regular)) }
+                    }
+                    .foregroundStyle(selected ? palette.ink : palette.muted)
+                    .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
+                    .background { if selected { RoundedRectangle(cornerRadius: 12).fill(palette.line) } }
+                    .contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel(tabs[index].0)
+                    .accessibilityAddTraits(selected ? .isSelected : []).accessibilityIdentifier("qa.tab.\(index)")
+            }
+        }
+    }
+    private func moduleDock(_ palette: FinamiHomePalette) -> some View {
+        VStack(spacing: 6) {
+            Button { showingActions = true } label: {
+                Label("Додати операцію", systemImage: "plus").font(.headline).lineLimit(1).minimumScaleFactor(0.6)
+                    .foregroundStyle(finamiOnAccent(s.db.preferences, scheme: scheme))
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .background(accent, in: RoundedRectangle(cornerRadius: 16)).contentShape(RoundedRectangle(cornerRadius: 16))
+            }.buttonStyle(.plain).accessibilityLabel("Додати операцію").accessibilityIdentifier("qa.concept.add")
+            // A long title or large text falls back to icons instead of cutting the titles.
+            ViewThatFits(in: .horizontal) {
+                moduleTabs(palette, titled: true)
+                moduleTabs(palette, titled: false)
+            }
+        }.padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 4)
+            .background(palette.background, ignoresSafeAreaEdges: .bottom)
+    }
+    @ViewBuilder private var dock: some View {
+        if let palette = FinamiHomePalette.of(design, scheme) {
+            if design.isModuleHome { moduleDock(palette) } else { flowDock(palette) }
+        } else {
             switch design {
             case .dailyLimit: dailyDock
             case .walletStack: walletDock
             default: centredDock
             }
         }
+    }
+    var body: some View {
+        dock
             .sheet(isPresented: $showingActions, onDismiss: performPendingAction) {
                 NavigationStack {
                     ScrollView {

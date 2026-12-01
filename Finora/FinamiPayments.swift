@@ -60,7 +60,10 @@ struct FinamiMonthPayments:View {
 struct FinamiPaymentDetails:View {
     @Environment(\.finamiMask) private var maskAmounts
     @EnvironmentObject var s:Store; @Environment(\.dismiss) var dismiss
-    var payment:FinamiPayment
+    private let opened: FinamiPayment
+    // Edited on this screen too, so it always shows the saved payment.
+    private var payment: FinamiPayment { s.upcomingPayments.first { $0.id == opened.id && $0.subscription == opened.subscription } ?? opened }
+    init(payment: FinamiPayment) { opened = payment }
     private var hidePayment: Bool { maskAmounts || s.privateAmounts || !FinamiWidgetPrivacyPolicy.showsPayment(subscription: payment.subscription, id: payment.id, hiddenSubscriptions: s.db.preferences?.designHiddenSubscriptions ?? []) }
     private func historyAmount(_ record: FinamiPaidRecord) -> String {
         let hiddenAccount = s.db.accounts.contains { $0.id == record.accountID && $0.hideAmounts == true }
@@ -69,7 +72,8 @@ struct FinamiPaymentDetails:View {
         return hidePayment || hiddenAccount || hiddenOperation ? "••••" : s.visibleMoney(record.amount, record.currency)
     }
     @State private var photo:PhotosPickerItem?
-    @State private var confirm=false
+    // A copy for the confirmation. It must not change while a person is looking at it.
+    @State private var checkout: FinamiPayment?
     @State private var paymentSaved=false
     @State private var archiveInstallment=false
     @State private var photoLoading=false
@@ -82,7 +86,7 @@ struct FinamiPaymentDetails:View {
             FinamiBankFactsView(facts: facts, masked: hidePayment)
         }
         Section("Керування") {
-            Button {confirm=true} label: { Label("Сплатив з картки / рахунку", systemImage:"creditcard.fill") }.accessibilityIdentifier("qa.payment.pay")
+            Button {checkout=payment} label: { Label("Сплатив з картки / рахунку", systemImage:"creditcard.fill") }.accessibilityIdentifier("qa.payment.pay")
             if payment.subscription,let r=s.db.subscriptions?.first(where:{$0.id==payment.id}) {Button("Редагувати підписку") {editSubscription=r}}
             else if let o=s.db.obligations.first(where:{$0.id==payment.id}) {Button("Редагувати платіж / дату") {editObligation=o}}
             PhotosPicker(selection:$photo,matching:.images) {Label("Вибрати фотографію",systemImage:"photo")}.disabled(photoLoading)
@@ -109,7 +113,7 @@ struct FinamiPaymentDetails:View {
             NavigationLink {ReminderEditor(.new(.init(title:payment.name,date:max(Date().addingTimeInterval(3600),payment.date.addingTimeInterval(-86400)),linkedID:payment.id,hideDetails:true)))} label:{Label("Додати нагадування",systemImage:"bell.badge")}
             Text("Можна створити кілька нагадувань із власними датою та часом.").font(.caption)
         }
-    }.navigationTitle("Деталі платежу").toolbar{ToolbarItem(placement:.cancellationAction){Button("Готово"){dismiss()}}}.sheet(isPresented:$confirm,onDismiss:{if paymentSaved {dismiss()}}) { FinamiPaymentCheckout(payment:payment,onComplete:{paymentSaved=true;confirm=false}).environment(\.finamiMask, hidePayment) }
+    }.navigationTitle("Деталі платежу").toolbar{ToolbarItem(placement:.cancellationAction){Button("Готово"){dismiss()}}}.sheet(item:$checkout,onDismiss:{if paymentSaved {dismiss()}}) { FinamiPaymentCheckout(payment:$0,onComplete:{paymentSaved=true;checkout=nil}).environment(\.finamiMask, hidePayment) }
         .sheet(item:$historyOperation) { OpEditor(.saved($0)) }
         .sheet(item:$editSubscription) { SubscriptionEditor(.saved($0)).environment(\.finamiMask, hidePayment) }
         .sheet(item:$editObligation) { ObligationEditor(.saved($0)) }

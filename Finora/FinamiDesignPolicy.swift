@@ -29,6 +29,8 @@ enum FinamiDesignPolicy {
         case "Original Sapphire Blue": return ("list", "analytics", false, "Gradient", true)
         case "Original Obsidian Black": return ("list", "compact", true, "Minimal", true)
         case "Daily Limit", "Wallet Stack": return ("list", "premium", true, "За дизайном", true)
+        case "Horizon", "Month Route", "Month Stack", "Account Bars", "Mosaic", "Heat Map", "Levels", "Now and Later":
+            return ("list", "premium", true, "За дизайном", true)
         case "Finami Crimson": return ("list", "premium", false, "Soft", true)
         case "Aurora Glass": return ("list", "analytics", false, "Glass", true)
         case "Bento Focus": return ("grid", "analytics", false, "Gradient", true)

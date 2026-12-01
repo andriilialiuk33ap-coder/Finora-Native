@@ -36,9 +36,18 @@ for count in [10_000, 50_000, 100_000] {
     var edited = d
     edited.operations[count / 2].note = "Changed"
     let before = d, after = edited
+    // A failed command is fast and says nothing about the speed, so the results are checked before they are measured.
+    var paidCopy = before
+    try pay.apply(to: &paidCopy)
+    precondition(paidCopy.operations.count == count + 1 && paidCopy.paidRecords?.count == 1 && paidCopy.obligations[0].paid == 10_000, "the payment was not confirmed")
+    var correctedCopy = before
+    try correct.apply(to: &correctedCopy)
+    let correctedCard = correctedCopy.accounts.first(where: { $0.id == "card" })!
+    let correctedLedger = FinamiLedgerIndex(operations: correctedCopy.operations, accounts: correctedCopy.accounts)
+    precondition(correctedLedger.balanceAt(correctedCard, date: now) == 5_000, "the balance was not corrected")
     var found = 0
-    measure("confirm a payment") { var copy = before; try? pay.apply(to: &copy); found += copy.operations.count }
-    measure("correct a balance") { var copy = before; try? correct.apply(to: &copy); found += copy.operations.count }
+    try measure("confirm a payment") { var copy = before; try pay.apply(to: &copy); found += copy.operations.count }
+    try measure("correct a balance") { var copy = before; try correct.apply(to: &copy); found += copy.operations.count }
     measure("index of similar operations") { _ = FinamiCaptureBatch.index(before) }
     measure("index of payments") { _ = FinamiPaymentLookup(operations: before.operations, records: []) }
     measure("history of categories") { _ = FinamiCategoryHistory(operations: before.operations) }

@@ -68,6 +68,8 @@ func finamiConfirmPayment(_ request: FinamiPaymentRequest, in d: inout Database)
     guard !records.contains(where: { $0.id == request.id }), request.paidDate <= Date(),
           let live = finamiUpcomingPayments(d).first(where: { $0.id == payment.id && $0.subscription == payment.subscription }),
           live.date == payment.date, live.amount == payment.amount, live.amount > 0, live.currency == payment.currency,
+          // A new operation gets this name.
+          live.name == payment.name,
           live.kind == payment.kind, live.remaining == payment.remaining, live.confirmedSchedule == payment.confirmedSchedule,
           live.recurringAmount == payment.recurringAmount, live.agreedDay == payment.agreedDay,
           live.component == payment.component, live.step == payment.step else { throw changed }

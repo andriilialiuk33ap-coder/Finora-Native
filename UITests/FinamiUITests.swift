@@ -109,6 +109,65 @@ final class FinamiUITests: XCTestCase {
             visible(app.staticTexts[marker])
         }
     }
+    private func homeElement(_ identifier: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+    }
+    func testFlowHomeDesigns() {
+        for (key, name) in [("horizon", "Horizon"), ("route", "Month Route"), ("stack", "Month Stack"), ("bars", "Account Bars")] {
+            launchConcept(key)
+            visible(homeElement("qa.home.design." + name))
+            visible(homeElement("qa.home.total"))
+            let add = app.buttons["qa.concept.add"], screen = app.windows.firstMatch.frame
+            visible(add); XCTAssertTrue(add.isHittable)
+            XCTAssertEqual(add.frame.midX, screen.midX, accuracy: 2, "The plus button must be centred")
+            XCTAssertFalse(tabButton("Звіти").exists)
+            visible(homeElement("qa.home.reports"))
+            for title in ["Головна", "Операції", "Рахунки", "Ще"] {
+                let tab = tabButton(title)
+                visible(tab)
+                XCTAssertGreaterThanOrEqual(tab.frame.width, 43.5); XCTAssertGreaterThanOrEqual(tab.frame.height, 43.5)
+                XCTAssertTrue(screen.contains(tab.frame), title + " must fit on the screen")
+            }
+            if key == "horizon" { visible(homeElement("qa.horizon.chart")) }
+            capture("design-flow-" + key)
+            app.swipeUp(); capture("design-flow-" + key + "-below")
+        }
+    }
+    func testModuleHomeDesigns() {
+        for (key, name) in [("mosaic", "Mosaic"), ("heat", "Heat Map"), ("levels", "Levels"), ("split", "Now and Later")] {
+            launchConcept(key)
+            visible(homeElement("qa.home.design." + name))
+            visible(homeElement("qa.home.total"))
+            let add = app.buttons["qa.concept.add"], screen = app.windows.firstMatch.frame
+            visible(add); XCTAssertTrue(add.isHittable)
+            XCTAssertGreaterThan(add.frame.width, screen.width * 0.8, "The add button must be wide")
+            for title in ["Головна", "Операції", "Рахунки", "Звіти", "Ще"] {
+                let tab = tabButton(title)
+                visible(tab)
+                XCTAssertGreaterThanOrEqual(tab.frame.width, 43.5); XCTAssertGreaterThanOrEqual(tab.frame.height, 43.5)
+                XCTAssertTrue(screen.contains(tab.frame), title + " must fit on the screen")
+            }
+            capture("design-module-" + key)
+            if key == "heat" {
+                let first = app.buttons["qa.heat.day.1"]
+                visible(first); first.tap()
+                let selected = app.staticTexts["qa.heat.selected"]
+                visible(selected); XCTAssertTrue(selected.label.contains("1 "), "The panel must show the chosen day")
+            }
+            app.swipeUp(); capture("design-module-" + key + "-below")
+        }
+    }
+    func testNewHomesHideAmountsAndCharts() {
+        launchConcept("horizon", ["--finami-qa-masked-account"])
+        let total = homeElement("qa.home.total")
+        visible(total); XCTAssertTrue(total.label.contains("••••"))
+        XCTAssertFalse(homeElement("qa.horizon.chart").exists, "A chart would show hidden amounts")
+        capture("design-flow-hidden")
+        launchConcept("split", ["--finami-qa-masked-account"])
+        let closing = homeElement("qa.split.closing")
+        visible(closing); XCTAssertTrue(closing.label.contains("••••"))
+        capture("design-module-hidden")
+    }
     func testWalletCardSelectionPersists() {
         launchConcept("wallet")
         let cashCard = app.buttons["qa.wallet.account.qa-concept-cash"]
@@ -157,7 +216,8 @@ final class FinamiUITests: XCTestCase {
         let graphite = app.buttons["qa.design.option.Original Graphite Pro"]
         launchConcept("bento")
         openDesignGallery()
-        for name in ["Daily Limit", "Wallet Stack", "Dark Classic", "Bento Focus", "Finami Crimson"] {
+        for name in ["Daily Limit", "Wallet Stack", "Dark Classic", "Bento Focus", "Finami Crimson",
+                     "Horizon", "Month Route", "Month Stack", "Account Bars", "Mosaic", "Heat Map", "Levels", "Now and Later"] {
             visible(app.buttons["qa.design.option." + name])
         }
         revealAppearanceControl(others); awaitValue(others, "Приховано")

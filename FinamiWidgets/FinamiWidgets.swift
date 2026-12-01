@@ -39,6 +39,12 @@ private struct FinamiWidgetView: View {
             case "Original Obsidian Black": return Color.secondary
             case "Daily Limit": return Color(red: 0.18, green: 0.56, blue: 0.39)
             case "Wallet Stack": return Color(red: 0.60, green: 0.36, blue: 0.62)
+            case "Horizon": return Color(red: 0.24, green: 0.48, blue: 0.88)
+            case "Month Route", "Now and Later": return Color(red: 0.50, green: 0.40, blue: 0.84)
+            case "Month Stack", "Levels": return Color(red: 0.12, green: 0.58, blue: 0.54)
+            case "Account Bars": return Color(red: 0.84, green: 0.38, blue: 0.16)
+            case "Mosaic": return Color(red: 0.16, green: 0.54, blue: 0.74)
+            case "Heat Map": return Color(red: 0.80, green: 0.36, blue: 0.52)
             case "Finami Crimson": return Color(red: 0.88, green: 0.07, blue: 0.29)
             case "Aurora Glass": return Color(red: 0.30, green: 0.30, blue: 0.83)
             case "Bento Focus": return Color(red: 0.12, green: 0.66, blue: 0.46)

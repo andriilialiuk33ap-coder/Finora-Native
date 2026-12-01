@@ -56,6 +56,7 @@ func finamiResolvedAccent(_ p: AppearancePreferences) -> Color {
 }
 
 func finamiDesignSurface(_ design: FinamiDesign, scheme: ColorScheme) -> Color {
+    if let palette = FinamiHomePalette.of(design, scheme) { return palette.surface }
     if design.isOriginalNext {
         switch design {
         case .neoClassic: return finamiPaletteColor(scheme == .dark ? 0x342B25 : 0xFFFDF9)
@@ -99,7 +100,9 @@ struct FinamiScreenBackground: View {
     var preferences: AppearancePreferences?
     var body: some View {
         let theme = FinamiDesign(rawValue:preferences?.design ?? "Dark Classic") ?? .darkClassic
-        if theme.isOriginalNext {
+        if let palette = FinamiHomePalette.of(theme, scheme) {
+            palette.background
+        } else if theme.isOriginalNext {
             finamiOriginalBackground(theme, scheme: scheme)
         } else if theme == .dailyLimit {
             FinamiSignaturePalette.dailyLimit(scheme).background

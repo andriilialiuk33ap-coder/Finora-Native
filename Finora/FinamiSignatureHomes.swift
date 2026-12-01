@@ -99,7 +99,7 @@ struct FinamiBudgetBar: View {
         }.frame(height: 22).accessibilityHidden(true)
     }
 }
-private struct FinamiHideAmountsButton: View {
+struct FinamiHideAmountsButton: View {
     @EnvironmentObject private var s: Store
     var body: some View {
         Button { s.changeAppearance { $0.hideAmounts = !($0.hideAmounts ?? false) } } label: {
@@ -108,7 +108,7 @@ private struct FinamiHideAmountsButton: View {
     }
 }
 /// Everything the navigation bar of the other designs offers.
-private struct FinamiSignatureMenu: View {
+struct FinamiSignatureMenu: View {
     private enum Page: String, Identifiable {
         case search, accounts, blocks, order
         var id: String { rawValue }
@@ -138,7 +138,7 @@ private struct FinamiSignatureMenu: View {
             }
     }
 }
-private struct FinamiAttentionLink: View {
+struct FinamiAttentionLink: View {
     @EnvironmentObject private var s: Store
     let color: Color
     var body: some View {
@@ -156,7 +156,7 @@ private struct FinamiAttentionLink: View {
     }
 }
 /// Keeps "today" correct after midnight and after the app returns to the screen.
-private struct FinamiTodayModifier: ViewModifier {
+struct FinamiTodayModifier: ViewModifier {
     @Binding var today: Date
     @Environment(\.scenePhase) private var phase
     func body(content: Content) -> some View {
@@ -172,7 +172,11 @@ struct FinamiSignatureHome: View {
     let items: [DashboardItem]
     var body: some View {
         Group {
-            if design == .walletStack { FinamiWalletHome(items: items) } else { FinamiDailyLimitHome(items: items) }
+            switch design {
+            case .walletStack: FinamiWalletHome(items: items)
+            case .dailyLimit: FinamiDailyLimitHome(items: items)
+            default: FinamiNewHome(design: design, items: items)
+            }
         }
         .toolbar(.hidden, for: .navigationBar)
         // Names the back button of the screens opened from here.
