@@ -41,9 +41,9 @@ import UIKit
 }
 
 private final class FinamiTabStackProbe: UIViewController {
-    private let tab: Int
+    private let tabIndex: Int
     init(tab: Int) {
-        self.tab = tab
+        self.tabIndex = tab
         super.init(nibName: nil, bundle: nil)
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("Created in code only") }
@@ -62,7 +62,7 @@ private final class FinamiTabStackProbe: UIViewController {
     }
     func report() {
         guard let navigation = navigationController else { return }
-        FinamiTabStacks.shared.register(navigation, tab: tab)
+        FinamiTabStacks.shared.register(navigation, tab: tabIndex)
     }
 }
 

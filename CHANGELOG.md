@@ -1,3 +1,8 @@
+## Build 120 — CI compatibility fix
+
+- Rename `FinamiTabStackProbe.tab` to `tabIndex`. Xcode 26.6 (Swift 6.3.3) rejects the private Int property because UIViewController already declares `tab: UITab?`. Keep the initializer argument, navigation registration and behavior unchanged.
+- Local verification: Swift 6.2.1 on Linux: check-build120 (55 PASS), check-build119 (62 PASS), check-build118 (80 PASS), check-build117 (89 PASS), SwiftPM XCTest (13 passed), syntax parse of FinamiTabStacks.swift. Full Xcode compilation and UI/device tests still require a new CI run.
+
 # Build 120 — Balances at one moment, complete answers and reliable lists
 
 - Fix the correction of a balance from a screenshot for accounts without a control balance. Operations with a later date were part of the new opening balance. With 800 in the bank today and an expense of 70 tomorrow, Finami got 870 today. The correction now uses the journal up to the moment of the correction: 800 today and 730 tomorrow. The screen compares the balance at the same moment, and shows the balance with later operations on its own line. The account editor had the same mistake: the suggested amount for a reconciliation included later operations. Account cards still include later operations, as before.
