@@ -73,6 +73,7 @@ struct FinamiDiagnostics: View {
     private func stamp(_ t: Double) -> String { t > 0 ? Date(timeIntervalSince1970: t).formatted(date: .abbreviated, time: .shortened) : "Ще не отримано" }
     var body: some View {
         List {
+            Section { NavigationLink("Health Check") { FinamiHealthView() } }
             Section("Версія застосунку") {
                 LabeledContent("Версія / Build",value:FinamiBuildInfo.version)
                 LabeledContent("Оформлення",value:FinamiBuildInfo.edition)
@@ -97,7 +98,7 @@ struct FinamiDiagnostics: View {
                 LabeledContent("Останній тест", value: stamp(lastCheck))
                 LabeledContent("Останній Wallet", value: stamp(lastWallet))
                 LabeledContent("Останній виклик Wallet", value: stamp(lastWalletAttempt))
-                Text(FinamiNotificationStatus.display(lastWalletStatus)).font(.caption)
+                Text(FinamiWalletAttemptStatus.display(lastWalletStatus)).font(.caption)
                 LabeledContent("Карткові прив’язки", value: String(s.db.capturePreferences?.walletBindings?.count ?? 0))
                 LabeledContent("Остання прийнята операція банку", value: stamp(lastBank))
                 LabeledContent("Останній виклик сповіщення", value: stamp(lastNotificationAttempt))
@@ -145,6 +146,7 @@ struct FinamiDiagnostics: View {
 }
 struct FinamiSecureBackupView: View {
     @EnvironmentObject private var s: Store
+    @AppStorage(FinamiExportStamp.key) private var lastExport: Double = 0
     @State private var password = ""
     @State private var confirmation = ""
     @State private var exporting = false
@@ -169,7 +171,13 @@ struct FinamiSecureBackupView: View {
                 Text("AES-GCM та PBKDF2-SHA256. Звичайний JSON-експорт і локальні попередні копії залишаються незашифрованими цим паролем. Вхідна черга та системні налаштування не входять до копії бази.").font(.caption)
             }
         }.navigationTitle("Зашифровані копії")
-        .fileExporter(isPresented: $exporting, document: document, contentType: .json, defaultFilename: "Finami-encrypted") { result in if case .failure(let error) = result { status = error.localizedDescription }; document = nil }
+        .fileExporter(isPresented: $exporting, document: document, contentType: .json, defaultFilename: "Finami-encrypted") { result in
+            switch result {
+            case .success: lastExport = Date().timeIntervalSince1970
+            case .failure(let error): status = error.localizedDescription
+            }
+            document = nil
+        }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
             do { let url = try result.get(); let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }; let plain = try FinamiBackupCrypto.open(Data(contentsOf: url), password: password); _ = try JSONDecoder().decode(Database.self, from: plain); pending = plain; confirmRestore = true } catch { status = error.localizedDescription }
         }.confirmationDialog("Замінити поточну базу?", isPresented: $confirmRestore, titleVisibility: .visible) {
@@ -203,7 +211,8 @@ struct FinamiReconciliation: View {
                             LabeledContent("Різниця на ту дату", value: account.hideAmounts == true ? "••••" : s.visibleMoney(result.difference, account.code))
                             if result.laterOperations > 0 { Text("Після сповіщення: \(result.laterOperations) нових операцій. Вони не включені в історичну звірку.").font(.caption).foregroundStyle(.secondary) }
                             if result.possibleUnclassified > 0 { Text("Неуточнені операції до цієї дати: \(result.possibleUnclassified)").font(.caption) }
-                            if result.difference != 0 {
+                            // With hidden amounts the links are always shown, so they do not reveal whether the balances differ.
+                            if s.accountMasked(account.id) || result.difference != 0 {
                                 NavigationLink("Перевірити банківську виписку") { BankCenter() }
                                 NavigationLink("Переглянути неуточнені операції") { FinamiImportHub() }
                             }

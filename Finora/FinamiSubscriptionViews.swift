@@ -2,7 +2,7 @@ import SwiftUI
 import UserNotifications
 
 struct SubscriptionsView: View {
-    @EnvironmentObject var s: Store; @State private var edit: SubscriptionRecord?
+    @EnvironmentObject var s: Store; @State private var edit: FinamiEdit<SubscriptionRecord>?
     @State private var subscriptionFilter = "all"
     var list: [SubscriptionRecord] { (s.db.subscriptions ?? []).sorted{$0.next < $1.next} }
     private func estimate(_ records: [SubscriptionRecord], currency: String, annual: Bool) -> String {
@@ -31,7 +31,7 @@ struct SubscriptionsView: View {
             ForEach(list.filter { subscriptionFilter == "all" || (subscriptionFilter == "active" ? $0.active : !$0.active) }) { r in
                 let collapsed = s.db.preferences?.isDesignCardCollapsed(r.id, subscription: true) ?? false
                 HStack(spacing: 4) {
-                    Button { edit = r } label: {
+                    Button { edit = .saved(r) } label: {
                         FinamiSubscriptionDesign(record: r, collapsed: collapsed)
                     }.buttonStyle(.plain)
                     Button { s.changeAppearance { p in var ids = Set(p.designHiddenSubscriptions ?? []); if ids.contains(r.id) { ids.remove(r.id) } else { ids.insert(r.id) }; p.designHiddenSubscriptions = ids.sorted() } } label: { Image(systemName: (s.db.preferences?.designHiddenSubscriptions ?? []).contains(r.id) ? "eye.slash" : "eye").frame(minWidth:44,minHeight:44) }.buttonStyle(.borderless).accessibilityLabel("Видимість суми підписки")
@@ -40,15 +40,49 @@ struct SubscriptionsView: View {
                     }.buttonStyle(.borderless).accessibilityLabel(collapsed ? "Розгорнути підписку" : "Згорнути підписку").accessibilityIdentifier("qa.subscription.collapse." + r.id)
                 }
             }
-        }.modifier(FinamiOriginalListSurface()).navigationTitle("Підписки").toolbar { Button { edit = SubscriptionRecord() } label: { Image(systemName:"plus.circle.fill").font(.title2) } }.sheet(item:$edit){ SubscriptionEditor(original:$0) }
+        }.modifier(FinamiOriginalListSurface()).navigationTitle("Підписки").toolbar { Button { edit = .new(SubscriptionRecord()) } label: { Image(systemName:"plus.circle.fill").font(.title2) } }.sheet(item:$edit){ SubscriptionEditor($0) }
     }
 }
 struct SubscriptionEditor: View {
     @Environment(\.finamiMask) private var masked
     @EnvironmentObject var s: Store; @Environment(\.dismiss) var dismiss
-    @State var r: SubscriptionRecord; @State var amount: String; @State private var payment = ""; @State private var paidDate = Date(); @State private var confirm = false
-    init(original: SubscriptionRecord) { _r = State(initialValue:original); _amount = State(initialValue:amountText(original.amount)) }
+    @State var r: SubscriptionRecord; @State var amount: String; @State private var payment = ""; @State private var paidDate = Date(); @State private var confirm = false; @State private var saving = false
+    @State private var conflicts: FinamiEditConflictGuard<SubscriptionRecord>
+    init(_ edit: FinamiEdit<SubscriptionRecord>) { let original = edit.record; _conflicts = State(initialValue: FinamiEditConflictGuard(edit)); _r = State(initialValue:original); _amount = State(initialValue:amountText(original.amount)) }
+    private var draft: FinamiEditorDraft<SubscriptionRecord> {
+        FinamiEditorDraft(value: r, fields: [amount, payment, String(paidDate.timeIntervalSinceReferenceDate)])
+    }
     var valid: Bool { !r.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && (cents(amount) ?? 0)>0 }
+    // A date chosen by hand starts a new billing day.
+    private var nextBinding: Binding<Date> { Binding(get: { r.next }, set: { r.next = $0; r.billingDay = nil }) }
+    private var overduePeriods: Int? {
+        r.active ? FinamiRecurrence.overduePeriods(from: r.next, adding: r.period.component, step: r.period.step, day: r.billingDay) : 0
+    }
+    private func save() {
+        guard !saving, let n = cents(amount), valid else { return }
+        var record = r
+        record.amount = n
+        saving = s.perform(.saveSubscription(record, conflicts)) { saved in
+            saving = false
+            if saved { dismiss() }
+        }
+    }
+    private func remove() {
+        guard !saving else { return }
+        saving = s.perform(.removeSubscription(r.id, conflicts)) { removed in
+            saving = false
+            if removed { dismiss() }
+        }
+    }
+    // The same rule as a payment confirmed from the calendar: one payment closes one period.
+    private func recordPayment() {
+        guard let n = cents(payment.isEmpty ? amount : payment), n > 0,
+              let end = FinamiRecurrence.nextDue(after: r.next, adding: r.period.component, step: r.period.step, day: r.billingDay) else { return }
+        r.billingDay = FinamiRecurrence.dayToKeep(r.billingDay, for: r.next)
+        r.payments.append(.init(date: paidDate, amount: n, currency: r.currency, through: end))
+        r.next = end
+        payment = ""
+    }
     var body: some View {
         NavigationStack {
             Form {
@@ -56,7 +90,7 @@ struct SubscriptionEditor: View {
                 FinamiField("Тариф", text: $amount, keyboard: .decimalPad)
                 FinamiStringSelection(title: "Валюта", identifier: "qa.subscription.currency", options: [FinamiSelectionOption(id: "UAH", title: "Гривня · UAH", icon: "hryvniasign.circle"), FinamiSelectionOption(id: "USD", title: "Долар · USD", icon: "dollarsign.circle")], selection: $r.currency)
                 FinamiOperationSelection(title: "Період", identifier: "qa.subscription.period", groups: [FinamiSelectionGroup(id: "periods", title: "", options: SubscriptionPeriod.allCases.map { FinamiSelectionOption(id: $0, title: $0.rawValue, icon: "calendar") })], selection: $r.period)
-                DatePicker("Наступна оплата",selection:$r.next,displayedComponents:.date)
+                DatePicker("Наступна оплата",selection:nextBinding,displayedComponents:.date)
                 Toggle("Активна",isOn:$r.active); Toggle("Автосписання в сервісі",isOn:$r.automatic)
                 TextField("Примітка",text:$r.notes)
                 Section("Оформлення") {
@@ -73,17 +107,23 @@ struct SubscriptionEditor: View {
                     ForEach(r.payments.sorted{$0.date > $1.date}) { p in VStack(alignment:.leading){Text(masked || (s.db.preferences?.designHiddenSubscriptions ?? []).contains(r.id) ? "••••" : s.visibleMoney(p.amount,p.currency)).bold();Text("Сплачено: \(p.date.formatted(date:.abbreviated,time:.omitted)) · До: \(p.through.formatted(date:.abbreviated,time:.omitted))").font(.caption)} }
                     DatePicker("Дата фактичної оплати",selection:$paidDate,displayedComponents:.date)
                     FinamiField("Фактична сума (необов’язково)", text: $payment, keyboard: .decimalPad)
-                    Button("Записати оплату") { guard let n = cents(payment.isEmpty ? amount : payment), n > 0 else { return }; let base = max(r.next,paidDate); let end = Calendar.current.date(byAdding:r.period.component,value:r.period.step,to:base) ?? base; r.payments.append(.init(date:paidDate,amount:n,currency:r.currency,through:end));r.next=end;payment="" }.disabled(!valid || (!payment.isEmpty && (cents(payment) ?? 0)<=0))
+                    Button("Записати оплату") { recordPayment() }.disabled(!valid || (!payment.isEmpty && (cents(payment) ?? 0)<=0))
+                    if overduePeriods == nil {
+                        Text("Не вдалося порахувати пропущені періоди. Перевір дату наступної оплати.").font(.caption).foregroundStyle(.orange)
+                    } else if let count = overduePeriods, count > 0 {
+                        Text("Прострочено періодів: \(count). Кожна оплата закриває один період. Якщо за пропущені періоди ти не платив, зміни дату наступної оплати.").font(.caption).foregroundStyle(.orange).accessibilityIdentifier("qa.subscription.overdue")
+                    }
                     Text("Історія підписки не додає витрати в рахунок автоматично, щоб не подвоїти банківську операцію.").font(.caption)
                 }
                 if s.db.subscriptions?.contains(where:{$0.id == r.id}) == true {
-                    NavigationLink("Додати нагадування") { ReminderEditor(original:.init(title:r.name,date:r.next,linkedID:r.id)) }
+                    NavigationLink("Додати нагадування") { ReminderEditor(.new(.init(title:r.name,date:r.next,linkedID:r.id))) }
                     Button("Видалити підписку",role:.destructive){confirm=true}
                 }
-            }.modifier(FinamiOriginalListSurface()).navigationTitle("Підписка").toolbar {
-                ToolbarItem(placement:.cancellationAction){Button("Скасувати"){dismiss()}}
-                ToolbarItem(placement:.confirmationAction){Button("Зберегти"){guard let n=cents(amount),valid else{return};r.amount=n;if s.change({d in var all=d.subscriptions ?? [];all.removeAll{$0.id == r.id};all.append(r);d.subscriptions=all}){dismiss()}}.disabled(!valid)}
-            }.confirmationDialog("Видалити підписку?",isPresented:$confirm){Button("Видалити",role:.destructive){let linked=(s.db.reminders ?? []).filter{$0.linkedID == r.id};if s.change({d in d.subscriptions?.removeAll{$0.id == r.id};d.reminders?.removeAll{$0.linkedID == r.id}}){linked.forEach{ReminderScheduler.cancel($0)};dismiss()}}}
+            }.modifier(FinamiOriginalListSurface()).finamiSaving(saving).navigationTitle("Підписка").toolbar {
+                ToolbarItem(placement:.confirmationAction){Button("Зберегти", action: save).disabled(!valid || saving)}
+            }
+            .finamiEditor(draft, saving: saving) { dismiss() }
+            .confirmationDialog("Видалити підписку?",isPresented:$confirm){Button("Видалити",role:.destructive,action:remove)}
         }
     }
 }

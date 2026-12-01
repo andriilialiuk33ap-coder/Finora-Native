@@ -76,9 +76,21 @@ enum FinamiConceptExtraAction: String, Identifiable {
     var id: String { rawValue }
 }
 
-/// Retains every existing destination and groups creation and capture in one menu.
+private struct FinamiDashedLine: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            path.move(to: CGPoint(x: rect.minX, y: rect.midY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+        }
+    }
+}
+
+/// Groups creation and capture in one menu. Most designs have two tabs on each side of a centred "+" and open
+/// Reports from the home screen and from «Ще». «Ліміт дня» and «Гаманець» keep all five tabs of their mockups.
 struct FinamiConceptNavigation: View {
     @Binding var selection: Int
+    // Owned by Root: a home screen with its own "+" opens the same sheet.
+    @Binding var showingActions: Bool
     let homeTitle: String
     let accent: Color
     let onAdd: () -> Void
@@ -90,28 +102,97 @@ struct FinamiConceptNavigation: View {
     @EnvironmentObject private var s: Store
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var phase
-    @State private var showingActions = false
     @State private var pendingAction: Int? = nil
     private var design: FinamiDesign { FinamiDesign(rawValue: s.db.preferences?.design ?? "") ?? .darkClassic }
     private var surface: Color { finamiDesignSurface(design, scheme: scheme) }
     private var tabs: [(String, String)] {
         [(homeTitle,"house"),("Операції","list.bullet.rectangle"),("Рахунки","wallet.pass"),("Звіти","chart.bar.xaxis"),("Ще","ellipsis")]
     }
-    var body: some View {
+    private func select(_ index: Int) {
+        if selection == index { onReselect(index) } else { selection = index }
+    }
+    // Five equal slots put the "+" exactly in the middle.
+    private var centredDock: some View {
         HStack(spacing: 2) {
             tab(0); tab(1)
             Button { showingActions = true } label: {
                 Image(systemName: "plus").font(.title2.weight(.semibold)).foregroundStyle(Color.primary)
-                    .frame(width: 44, height: 44).background(accent.opacity(0.24), in: Circle())
+                    .frame(width: 48, height: 48).background(accent.opacity(0.24), in: Circle())
                     .overlay { Circle().strokeBorder(accent, lineWidth: 1.5) }
                     .frame(maxWidth: .infinity)
                     .contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel("Додати операцію").accessibilityIdentifier("qa.concept.add")
-            tab(2); tab(3); tab(4)
+            tab(2); tab(4)
         }.padding(.horizontal, 8).padding(.vertical, 6)
             .background(surface, in: RoundedRectangle(cornerRadius: 23))
             .overlay { RoundedRectangle(cornerRadius: 23).strokeBorder(accent.opacity(0.20), lineWidth: 1).allowsHitTesting(false) }
             .padding(.horizontal, 8).padding(.bottom, 3)
+    }
+    // «Ліміт дня»: a dark pill that names the current tab, and a separate "+".
+    private func dailyPill(_ palette: FinamiSignaturePalette, titled: Bool) -> some View {
+        HStack(spacing: 0) {
+            ForEach(tabs.indices, id: \.self) { index in
+                let selected = selection == index
+                Button { select(index) } label: {
+                    Group {
+                        if selected && titled { Text(tabs[index].0).font(.subheadline.weight(.semibold)).lineLimit(1).fixedSize().padding(.horizontal, 13) }
+                        else { Image(systemName: tabs[index].1).font(.system(size: 19, weight: selected ? .semibold : .regular)) }
+                    }
+                    .frame(minWidth: 44, maxWidth: selected ? nil : .infinity, minHeight: 48)
+                    .foregroundStyle(selected ? palette.activeInk : palette.dockInk)
+                    .background { if selected { Capsule().fill(palette.active) } }
+                    .contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel(tabs[index].0)
+                    .accessibilityAddTraits(selected ? .isSelected : []).accessibilityIdentifier("qa.tab.\(index)")
+            }
+        }.padding(6).background(palette.dock, in: Capsule())
+    }
+    private var dailyDock: some View {
+        let palette = FinamiSignaturePalette.dailyLimit(scheme)
+        return HStack(spacing: 10) {
+            // A long title or a narrow screen falls back to icons instead of shrinking the touch targets.
+            ViewThatFits(in: .horizontal) {
+                dailyPill(palette, titled: true)
+                dailyPill(palette, titled: false)
+            }.frame(maxWidth: .infinity)
+            Button { showingActions = true } label: {
+                Image(systemName: "plus").font(.title2.weight(.semibold)).foregroundStyle(finamiOnAccent(s.db.preferences, scheme: scheme))
+                    .frame(width: 56, height: 56).background(accent, in: Circle()).contentShape(Circle())
+            }.buttonStyle(.plain).accessibilityLabel("Додати операцію").accessibilityIdentifier("qa.concept.add")
+        }.padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 4)
+            .background(palette.background, ignoresSafeAreaEdges: .bottom)
+    }
+    // «Гаманець»: the dock continues the dark pocket of the home screen, with Home in the middle.
+    private var walletDock: some View {
+        let palette = FinamiSignaturePalette.wallet(scheme)
+        return HStack(spacing: 2) {
+            ForEach([3, 1, 0, 2, 4], id: \.self) { index in
+                let selected = selection == index
+                Button { select(index) } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: tabs[index].1).font(.system(size: 19, weight: selected ? .semibold : .regular)).frame(height: 22)
+                        Text(tabs[index].0).font(.caption2.weight(selected ? .bold : .regular)).lineLimit(1).minimumScaleFactor(0.7)
+                    }
+                    .padding(.horizontal, 2)
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .foregroundStyle(selected ? palette.activeInk : palette.dockInk)
+                    .background { if selected { RoundedRectangle(cornerRadius: 16).fill(palette.active) } }
+                    .contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel(tabs[index].0)
+                    .accessibilityAddTraits(selected ? .isSelected : []).accessibilityIdentifier("qa.tab.\(index)")
+            }
+        }.padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 4)
+            .overlay(alignment: .top) { FinamiDashedLine().stroke(palette.line, style: StrokeStyle(lineWidth: 1, dash: [4, 4])).frame(height: 1).padding(.horizontal, 22).allowsHitTesting(false) }
+            .background(palette.dock, ignoresSafeAreaEdges: .bottom)
+    }
+    var body: some View {
+        Group {
+            switch design {
+            case .dailyLimit: dailyDock
+            case .walletStack: walletDock
+            default: centredDock
+            }
+        }
             .sheet(isPresented: $showingActions, onDismiss: performPendingAction) {
                 NavigationStack {
                     ScrollView {
@@ -119,7 +200,7 @@ struct FinamiConceptNavigation: View {
                             actionRow(0, "Ввести вручну", "Витрата, дохід або переказ", "square.and.pencil", "manual")
                             actionRow(1, "Голосовий запис", "Продиктувати операцію", "mic.fill", "voice")
                             actionRow(2, "Імпорт зі скриншота", "Розпізнавання через OCR", "doc.viewfinder", "scan")
-                            if design.isOriginalNext {
+                            if design.isOriginalNext || design.hasOwnHome {
                                 actionRow(3, "Переказ між рахунками", "Власними коштами", "arrow.left.arrow.right", "transfer")
                                 actionRow(4, "Створити розстрочку", "Оплата частинами", "calendar", "installment")
                                 actionRow(5, "Додати підписку", "Регулярний платіж", "repeat", "subscription")
@@ -129,7 +210,7 @@ struct FinamiConceptNavigation: View {
                     }.background(finamiScreenBackground(s.db.preferences))
                         .navigationTitle("Швидка дія").navigationBarTitleDisplayMode(.inline)
                         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Скасувати") { pendingAction = nil; showingActions = false } } }
-                }.presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large]).presentationDragIndicator(.visible)
+                }.finamiSheetStyle()
             }
             .onChange(of: phase) { value in if value == .background { pendingAction = nil; showingActions = false } }
             .accessibilityElement(children: .contain).accessibilityLabel("Нижня навігація")
@@ -153,11 +234,10 @@ struct FinamiConceptNavigation: View {
         switch action { case 0: onAdd(); case 1: onVoice(); case 2: onScan(); case 3: onExtra(.transfer); case 4: onExtra(.installment); case 5: onExtra(.subscription); case 6: onExtra(.goal); default: break }
     }
     private func tab(_ index: Int) -> some View {
-        Button {
-            if selection == index { onReselect(index) } else { selection = index }
-        } label: {
+        Button { select(index) } label: {
             VStack(spacing: 5) {
-                Image(systemName: tabs[index].1).font(.system(size: 19, weight: selection == index ? .semibold : .regular))
+                // Symbols have different heights. The same box keeps all titles on one line.
+                Image(systemName: tabs[index].1).font(.system(size: 19, weight: selection == index ? .semibold : .regular)).frame(height: 22)
                 Text(tabs[index].0).font(.caption2).lineLimit(typeSize.isAccessibilitySize ? 2 : 1).minimumScaleFactor(0.65)
             }.foregroundStyle(selection == index ? accent : Color.secondary)
                 .frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())

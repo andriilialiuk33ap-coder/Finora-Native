@@ -66,7 +66,7 @@ struct FinamiUpcomingDesign: View {
         VStack(alignment: .leading, spacing: 10) {
             if payments.isEmpty { Text("Немає запланованих платежів").font(.caption).foregroundStyle(.secondary) }
             if style == "bankingPro" && size != .small && p.designShowsUpcoming("month") && p.designShowsUpcoming("amount") {
-                ForEach(["UAH", "USD"], id: \.self) { code in LabeledContent("До кінця місяця · " + code, value: (p.designHiddenSubscriptions ?? []).isEmpty ? amount(s.scheduledThisMonth(currency: code), code) : "••••").font(.caption) }
+                ForEach(["UAH", "USD"], id: \.self) { code in LabeledContent("До кінця місяця · " + code, value: s.aggregatesMasked ? "••••" : s.scheduledThisMonth(currency: code).map { amount($0, code) } ?? "Перевір графіки").font(.caption) }
             }
             ForEach(payments) { payment in
                 Button { open(payment) } label: {
@@ -134,7 +134,7 @@ struct FinamiSubscriptionDesign: View {
                     LabeledContent("Місячна оцінка", value: estimate(annual: false)).font(.caption)
                     LabeledContent("Річна оцінка", value: estimate(annual: true)).font(.caption)
                 }
-                if style == "billingCycle" && record.active, let start = Calendar.current.date(byAdding: record.period.component, value: -record.period.step, to: record.next), record.next > start {
+                if style == "billingCycle" && record.active, let start = FinamiRecurrence.date(from: record.next, adding: record.period.component, value: -record.period.step, day: record.billingDay), record.next > start {
                     ProgressView(value: max(0,min(1,Date().timeIntervalSince(start)/record.next.timeIntervalSince(start)))).tint(tint)
                     Text("Днів до оплати: " + String(max(0,Calendar.current.dateComponents([.day],from: Calendar.current.startOfDay(for: Date()),to: Calendar.current.startOfDay(for: record.next)).day ?? 0))).font(.caption)
                 }

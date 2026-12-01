@@ -18,7 +18,7 @@ struct FinamiSimpleHome: View {
     // Conservative privacy: an existing hidden dashboard total stays hidden in this alternate layout.
     private var masked:Bool { s.privateAmounts || DashboardItem.merged(s.db.dashboard).contains { $0.hideAmounts == true } }
     private var accountList:[Account] { finamiOrderedAccounts(s.db.accounts.filter{$0.hiddenInOverview != true}) }
-    private var totalsMasked:Bool { masked || s.includedAccounts.contains{$0.hideAmounts == true} }
+    private var totalsMasked:Bool { masked || s.aggregatesMasked }
     private func amount(_ value:Int64,_ code:String="UAH",hide:Bool=false)->String { hide || masked ? "••••" : s.visibleMoney(value,code) }
     private func metric(_ title:String,_ value:Int64)->some View { LabeledContent(title,value:amount(value,hide:totalsMasked)).font(.subheadline) }
     private var summary:some View {
@@ -85,6 +85,6 @@ struct FinamiSimpleHome: View {
             NavigationLink {FinamiGlobalSearch()} label:{Image(systemName:"magnifyingglass")}.accessibilityLabel("Пошук Finami")
             Button {s.changeAppearance{$0.hideAmounts = !s.privateAmounts}} label:{Image(systemName:s.privateAmounts ? "eye.slash":"eye")}.accessibilityLabel("Приховати або показати суми")
             NavigationLink {AppearanceView()} label:{Image(systemName:"paintpalette")}.accessibilityLabel("Finami Design")
-        }.sheet(item:$operation){OpEditor(original:$0)}.sheet(item:$payment){FinamiPaymentDetails(payment:$0).environment(\.finamiMask, masked || (p.designHiddenSubscriptions ?? []).contains($0.id))}
+        }.sheet(item:$operation){OpEditor(.new($0))}.sheet(item:$payment){FinamiPaymentDetails(payment:$0).environment(\.finamiMask, masked || (p.designHiddenSubscriptions ?? []).contains($0.id))}
     }
 }

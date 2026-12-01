@@ -49,13 +49,35 @@ struct CustomDashboard: View {
         return design
     }
     var body: some View {
+        if let design = conceptDesign, design.hasOwnHome { FinamiSignatureHome(design: design, items: items) }
+        else { standard }
+    }
+    @ViewBuilder private var reportsLink: some View {
+        if conceptDesign?.reportsInMenu == true {
+            NavigationLink { if s.privateAmounts { FinamiPrivacyNotice() } else { Reports() } } label: { Image(systemName: "chart.bar.xaxis") }
+                .accessibilityLabel("Звіти").accessibilityIdentifier("qa.home.reports")
+        }
+    }
+    // Five separate icons do not fit beside the title, so designs with reports here group the block settings.
+    @ViewBuilder private var blockSettings: some View {
+        if conceptDesign?.reportsInMenu == true {
+            Menu {
+                Button { configure = true } label: { Label("Налаштувати блоки", systemImage: "slider.horizontal.3") }
+                Button { reorder = true } label: { Label("Змінити порядок блоків", systemImage: "arrow.up.arrow.down") }
+            } label: { Image(systemName: "slider.horizontal.3") }.accessibilityLabel("Блоки головної")
+        } else {
+            Button { reorder = true } label: { Image(systemName: "arrow.up.arrow.down") }.accessibilityLabel("Змінити порядок блоків")
+            Button { configure = true } label: { Image(systemName: "slider.horizontal.3").font(.title2) }.accessibilityLabel("Налаштувати блоки")
+        }
+    }
+    private var standard: some View {
         VStack(spacing: 0) {
         ScrollView {
             LazyVStack(spacing: (s.db.preferences ?? .init()).finamiSpacing) {
                 MonthControl(date: $date, dashboardStyle: true)
                 if !items.contains(where: { $0.kind == .review }) {
                     NavigationLink { FinamiReportReviewList(ids: [], account: nil, maskAmounts: true, includeInbox: true) } label: {
-                        Label("Потребують уточнення: \(s.db.operations.filter { $0.needsCaptureAttention }.count + s.capturePending.count)", systemImage: "exclamationmark.bubble")
+                        Label("Потребують уточнення: \(s.attentionCount)", systemImage: "exclamationmark.bubble")
                     }.accessibilityIdentifier("qa.home.design." + (s.db.preferences?.design ?? "") + "." + (s.db.preferences?.designDashboard ?? ""))
                 }
                 if items.isEmpty { Panel { Text("Немає видимих блоків"); Button("Налаштувати огляд") { configure = true } } }
@@ -65,8 +87,8 @@ struct CustomDashboard: View {
                 } else {
                 ForEach(rows.map { FinamiDashboardRow(items: $0) }) { entry in
                     HStack(alignment: .top, spacing: 12) {
-                        ForEach(entry.items) { item in DashboardTile(item: item, date: date) }
-                    }
+                        ForEach(entry.items) { item in DashboardTile(item: item, date: date, fillsRow: entry.items.count > 1) }
+                    }.fixedSize(horizontal: false, vertical: entry.items.count > 1)
                     if entry.items.contains(where: { $0.kind == .ownFunds }) { quickActions }
                 }
                 if !items.contains(where: { $0.kind == .ownFunds }) { quickActions }
@@ -81,13 +103,13 @@ struct CustomDashboard: View {
             }.padding(.horizontal).padding(.vertical,7).background(Color(uiColor:.systemGroupedBackground))
         }
         }.background(finamiScreenBackground(s.db.preferences)).navigationTitle(s.db.preferences?.homeTitle ?? "Головна")
-            .toolbar { NavigationLink { FinamiGlobalSearch() } label: { Image(systemName:"magnifyingglass") }.accessibilityLabel("Пошук Finami"); Button { s.changeAppearance { p in p.hideAmounts = !(p.hideAmounts ?? false) } } label: { Image(systemName:s.privateAmounts ? "eye.slash" : "eye") }.accessibilityLabel("Приховати або показати суми"); Button { reorder = true } label: { Image(systemName: "arrow.up.arrow.down") }.accessibilityLabel("Змінити порядок блоків"); Button { configure = true } label: { Image(systemName: "slider.horizontal.3").font(.title2) }.accessibilityLabel("Налаштувати блоки") }
-            .sheet(isPresented: $add) { OpEditor(original: Operation(category: "Без категорії", account: s.db.accounts.first?.id ?? cash)) }
-            .sheet(item: $quickDraft) { OpEditor(original: $0) }
+            .toolbar { reportsLink; NavigationLink { FinamiGlobalSearch() } label: { Image(systemName:"magnifyingglass") }.accessibilityLabel("Пошук Finami"); Button { s.changeAppearance { p in p.hideAmounts = !(p.hideAmounts ?? false) } } label: { Image(systemName:s.privateAmounts ? "eye.slash" : "eye") }.accessibilityLabel("Приховати або показати суми"); blockSettings }
+            .sheet(isPresented: $add) { OpEditor(.new(Operation(category: "Без категорії", account: s.db.accounts.first?.id ?? cash))) }
+            .sheet(item: $quickDraft) { OpEditor(.new($0)) }
             .sheet(isPresented:$voice) { FinamiVoice() }
-            .sheet(isPresented:$scan) { NavigationStack { FinamiScanView().toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрити") { scan = false } } } } }
+            .sheet(isPresented:$scan) { FinamiScanView().finamiInSheet("Закрити") { scan = false } }
             .sheet(isPresented: $reorder) { NavigationStack { FinamiOrderEditor(target: .dashboard) } }
-            .sheet(isPresented: $configure) { NavigationStack { DashboardSettings().toolbar { ToolbarItem(placement: .cancellationAction) { Button("Готово") { configure = false } } } } }
+            .sheet(isPresented: $configure) { DashboardSettings().finamiInSheet { configure = false } }
     }
 }
 struct DashboardTile: View {
@@ -95,6 +117,8 @@ struct DashboardTile: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.finamiMask) private var inheritedMask
     var item: DashboardItem; var date: Date
+    // Two small blocks in one row share the height of the taller one.
+    var fillsRow = false
     var ops: [Operation] { s.month(date) }
     private var metrics: FinamiDashboardMetrics { s.dashboardMetrics(date) }
     var inc: Int64 { metrics.income }
@@ -155,7 +179,7 @@ struct DashboardTile: View {
             content
             }
         }
-        .frame(maxWidth: .infinity, minHeight: item.kind == .accounts || collapsed ? nil : tileMinHeight, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: item.kind == .accounts || collapsed ? nil : tileMinHeight, maxHeight: fillsRow ? .infinity : nil, alignment: .topLeading)
         .padding(item.kind == .accounts || collapsed ? 0 : tilePadding)
         .modifier(FinamiDashboardSurface(isAccounts: item.kind == .accounts || collapsed, tint: color, template: item.template, aurora: item.kind == .ownFunds))
         .environment(\.finamiMask, masked)
@@ -163,7 +187,7 @@ struct DashboardTile: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("qa.dashboard.tile." + item.id)
         .sheet(item:$paymentDetails) { FinamiPaymentDetails(payment:$0).environment(\.finamiMask, masked || (s.db.preferences?.designHiddenSubscriptions ?? []).contains($0.id)) }
-        .sheet(isPresented:$accountSettings) { NavigationStack { FinamiHomeAccountsSettings().toolbar { ToolbarItem(placement:.cancellationAction) { Button("Готово") { accountSettings = false } } } } }
+        .sheet(isPresented:$accountSettings) { FinamiHomeAccountsSettings().finamiInSheet { accountSettings = false } }
     }
     private var reviewOperations: [Operation] { s.db.operations.filter { $0.needsCaptureAttention } }
     private var reviewCount: Int { reviewOperations.count + s.capturePending.count }
@@ -230,6 +254,30 @@ struct DashboardTile: View {
     }
     func detail(_ text: String) -> some View {
         Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+    /// The same assessment and daily amount as on the Cash Flow screen. The text under the balance keeps its height.
+    @ViewBuilder func forecastContent(_ settings: ForecastPreferences, plan: FinamiCashPlan?, updating: Bool) -> some View {
+        if let plan, let flow = plan.snapshot.flow, let state = plan.assessment {
+            Group {
+                forecastClosing(flow)
+                detail(updating ? "Оновлюю прогноз…" : "Прогнозований залишок · \(settings.days) днів")
+                if state.level != .enough {
+                    Text(state.title { visible($0) }).font(.caption.weight(.medium)).foregroundStyle(state.level.color)
+                        .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("qa.home.cash.status")
+                }
+                if plan.snapshot.spending.isIncomplete { detail("Без звичайних витрат") }
+                if let daily = plan.daily { metric(daily.title, daily.cautious, .teal) }
+                else { detail("Прогноз неповний: не всі суми вдалося перевести в гривні") }
+            }.opacity(updating ? 0.5 : 1)
+        } else if updating { detail("Рахую прогноз…") }
+        else { detail(plan?.snapshot.complete == false ? "Не вдалося порахувати всі графіки" : "Перевір параметри прогнозу") }
+    }
+    /// Both lines, from the cautious one to the usual one. They can end at the same balance.
+    @ViewBuilder func forecastClosing(_ flow: FinamiCashFlow) -> some View {
+        let low = flow.cautious.result.closing, high = flow.usual.result.closing
+        if low == high { amount(high) } else {
+            value([low, high].map { display($0).components(separatedBy: " · ").first ?? "" }.joined(separator: " – "))
+        }
     }
     func metric(_ title: String, _ n: Int64, _ tint: Color) -> some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -312,14 +360,14 @@ struct DashboardTile: View {
         case .reminders: value(String((s.db.reminders ?? []).filter{$0.enabled && $0.date > Date()}.count)); detail("Майбутніх нагадувань")
         case .forecast:
             if let f=s.db.forecast {
-                let snapshot=s.planningSnapshot(f)
-                if let projection=snapshot.projection {
-                    amount(projection.closing); detail("Прогнозований залишок · \(f.days) днів")
-                    if snapshot.unknown > 0 { detail("Прогноз неповний: немає курсу") }
-                    else { metric("Орієнтир на день",projection.safeDaily,.teal) }
-                } else { detail("Перевір параметри прогнозу") }
+                if masked {
+                    // Nothing is calculated only to be hidden.
+                    value("••••"); detail("Прогноз приховано")
+                } else {
+                    FinamiCashLoader(settings: f, masked: masked) { plan, updating in forecastContent(f, plan: plan, updating: updating) }
+                }
             } else { detail("За бажанням") }
-            NavigationLink("Налаштувати прогноз") { FinamiPlanningView() }
+            NavigationLink("Cash Flow") { FinamiPlanningView() }
         case .uncategorized: value(String(ops.filter{$0.category == "Без категорії"}.count)); detail("Операцій без категорії")
         case .goals: obligationSummary([.goal])
         case .debt: metric("Мені винні", s.db.obligations.filter{$0.kind == .owed}.reduce(0){$0+$1.remaining}, .green); metric("Я винен", s.db.obligations.filter{$0.kind == .owe}.reduce(0){$0+$1.remaining}, .orange)
@@ -359,13 +407,15 @@ struct DashboardTile: View {
             let remainingMode = showRemaining && item.showPaymentRemaining != false
             let interval = Calendar.current.dateInterval(of: .month, for: date)
             let ids = Set(payments.map(\.id))
-            let planned = interval.map { s.calendarEvents(interval:$0).filter { event in !event.paid && ids.contains(event.paymentID) } } ?? []
+            let calendar = interval.map { s.calendarEvents(interval: $0) }
+            let complete = remainingMode || calendar?.complete == true
+            let planned = (calendar?.events ?? []).filter { event in !event.paid && ids.contains(event.paymentID) }
             if item.showPaymentTotal != false {
                 ForEach(Array(Set(payments.map(\.currency))).sorted(), id: \.self) { code in
                     let total = remainingMode ? payments.filter { $0.currency == code }.reduce(Int64(0)) { $0 + ($1.remaining ?? $1.amount) } : planned.filter { $0.currency == code }.reduce(Int64(0)) { $0 + $1.amount }
-                    Text(payments.contains { (s.db.preferences?.designHiddenSubscriptions ?? []).contains($0.id) && $0.currency == code } ? "••••" : visible(total, code)).font(.title2.bold()).monospacedDigit()
+                    Text(payments.contains { s.paymentMasked($0.id) && $0.currency == code } ? "••••" : complete ? visible(total, code) : "—").font(.title2.bold()).monospacedDigit()
                 }
-                detail(remainingMode ? "Залишок боргу" : "Неоплачене за графіком · " + monthName(date))
+                detail(remainingMode ? "Залишок боргу" : complete ? "Неоплачене за графіком · " + monthName(date) : "Не вдалося порахувати всі графіки")
             }
             if item.showPaymentNames != false {
                 ForEach(Array(payments.prefix(max(1, min(20, item.categoryCount ?? (compact ? 1 : detailed ? 6 : 3)))))) { p in

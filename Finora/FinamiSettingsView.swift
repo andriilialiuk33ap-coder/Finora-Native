@@ -10,6 +10,7 @@ struct Settings: View {
   @EnvironmentObject var s: Store
   @AppStorage("lockEnabled") var lock = false
   @AppStorage("finami.hideAppSwitcher") private var hideAppSwitcher = true
+  @AppStorage(FinamiExportStamp.key) private var lastExport: Double = 0
   @State private var exporting = false
   @State private var importing = false
   @State private var legacy = false
@@ -60,7 +61,13 @@ struct Settings: View {
       }
     }.navigationTitle("Налаштування").fileExporter(
       isPresented: $exporting, document: doc, contentType: format, defaultFilename: fileName
-    ) { if case .failure(let e) = $0 { s.error = e.localizedDescription } }.fileImporter(
+    ) { result in
+      switch result {
+      // CSV is not a complete copy, so it does not count.
+      case .success: if format == .json { lastExport = Date().timeIntervalSince1970 }
+      case .failure(let e): s.error = e.localizedDescription
+      }
+    }.fileImporter(
       isPresented: $importing, allowedContentTypes: [.json]
     ) { result in
       do {

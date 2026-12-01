@@ -23,6 +23,9 @@ struct More: View {
         Text("Особисті фінанси.").font(.subheadline).foregroundStyle(.secondary)
       }.frame(maxWidth: .infinity, alignment: .leading).padding(18).modifier(FinamiCardStyle(tint: .teal))
       NavigationLink { FinamiGlobalSearch() } label: { FinamiMenuLabel(title:"Пошук Finami",icon:"magnifyingglass",color:.teal) }.buttonStyle(.plain).accessibilityIdentifier("qa.search.open")
+      if FinamiDesign(rawValue: s.db.preferences?.design ?? "")?.reportsInMenu == true {
+        NavigationLink { if s.privateAmounts { FinamiPrivacyNotice() } else { Reports() } } label: { FinamiMenuLabel(title:"Звіти",icon:"chart.bar.xaxis",color:.indigo) }.buttonStyle(.plain).accessibilityIdentifier("qa.more.reports")
+      }
       VStack(spacing: 8) {
         HStack(alignment:.top,spacing:8) {
           NavigationLink { Categories() } label: { FinamiQuickMenuTile(title:"Категорії", icon:"tag.fill") }.accessibilityIdentifier("qa.quick.categories")
@@ -34,6 +37,7 @@ struct More: View {
         }
       }.buttonStyle(.plain)
       FinamiMenuGroup("Finami Next") {
+        NavigationLink { FinamiHealthView() } label: { FinamiMenuLabel(title:"Health Check",icon:"heart.text.square.fill",color:.green) }.accessibilityIdentifier("qa.health.open")
         NavigationLink { FinamiAuditView() } label: { FinamiMenuLabel(title:"Якість фінансових даних",icon:"checkmark.shield.fill",color:.teal) }.accessibilityIdentifier("qa.quality.open")
         NavigationLink { FinamiNextReviewView() } label: { FinamiMenuLabel(title:"Центр перевірки операцій",icon:"checkmark.shield",color:.orange) }.accessibilityIdentifier("qa.next.review")
         NavigationLink { FinamiNextInsightsView() } label: { FinamiMenuLabel(title:"Фінансові підсумки",icon:"chart.bar.xaxis",color:.teal) }.accessibilityIdentifier("qa.next.insights")
@@ -41,12 +45,13 @@ struct More: View {
         }
       FinamiMenuGroup("Планування") {
         NavigationLink { FinamiBrandSettings() } label: { FinamiMenuLabel(title: "Brand Icons", icon: "photo.on.rectangle", color: .purple) }
-        NavigationLink { FinamiPlanningView() } label: { FinamiMenuLabel(title: "Розумне планування", icon: "chart.line.uptrend.xyaxis", color: .teal) }.accessibilityIdentifier("qa.planning.open")
+        NavigationLink { FinamiPlanningView() } label: { FinamiMenuLabel(title: "Cash Flow", icon: "chart.line.uptrend.xyaxis", color: .teal) }.accessibilityIdentifier("qa.planning.open")
         NavigationLink { FinamiCreditCenter() } label: { FinamiMenuLabel(title: "Кредитний центр", icon: "creditcard.fill", color: .orange) }
         NavigationLink { FinamiEnvelopesView() } label: { FinamiMenuLabel(title: "Віртуальні конверти", icon: "envelope.fill", color: .green) }
         NavigationLink { SubscriptionsView() } label: { FinamiMenuLabel(title: "Підписки", icon: "repeat", color: .purple) }
-        NavigationLink { FinamiRecurringSuggestionsView() } label: { FinamiMenuLabel(title: "Виявлення підписок", icon: "sparkles", color: .purple) }.accessibilityIdentifier("qa.recurring.open")
-        NavigationLink { ReminderList() } label: { FinamiMenuLabel(title: "Нагадування", icon: "bell.badge.fill", color: .red) }
+        NavigationLink { FinamiCommitmentsView() } label: { FinamiMenuLabel(title: "Майбутні зобов’язання", icon: "calendar.badge.clock", color: .orange) }.accessibilityIdentifier("qa.commitments.open")
+        NavigationLink { FinamiRecurringSuggestionsView() } label: { FinamiMenuLabel(title: "Виявлення регулярних платежів", icon: "sparkles", color: .purple) }.accessibilityIdentifier("qa.recurring.open")
+        NavigationLink { ReminderList() } label: { FinamiMenuLabel(title: "Нагадування", icon: "bell.badge.fill", color: .red) }.accessibilityIdentifier("qa.reminders.open")
         NavigationLink { CurrencySettings() } label: { FinamiMenuLabel(title: "Валюти та курси", icon: "dollarsign.circle.fill", color: .green) }
         NavigationLink { CurrencyCalculator() } label: { FinamiMenuLabel(title: "Конвертер валют", icon: "dollarsign.arrow.circlepath", color: .cyan) }
         NavigationLink {
@@ -70,7 +75,7 @@ struct More: View {
           Insights()
         } label: {
           FinamiMenuLabel(title: "Фінансовий помічник", icon: "sparkles", color: .purple)
-        }
+        }.accessibilityIdentifier("qa.assistant.open")
       }
       FinamiMenuGroup("Банки") {
         NavigationLink { FinamiImportHub() } label: { FinamiMenuLabel(title: "Імпорт, експорт та перевірка", icon: "tray.full.fill", color: .indigo) }.accessibilityIdentifier("qa.smart.hub")
@@ -92,6 +97,6 @@ struct More: View {
         Text("Finami · " + FinamiBuildInfo.version + " · " + FinamiBuildInfo.edition + "\nБез реклами, серверів та платних API.").font(.footnote)
           .foregroundStyle(.secondary)
       }
-    }.padding() }.accessibilityIdentifier("qa.more.scroll").background(finamiScreenBackground(s.db.preferences)).navigationTitle("Ще").toolbar{Button{menuSettings=true} label:{Image(systemName:"slider.horizontal.3")}.accessibilityLabel("Налаштування меню")}.sheet(isPresented:$menuSettings){NavigationStack{Form{Toggle("Компактні ілюстрації",isOn:Binding(get:{s.db.preferences?.menuCompact ?? false},set:{v in s.changeAppearance { p in p.menuCompact=v }}));NavigationLink("Студія дизайну"){AppearanceView()};NavigationLink("Блоки головної"){DashboardSettings()};NavigationLink("Рахунки"){FinamiAccountSettings()}}.navigationTitle("Налаштування меню").toolbar{Button("Готово"){menuSettings=false}}}}
+    }.padding() }.accessibilityIdentifier("qa.more.scroll").background(finamiScreenBackground(s.db.preferences)).navigationTitle("Ще").toolbar{Button{menuSettings=true} label:{Image(systemName:"slider.horizontal.3")}.accessibilityLabel("Налаштування меню")}.sheet(isPresented:$menuSettings){Form{Toggle("Компактні ілюстрації",isOn:Binding(get:{s.db.preferences?.menuCompact ?? false},set:{v in s.changeAppearance { p in p.menuCompact=v }}));NavigationLink("Студія дизайну"){AppearanceView()};NavigationLink("Блоки головної"){DashboardSettings()};NavigationLink("Рахунки"){FinamiAccountSettings()}}.navigationTitle("Налаштування меню").finamiInSheet{menuSettings=false}}
   }
 }

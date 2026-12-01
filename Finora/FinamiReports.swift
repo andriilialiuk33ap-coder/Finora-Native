@@ -405,47 +405,94 @@ struct FinamiReportReviewList: View {
         }
     }
     @State private var reviewSheet: ReviewSheet?
+    @State private var states: [String: FinamiCaptureState] = [:]
+    private var showsInbox: Bool { includeInbox || inboxOnly }
+    private func refreshStates() { if showsInbox { states = s.captureStates() } }
+    private func inboxMasked(_ e: CapturedPayment) -> Bool {
+        maskAmounts || s.privateAmounts || e.account.isEmpty || s.db.accounts.first(where: { $0.id == e.account })?.hideAmounts == true
+    }
+    private func inboxAmount(_ e: CapturedPayment) -> String {
+        if e.amountMissing == true { return "—" }
+        if inboxMasked(e) { return "••••" }
+        return (e.directionUnknown == true ? "" : e.incoming ? "+" : "−") + s.visibleMoney(e.minor, e.currency)
+    }
+    // Inbox and saved operations that still need an answer form one list, as the counter on the home screen promises.
     private var entries: [Operation] {
-        guard !inboxOnly else { return [] }
         let selected = Set(ids)
-        return s.db.operations.filter { (includeInbox || selected.contains($0.id)) && (includeInbox ? $0.needsCaptureAttention : $0.requiresReview) && (account == nil || $0.account == account) }.sorted { $0.date > $1.date }
+        return s.db.operations.filter { (showsInbox || selected.contains($0.id)) && (showsInbox ? $0.needsCaptureAttention : $0.requiresReview) && (account == nil || $0.account == account) }.sorted { $0.date > $1.date }
+    }
+    private func reason(_ o: Operation) -> String {
+        if o.kind.needsReview { return "Вибери тип операції" }
+        if o.kind == .receipt && o.requiresReview { return o.category == "Без категорії" ? "Вибери категорію зарахування" : "Вибери, чи це дохід" }
+        return "Вибери категорію"
+    }
+    private func reasonLabel(_ text: String) -> some View {
+        Label(text, systemImage: "exclamationmark.circle").font(.caption.weight(.medium)).foregroundStyle(.orange)
+    }
+    private func inboxRow(_ e: CapturedPayment) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            FinamiIconTile(icon: e.source == "Apple Pay" ? "wallet.pass.fill" : "message.fill", tint: .orange, side: 36)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(e.merchant.isEmpty ? (e.source == "Bank message" ? "Повідомлення банку" : e.source) : e.merchant).font(.subheadline.weight(.semibold))
+                Text((e.account.isEmpty ? "Рахунок не визначено" : s.accountName(e.account)) + " · " + e.date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+                ForEach(finamiCaptureReasons(e, state: states[e.id] ?? .init()), id: \.self) { reasonLabel($0) }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            Text(inboxAmount(e)).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+        }.frame(minHeight: 44).contentShape(Rectangle())
+    }
+    // One tap repeats an earlier answer. It is offered only when the amount is visible and nothing is left to choose.
+    @ViewBuilder private func quickConfirm(_ e: CapturedPayment) -> some View {
+        if let ready = states[e.id]?.ready, !inboxMasked(ready.event) {
+            Button {
+                if !s.confirmSuggestion(ready, completion: { saved in if !saved { refreshStates() } }) { refreshStates() }
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("Підтвердити як минулого разу", systemImage: "checkmark.circle.fill").font(.subheadline.weight(.semibold))
+                    Text([s.visibleMoney(ready.event.minor, ready.event.currency), ready.operation.kind.title, ready.operation.category, s.accountName(ready.operation.account)].joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }.buttonStyle(.borderless).disabled(s.captureAnswering.contains(e.id)).accessibilityIdentifier("qa.inbox.confirm." + e.id)
+        }
+    }
+    @ViewBuilder private var inboxSection: some View {
+        Section("Нові події (\(s.capturePending.count))") {
+            if s.capturePending.isEmpty { Text("Немає нових повідомлень").foregroundStyle(.secondary) }
+            ForEach(s.capturePending) { e in
+                VStack(alignment: .leading, spacing: 8) {
+                    Button { reviewSheet = .incoming(e) } label: { inboxRow(e) }
+                        .buttonStyle(.plain).accessibilityIdentifier("qa.inbox.event." + e.id)
+                    quickConfirm(e)
+                }
+            }
+            if let warning = s.captureWarning { Text(warning).font(.caption).foregroundStyle(.orange) }
+            Button("Оновити чергу") { s.refreshCaptures(auto: false) }.accessibilityIdentifier("qa.inbox.refresh")
+        }
+    }
+    @ViewBuilder private var savedSection: some View {
+        let entries = self.entries
+        Section(showsInbox ? "Збережені, потребують уточнення (\(entries.count))" : "") {
+            if entries.isEmpty { Text("Усі операції уточнено").foregroundStyle(.secondary) }
+            ForEach(entries) { o in
+                Button { reviewSheet = .operation(o) } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        OperationRow(o: o).environment(\.finamiMask, maskAmounts || s.db.accounts.first(where: { $0.id == o.account })?.hideAmounts == true)
+                        reasonLabel(reason(o))
+                    }
+                }.buttonStyle(.plain).accessibilityIdentifier("qa.review.operation." + o.id)
+            }
+        }
     }
     var body: some View {
         List {
-            if !inboxOnly {
-            Section { Text("Оберіть операцію та уточніть її тип або категорію. Дохід — лише справжнє надходження, а не переказ власних коштів або кредит.").font(.caption) }
-            Section {
-                if entries.isEmpty && (!includeInbox || s.capturePending.isEmpty) { Text("Усі операції уточнено").foregroundStyle(.secondary) }
-                ForEach(entries) { o in
-                    Button { reviewSheet = .operation(o) } label: {
-                        OperationRow(o: o).environment(\.finamiMask, maskAmounts || s.db.accounts.first(where: { $0.id == o.account })?.hideAmounts == true)
-                    }.buttonStyle(.plain).accessibilityIdentifier("qa.review.operation." + o.id)
-                }
-            }
-            }
-            if includeInbox || inboxOnly {
-                Section("Вхідні операції (\(s.capturePending.count))") {
-                    if s.capturePending.isEmpty { Text("Немає нових повідомлень").foregroundStyle(.secondary) }
-                    ForEach(s.capturePending) { e in
-                        Button { reviewSheet = .incoming(e) } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(e.merchant.isEmpty ? e.source : e.merchant)
-                                Text(maskAmounts || s.privateAmounts || e.account.isEmpty || s.db.accounts.first(where: { $0.id == e.account })?.hideAmounts == true ? "••••" : s.visibleMoney(e.minor, e.currency)).font(.caption)
-                                Text(e.account.isEmpty ? "Обрати рахунок" : s.accountName(e.account)).font(.caption).foregroundStyle(.secondary)
-                                Text(e.date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
-                                if s.captureMatch(e) { Label(s.captureRepeat(e) ? "Повтор повідомлення" : "Можливий дублікат", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange) }
-                            }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityIdentifier("qa.inbox.event." + e.id)
-                    }
-                    if let warning = s.captureWarning { Text(warning).font(.caption).foregroundStyle(.orange) }
-                    Button("Оновити чергу") { s.refreshCaptures(auto: false) }.accessibilityIdentifier("qa.inbox.refresh")
-                }
-            }
+            Section { Text(inboxOnly ? "Натисни подію, щоб перевірити її. Finami запам’ятає відповідь і підкаже її для схожих подій." : "Оберіть операцію та уточніть її тип або категорію. Дохід — лише справжнє надходження, а не переказ власних коштів або кредит.").font(.caption) }
+            if inboxOnly { inboxSection; savedSection }
+            else { savedSection; if includeInbox { inboxSection } }
         }.navigationTitle(inboxOnly ? "Вхідні операції" : "Уточнення операцій")
-            .onAppear { if includeInbox || inboxOnly { s.refreshCaptures(auto: false) } }
+            .onAppear { if showsInbox { s.refreshCaptures(auto: false) }; refreshStates() }
+            .onChange(of: s.capturePending) { _ in refreshStates() }
+            .onChange(of: s.databaseVersion) { _ in refreshStates() }
             .sheet(item: $reviewSheet) { item in
                 switch item {
-                case .operation(let operation): OpEditor(original: operation)
+                case .operation(let operation): OpEditor(.saved(operation))
                 case .incoming(let event): CaptureReview(event: event)
                 }
             }
@@ -464,6 +511,6 @@ private struct FinamiReportCategoryOperations: View {
         }.sorted { $0.date > $1.date }
     }
     var body: some View {
-        List(operations) { o in Button { selected = o } label: { OperationRow(o: o) }.buttonStyle(.plain) }.navigationTitle(category).sheet(item: $selected) { OpEditor(original: $0) }
+        List(operations) { o in Button { selected = o } label: { OperationRow(o: o) }.buttonStyle(.plain) }.navigationTitle(category).sheet(item: $selected) { OpEditor(.saved($0)) }
     }
 }

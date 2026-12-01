@@ -59,9 +59,8 @@ struct FinamiAllUpcomingPayments: View {
         .sheet(item: $selected) { p in FinamiPaymentDetails(payment: p).environment(\.finamiMask, maskAmounts || (s.db.preferences?.designHiddenSubscriptions ?? []).contains(p.id)) }
         .confirmationDialog("Видалити розстрочку з активного плану?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
             Button("Видалити в архів", role: .destructive) {
-                if let p = removing {
-                    let reminders = (s.db.reminders ?? []).filter { $0.linkedID == p.id }
-                    if s.change({ d in finamiRemoveInstallment(p.id, from: &d) }) { reminders.forEach { ReminderScheduler.cancel($0) } }
+                if let p = removing, let contract = s.db.obligations.first(where: { $0.id == p.id }) {
+                    s.perform(.removeObligation(contract.id, FinamiEditConflictGuard(saved: contract)))
                 }
                 removing = nil
             }

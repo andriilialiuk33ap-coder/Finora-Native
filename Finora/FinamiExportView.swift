@@ -67,7 +67,8 @@ struct FinamiExportView: View {
     private func make() {
         let chosen = format
         if chosen == .calendar {
-            document = DataFile(data: calendarData())
+            guard let data = calendarData() else { status = "Не вдалося порахувати всі графіки, тому файл не створено. Перевір суми й дати платежів."; return }
+            document = DataFile(data: data)
             exporting = true
             return
         }
@@ -129,15 +130,15 @@ struct FinamiExportView: View {
                 FinamiExportSheet(name: "Підписки зараз", rows: subscriptions)]
     }
 
-    private func calendarData() -> Data {
+    // nil when a schedule cannot be calculated completely: a file must not silently miss payments.
+    private func calendarData() -> Data? {
         let cal = Calendar.current
         let lower = cal.startOfDay(for: start)
         let upper = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: end)) ?? end
         let interval = DateInterval(start: lower, end: upper)
         var events: [FinamiCalendarExportEvent] = []
         for p in s.upcomingPayments {
-            let period = s.db.subscriptions?.first { $0.id == p.id }?.period
-            let occurrences = p.occurrences(component: period?.component ?? .month, step: period?.step ?? 1, interval: interval)
+            guard let occurrences = p.occurrences(in: interval) else { return nil }
             for occurrence in occurrences {
                 let title = includeNames ? p.name : p.kind
                 let value = NSDecimalNumber(decimal: Decimal(occurrence.amount) / 100).stringValue

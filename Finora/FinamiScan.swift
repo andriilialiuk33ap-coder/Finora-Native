@@ -280,6 +280,7 @@ private struct ScanTransactionsReview: View {
     @State private var message = ""
     @State private var commonAccount = ""
     @State private var initialized = false
+    @State private var saving = false
     private let kinds: [Kind] = [.expense,.income,.receipt,.refund,.creditDraw,.creditRepayment,.creditRepaymentIncoming,.movementIn,.movementOut,.unclassifiedCredit,.unclassifiedDebit]
     init(photo: ScanPhoto) {
         self.photo = photo
@@ -345,7 +346,7 @@ private struct ScanTransactionsReview: View {
                     FinamiOperationAccountPicker(title: "Рахунок", identifier: "qa.scan.row.account." + row.id, accounts: s.db.accounts.filter { $0.code == row.currency }, selection: $row.account, allowEmpty: true, showsBalances: false, emptyTitle: "Вибрати")
                     if row.kind?.isReportCategory == true {
                         FinamiStringSelection(title: "Категорія", identifier: "qa.scan.row.category." + row.id, options: categories(row).map { FinamiSelectionOption(id: $0, title: $0) }, selection: $row.category, searchable: true)
-                        Button("Запропонувати категорію") { if let k = row.kind { row.category = suggestedCategory(row.note, kind: k, database: s.db) } }
+                        Button("Запропонувати категорію") { if let k = row.kind { row.category = s.smartCategory(row.note, kind: k) } }
                     }
                     if row.kind == .expense, let service = FinamiScanParser.monthlySubscription(row.note) {
                         Label("Ймовірна підписка · " + service, systemImage: "repeat")
@@ -369,7 +370,7 @@ private struct ScanTransactionsReview: View {
                 .onChange(of: row.account) { _ in row.duplicateOverride = false }
                 .onChange(of: row.amount) { _ in row.duplicateOverride = false }
                 .onChange(of: row.note) { _ in row.createMonthlySubscription = false }
-                .onChange(of: row.direction) { _ in row.createMonthlySubscription = false; row.duplicateOverride = false; if let kind = row.kind, kind.isReportCategory { row.category = suggestedCategory(row.note, kind: kind, database: s.db) } else { row.category = "Без категорії" } }
+                .onChange(of: row.direction) { _ in row.createMonthlySubscription = false; row.duplicateOverride = false; if let kind = row.kind, kind.isReportCategory { row.category = s.smartCategory(row.note, kind: kind) } else { row.category = "Без категорії" } }
                 .onChange(of: row.date) { _ in row.dateChecked = false; row.duplicateOverride = false }
             }
             Button { rows.append(ScanTransactionEdit(.init(id: UUID().uuidString, note: "", money: nil, date: nil))) } label: { Label("Додати нерозпізнаний рядок", systemImage: "plus.circle") }.disabled(rows.count >= 100)
@@ -379,17 +380,17 @@ private struct ScanTransactionsReview: View {
                 let chosen = rows.filter(\.chosen)
                 if chosen.isEmpty { Text("Увімкни «Імпортувати цю операцію» для потрібних записів.").font(.caption).foregroundStyle(.secondary) }
                 else { Text("Готово: \(chosen.filter(valid).count) із \(chosen.count). Виправ позначені поля.").font(.caption).foregroundStyle(.secondary) }
-                Button("Імпортувати обрані (\(chosen.count))", action: save).disabled(chosen.isEmpty || chosen.contains { !valid($0) })
+                Button("Імпортувати обрані (\(chosen.count))", action: save).disabled(saving || chosen.isEmpty || chosen.contains { !valid($0) })
                 Text("Однакові рядки того самого скриншота повторно не зберігаються. Інший знімок або виписка можуть вимагати ручної звірки.").font(.caption)
             }
-        }.navigationTitle("Перевірка операцій").onAppear {
+        }.finamiSaving(saving).navigationTitle("Перевірка операцій").onAppear {
             guard !initialized else { return }; initialized = true
             let accounts = s.db.accounts.map { a in
                 (id: a.id, name: a.name, bankName: a.bankName ?? "", currency: a.code, masks: finamiAccountMasks(a))
             }
             for i in rows.indices {
                 if rows[i].rate.isEmpty { rows[i].rate = s.db.currencyPreferences?.usdRate ?? "" }
-                if let kind = rows[i].kind, kind.isReportCategory { rows[i].category = suggestedCategory(rows[i].note, kind: kind, database: s.db) }
+                if let kind = rows[i].kind, kind.isReportCategory { rows[i].category = s.smartCategory(rows[i].note, kind: kind) }
                 if let account = FinamiScanParser.matchingAccount(bank: photo.bank, lines: photo.lines, currency: rows[i].currency, accounts: accounts) {
                     rows[i].account = account
                 }
@@ -398,7 +399,7 @@ private struct ScanTransactionsReview: View {
     }
     private func save() {
         let chosen = rows.filter(\.chosen)
-        guard !chosen.isEmpty, chosen.allSatisfy(valid) else { return }
+        guard !saving, !chosen.isEmpty, chosen.allSatisfy(valid) else { return }
         let batch = UUID().uuidString
         let operations = chosen.compactMap { row -> Operation? in
             guard let k = row.kind, let n = row.uah, let native = row.minor else { return nil }
@@ -412,7 +413,8 @@ private struct ScanTransactionsReview: View {
         let attachmentHash: String?
         do { attachmentHash = try (attach ? photo.image.map { try s.stageScanImage($0) } : nil) }
         catch { message = error.localizedDescription; return }
-        if s.change(forceSnapshot: true, { d in
+        let failed = "Запис не збережено. Перевір повідомлення про помилку."
+        if s.startSaving(forceSnapshot: true, { d in
             d.operations.append(contentsOf: operations)
             for (row, op) in zip(chosen, operations) where row.createMonthlySubscription && row.kind == .expense {
                 guard let name = FinamiScanParser.monthlySubscription(row.note), let amount = row.minor,
@@ -421,6 +423,7 @@ private struct ScanTransactionsReview: View {
                 var subscription = SubscriptionRecord()
                 subscription.name = name; subscription.amount = amount; subscription.currency = row.currency
                 subscription.period = .month; subscription.next = next
+                subscription.billingDay = FinamiRecurrence.dayToKeep(nil, for: row.date)
                 subscription.payments = [.init(date: row.date, amount: amount, currency: row.currency, through: next)]
                 d.subscriptions = (d.subscriptions ?? []) + [subscription]
                 let record = FinamiPaidRecord(paymentID: subscription.id, scheduledDate: row.date, paidDate: row.date, amount: amount, currency: row.currency, accountID: row.account, operationID: op.id)
@@ -430,7 +433,10 @@ private struct ScanTransactionsReview: View {
                 var hashes = d.scanFileHashes ?? [:]; hashes[photo.id] = attachmentHash; d.scanFileHashes = hashes
                 d.scanImages?.removeValue(forKey: photo.id)
             }
-        }) { dismiss() } else { message = "Запис не збережено. Перевір повідомлення про помилку." }
+        }, completion: { saved in
+            saving = false
+            if saved { dismiss() } else { message = failed }
+        }) { saving = true } else { message = failed }
     }
 }
 private struct ScanInstallmentReview: View {
@@ -605,7 +611,7 @@ private struct ScanInstallmentReview: View {
                 Button(targetID.isEmpty ? "Додати розстрочку" : "Оновити договір") { save() }
                     .disabled(!valid || busy).accessibilityIdentifier("qa.scan.save.installment")
             }
-        }.navigationTitle("Перевірка розстрочки").onChange(of: targetID) { id in
+        }.finamiSaving(busy).navigationTitle("Перевірка розстрочки").onChange(of: targetID) { id in
             duplicateOverride = false; checked = false; dateChecked = false; useSchedule = false; replaceSchedule = false
             if let old = existing.first(where: { $0.id == id }) {
                 if name.isEmpty { name = old.name }; if total.isEmpty { total = amountText(old.target) }; if remaining.isEmpty { remaining = amountText(old.remaining) }; if monthly.isEmpty { monthly = amountText(old.monthly) }
@@ -662,12 +668,13 @@ private struct ScanInstallmentReview: View {
         switch field { case .total: total = amountText(value); case .remaining: remaining = amountText(value); case .monthly: monthly = amountText(value) }
     }
     private func save() {
-        guard valid, let t = bankMinor(total), let r = bankMinor(remaining), let m = bankMinor(monthly) else { return }
+        guard !busy, valid, let t = bankMinor(total), let r = bankMinor(remaining), let m = bankMinor(monthly) else { return }
         busy = true
         let previous = existing.first { $0.id == targetID }
         var o = previous ?? Obligation(kind: .installment)
         o.name = name.trimmingCharacters(in: .whitespacesAndNewlines); o.target = t; o.paid = t-r; o.monthly = m; o.due = due; o.scanFingerprint = photo.id
         if let previous, previous.paid != o.paid || previous.monthly != o.monthly || previous.due != o.due { o.currentDuePaid = nil }
+        if let previous, previous.due != o.due { o.dueDay = nil }
         if scanDraft.pumbParts, let next = scanDraft.nextAmount, next > 0, due == scanDraft.bankNextDue, next < min(m, r), m - next <= o.paid { o.currentDuePaid = m - next }
         else if scanDraft.pumbParts { o.currentDuePaid = nil }
         if hasBankFacts && keepBankFacts {
@@ -698,14 +705,16 @@ private struct ScanInstallmentReview: View {
         let attachmentHash: String?
         do { attachmentHash = try (attach ? photo.image.map { try s.stageScanImage($0) } : nil) }
         catch { busy = false; s.error = error.localizedDescription; return }
-        if s.change(forceSnapshot: true, { d in
+        let started = s.startSaving(forceSnapshot: true, { d in
             if let i = d.obligations.firstIndex(where: { $0.id == o.id }) { d.obligations[i] = o } else { d.obligations.append(o) }
             if let attachmentHash {
                 var hashes = d.scanFileHashes ?? [:]; hashes[photo.id] = attachmentHash; d.scanFileHashes = hashes
                 d.scanImages?.removeValue(forKey: photo.id)
             }
             var reminders = d.reminders ?? []; let ids = Set(changed.map(\.id)); reminders.removeAll { ids.contains($0.id) }; reminders.append(contentsOf: changed); d.reminders = reminders
-        }) {
+        }, completion: { saved in
+            busy = false
+            guard saved else { return }
             if learnLabels, photo.sourceIDs == nil, let bank = photo.bank {
                 let finalValues: [FinamiOCRField: Int64] = [.total: t, .remaining: r, .monthly: m]
                 for (field, raw) in training where FinamiScanParser.installmentCandidateAmount(raw) == finalValues[field] {
@@ -715,18 +724,10 @@ private struct ScanInstallmentReview: View {
                     FinamiOCRLayoutMemory.learn(bank: bank, regions: photo.ocrRegions, chosen: region, field: field)
                 }
             }
-            let reminders = changed
-            Task { @MainActor in
-                for item in reminders {
-                    ReminderScheduler.cancel(item)
-                    do { try await ReminderScheduler.schedule(item) } catch {
-                        s.change { d in if let i = d.reminders?.firstIndex(where: { $0.id == item.id }) { d.reminders?[i].enabled = false } }
-                        s.error = "Договір збережено, нагадування не встановлено: " + error.localizedDescription
-                    }
-                }
-                busy = false; dismiss()
-            }
-        } else { busy = false }
+            // The notifications follow the saved reminders by themselves, also after a failure.
+            dismiss()
+        })
+        if !started { busy = false }
     }
 }
 struct FinamiScanAttachment: View {
@@ -760,18 +761,23 @@ private struct ScanBalanceReview: View {
         guard let x = bankMinor(own), let y = bankMinor(used) else { return nil }
         return CardPosition.netFrom(own: x, used: y)
     }
-    private var opening: Int64? {
-        guard let a = account, let value = proposed else { return nil }
-        let next = value - (s.nativeBalance(a) - a.opening)
-        return abs(next) <= 1_000_000_000_000 ? next : nil
+    @State private var saving = false
+    private func shown(_ amount: Int64, _ a: Account) -> String { s.accountMasked(a.id) ? "••••" : s.visibleMoney(amount, a.code) }
+    @ViewBuilder private func result(_ value: Int64, _ a: Account) -> some View {
+        // The bank knows nothing about operations that are recorded for later, but the cards of Finami include them.
+        let current = s.balance(a, at: Date()), later = s.nativeBalance(a) - current
+        LabeledContent("Новий чистий баланс", value: shown(value, a))
+        LabeledContent("Різниця", value: shown(value - current, a))
+        if later != 0 { LabeledContent("Разом із майбутніми операціями", value: shown(value + later, a)) }
     }
-    private var valid: Bool { confirmed && opening != nil && (!changeLimit || (account?.isCredit == true && (bankMinor(limit) ?? -1) >= 0)) }
+    private var proposedValid: Bool { proposed.map { (-1_000_000_000_000...1_000_000_000_000).contains($0) } ?? false }
+    private var valid: Bool { confirmed && account != nil && proposedValid && (!changeLimit || (account?.isCredit == true && (bankMinor(limit) ?? -1) >= 0)) }
     var body: some View {
         Form {
             ScanSourceSection(photo: photo)
             Section("Рахунок для звірки") {
                 FinamiOperationAccountPicker(title: "Рахунок", identifier: "qa.scan.balance.account", accounts: s.db.accounts, selection: $accountID, allowEmpty: true, showsBalances: false, emptyTitle: "Вибрати")
-                if let a = account { LabeledContent("Поточний чистий баланс Finami", value: s.visibleMoney(s.nativeBalance(a), a.code)) }
+                if let a = account { LabeledContent("Чистий баланс Finami на зараз", value: shown(s.balance(a, at: Date()), a)) }
             }
             if let a = account {
                 Section("Фактичні дані банку · \(a.code)") {
@@ -782,16 +788,17 @@ private struct ScanBalanceReview: View {
                         Text("На одному чистому балансі власні кошти або борг мають бути нульовими.").font(.caption)
                     } else { FinamiField("Чистий баланс (+ кошти / − борг)", text: $net, keyboard: .numbersAndPunctuation) }
                     if a.isCredit { Toggle("Оновити кредитний ліміт", isOn: $changeLimit); if changeLimit { FinamiField("Кредитний ліміт", text: $limit, keyboard: .decimalPad) } }
-                    if let value = proposed { LabeledContent("Новий чистий баланс", value: s.visibleMoney(value, a.code)); LabeledContent("Різниця", value: s.visibleMoney(value-s.nativeBalance(a), a.code)) }
+                    if let value = proposed, proposedValid { result(value, a) }
                     Text("Невикористаний кредит і загальна доступна сума не є власними коштами. Значення «доступно» не підставляється автоматично.").font(.caption)
                 }
                 Section {
                     Toggle("Перевірив валюту та актуальність скриншота", isOn: $confirmed)
                     Button("Скоригувати залишок", action: save).disabled(!valid)
+                    if let a = account, a.reconciliationDate != nil { Text("Цей рахунок має контрольний баланс, тому його буде оновлено на поточний момент.").font(.caption) }
                     Text("Це коригування початкового залишку з урахуванням записаної історії. Воно не створює дохід або витрату. Старі скриншоти можуть спотворити актуальний баланс.").font(.caption)
                 }
             }
-        }.navigationTitle("Звірка зі скриншота")
+        }.finamiSaving(saving).navigationTitle("Звірка зі скриншота")
             .onChange(of: accountID) { _ in
                 confirmed = false; changeLimit = false; mode = "net"; net = ""; own = ""; used = ""; limit = ""
                 guard let a = account else { return }
@@ -803,11 +810,10 @@ private struct ScanBalanceReview: View {
             }.onChange(of: mode) { _ in confirmed = false }.onChange(of: net) { _ in confirmed = false }.onChange(of: own) { _ in confirmed = false }.onChange(of: used) { _ in confirmed = false }.onChange(of: limit) { _ in confirmed = false }.onChange(of: changeLimit) { _ in confirmed = false }
     }
     private func save() {
-        guard valid, let next = opening, let a = account else { return }
-        if s.change({ d in
-            guard let i = d.accounts.firstIndex(where: { $0.id == a.id }) else { return }
-            d.accounts[i].opening = next
-            if changeLimit { d.accounts[i].creditLimit = bankMinor(limit) }
-        }) { dismiss() }
+        guard !saving, valid, let net = proposed, let a = account else { return }
+        saving = s.perform(.correctBalance(a, net: net, date: Date(), limit: changeLimit ? bankMinor(limit) : nil)) { saved in
+            saving = false
+            if saved { dismiss() }
+        }
     }
 }

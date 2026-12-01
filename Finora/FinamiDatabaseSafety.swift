@@ -98,6 +98,7 @@ enum FinamiDatabaseSafety {
             if let u = r.obligationUndo {
                 try add(u.beforePaid); try add(u.afterPaid); try add(u.beforeProgress ?? 0); try add(u.afterProgress ?? 0)
                 try add(u.target); try add(u.monthly); try date(u.beforeDue); try date(u.afterDue)
+                for day in [u.dueDay?.before, u.dueDay?.after].compactMap({ $0 }) { guard (1...31).contains(day) else { throw Failure.date } }
                 for rows in [u.beforeSchedule, u.afterSchedule].compactMap({ $0 }) {
                     guard rows.count <= 600 else { throw Failure.structure }
                     for row in rows { try add(row.amount); try date(row.date) }
@@ -107,8 +108,16 @@ enum FinamiDatabaseSafety {
         for r in db.exchangeDiary ?? [] { try add(r.units); try add(r.fee); try add(r.orderUAH); try add(r.receivedUAH); try date(r.date) }
         for r in db.partnerGroups ?? [] { try add(r.limit); try add(r.prepaid) }
         for r in (db.balanceObservations ?? [:]).values { try add(r.available); try date(r.date) }
+        // Invalid lessons are already left out while reading. This stops the app from ever writing one.
+        guard db.captureLessons?.isValid ?? true else { throw Failure.structure }
         try add(db.budget)
         for v in db.limits.values { try add(v) }
-        if let p = db.forecast { try add(p.expected); try add(p.planned); try add(p.reserve); try add(p.daily ?? 0) }
+        if let p = db.forecast {
+            try add(p.expected); try add(p.planned); try add(p.reserve); try add(p.daily ?? 0); try add(p.weekend ?? 0)
+            let incomes = p.incomes ?? []
+            guard incomes.count <= 100 else { throw Failure.structure }
+            try unique(incomes.map(\.id))
+            for income in incomes { try add(income.amount); try date(income.date) }
+        }
     }
 }

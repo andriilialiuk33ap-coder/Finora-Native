@@ -18,10 +18,28 @@ enum FinamiDesign: String, CaseIterable, Identifiable {
     case softGlass = "Original Soft Glass"
     case sapphireBlue = "Original Sapphire Blue"
     case obsidianBlack = "Original Obsidian Black"
+    case dailyLimit = "Daily Limit", walletStack = "Wallet Stack"
+    // Designs with their own home screen and dock.
+    static let ownHomes: [Self] = [.dailyLimit, .walletStack]
+    var hasOwnHome: Bool { Self.ownHomes.contains(self) }
+    // Four tabs around a centred "+". Reports open from the home screen and from «Ще».
+    var reportsInMenu: Bool { usesConceptLayout && !hasOwnHome }
+    var title: String {
+        switch self {
+        case .dailyLimit: return "Ліміт дня"
+        case .walletStack: return "Гаманець"
+        case .darkClassic: return "Original · Classic"
+        default: return rawValue.replacingOccurrences(of: "Original ", with: "")
+        }
+    }
     var isOriginalNext: Bool { Self.originalNext.contains(self) }
     static let originalNext: [Self] = [.neoClassic, .graphitePro, .softGlass, .sapphireBlue, .obsidianBlack]
-    var usesConceptLayout: Bool { isOriginalNext || [.finamiCrimson, .auroraGlass, .bentoFocus].contains(self) }
-    static let approved: [Self] = [.darkClassic] + originalNext + [.finamiCrimson, .auroraGlass, .bentoFocus]
+    static let branded: [Self] = [.finamiCrimson, .auroraGlass, .bentoFocus]
+    var usesConceptLayout: Bool { isOriginalNext || hasOwnHome || Self.branded.contains(self) }
+    static let approved: [Self] = [.darkClassic] + originalNext + branded + ownHomes
+    // The owner's choice for the first row of the gallery. Every other approved design stays available below it.
+    static let primary: [Self] = [.dailyLimit, .walletStack, .darkClassic, .bentoFocus, .finamiCrimson]
+    static let others: [Self] = approved.filter { !primary.contains($0) }
     static let simplicity: [Self] = [.midnightBlue,.amethyst,.warmSand,.carbonRed,.nordicWhite]
     static let revolution: [Self] = [.blackTitanium,.digitalBank,.compactPro,.liquidGlass,.emeraldAnalytics,.whiteStudio]
     static let featured: [Self] = [.darkClassic,.graphiteGlass,.premiumNeon,.cleanLight]
@@ -33,6 +51,8 @@ enum FinamiDesign: String, CaseIterable, Identifiable {
         case .softGlass: return finamiAdaptivePaletteColor(light: 0xA13F5A, dark: 0xEE9CB4)
         case .sapphireBlue: return finamiAdaptivePaletteColor(light: 0x215CA8, dark: 0x75B6FF)
         case .obsidianBlack: return finamiAdaptivePaletteColor(light: 0x505A69, dark: 0xD3D8E1)
+        case .dailyLimit: return finamiAdaptivePaletteColor(light: 0x1C6544, dark: 0x6FCF9F)
+        case .walletStack: return finamiAdaptivePaletteColor(light: 0x5B2E5E, dark: 0xE8B445)
         case .finamiCrimson: return Color(red:0.88,green:0.07,blue:0.29)
         case .auroraGlass: return Color(red:0.30,green:0.30,blue:0.83)
         case .bentoFocus: return Color(red:0.12,green:0.66,blue:0.46)
@@ -71,6 +91,8 @@ enum FinamiDesign: String, CaseIterable, Identifiable {
         case .softGlass: return "Перламутр · рожеве скло"
         case .sapphireBlue: return "Сапфір · холодне світло"
         case .obsidianBlack: return "AMOLED · срібло"
+        case .dailyLimit: return "Скільки можна витратити сьогодні"
+        case .walletStack: return "Стопка карток і швидкі дії"
         case .finamiCrimson:return "Світлий · малиновий акцент"
         case .auroraGlass:return "Блакитно-лілові скляні поверхні"
         case .bentoFocus:return "Смарагдові модулі · аналітика"
@@ -172,7 +194,7 @@ struct FinamiCreditSummary: View {
         if !showLimit && !showUsed && !showAvailable { Text("Усі показники приховано").font(.caption) }
         if dashboardSize != .small { Text("Кредит не входить до власних коштів.").font(.caption).foregroundStyle(.secondary) }
     }.padding(dashboardSize == .small ? 5 : dashboardSize == .large ? 20 : 14).frame(maxWidth:.infinity,alignment:.leading).modifier(FinamiCardStyle(tint:.blue)) }
-    func metric(_ name:String,_ amount:Int64,_ color:Color)->some View { FinamiMetric(title:name,value:masked ? "••••" : s.displayed(amount),tint:color).padding(dashboardSize == .small ? 5 : dashboardSize == .large ? 14 : 9).background(color.opacity(0.07),in:RoundedRectangle(cornerRadius:14)) }
+    func metric(_ name:String,_ amount:Int64,_ color:Color)->some View { FinamiMetric(title:name,value:masked || s.aggregatesMasked ? "••••" : s.displayed(amount),tint:color).padding(dashboardSize == .small ? 5 : dashboardSize == .large ? 14 : 9).background(color.opacity(0.07),in:RoundedRectangle(cornerRadius:14)) }
 }
 struct FinamiField: View {
     var title:String; @Binding var text:String; var keyboard:UIKeyboardType
@@ -249,7 +271,7 @@ struct FinamiVoice:View {
     @EnvironmentObject var s:Store;@StateObject private var speech=FinamiSpeech();@State private var draft:Operation?
     @State private var started = false
     @Environment(\.dismiss) private var dismiss
-    var body:some View { NavigationStack { Form { Section {if s.db.preferences?.voiceHideHint != true { HStack(alignment:.top) { Text("Скажи, наприклад: витратив 450 гривень в АТБ.").font(.subheadline); Button { s.changeAppearance { p in p.voiceHideHint=true } } label:{Image(systemName:"xmark.circle.fill")}.buttonStyle(.borderless).accessibilityLabel("Приховати підказку") } } else { Button("Показати підказку") { s.changeAppearance { p in p.voiceHideHint=false } } };Button {if speech.recording{speech.stop()}else{Task{await speech.start()}}} label:{Label(speech.recording ? "Зупинити" : "Почати запис",systemImage:speech.recording ? "stop.circle.fill" : "mic.fill")};if !speech.message.isEmpty {Text(speech.message).foregroundStyle(.orange)};TextEditor(text:$speech.text).frame(minHeight:100);Text("Якщо локальне розпізнавання недоступне, Apple може обробляти мовлення онлайн.").font(.caption)};Button("Підготувати операцію") {speech.stop();let note=speech.text;let kind:Kind=note.lowercased().contains("дохід") || note.lowercased().contains("отримав") ? .income : .expense;let amount=finamiVoiceAmount(note) ?? 0;let account=s.db.accounts.first(where:{!$0.name.isEmpty && $0.code=="UAH" && note.localizedCaseInsensitiveContains($0.name)})?.id ?? s.db.accounts.first(where:{$0.code=="UAH"})?.id ?? cash;draft=Operation(kind:kind,amount:amount,category:suggestedCategory(note,kind:kind,database:s.db),note:note,account:account)}.disabled(speech.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty) }.navigationTitle("Голосовий запис").toolbar { ToolbarItem(placement:.cancellationAction){Button("Закрити"){speech.stop();dismiss()}} }.sheet(item:$draft){OpEditor(original:$0)} }.task { if !started { started=true;await speech.start() } }.onDisappear{speech.stop()} }
+    var body:some View { Form { Section {if s.db.preferences?.voiceHideHint != true { HStack(alignment:.top) { Text("Скажи, наприклад: витратив 450 гривень в АТБ.").font(.subheadline); Button { s.changeAppearance { p in p.voiceHideHint=true } } label:{Image(systemName:"xmark.circle.fill")}.buttonStyle(.borderless).accessibilityLabel("Приховати підказку") } } else { Button("Показати підказку") { s.changeAppearance { p in p.voiceHideHint=false } } };Button {if speech.recording{speech.stop()}else{Task{await speech.start()}}} label:{Label(speech.recording ? "Зупинити" : "Почати запис",systemImage:speech.recording ? "stop.circle.fill" : "mic.fill")};if !speech.message.isEmpty {Text(speech.message).foregroundStyle(.orange)};TextEditor(text:$speech.text).frame(minHeight:100);Text("Якщо локальне розпізнавання недоступне, Apple може обробляти мовлення онлайн.").font(.caption)};Button("Підготувати операцію") {speech.stop();let note=speech.text;let kind:Kind=note.lowercased().contains("дохід") || note.lowercased().contains("отримав") ? .income : .expense;let amount=finamiVoiceAmount(note) ?? 0;let account=s.db.accounts.first(where:{!$0.name.isEmpty && $0.code=="UAH" && note.localizedCaseInsensitiveContains($0.name)})?.id ?? s.db.accounts.first(where:{$0.code=="UAH"})?.id ?? cash;draft=Operation(kind:kind,amount:amount,category:s.smartCategory(note, kind: kind),note:note,account:account)}.disabled(speech.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty) }.navigationTitle("Голосовий запис").sheet(item:$draft){OpEditor(.new($0))}.finamiInSheet("Закрити"){speech.stop();dismiss()}.task { if !started { started=true;await speech.start() } }.onDisappear{speech.stop()} }
 }
 
 struct FinamiBlockSettings:View {

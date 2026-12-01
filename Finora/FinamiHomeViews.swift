@@ -100,17 +100,21 @@ struct Home: View {
       }.padding()
     }.background(Color(uiColor: .systemGroupedBackground)).navigationTitle("Finami").sheet(
       isPresented: $add
-    ) { OpEditor(original: Operation(account: s.db.accounts.first?.id ?? cash)) }
+    ) { OpEditor(.new(Operation(account: s.db.accounts.first?.id ?? cash))) }
   }
 }
 struct Breakdown: View {
   @EnvironmentObject var store: Store
   var ops: [Operation]
   var body: some View {
-    let groups = Dictionary(grouping: ops.filter { $0.expenseValue != 0 }, by: { $0.expenseGroup })
+    let visible = store.aggregatesMasked ? [] : ops
+    let groups = Dictionary(grouping: visible.filter { $0.expenseValue != 0 }, by: { $0.expenseGroup })
       .mapValues { $0.reduce(Int64(0)) { $0 + $1.expenseValue } }.filter { $0.value > 0 }.sorted { $0.value > $1.value }
     let total = groups.reduce(Int64(0)) { $0 + $1.value }
-    if total == 0 {
+    if store.aggregatesMasked {
+      // Even the order of the categories would reveal something about hidden amounts.
+      Text("Частину сум приховано, тому категорії не порівнюються.").font(.caption).foregroundStyle(.secondary)
+    } else if total == 0 {
       Text("Немає витрат за період").foregroundStyle(.secondary)
     } else {
       ForEach(Array(groups.prefix(10).map(\.key)), id: \.self) { key in

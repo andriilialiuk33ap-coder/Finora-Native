@@ -67,8 +67,7 @@ struct FinamiOperationSelection<Value: Hashable>: View {
     private func close() { showing = false }
 
     private var sheetContent: some View {
-        let detents: Set<PresentationDetent> = typeSize.isAccessibilitySize || searchable ? [.large] : [.medium, .large]
-        return NavigationStack {
+        NavigationStack {
             ScrollView { results }
                 .background(finamiScreenBackground(s.db.preferences))
                 .navigationTitle(title)
@@ -79,8 +78,7 @@ struct FinamiOperationSelection<Value: Hashable>: View {
                     }
                 }
         }
-        .presentationDetents(detents)
-        .presentationDragIndicator(.visible)
+        .finamiSheetStyle(large: searchable)
     }
 
     private var results: some View {

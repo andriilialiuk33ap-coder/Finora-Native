@@ -8,6 +8,11 @@ enum FinamiQAFixtures {
         if ProcessInfo.processInfo.arguments.contains("--finami-qa"), ProcessInfo.processInfo.arguments.contains("--finami-qa-reset") {
           if manager.fileExists(atPath:file.path) { try manager.removeItem(at:file) }
           try? manager.removeItem(at:settingsFile)
+          for name in ["FinamiUnfinishedSaves.json", "FinamiReminderSync.json", "FinamiUnfinishedSaves.json.damaged", "FinamiReminderSync.json.damaged"] {
+            try? manager.removeItem(at: file.deletingLastPathComponent().appendingPathComponent(name))
+          }
+          UserDefaults.standard.removeObject(forKey: "finami.wallet.selected")
+          UserDefaults.standard.removeObject(forKey: FinamiExportStamp.key)
           // Only synthetic QA paths are cleared.
           try? manager.removeItem(at: FinamiScanStorage.files(for: file).folder)
           try? manager.removeItem(at: FinamiLocalSnapshots.folder(for: file))
@@ -21,7 +26,7 @@ enum FinamiQAFixtures {
         let manager = FileManager.default
         if ProcessInfo.processInfo.arguments.contains("--finami-qa"), !manager.fileExists(atPath:file.path) {
           if let index = ProcessInfo.processInfo.arguments.firstIndex(of: "--finami-qa-concept"), ProcessInfo.processInfo.arguments.indices.contains(index + 1) {
-            let variants = ["original": "Dark Classic", "crimson": "Finami Crimson", "aurora": "Aurora Glass", "bento": "Bento Focus", "neoClassic": "Original Neo Classic", "graphitePro": "Original Graphite Pro", "softGlass": "Original Soft Glass", "sapphireBlue": "Original Sapphire Blue", "obsidianBlack": "Original Obsidian Black"]
+            let variants = ["original": "Dark Classic", "crimson": "Finami Crimson", "aurora": "Aurora Glass", "bento": "Bento Focus", "neoClassic": "Original Neo Classic", "graphitePro": "Original Graphite Pro", "softGlass": "Original Soft Glass", "sapphireBlue": "Original Sapphire Blue", "obsidianBlack": "Original Obsidian Black", "dailyLimit": "Daily Limit", "wallet": "Wallet Stack"]
             let args = ProcessInfo.processInfo.arguments
             if let name = variants[args[index + 1]] {
                 var p = AppearancePreferences(); p.applyFinamiDesign(name); p.simpleHome = false
@@ -31,9 +36,27 @@ enum FinamiQAFixtures {
                 loaded.preferences = p
                 loaded.accounts = [Account(id: "qa-concept-card", name: "Демо картка", opening: 8000000, accountType: "debit", lastFour: "1234"), Account(id: "qa-concept-cash", name: "Готівка", opening: 465000, accountType: "cash")]
                 loaded.operations = [Operation(kind: .expense, amount: 17900, category: "📺 Підписки", note: "YouTube Premium", account: "qa-concept-card"), Operation(kind: .expense, amount: 13400, category: "🚕 Таксі", note: "Таксі", account: "qa-concept-card"), Operation(kind: .expense, amount: 84200, category: "🛒 Продукти", note: "Продукти", account: "qa-concept-card"), Operation(kind: .income, amount: 200000, category: "💼 Зарплата", account: "qa-concept-card")]
+                if args.contains("--finami-qa-hidden-account") { loaded.accounts[1].hiddenInOverview = true }
+                if args.contains("--finami-qa-masked-account") { loaded.accounts[1].hideAmounts = true }
                 loaded.limits = ["🛒 Продукти": 100000, "🚕 Таксі": 20000, "📺 Підписки": 20000]
                 loaded.obligations = [Obligation(id: "qa-concept-loan", kind: .installment, name: "Ноутбук · демо", target: 1200000, paid: 600000, monthly: 100000, due: Date().addingTimeInterval(3 * 86400))]
                 loaded.subscriptions = [SubscriptionRecord(id: "qa-concept-sub", name: "YouTube Premium", amount: 17900, next: Date().addingTimeInterval(5 * 86400))]
+                if args.contains("--finami-qa-health-fixture") {
+                    // A weekly payment since 1800 has more dates than one answer may contain.
+                    let old = Calendar(identifier: .gregorian).date(from: DateComponents(year: 1800, month: 1, day: 1)) ?? Date()
+                    loaded.subscriptions?.append(SubscriptionRecord(id: "qa-health-old", name: "QA old date", amount: 100, period: .week, next: old))
+                }
+                if args.contains("--finami-qa-cash-fixture") {
+                    // Two months of ordinary spending, and an income recorded with a later date that is not available yet.
+                    let cal = Calendar.current
+                    loaded.operations += (1...70).compactMap { offset in
+                        cal.date(byAdding: .day, value: -offset, to: Date()).map { Operation(kind: .expense, amount: 30000, date: $0, category: "🛒 Продукти", note: "QA Shop", account: "qa-concept-cash") }
+                    }
+                    loaded.accounts[1].opening += 70 * 30000
+                    if let later = cal.date(byAdding: .day, value: 10, to: Date()) {
+                        loaded.operations.append(Operation(id: "qa-cash-later", kind: .income, amount: 5000000, date: later, category: "💼 Зарплата", note: "QA Later income", account: "qa-concept-card"))
+                    }
+                }
                 loaded.budget = 180000
                 loaded.dashboard = [.ownFunds, .accounts, .subscriptions, .installments, .categories, .recent, .cashflow, .budget, .statistics, .fees, .savings].map { DashboardItem(kind: $0, enabled: true, size: .medium) }
             }

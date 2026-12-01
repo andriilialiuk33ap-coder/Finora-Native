@@ -15,9 +15,10 @@ import WidgetKit
             return
         }
         let own = store.includedAccounts.filter { $0.code == "UAH" && $0.hideAmounts != true && $0.hiddenInAccounts != true && $0.hiddenInOverview != true }.reduce(Int64(0)) { $0 + store.ownFunds($1) }
-        let first = store.upcomingPayments.first
-        let payment = first.flatMap { item in
-            FinamiWidgetPrivacyPolicy.showsPayment(subscription: item.subscription, id: item.id, hiddenSubscriptions: store.db.preferences?.designHiddenSubscriptions ?? []) ? item : nil
+        // A hidden subscription is skipped, not shown as if there were no payments at all.
+        let hiddenSubscriptions = store.db.preferences?.designHiddenSubscriptions ?? []
+        let payment = store.upcomingPayments.first { item in
+            FinamiWidgetPrivacyPolicy.showsPayment(subscription: item.subscription, id: item.id, hiddenSubscriptions: hiddenSubscriptions)
         }
         let prefs = store.db.preferences ?? .init()
         let snapshot = FinamiWidgetSnapshot(ownUAH: own, dueAmount: payment?.amount, dueCurrency: payment?.currency, dueDate: payment?.date, updated: Date(), appearance: prefs.design, accent: prefs.designAccent)

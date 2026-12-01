@@ -34,6 +34,8 @@ func monthName(_ d: Date) -> String {
           guard !shortcutsRegistered else { return }
           shortcutsRegistered = true
           FinamiShortcuts.updateAppShortcutParameters()
+          if UIApplication.shared.applicationState != .background { store.reportUnfinishedSaves() }
+          store.synchronizeReminders { await ReminderScheduler.refreshShortMonths(store.db.reminders ?? []) }
         } }
       }.onOpenURL { url in
           guard url.scheme == "finami-widget", let host = url.host, ["balance","payments","quick","planning"].contains(host) else { return }
@@ -59,6 +61,7 @@ struct Root: View {
   @State private var tab = 0
   @State private var tabResets = Array(repeating: 0, count: 5)
   @State private var widgetAdd = false
+  @State private var quickActions = false
   @State private var conceptVoice = false
   @State private var conceptScan = false
   @State private var conceptExtra: FinamiConceptExtraAction?
@@ -73,6 +76,42 @@ struct Root: View {
     if action == "planning" { tab = 0; widgetPlanning = true }
   }
   private func updateWidgets() { FinamiWidgetBridge.update(store:store,enabled:widgetShare,locked:lockEnabled) }
+  // Closes the tab's opened screens or scrolls it to the top. Rebuilding the tab, which clears its
+  // search and filters, is only a fallback for an unknown navigation controller.
+  private func reselect(_ index: Int) {
+    if !FinamiTabStacks.shared.reselect(index) { tabResets[index] += 1 }
+  }
+  private func phaseChanged(_ p: ScenePhase) {
+    if p == .background && lockEnabled {
+      cancelAuthentication()
+      unlocked = false; keyboardVisible = false
+      widgetAdd = false; quickActions = false; conceptVoice = false; conceptScan = false; conceptExtra = nil; widgetCalendar = false; widgetPlanning = false
+    }
+    if p == .background { FinamiCaptureBackground.schedule() }
+    if p == .active { updateWidgets(); store.reportUnfinishedSaves(); store.synchronizeReminders() }
+  }
+  private var tabs: some View {
+    TabView(selection: $tab) {
+      NavigationStack { Group { if store.db.preferences?.simpleHome == true { FinamiSimpleHome() } else { CustomDashboard() } }.finamiTabStack(0) }.toolbar(.hidden, for: .tabBar).tabItem { Label(store.db.preferences?.homeTitle ?? "Головна", systemImage: "house.fill") }.id("tab-0-\(tabResets[0])").tag(0)
+      NavigationStack { Operations().toolbar { NavigationLink { FinamiGlobalSearch() } label: { Image(systemName:"magnifyingglass") }.accessibilityLabel("Пошук Finami") }.finamiTabStack(1) }.toolbar(.hidden, for: .tabBar).tabItem {
+        Label("Операції", systemImage: "arrow.left.arrow.right")
+      }.id("tab-1-\(tabResets[1])").tag(1)
+      NavigationStack { Accounts().toolbar { NavigationLink { FinamiGlobalSearch() } label: { Image(systemName:"magnifyingglass") }.accessibilityLabel("Пошук Finami") }.finamiTabStack(2) }.toolbar(.hidden, for: .tabBar).tabItem {
+        Label("Рахунки", systemImage: "wallet.pass.fill")
+      }.id("tab-2-\(tabResets[2])").tag(2)
+      NavigationStack { Group { if store.privateAmounts { FinamiPrivacyNotice() } else { Reports().toolbar { NavigationLink { FinamiGlobalSearch() } label: { Image(systemName:"magnifyingglass") }.accessibilityLabel("Пошук Finami") } } }.finamiTabStack(3) }.toolbar(.hidden, for: .tabBar).tabItem { Label("Звіти", systemImage: "chart.bar.xaxis") }.id("tab-3-\(tabResets[3])").tag(3)
+      NavigationStack { More().finamiTabStack(4) }.toolbar(.hidden, for: .tabBar).tabItem { Label("Ще", systemImage: "ellipsis.circle") }.id("tab-4-\(tabResets[4])").tag(4)
+    }.toolbar(.hidden, for: .tabBar)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .environment(\.finamiShell, FinamiShellActions(add: { quickActions = true }, selectTab: { tab = $0 }))
+  }
+  @ViewBuilder private var dock: some View {
+    if let design = FinamiDesign(rawValue: store.db.preferences?.design ?? ""), design.usesConceptLayout {
+      FinamiConceptNavigation(selection: $tab, showingActions: $quickActions, homeTitle: store.db.preferences?.homeTitle ?? "Головна", accent: navigationAccent, onAdd: { widgetAdd = true }, onVoice: { conceptVoice = true }, onScan: { conceptScan = true }, onExtra: { conceptExtra = $0 }, onReselect: { reselect($0) })
+    } else {
+      FinamiFusionCrystal(selection: $tab, homeTitle: store.db.preferences?.homeTitle ?? "Головна", accent: navigationAccent, lowEffects: store.db.preferences?.designLowEffects == true, onReselect: { reselect($0) })
+    }
+  }
   var body: some View {
     Group {
       if lockEnabled && !unlocked {
@@ -86,29 +125,10 @@ struct Root: View {
         FinamiRecoveryView()
       } else {
         VStack(spacing: 0) {
-        TabView(selection: $tab) {
-          NavigationStack { if store.db.preferences?.simpleHome == true { FinamiSimpleHome() } else { CustomDashboard() } }.toolbar(.hidden, for: .tabBar).tabItem { Label(store.db.preferences?.homeTitle ?? "Головна", systemImage: "house.fill") }.id("tab-0-\(tabResets[0])").tag(0)
-          NavigationStack { Operations().toolbar { NavigationLink { FinamiGlobalSearch() } label: { Image(systemName:"magnifyingglass") }.accessibilityLabel("Пошук Finami") } }.toolbar(.hidden, for: .tabBar).tabItem {
-            Label("Операції", systemImage: "arrow.left.arrow.right")
-          }.id("tab-1-\(tabResets[1])").tag(1)
-          NavigationStack { Accounts().toolbar { NavigationLink { FinamiGlobalSearch() } label: { Image(systemName:"magnifyingglass") }.accessibilityLabel("Пошук Finami") } }.toolbar(.hidden, for: .tabBar).tabItem {
-            Label("Рахунки", systemImage: "wallet.pass.fill")
-          }.id("tab-2-\(tabResets[2])").tag(2)
-          NavigationStack { if store.privateAmounts { FinamiPrivacyNotice() } else { Reports().toolbar { NavigationLink { FinamiGlobalSearch() } label: { Image(systemName:"magnifyingglass") }.accessibilityLabel("Пошук Finami") } } }.toolbar(.hidden, for: .tabBar).tabItem { Label("Звіти", systemImage: "chart.bar.xaxis") }.id("tab-3-\(tabResets[3])").tag(3)
-          NavigationStack { More() }.toolbar(.hidden, for: .tabBar).tabItem { Label("Ще", systemImage: "ellipsis.circle") }.id("tab-4-\(tabResets[4])").tag(4)
-        }.toolbar(.hidden, for: .tabBar)
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          tabs
           // Reserve layout space rather than overlaying a nested bottom inset.
-          if !keyboardVisible {
-            if let design = FinamiDesign(rawValue: store.db.preferences?.design ?? ""), design.usesConceptLayout {
-              FinamiConceptNavigation(selection: $tab, homeTitle: store.db.preferences?.homeTitle ?? "Головна", accent: navigationAccent, onAdd: { widgetAdd = true }, onVoice: { conceptVoice = true }, onScan: { conceptScan = true }, onExtra: { conceptExtra = $0 }, onReselect: { index in tabResets[index] += 1 })
-            } else {
-            FinamiFusionCrystal(selection: $tab, homeTitle: store.db.preferences?.homeTitle ?? "Головна", accent: navigationAccent, lowEffects: store.db.preferences?.designLowEffects == true, onReselect: { index in tabResets[index] += 1 })
-            }
-          }
+          if !keyboardVisible { dock }
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardVisible = true }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardVisible = false }
         .task(id: phase) {
           guard phase == .active else {return}
           do { try await Task.sleep(nanoseconds: 350_000_000) } catch { return }
@@ -120,36 +140,34 @@ struct Root: View {
       }
     }.overlay {
       if phase != .active && (hideAppSwitcher || lockEnabled) {
-        ZStack { Color(uiColor:.systemBackground).ignoresSafeArea(); VStack(spacing:12){Image(systemName:"lock.shield.fill").font(.largeTitle);Text("Finami").font(.title.bold())} }.accessibilityHidden(true)
+        FinamiPrivacyCover()
       }
-    }.onAppear { updateWidgets(); routeWidget() }
+    }.modifier(FinamiKeyboardObserver(visible: $keyboardVisible))
+      .modifier(FinamiPrivacyShieldModifier(enabled: hideAppSwitcher || lockEnabled, locked: lockEnabled && !unlocked))
+      .onAppear { updateWidgets(); routeWidget() }
       .onChange(of: store.databaseVersion) { _ in updateWidgets() }
       .onChange(of: widgetShare) { _ in updateWidgets() }
       .onChange(of: lockEnabled) { enabled in if !enabled { cancelAuthentication(); unlocked = false }; updateWidgets() }
       .onChange(of: unlocked) { _ in routeWidget() }
       .onChange(of: store.widgetRoute) { _ in routeWidget() }
-      .sheet(isPresented: $widgetAdd) { OpEditor(original: Operation(category: "Без категорії", account: store.db.accounts.first?.id ?? cash)).environmentObject(store) }
+      .sheet(isPresented: $widgetAdd) { OpEditor(.new(Operation(category: "Без категорії", account: store.db.accounts.first?.id ?? cash))).environmentObject(store) }
       .sheet(isPresented: $conceptVoice) { FinamiVoice().environmentObject(store) }
       .sheet(isPresented: $conceptScan) {
-        NavigationStack {
-          FinamiScanView().toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Закрити") { conceptScan = false } }
-          }
-        }.environmentObject(store)
+        FinamiScanView().finamiInSheet("Закрити") { conceptScan = false }.environmentObject(store)
       }
       .sheet(item: $conceptExtra) { action in
         Group {
           switch action {
-          case .transfer: OpEditor(original: Operation(kind: .transfer, category: "Без категорії", account: store.db.accounts.first?.id ?? cash))
-          case .installment: ObligationEditor(original: Obligation(kind: .installment))
-          case .subscription: SubscriptionEditor(original: SubscriptionRecord())
-          case .goal: ObligationEditor(original: Obligation(kind: .goal))
+          case .transfer: OpEditor(.new(Operation(kind: .transfer, category: "Без категорії", account: store.db.accounts.first?.id ?? cash)))
+          case .installment: ObligationEditor(.new(Obligation(kind: .installment)))
+          case .subscription: SubscriptionEditor(.new(SubscriptionRecord()))
+          case .goal: ObligationEditor(.new(Obligation(kind: .goal)))
           }
         }.environmentObject(store)
       }
-      .sheet(isPresented: $widgetCalendar) { NavigationStack { CalendarView().toolbar { ToolbarItem(placement:.cancellationAction) { Button("Готово") { widgetCalendar = false } } } }.environmentObject(store) }
-      .sheet(isPresented: $widgetPlanning) { NavigationStack { FinamiPlanningView().toolbar { ToolbarItem(placement:.cancellationAction) { Button("Готово") { widgetPlanning=false } } } }.environmentObject(store) }
-      .onChange(of: phase) { p in if p == .background && lockEnabled { cancelAuthentication(); unlocked = false; widgetAdd = false; conceptVoice = false; conceptScan = false; conceptExtra = nil; widgetCalendar = false; widgetPlanning = false }; if p == .background { FinamiCaptureBackground.schedule() }; if p == .active { updateWidgets() } }.alert(
+      .sheet(isPresented: $widgetCalendar) { CalendarView().finamiInSheet { widgetCalendar = false }.environmentObject(store) }
+      .sheet(isPresented: $widgetPlanning) { FinamiPlanningView().finamiInSheet { widgetPlanning = false }.environmentObject(store) }
+      .onChange(of: phase) { p in phaseChanged(p) }.alert(
       "Finami",
       isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })
     ) {

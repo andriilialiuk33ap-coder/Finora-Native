@@ -1,5 +1,24 @@
 import SwiftUI
 
+/// The main amount of an account card, with the same field settings and privacy rules in every design.
+struct FinamiAccountFigure {
+    let title: String
+    let amount: Int64
+    let hidden: Bool
+}
+@MainActor extension Store {
+    func accountFigure(_ account: Account, mode: String = "all", masked: Bool) -> FinamiAccountFigure? {
+        let fields = Set(account.cardOptions?.fields ?? db.preferences?.homeAccountFields ?? ["own", "limit", "used", "available", "currency", "type"])
+        guard let field = FinamiDesignPolicy.primaryField(fields: fields, credit: account.isCredit, mode: mode) else { return nil }
+        let hidden = masked || privateAmounts || account.hideAmounts == true || (field == "own" ? db.preferences?.accountsHideOwn == true : db.preferences?.accountsHideCredit == true)
+        switch field {
+        case "limit": return .init(title: "Кредитний ліміт", amount: account.limit, hidden: hidden)
+        case "used": return .init(title: "Використано", amount: debt(account), hidden: hidden)
+        case "available": return .init(title: "Доступний кредит", amount: unusedCredit(account), hidden: hidden)
+        default: return .init(title: account.isCredit ? "Власні кошти" : "Баланс", amount: account.isCredit ? ownFunds(account) : nativeBalance(account), hidden: hidden)
+        }
+    }
+}
 struct FinamiConceptAccountRow: View {
     @EnvironmentObject private var s: Store
     let account: Account
@@ -11,17 +30,10 @@ struct FinamiConceptAccountRow: View {
     private var fields: Set<String> {
         Set(account.cardOptions?.fields ?? s.db.preferences?.homeAccountFields ?? ["own", "limit", "used", "available", "currency", "type"])
     }
-    private var field: String? { FinamiDesignPolicy.primaryField(fields: fields, credit: account.isCredit, mode: mode) }
-    private var hide: Bool {
-        masked || s.privateAmounts || account.hideAmounts == true || (field == "own" ? s.db.preferences?.accountsHideOwn == true : s.db.preferences?.accountsHideCredit == true)
-    }
-    private var metric: (String, Int64) {
-        switch field {
-        case "limit": return ("Кредитний ліміт", account.limit)
-        case "used": return ("Використано", s.debt(account))
-        case "available": return ("Доступний кредит", s.unusedCredit(account))
-        default: return account.isCredit ? ("Власні кошти", s.ownFunds(account)) : ("Баланс", s.nativeBalance(account))
-        }
+    private var figure: FinamiAccountFigure? { s.accountFigure(account, mode: mode, masked: masked) }
+    // Joined from the parts that exist, so a hidden type no longer leaves a separator at the start.
+    private var subtitle: String {
+        [fields.contains("type") ? account.typeName : nil, account.lastFour.map { "•• " + $0 } ?? (fields.contains("currency") ? account.code : nil)].compactMap { $0 }.joined(separator: " · ")
     }
     @ViewBuilder var body: some View {
         if compact {
@@ -30,9 +42,9 @@ struct FinamiConceptAccountRow: View {
                     Image(systemName: account.accountType == "cash" || account.id == cash ? "banknote" : "creditcard.fill").foregroundStyle(accent)
                     Text(account.name).font(.caption.weight(.semibold)).lineLimit(2)
                 }
-                if field != nil {
-                    Text(hide ? "••••" : s.visibleMoney(metric.1, account.code)).font(.subheadline.weight(.semibold)).monospacedDigit().minimumScaleFactor(0.65)
-                    Text(metric.0).font(.caption2).foregroundStyle(.secondary)
+                if let figure {
+                    Text(figure.hidden ? "••••" : s.visibleMoney(figure.amount, account.code)).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
+                    Text(figure.title).font(.caption2).foregroundStyle(.secondary)
                 }
             }.frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).contentShape(Rectangle())
         } else {
@@ -44,14 +56,14 @@ struct FinamiConceptAccountRow: View {
             }.frame(width: 43, height: 29).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(account.name).font(.subheadline.weight(.semibold))
-                Text((fields.contains("type") ? account.typeName : "") + (account.lastFour.map { " · •• " + $0 } ?? (fields.contains("currency") ? " · " + account.code : ""))).font(.caption2).foregroundStyle(.secondary)
+                if !subtitle.isEmpty { Text(subtitle).font(.caption2).foregroundStyle(.secondary) }
             }
             Spacer(minLength: 4)
-            if field != nil {
+            if let figure {
                 VStack(alignment: .trailing, spacing: 3) {
-                    Text(hide ? "••••" : s.visibleMoney(metric.1, account.code)).font(.subheadline.weight(.semibold)).monospacedDigit().minimumScaleFactor(0.7)
-                    Text(metric.0).font(.caption2).foregroundStyle(.secondary)
-                }
+                    Text(figure.hidden ? "••••" : s.visibleMoney(figure.amount, account.code)).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                    Text(figure.title).font(.caption2).foregroundStyle(.secondary)
+                }.layoutPriority(1)
             }
             Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
         }.frame(minHeight: 48).contentShape(Rectangle())

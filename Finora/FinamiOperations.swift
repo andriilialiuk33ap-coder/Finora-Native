@@ -70,7 +70,7 @@ struct Operations: View {
   @EnvironmentObject var s: Store
   @State private var search = ""
   @State private var settledSearch = ""
-  @State private var edit: Operation?
+  @State private var edit: FinamiEdit<Operation>?
   @State private var operationSettings = false
   @State private var batchCategories = false
   var filter: String { s.db.preferences?.operationsFilter ?? "all" }
@@ -110,7 +110,7 @@ struct Operations: View {
   }
 
   func action(_ kind: Kind, _ title: String, _ icon: String, _ tint: Color) -> some View {
-    Button { edit = Operation(kind: kind, account: s.db.accounts.first?.id ?? cash) } label: {
+    Button { edit = .new(Operation(kind: kind, account: s.db.accounts.first?.id ?? cash)) } label: {
       VStack(spacing: 6) { FinamiIconTile(icon: icon, tint: tint, side: 40); Text(title).font(.caption.weight(.medium)) }.frame(maxWidth: .infinity).padding(.vertical, 6)
     }.buttonStyle(.plain)
   }
@@ -118,37 +118,46 @@ struct Operations: View {
     let style = s.db.preferences?.designStyle(for: "operations")
     return LazyVStack(spacing: style == "merchantCards" ? 6 : 0) {
       ForEach(values) { o in
-        Button { edit = o } label: { OperationRow(o: o).padding(.vertical, style == "compactLedger" ? 4 : s.db.preferences?.modernCompactSpacing == true ? 7 : 12).padding(.horizontal, 12).contentShape(Rectangle()) }.buttonStyle(.plain)
+        Button { edit = .saved(o) } label: { OperationRow(o: o).padding(.vertical, style == "compactLedger" ? 4 : s.db.preferences?.modernCompactSpacing == true ? 7 : 12).padding(.horizontal, 12).contentShape(Rectangle()) }.buttonStyle(.plain)
           .contextMenu {
             if let draft = FinamiRepeatDraft.make(o, accounts: s.db.accounts, masked: s.privateAmounts) {
-              Button { edit = draft } label: { Label("Повторити операцію", systemImage: "doc.on.doc") }
+              Button { edit = .new(draft) } label: { Label("Повторити операцію", systemImage: "doc.on.doc") }
             }
-            Button { edit = o } label: { Label("Редагувати", systemImage: "pencil") }
+            Button { edit = .saved(o) } label: { Label("Редагувати", systemImage: "pencil") }
           }
         if o.id != values.last?.id && style != "merchantCards" { Divider().padding(.leading, 62) }
       }
     }.modifier(FinamiCardStyle(tint:.teal))
   }
+  // The same total as on the home screen: new events and saved operations that still need an answer.
+  private var incomingSummary: String {
+    let saved = s.savedAttentionCount
+    var parts: [String] = []
+    if !s.capturePending.isEmpty { parts.append("нові: \(s.capturePending.count)") }
+    if saved > 0 { parts.append("уточнити збережені: \(saved)") }
+    return parts.isEmpty ? "Усе перевірено" : parts.joined(separator: " · ")
+  }
+  private var incomingCount: Int { s.attentionCount }
   private var incomingSection: some View {
-    NavigationLink {
+    let count = incomingCount
+    return NavigationLink {
       FinamiReportReviewList(ids: [], account: nil, maskAmounts: s.privateAmounts, inboxOnly: true)
     } label: {
       HStack(spacing: 12) {
         FinamiIconTile(icon: "tray.and.arrow.down.fill", tint: .orange, side: 40)
         VStack(alignment: .leading, spacing: 4) {
           Text("Вхідні операції").font(.headline)
-          Text(s.capturePending.isEmpty ? "Немає нових операцій" : "Потребують перевірки: \(s.capturePending.count)")
-            .font(.caption).foregroundStyle(.secondary)
+          Text(incomingSummary).font(.caption).foregroundStyle(.secondary)
           if s.captureWarning != nil { Text("Є попередження черги").font(.caption).foregroundStyle(.orange) }
         }
         Spacer(minLength: 0)
-        Text(String(s.capturePending.count)).font(.headline.monospacedDigit()).foregroundStyle(.orange)
+        Text(String(count)).font(.headline.monospacedDigit()).foregroundStyle(count == 0 ? Color.secondary : Color.orange)
         Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
       }.padding(12).frame(minHeight: 44).contentShape(Rectangle())
     }.buttonStyle(.plain).modifier(FinamiCardStyle(tint: .orange))
       .accessibilityElement(children: .combine)
       .accessibilityIdentifier("qa.operations.inbox")
-      .accessibilityValue(String(s.capturePending.count))
+      .accessibilityValue(String(count))
   }
   var body: some View {
     let values: [Operation] = searchPending ? [] : filtered
@@ -217,11 +226,11 @@ struct Operations: View {
       .toolbar {
         Button { batchCategories = true } label: { Image(systemName: "checklist") }.accessibilityLabel("Масове уточнення")
         Button { operationSettings = true } label: { Image(systemName: "slider.horizontal.3") }.accessibilityLabel("Налаштування операцій")
-        Button { edit = Operation(account: s.db.accounts.first?.id ?? cash) } label: { Image(systemName: "plus.circle.fill") }.accessibilityLabel("Додати операцію")
-      }.sheet(item: $edit) { OpEditor(original: $0) }
+        Button { edit = .new(Operation(account: s.db.accounts.first?.id ?? cash)) } label: { Image(systemName: "plus.circle.fill") }.accessibilityLabel("Додати операцію")
+      }.sheet(item: $edit) { OpEditor($0) }
       .sheet(isPresented: $batchCategories) { FinamiBatchCategoriesView() }
       .sheet(isPresented: $voice) { FinamiVoice() }
-      .sheet(isPresented: $scan) { NavigationStack { FinamiScanView().toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрити") { scan = false } } } } }
+      .sheet(isPresented: $scan) { FinamiScanView().finamiInSheet("Закрити") { scan = false } }
       .sheet(isPresented: $operationSettings) {
         NavigationStack { Form {
           FinamiComponentStylePicker(component: "operations", title: "Стиль операцій")
@@ -253,7 +262,8 @@ struct OpEditor: View {
   @State private var rate = ""
   @State private var exactReceived = ""
   @State private var linkedPaymentID = ""
-  @State private var separatePayment = false
+  // The similar records that the person has called different payments.
+  @State private var acceptedSimilar: Set<FinamiSimilarRecord> = []
   @State private var tagsText = ""
   @State private var confirmSave = false
   @State private var savingOperation = false
@@ -263,31 +273,50 @@ struct OpEditor: View {
   @State private var calculatorInput = ""
   @State private var calculatorMode = "+"
   private var repeatCandidate: Operation? { s.db.operations.filter { $0.kind != .receipt && $0.kind == o.kind && $0.account == o.account && $0.sourceBank == nil && $0.bankKey == nil && $0.groupedBankParts == nil && $0.kind != .transfer && $0.entryCurrency != "USD" && $0.amount > 0 }.max { $0.date < $1.date } }
+  // Typed separately: the modifier chain of this editor is already long for the compiler.
+  private var draft: FinamiEditorDraft<Operation> {
+    FinamiEditorDraft(value: o, fields: [amount, entryCurrency, rate, exactReceived, linkedPaymentID, tagsText, acceptedSimilar.isEmpty ? "0" : "1"])
+  }
   private var linkedRecord: FinamiPaidRecord? { s.paymentLookup.record(for: o.id) }
   private var financialLocked: Bool {linkedRecord != nil || o.groupedBankParts != nil}
   private var savedOperation: Bool { s.db.operations.contains { $0.id == o.id } }
   private var paymentChoices: [FinamiPayment] {
     let choices=s.upcomingPayments.filter { $0.currency == sourceCode && $0.amount > 0 }
-    guard let suffix=o.creditContractSuffix,suffix.count==4 else{return choices}
-    let ids=Set(s.db.obligations.filter{$0.creditContractSuffix==suffix}.map(\.id))
+    let contract=FinamiContractIdentity(bank:o.sourceBank,suffix:o.creditContractSuffix)
+    guard !contract.suffix.isEmpty else{return choices}
+    let ids=Set(s.db.obligations.filter{$0.creditContractSuffix==contract.suffix && FinamiContractIdentity(bank:$0.creditBank,suffix:$0.creditContractSuffix).relation(to:contract) != .different}.map(\.id))
     return choices.filter{ids.contains($0.id)} + choices.filter{!ids.contains($0.id)}
   }
   private var selectedPayment: FinamiPayment? { paymentChoices.first { $0.id == linkedPaymentID } }
   private var nativeAmount: Int64? { sourceCode == "USD" ? bankMinor(amount) : converted }
-  private var similarPayments: [Operation] {
-    guard let payment = selectedPayment, !savedOperation else { return [] }
-    return s.paymentLookup.matches(account: o.account, currency: payment.currency, amount: nativeAmount ?? payment.amount, date: o.date, used: false)
+  // Everything that looks like this payment now. A saved operation does not look like itself.
+  private var similarPayments: Set<FinamiSimilarRecord> {
+    guard let payment = selectedPayment else { return [] }
+    var found = Set<FinamiSimilarRecord>()
+    if !savedOperation {
+      let operations = s.paymentLookup.matches(account: o.account, currency: payment.currency, amount: nativeAmount ?? payment.amount, date: o.date, used: false)
+      found.formUnion(operations.map { FinamiSimilarRecord($0) })
+    }
+    if payment.subscription, let amount = nativeAmount {
+      let records = s.paymentLookup.recent(paymentID: payment.id, currency: payment.currency, amount: amount, date: o.date)
+      found.formUnion(records.map { FinamiSimilarRecord($0) })
+    }
+    return found
   }
-  private var hasRecentSubscriptionPayment: Bool {
-    guard let p=selectedPayment, p.subscription, let amount=nativeAmount else { return false }
-    return !s.paymentLookup.recent(paymentID:p.id, currency:p.currency, amount:amount, date:o.date).isEmpty
+  // It switches itself off when something new and similar appears.
+  private var separatePayment: Binding<Bool> {
+    Binding(get: { !similarPayments.isEmpty && similarPayments.isSubset(of: acceptedSimilar) },
+            set: { value in acceptedSimilar = value ? similarPayments : [] })
   }
   private var paymentSelectionValid: Bool {
-    linkedPaymentID.isEmpty || (editorChoice != .withdrawal && linkedRecord == nil && finamiPaymentDebitKind(o.kind) && selectedPayment.map { p in if let amount=nativeAmount { return amount > 0 && (p.kind == "Розстрочка" ? amount <= (p.remaining ?? 0) : amount == p.amount) };return false } == true && o.date <= Date() && ((similarPayments.isEmpty && !hasRecentSubscriptionPayment) || separatePayment))
+    linkedPaymentID.isEmpty || (editorChoice != .withdrawal && linkedRecord == nil && finamiPaymentDebitKind(o.kind) && selectedPayment.map { p in if let amount=nativeAmount { return amount > 0 && (p.kind == "Розстрочка" ? amount <= (p.remaining ?? 0) : amount == p.amount) };return false } == true && o.date <= Date() && similarPayments.isSubset(of: acceptedSimilar))
   }
   private let preserveAccount: Bool
-  init(original: Operation, preserveAccount: Bool = false) {
+  @State private var conflicts: FinamiEditConflictGuard<Operation>
+  init(_ edit: FinamiEdit<Operation>, preserveAccount: Bool = false) {
+    let original = edit.record
     self.preserveAccount = preserveAccount
+    _conflicts = State(initialValue: FinamiEditConflictGuard(edit))
     _o = State(initialValue: original)
     bankIncoming = (original.sourceBank != nil || original.captureSource != nil || original.scanFingerprint != nil) && original.kind != .transfer ? original.kind.incoming : nil
     _tagsText = State(initialValue: (original.tags ?? []).joined(separator:", "))
@@ -318,7 +347,7 @@ struct OpEditor: View {
         selectedLearningCategory = nil
       }
       if next == .transfer { entryCurrency = sourceCode }
-      linkedPaymentID = ""; separatePayment = false
+      linkedPaymentID = ""; acceptedSimilar = []
     })
   }
   private var allowedChoices: [FinamiOperationChoice] {
@@ -372,8 +401,10 @@ struct OpEditor: View {
   }
   private func saveOperation() {
             guard !savingOperation else { return }
-            if o.groupedBankParts != nil { if s.change({d in if let i=d.operations.firstIndex(where:{$0.id==o.id}) {d.operations[i].note=o.note;d.operations[i].tags=o.tags}}) {dismiss()};return }
+            if self.o.groupedBankParts != nil { saveGroupedNote(); return }
             guard let n=converted, let entered=bankMinor(amount), valid else {return}
+            // Only this copy changes. After a failed save, the editor still has what the user entered.
+            var o = self.o
             o.amount=n
             if o.sourceBank != nil {o.classificationReviewed=true}
             if !o.kind.isReportCategory {o.category="Без категорії"}
@@ -383,26 +414,42 @@ struct OpEditor: View {
             o.entryCurrency=entryCurrency
             o.exchangeRate=requiresRate ? (exactMode ? usedRate.map{finamiFXRateText($0)}:rate) : nil
             if o.sourceBank == nil {o.originalAmount=entered;o.originalCurrency=entryCurrency}
-            if !linkedPaymentID.isEmpty {
-              guard let payment = selectedPayment else { return }
-              if s.confirmPayment(payment, mode: .newOperation, accountID: o.account, operationID: o.id, paidDate: o.date, kind: o.kind, allowSeparate: separatePayment, operationDraft: o, learnCategory: learnRule && selectedLearningCategory == o.category && o.category != "Без категорії", actualAmount: o.sourceMinor ?? o.amount) { rememberAccount(); dismiss() }
-              return
-            }
             let operation = o
             let shouldLearn = learnRule && selectedLearningCategory == operation.category && operation.category != "Без категорії" && (operation.kind == .expense || operation.kind == .income || operation.kind == .receipt) && !operation.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            let expectedVersion = s.databaseVersion
-            savingOperation = true
-            Task { @MainActor in
-              defer { savingOperation = false }
-              guard s.databaseVersion == expectedVersion else { s.error = "Дані змінилися. Повтори збереження."; return }
-              if await s.changeInBackground(forceSnapshot: false, { d in
-                d.operations.removeAll { $0.id == operation.id }
-                d.operations.append(operation)
-                if shouldLearn {
-                  var rules = d.merchantRules ?? [:]; finamiRememberMerchant(operation.note, kind: operation.kind, category: operation.category, rules: &rules); d.merchantRules = rules
-                }
-              }) { rememberAccount(); dismiss() }
+            // The amounts above are calculated for exactly these currencies.
+            var currencies = [operation.account: sourceCode]
+            if operation.kind == .transfer { currencies[operation.destination] = destinationCode }
+            let command: FinamiCommand
+            if linkedPaymentID.isEmpty {
+              command = .saveOperation(operation, currencies: currencies, learn: shouldLearn, conflicts)
+            } else {
+              guard let payment = selectedPayment else { return }
+              let request = FinamiPaymentRequest(payment: payment, mode: .newOperation, paidDate: operation.date, accountID: operation.account,
+                                                 kind: operation.kind, amount: operation.sourceMinor ?? operation.amount,
+                                                 separate: acceptedSimilar, draft: operation, learnCategory: shouldLearn)
+              command = .linkPayment(request, currencies: currencies, conflicts)
             }
+            savingOperation = s.perform(command) { saved in
+              savingOperation = false
+              if saved { rememberAccount(); dismiss() }
+            }
+  }
+  // Only the note and the tags of a grouped transfer can be changed.
+  private func saveGroupedNote() {
+    guard var grouped = conflicts.opened else { s.error = FinamiEditConflict.removed.localizedDescription; return }
+    grouped.note = o.note
+    grouped.tags = o.tags
+    savingOperation = s.perform(.saveOperation(grouped, currencies: [:], learn: false, conflicts)) { saved in
+      savingOperation = false
+      if saved { dismiss() }
+    }
+  }
+  private func removeOperation() {
+    guard !savingOperation else { return }
+    savingOperation = s.perform(.removeOperation(o.id, conflicts)) { removed in
+      savingOperation = false
+      if removed { dismiss() }
+    }
   }
   @ViewBuilder private var editorHeaderFields: some View {
     if editorStyle != "original" {
@@ -410,7 +457,7 @@ struct OpEditor: View {
         Text(o.displayKindTitle).font(.caption).foregroundStyle(.secondary)
         Text(s.operationAmountsMasked(o) ? "••••" : amount.isEmpty ? "0" : amount).font(editorStyle == "minimal" ? .title2.bold() : .largeTitle.bold()).monospacedDigit()
         if editorStyle == "bankingPro" { Label(s.accountName(o.account), systemImage: "wallet.pass") }
-        if editorStyle == "smartEntry" { Label("Категорія: " + suggestedCategory(o.note, kind: o.kind, database: s.db), systemImage: "sparkles").font(.caption) }
+        if editorStyle == "smartEntry" { Label("Категорія: " + s.smartCategory(o.note, kind: o.kind), systemImage: "sparkles").font(.caption) }
       }.frame(maxWidth: .infinity, alignment: editorStyle == "minimal" ? .leading : .center).padding(8)
     }
     FinamiOperationSelection(title: "Тип", identifier: "qa.editor.kind", groups: [FinamiSelectionGroup(id: "types", title: "", options: allowedChoices.map { FinamiSelectionOption(id: $0, title: $0.title, icon: $0.selectionIcon, tint: $0.selectionTint) })], selection: choiceBinding).disabled(financialLocked)
@@ -542,7 +589,7 @@ struct OpEditor: View {
         if let payment = selectedPayment {
           Button("Підставити суму платежу") { amount = amountText(payment.amount); entryCurrency = sourceCode }.disabled(o.sourceBank != nil)
           if nativeAmount != payment.amount { Text(payment.kind == "Розстрочка" ? "Часткова або дострокова оплата: перевір графік банку." : "Сума має дорівнювати плановому платежу.").font(.caption).foregroundStyle(.orange) }
-          if !similarPayments.isEmpty || hasRecentSubscriptionPayment { Toggle("Це окрема нова оплата", isOn: $separatePayment); Text("Є схожа або вже записана оплата. Підтвердь лише якщо це інший платіж.").font(.caption).foregroundStyle(.orange) }
+          if !similarPayments.isEmpty { Toggle("Це окрема нова оплата", isOn: separatePayment); Text("Є схожа або вже записана оплата. Підтвердь лише якщо це інший платіж.").font(.caption).foregroundStyle(.orange) }
           Text("Збереження оновить рахунок, залишок договору, наступну дату та нагадування одним записом.").font(.caption)
           if o.kind == .transfer { Text("Прив’язуй переказ лише якщо це фактична оплата договору, а не звичайне поповнення кредитної картки.").font(.caption).foregroundStyle(.orange) }
         }
@@ -563,7 +610,7 @@ struct OpEditor: View {
     if let n = o.originalAmount, let c = o.originalCurrency { LabeledContent("Оригінальна сума", value: s.operationAmountsMasked(o) ? "••••" : s.visibleMoney(n,c)) }
     if let fee = o.bankFee, fee > 0 { LabeledContent("Комісія у виписці", value: s.operationAmountsMasked(o) ? "••••" : s.visibleMoney(fee)) }
     if o.kind == .expense || o.kind == .income || o.kind == .receipt {
-      Button("Визначити категорію") { o.category = suggestedCategory(o.note, kind: o.kind, database: s.db) }
+      Button("Визначити категорію") { o.category = s.smartCategory(o.note, kind: o.kind) }
       Toggle("Запам’ятати категорію для цього продавця", isOn: $learnRule)
     }
   }
@@ -599,48 +646,56 @@ struct OpEditor: View {
     }
   }
   private var titledEditor: some View {
-    editorForm.modifier(FinamiOriginalListSurface()).disabled(savingOperation).overlay { if savingOperation { ProgressView("Збереження…").padding(16).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14)) } }.navigationTitle("Операція").navigationBarTitleDisplayMode(.inline).toolbar {
-    ToolbarItem(placement: .cancellationAction) { Button("Скасувати") { dismiss() }.disabled(savingOperation) }
+    editorForm.modifier(FinamiOriginalListSurface()).finamiSaving(savingOperation).navigationTitle("Операція").navigationBarTitleDisplayMode(.inline).toolbar {
     ToolbarItem(placement: .confirmationAction) {
       Button("Зберегти") { if s.db.preferences?.designEditorConfirm == true { confirmSave = true } else { saveOperation() } }.disabled(savingOperation || (o.groupedBankParts == nil && !valid))
     }
     }
+  }
+  // Also called while the editor is being prepared, so the later onChange has nothing left to change.
+  private func accountChanged() {
+    entryCurrency = sourceCode
+    linkedPaymentID = ""
+    acceptedSimilar = []
+    if editorChoice == .withdrawal && o.kind == .transfer && !cashAccounts.contains(where: { $0.id == o.destination }) {
+      o.destination = cashAccounts.first(where: { $0.code == sourceCode })?.id ?? cashAccounts.first?.id ?? ""
+    } else if o.kind == .transfer && o.account == o.destination { o.destination = "" }
   }
   private var configuredEditor: some View {
     titledEditor.onAppear {
     if !initialConfigured {
       initialConfigured = true
       extraExpanded = editorStyle == "original"
-      if !preserveAccount && !savedOperation && o.sourceBank == nil && o.amount == 0 && s.db.preferences?.designEditorLastAccountEnabled == true, let id = s.db.preferences?.designEditorLastAccount, s.db.accounts.contains(where: { $0.id == id }) { o.account = id }
+      if !preserveAccount && !savedOperation && o.sourceBank == nil && o.amount == 0 && s.db.preferences?.designEditorLastAccountEnabled == true, let id = s.db.preferences?.designEditorLastAccount, s.db.accounts.contains(where: { $0.id == id }) { o.account = id; accountChanged() }
+      if sourceCode == "USD" { entryCurrency = "USD" }
+      if rate.isEmpty { rate = s.db.currencyPreferences?.usdRate ?? "" }
     }
-    if sourceCode == "USD" {entryCurrency="USD"};if rate.isEmpty {rate=s.db.currencyPreferences?.usdRate ?? ""}
     }
     .alert("Підтвердити збереження?", isPresented: $confirmSave) { Button("Зберегти") { saveOperation() }; Button("Скасувати", role: .cancel) {} }
     .sheet(isPresented: $calculator) { calculatorSheet }
   }
   var body: some View {
     NavigationStack {
-      configuredEditor.interactiveDismissDisabled(savingOperation)
-      .onChange(of:o.account) { _ in entryCurrency=sourceCode; linkedPaymentID=""; separatePayment=false; if editorChoice == .withdrawal && o.kind == .transfer && !cashAccounts.contains(where: { $0.id == o.destination }) { o.destination = cashAccounts.first(where: { $0.code == sourceCode })?.id ?? cashAccounts.first?.id ?? "" } else if o.kind == .transfer && o.account == o.destination { o.destination = "" } }
-      .onChange(of:linkedPaymentID) { _ in separatePayment=false }
-      .onChange(of:amount) { _ in separatePayment=false }
-      .onChange(of:o.date) { _ in separatePayment=false }
+      configuredEditor
+      .finamiEditor(draft, ready: initialConfigured, saving: savingOperation) { dismiss() }
+      .onChange(of:o.account) { _ in accountChanged() }
+      .onChange(of:linkedPaymentID) { _ in acceptedSimilar=[] }
+      .onChange(of:amount) { _ in acceptedSimilar=[] }
+      .onChange(of:o.date) { _ in acceptedSimilar=[] }
       .onChange(of:o.note) { newNote in
         selectedLearningCategory = nil
         if o.kind.isReportCategory && o.category == "Без категорії" && !savedOperation {
-          let suggestion = suggestedCategory(newNote,kind:o.kind,database:s.db)
+          let suggestion = s.smartCategory(newNote, kind: o.kind)
           if categories.contains(suggestion) { o.category = suggestion }
         }
       }
       .onChange(of: o.kind) { _ in
         selectedLearningCategory = nil
-        if !finamiPaymentDebitKind(o.kind) { linkedPaymentID="" }; separatePayment=false
+        if !finamiPaymentDebitKind(o.kind) { linkedPaymentID="" }; acceptedSimilar=[]
         if o.kind == .transfer {entryCurrency=sourceCode}
         if !categories.contains(o.category) { o.category = categories.first ?? "Інше" }
       }.confirmationDialog("Видалити запис?", isPresented: $confirm, titleVisibility: .visible) {
-        Button("Видалити", role: .destructive) {
-          if s.change({ $0.operations.removeAll { $0.id == o.id } }) { dismiss() }
-        }
+        Button("Видалити", role: .destructive, action: removeOperation)
       }
     }
   }

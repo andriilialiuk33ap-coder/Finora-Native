@@ -68,6 +68,8 @@ func finamiDesignSurface(_ design: FinamiDesign, scheme: ColorScheme) -> Color {
     }
     guard scheme == .dark else {
         switch design {
+        case .dailyLimit: return finamiPaletteColor(0xF6FAF7)
+        case .walletStack: return .white
         case .finamiCrimson: return .white
         case .auroraGlass: return Color(red:0.92,green:0.94,blue:0.99)
         case .bentoFocus: return Color(red:0.92,green:0.97,blue:0.94)
@@ -77,6 +79,8 @@ func finamiDesignSurface(_ design: FinamiDesign, scheme: ColorScheme) -> Color {
         }
     }
     switch design {
+    case .dailyLimit: return finamiPaletteColor(0x1A261F)
+    case .walletStack: return finamiPaletteColor(0x302C39)
     case .bentoFocus: return Color(red:0.07,green:0.15,blue:0.14)
     case .auroraGlass: return Color(red:0.13,green:0.17,blue:0.28)
     case .finamiCrimson: return Color(red:0.17,green:0.12,blue:0.15)
@@ -97,6 +101,10 @@ struct FinamiScreenBackground: View {
         let theme = FinamiDesign(rawValue:preferences?.design ?? "Dark Classic") ?? .darkClassic
         if theme.isOriginalNext {
             finamiOriginalBackground(theme, scheme: scheme)
+        } else if theme == .dailyLimit {
+            FinamiSignaturePalette.dailyLimit(scheme).background
+        } else if theme == .walletStack {
+            FinamiSignaturePalette.wallet(scheme).background
         } else if scheme == .dark {
             switch theme {
             case .bentoFocus: Color(red:0.035,green:0.08,blue:0.075)
@@ -126,7 +134,7 @@ func finamiScreenBackground(_ preferences: AppearancePreferences?) -> some View 
 struct FinamiOriginalListSurface: ViewModifier {
     @EnvironmentObject private var s: Store
     @ViewBuilder func body(content: Content) -> some View {
-        if FinamiDesign(rawValue: s.db.preferences?.design ?? "")?.isOriginalNext == true {
+        if let design = FinamiDesign(rawValue: s.db.preferences?.design ?? ""), design.isOriginalNext || design.hasOwnHome {
             content.scrollContentBackground(.hidden).background(finamiScreenBackground(s.db.preferences))
         } else { content }
     }
@@ -351,8 +359,7 @@ struct FinamiAppearancePicker: View {
         .accessibilityIdentifier(identifier)
     }
     private var sheetContent: some View {
-        let detents: Set<PresentationDetent> = typeSize.isAccessibilitySize ? [.large] : [.medium, .large]
-        return NavigationStack {
+        NavigationStack {
             ScrollView { choicesContent }
                 .background(finamiScreenBackground(p))
                 .navigationTitle(kind.title)
@@ -363,8 +370,7 @@ struct FinamiAppearancePicker: View {
                     }
                 }
         }
-        .presentationDetents(detents)
-        .presentationDragIndicator(.visible)
+        .finamiSheetStyle()
     }
     private var choicesContent: some View {
         VStack(alignment: .leading, spacing: 12) {

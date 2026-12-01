@@ -1,0 +1,209 @@
+import Foundation
+
+// Unpaid payments, their confirmation and its undo. Everything uses one copy of the database and never Store, so a
+// command checks it with the newest data.
+
+struct FinamiPayment: Identifiable {
+    var id:String; var name:String; var kind:String; var date:Date; var amount:Int64; var currency:String; var remaining:Int64?; var subscription:Bool; var recurringAmount:Int64? = nil
+    var confirmedSchedule: [FinamiScheduleRow]? = nil
+    var agreedDay: Int? = nil
+    // Monthly unless a subscription has another period.
+    var component: Calendar.Component = .month
+    var step = 1
+    /// The earliest unpaid date. It may be overdue.
+    var firstDate: Date { min(date, confirmedSchedule?.first?.date ?? date) }
+    /// Every unpaid date in the interval. nil: the schedule cannot be calculated completely, so no total may use it.
+    func occurrences(in interval: DateInterval) -> [FinamiPlannedOccurrence]? {
+        if let rows = confirmedSchedule {
+            return rows.enumerated().compactMap { index, row in
+                guard row.date >= interval.start, row.date < interval.end else { return nil }
+                return .init(id: id + "|" + String(row.date.timeIntervalSinceReferenceDate), paymentID: id, date: row.date, amount: row.amount, projected: index > 0)
+            }
+        }
+        return finamiPlannedOccurrences(id:id,start:date,amount:amount,remaining:remaining,subsequentAmount:recurringAmount,component:component,step:step,interval:interval,day:agreedDay)
+    }
+    var overdue:Bool { Calendar.current.startOfDay(for:date) < Calendar.current.startOfDay(for:Date()) }
+}
+/// One unpaid date of one payment.
+struct FinamiDuePayment {
+    let payment: FinamiPayment
+    let occurrence: FinamiPlannedOccurrence
+}
+
+/// Unpaid payments of contracts and subscriptions, the earliest first.
+func finamiUpcomingPayments(_ d: Database) -> [FinamiPayment] {
+    let debts = d.obligations.filter { $0.remaining > 0 && [.installment,.owe,.recurring].contains($0.kind) }.map { o in FinamiPayment(id:o.id,name:o.name,kind:o.kind.title,date:o.due,amount:o.nextCharge,currency:"UAH",remaining:o.remaining,subscription:false,recurringAmount:o.monthly > 0 ? o.monthly : nil,confirmedSchedule:o.confirmedSchedule,agreedDay:o.dueDay) }
+    let subs = (d.subscriptions ?? []).filter(\.active).map { r in FinamiPayment(id:r.id,name:r.name,kind:"Підписка",date:r.next,amount:r.amount,currency:r.currency,remaining:nil,subscription:true,agreedDay:r.billingDay,component:r.period.component,step:r.period.step) }
+    return (debts+subs).sorted { $0.date < $1.date }
+}
+
+/// What a person has confirmed. The payment has the values that were on the screen.
+struct FinamiPaymentRequest {
+    /// Also the identifier of the record, so the same request can never be recorded twice.
+    let id = UUID().uuidString
+    let payment: FinamiPayment
+    let mode: FinamiPaymentMode
+    let paidDate: Date
+    /// Not used when the payment is only marked as paid.
+    var accountID = ""
+    /// The recorded operation that becomes the payment, exactly as it was when the person chose it.
+    var existing: Operation? = nil
+    var kind = Kind.expense
+    /// nil: the planned amount.
+    var amount: Int64? = nil
+    var searchDays = 7
+    /// Similar operations and recorded payments that were on the screen when the person called this payment a different
+    /// one. Anything similar that came or changed later still stops it.
+    var separate: Set<FinamiSimilarRecord> = []
+    /// The complete operation from its editor. It becomes the payment.
+    var draft: Operation? = nil
+    var learnCategory = false
+}
+
+/// Moves the schedule and changes the operation, the history and the reminders together. d: a copy of the newest
+/// database. After an error it can be half changed and must be dropped.
+func finamiConfirmPayment(_ request: FinamiPaymentRequest, in d: inout Database) throws {
+    let payment = request.payment, records = d.paidRecords ?? []
+    let changed = FinamiEditConflict.related("Платіж уже змінено. Відкрий його знову.")
+    guard !records.contains(where: { $0.id == request.id }), request.paidDate <= Date(),
+          let live = finamiUpcomingPayments(d).first(where: { $0.id == payment.id && $0.subscription == payment.subscription }),
+          live.date == payment.date, live.amount == payment.amount, live.amount > 0, live.currency == payment.currency,
+          live.kind == payment.kind, live.remaining == payment.remaining, live.confirmedSchedule == payment.confirmedSchedule,
+          live.recurringAmount == payment.recurringAmount, live.agreedDay == payment.agreedDay,
+          live.component == payment.component, live.step == payment.step else { throw changed }
+    let amount = request.amount ?? payment.amount
+    let partial = payment.kind == ObligationKind.installment.title && !payment.subscription
+    guard amount > 0, partial ? amount <= (live.remaining ?? 0) : amount == live.amount else {
+        throw FinamiEditConflict.related("Сума не відповідає залишку або плановому платежу.")
+    }
+    if live.confirmedSchedule != nil, amount > live.amount, amount != live.remaining {
+        throw FinamiEditConflict.related("Для дострокової часткової оплати потрібен оновлений графік банку. Можна сплатити поточний внесок або весь залишок.")
+    }
+    if payment.subscription && request.mode != .existing {
+        let recent = finamiRecentSubscriptionPayments(records, paymentID: payment.id, currency: payment.currency, amount: amount, date: request.paidDate)
+        guard recent.allSatisfy({ request.separate.contains(FinamiSimilarRecord($0)) }) else {
+            throw FinamiEditConflict.related("Схожу оплату цієї підписки вже записано. Перевір історію або підтвердь, що це інший платіж.")
+        }
+    }
+
+    // The operation: a new one, one from its editor or one that is already recorded.
+    let account = d.accounts.first { $0.id == request.accountID && $0.code == payment.currency }
+    let candidates = finamiEligiblePaymentOperations(d.operations, records: records, account: request.accountID, currency: payment.currency, amount: amount,
+                                                     date: request.paidDate, searchDays: request.mode == .existing ? request.searchDays : 7)
+    let seen = candidates.allSatisfy { request.separate.contains(FinamiSimilarRecord($0)) }
+    var existing: Operation?
+    if request.mode == .existing {
+        guard let chosen = request.existing else { throw FinamiEditConflict.related("Обери списання, яке потрібно прив’язати.") }
+        // The same rule as in the editors: not only the amount, the account and the date have to match.
+        try FinamiEditConflictGuard(saved: chosen).place(of: chosen.id, in: d.operations)
+        existing = candidates.first { $0.id == chosen.id }
+    }
+    var added: Operation?
+    if let draft = request.draft {
+        guard request.mode == .newOperation, let account,
+              finamiPaymentDraftMatches(draft, account: account, currency: payment.currency, amount: amount),
+              draft.date == request.paidDate, !records.contains(where: { $0.operationID == draft.id }),
+              draft.kind != .transfer || (draft.destination != draft.account && d.accounts.contains(where: { $0.id == draft.destination }) && (draft.destinationMinor ?? draft.amount) > 0) else {
+            throw FinamiEditConflict.related("Операція не відповідає вибраному платежу або вже прив’язана.")
+        }
+        guard seen || d.operations.contains(where: { $0.id == draft.id }) else {
+            throw FinamiEditConflict.related("Є схоже списання. Відкрий наявну операцію або підтвердь окрему оплату.")
+        }
+        added = draft
+    } else if request.mode == .newOperation {
+        guard seen else { throw FinamiEditConflict.related("Є схоже списання. Прив’яжи його або підтвердь, що це інша оплата.") }
+        let category = payment.subscription ? "📺 Підписки" : partial ? "💳 Розстрочка" : "Без категорії"
+        guard let account, let operation = finamiNewPaymentOperation(name: payment.name, account: account, currency: payment.currency, amount: amount, date: request.paidDate,
+                                                                     kind: request.kind, rate: fxRate(d.currencyPreferences?.usdRate ?? ""),
+                                                                     categories: d.expenseCategories, preferredCategory: category) else {
+            throw FinamiEditConflict.related("Перевір рахунок, валюту та курс.")
+        }
+        added = operation
+    } else if request.mode == .existing {
+        guard account != nil, existing != nil else {
+            throw FinamiEditConflict.related("Операцію вже використано або вона не відповідає платежу.")
+        }
+    }
+    let linked = added ?? existing
+    var record = FinamiPaidRecord(id: request.id, paymentID: payment.id, scheduledDate: payment.date, paidDate: existing?.date ?? request.paidDate,
+                                  amount: amount, currency: payment.currency, accountID: request.mode == .markOnly ? nil : request.accountID, operationID: linked?.id)
+
+    // The schedule.
+    var next: Date?
+    var before: Obligation?
+    if payment.subscription {
+        guard let i = d.subscriptions?.firstIndex(where: { $0.id == payment.id }), var r = d.subscriptions?[i] else { throw changed }
+        guard let end = FinamiRecurrence.nextDue(after: r.next, adding: r.period.component, step: r.period.step, day: r.billingDay) else {
+            throw FinamiEditConflict.related("Не вдалося порахувати дату наступної оплати. Перевір дату підписки.")
+        }
+        r.billingDay = FinamiRecurrence.dayToKeep(r.billingDay, for: r.next)
+        r.payments.append(.init(date: record.paidDate, amount: amount, currency: payment.currency, through: end))
+        r.next = end
+        d.subscriptions?[i] = r
+        next = end
+    } else {
+        guard let i = d.obligations.firstIndex(where: { $0.id == payment.id }) else { throw changed }
+        before = d.obligations[i]
+        let advanced = d.obligations[i].kind == .installment ? finamiApplyInstallment(&d.obligations[i], scheduled: payment.date, amount: amount)
+            : finamiAdvanceObligation(&d.obligations[i], scheduled: payment.date, amount: amount)
+        guard advanced else { throw FinamiEditConflict.related("Не вдалося оновити графік. Перевір дату та суму платежу.") }
+        if d.obligations[i].remaining > 0 { next = d.obligations[i].due }
+    }
+    if let added {
+        d.operations.removeAll { $0.id == added.id }
+        d.operations.append(added)
+        if request.learnCategory && (added.kind == .expense || added.kind == .income) && !added.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            var rules = d.merchantRules ?? [:]
+            finamiRememberMerchant(added.note, kind: added.kind, category: added.category, rules: &rules)
+            d.merchantRules = rules
+        }
+    }
+
+    // Reminders keep their distance from the payment. FinamiReminderSync changes their notifications after the write.
+    let previous = (d.reminders ?? []).filter { $0.linkedID == payment.id }
+    var renewed: [PersonalReminder] = []
+    d.reminders?.removeAll { $0.linkedID == payment.id }
+    if let next {
+        for reminder in previous {
+            var copy = reminder
+            copy.date = next.addingTimeInterval(reminder.date.timeIntervalSince(payment.date))
+            if copy.date > Date() || next == payment.date { renewed.append(copy) }
+        }
+        d.reminders = (d.reminders ?? []) + renewed
+    }
+    if let before, let after = d.obligations.first(where: { $0.id == before.id }) {
+        record.obligationUndo = .init(beforePaid: before.paid, beforeDue: before.due, beforeProgress: before.currentDuePaid,
+                                      afterPaid: after.paid, afterDue: after.due, afterProgress: after.currentDuePaid,
+                                      target: before.target, monthly: before.monthly, priorReminders: previous, renewedReminders: renewed,
+                                      beforeSchedule: before.confirmedSchedule, afterSchedule: after.confirmedSchedule,
+                                      dueDay: .init(before: before.dueDay, after: after.dueDay))
+    }
+    d.paidRecords = records + [record]
+}
+
+/// The last payment of a contract, only while the contract and its reminders are exactly as they were after it.
+func finamiUndoablePayment(_ id: String, in d: Database) -> (record: FinamiPaidRecord, undo: FinamiObligationUndo)? {
+    guard let record = d.paidRecords?.first(where: { $0.id == id }), let u = record.obligationUndo,
+          d.paidRecords?.last(where: { $0.paymentID == record.paymentID })?.id == id,
+          let o = d.obligations.first(where: { $0.id == record.paymentID }),
+          o.paid == u.afterPaid, o.due == u.afterDue, o.currentDuePaid == u.afterProgress, o.target == u.target, o.monthly == u.monthly,
+          o.confirmedSchedule == u.afterSchedule, u.dueDay.map({ $0.after == o.dueDay }) ?? true,
+          let reminders = finamiReminderFingerprint((d.reminders ?? []).filter { $0.linkedID == o.id }),
+          reminders == finamiReminderFingerprint(u.renewedReminders) else { return nil }
+    return (record, u)
+}
+/// Only the schedule, the history and the reminders. The bank operation stays.
+func finamiUndoPayment(_ id: String, in d: inout Database) throws {
+    guard let (record, u) = finamiUndoablePayment(id, in: d), let i = d.obligations.firstIndex(where: { $0.id == record.paymentID }) else {
+        throw FinamiEditConflict.related("Графік змінився або ця оплата не підтримує безпечне скасування.")
+    }
+    d.obligations[i].paid = u.beforePaid
+    d.obligations[i].due = u.beforeDue
+    d.obligations[i].currentDuePaid = u.beforeProgress
+    d.obligations[i].confirmedSchedule = u.beforeSchedule
+    // Older records did not keep the day. It stays as it is and applies only to the last day of a short month.
+    if let day = u.dueDay { d.obligations[i].dueDay = day.before }
+    d.paidRecords?.removeAll { $0.id == id }
+    d.reminders?.removeAll { $0.linkedID == record.paymentID }
+    d.reminders = (d.reminders ?? []) + u.priorReminders
+}

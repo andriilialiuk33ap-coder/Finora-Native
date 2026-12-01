@@ -142,10 +142,11 @@ struct IzanamiLabel: View {
 }
 struct AppearanceView: View {
     @EnvironmentObject var s: Store
-    @State private var studioChosen: FinamiDesign = .darkClassic
+    @State private var studioChosen: FinamiDesign?
     @State private var studioPro = false
     @State private var studioInitialized = false
-    @State private var studioApplied = false
+    @State private var studioUndo: FinamiDesignUndo?
+    private var ownHome: Bool { FinamiDesign(rawValue: s.db.preferences?.design ?? "")?.hasOwnHome == true }
 
     func binding<T>(_ key: WritableKeyPath<AppearancePreferences,T>) -> Binding<T> {
         Binding(get: { (s.db.preferences ?? .init())[keyPath: key] }, set: { value in
@@ -156,31 +157,24 @@ struct AppearanceView: View {
     private func initializeStudioIfNeeded() {
         guard !studioInitialized else { return }
         studioInitialized = true
-        let prefs = s.db.preferences ?? .init()
-        if let design = FinamiDesign(rawValue: prefs.design ?? "Dark Classic") {
-            if FinamiDesign.approved.contains(design) {
-                studioChosen = design
-            } else if let first = FinamiDesign.approved.first {
-                studioChosen = first
-            }
-        }
-        studioPro = prefs.designDashboard == "analytics"
+        studioPro = s.db.preferences?.designDashboard == "analytics"
     }
 
     var body: some View {
         Form {
             Section {
-                FinamiStudioConfiguratorContent(chosen: $studioChosen, pro: $studioPro, applied: $studioApplied, embedded: true)
+                FinamiDesignGallery(chosen: $studioChosen, pro: $studioPro)
             }
+            Section { NavigationLink { FinamiAccountVisibilityView() } label: { Label("Які рахунки показувати", systemImage: "eye") }.accessibilityIdentifier("qa.design.accounts") }
 
             Section("Головний екран") {
-                Picker("Компонування",selection:Binding(get:{s.db.preferences?.simpleHome == true},set:{v in s.changeAppearance{$0.simpleHome=v}})) {
+                Picker("Головна",selection:Binding(get:{s.db.preferences?.simpleHome == true},set:{v in s.changeAppearance{$0.simpleHome=v}})) {
                     Text("Поточна").tag(false)
                     Text("Спрощена").tag(true)
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("qa.home.layout")
-                Text("Перемикач змінює тільки структуру головної. Фінансові дані, приватність і блоки не перезаписуються.")
+                Text(ownHome ? "«Спрощена» замінює головну цього дизайну. Його кольори й док залишаються." : "Перемикач змінює тільки структуру головної. Фінансові дані, приватність і блоки не перезаписуються.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 NavigationLink("Налаштувати поточні блоки") { DashboardSettings() }
@@ -224,10 +218,9 @@ struct AppearanceView: View {
         .accessibilityIdentifier("qa.design.settings")
         .scrollContentBackground(.hidden)
         .background(finamiScreenBackground(s.db.preferences))
+        .safeAreaInset(edge: .bottom, spacing: 0) { FinamiDesignApplyBar(chosen: $studioChosen, pro: $studioPro, undo: $studioUndo) }
         .navigationTitle("Finami Design")
         .onAppear { initializeStudioIfNeeded() }
-        .onChange(of: studioChosen) { _ in studioApplied = false }
-        .onChange(of: studioPro) { _ in studioApplied = false }
     }
 }
 
@@ -245,11 +238,20 @@ enum OperationSort: String, CaseIterable {
     }
 }
 func ruleKey(_ note: String, kind: Kind) -> String { kind.rawValue + ":" + note.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-func suggestedCategory(_ note: String, kind: Kind, database: Database) -> String {
-    if kind == .receipt { return finamiIntelligentCategory(note, kind: kind, allowed: database.availableReceiptCategories, learned: database.merchantRules ?? [:]) }
-    let hidden = kind == .income ? database.hiddenIncomeCategories ?? [] : database.hiddenExpenseCategories ?? []
-    let allowed = (kind == .income ? database.incomeCategories : database.expenseCategories).filter { !hidden.contains($0) }
-    return finamiIntelligentCategory(note, kind: kind, allowed: allowed, learned: database.merchantRules ?? [:])
+@MainActor extension Store {
+    func allowedCategories(_ kind: Kind) -> [String] { finamiAllowedCategories(kind, database: db) }
+    func categoryGuess(_ note: String, kind: Kind) -> FinamiCategoryHistory.Guess? {
+        guard kind == .expense || kind == .income else { return nil }
+        return categoryHistory.guess(note, kind: kind, allowed: allowedCategories(kind))
+    }
+    func smartCategory(_ note: String, kind: Kind) -> String {
+        finamiSmartCategory(note, kind: kind, database: db, rules: merchantRuleIndex, history: { categoryHistory })
+    }
+    /// Explains a category that comes from the journal. nil when a rule or a known shop decided.
+    func categoryReason(_ note: String, kind: Kind) -> String? {
+        guard suggestedCategory(note, kind: kind, database: db, rules: merchantRuleIndex) == "Без категорії", let guess = categoryGuess(note, kind: kind) else { return nil }
+        return (guess.sameMerchant ? "Цей магазин" : "Ця мережа") + " у твоєму журналі: \(guess.matches) із \(guess.total) операцій"
+    }
 }
 
 enum DashboardKind: String, Codable, CaseIterable, Identifiable {
@@ -381,18 +383,21 @@ struct DashboardSettings: View {
         }.navigationTitle("Блоки головної").toolbar { EditButton() }
     }
 }
-struct ForecastPreferences: Codable { var expected: Int64 = 0; var planned: Int64 = 0; var reserve: Int64 = 0; var days: Int = 30; var daily: Int64? = nil; var incomeDate: Date? = nil; var includeSchedule: Bool? = nil }
+struct ForecastPreferences: Codable, Equatable { var expected: Int64 = 0; var planned: Int64 = 0; var reserve: Int64 = 0; var days: Int = 30; var daily: Int64? = nil; var incomeDate: Date? = nil; var includeSchedule: Bool? = nil; var incomes: [FinamiExpectedIncome]? = nil; var weekend: Int64? = nil; var spendingFromHistory: Bool? = nil }
 struct ForecastView: View { var body: some View { FinamiPlanningView() } }
 enum ReminderRepeat: String, Codable, CaseIterable { case once = "Один раз", daily = "Щодня", weekly = "Щотижня", monthly = "Щомісяця", yearly = "Щороку" }
-struct PersonalReminder: Codable, Identifiable {
+struct PersonalReminder: Codable, Identifiable, Equatable {
     var id = UUID().uuidString
     var title = ""; var date = Date(); var linkedID: String? = nil; var enabled = true; var recurrence: ReminderRepeat = .once; var hideDetails = false
-    var requestID: String { "izanami.reminder." + id }
+    static func requestID(_ id: String) -> String { "izanami.reminder." + id }
+    var requestID: String { Self.requestID(id) }
 }
 enum SubscriptionPeriod: String, Codable, CaseIterable { case week = "Тиждень", month = "Місяць", year = "Рік"; var component: Calendar.Component { self == .week ? .day : self == .month ? .month : .year }; var step: Int { self == .week ? 7 : 1 } }
-struct SubscriptionPayment: Codable, Identifiable { var id = UUID().uuidString; var date: Date; var amount: Int64; var currency: String; var through: Date }
-struct SubscriptionRecord: Codable, Identifiable {
+struct SubscriptionPayment: Codable, Identifiable, Equatable { var id = UUID().uuidString; var date: Date; var amount: Int64; var currency: String; var through: Date }
+struct SubscriptionRecord: Codable, Identifiable, Equatable {
     var id = UUID().uuidString; var name = ""; var amount: Int64 = 0; var currency = "UAH"; var period: SubscriptionPeriod = .month; var next = Date(); var active = true; var automatic = false; var notes = ""; var payments: [SubscriptionPayment] = []
+    // Agreed billing day (29...31) while a shorter month shows an earlier date. nil = the day of next.
+    var billingDay: Int? = nil
 }
 func currencyMoney(_ amount: Int64, _ currency: String) -> String { (Decimal(amount)/100).formatted(.currency(code: currency).locale(Locale(identifier:"uk_UA"))) }
 extension URL {
@@ -432,8 +437,8 @@ struct CurrencySettings: View {
             Section("Поточний курс") { FinamiField("UAH за 1 USD", text: $rate, keyboard: .decimalPad);Text("Використовується для оцінки залишків і довідкового відображення. Старі операції зберігають власний курс.").font(.caption) }
             Picker("Відображення огляду",selection:$display){Text("Гривня").tag("UAH");Text("Долар (еквівалент)").tag("USD");Text("Обидві").tag("dual")}
             Button("Зберегти"){s.change{$0.currencyPreferences=CurrencyPreferences(usdRate:rate,display:display)}}.disabled(fxRate(rate)==nil)
-            Section("Операції цього місяця за оригінальною валютою") {ForEach(["UAH","USD"],id:\.self){code in let ops=s.month(Date()).filter{($0.originalCurrency ?? "UAH")==code}; LabeledContent("Дохід \(code)",value:s.visibleMoney(ops.filter{$0.countsAsIncome}.reduce(0){$0+($1.originalAmount ?? $1.amount)},code)); LabeledContent("Витрати \(code)",value:s.visibleMoney(ops.filter{$0.kind == .expense}.reduce(0){$0+($1.originalAmount ?? $1.amount)},code))}}
-            Section("Окремі залишки") {ForEach(["UAH","USD"],id:\.self){code in LabeledContent(code,value:s.visibleMoney(s.db.accounts.filter{$0.code==code}.reduce(0){$0+s.nativeBalance($1)},code))}}
+            Section("Операції цього місяця за оригінальною валютою") {ForEach(["UAH","USD"],id:\.self){code in let ops=s.month(Date()).filter{($0.originalCurrency ?? "UAH")==code}; LabeledContent("Дохід \(code)",value:s.aggregateMoney(ops.filter{$0.countsAsIncome}.reduce(0){$0+($1.originalAmount ?? $1.amount)},code)); LabeledContent("Витрати \(code)",value:s.aggregateMoney(ops.filter{$0.kind == .expense}.reduce(0){$0+($1.originalAmount ?? $1.amount)},code))}}
+            Section("Окремі залишки") {ForEach(["UAH","USD"],id:\.self){code in LabeledContent(code,value:s.aggregateMoney(s.db.accounts.filter{$0.code==code}.reduce(0){$0+s.nativeBalance($1)},code))}}
             Text("Щоб записати доларовий дохід, створи рахунок USD або вибери USD при введенні операції на рахунку UAH. Для обміну обери переказ між рахунками різних валют і фактичний курс.").font(.caption)
         }.navigationTitle("Валюти та курси").onAppear {rate=s.db.currencyPreferences?.usdRate ?? "";display=s.db.currencyPreferences?.display ?? "dual"}
     }

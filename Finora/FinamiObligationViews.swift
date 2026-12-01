@@ -11,13 +11,12 @@ struct Obligations: View {
   @Environment(\.finamiMask) private var masked
   var kind: ObligationKind
   @State private var paymentDetails: FinamiPayment?
-  @State private var edit: Obligation?
+  @State private var edit: FinamiEdit<Obligation>?
   @State private var remove: Obligation?
   @State private var archiveExpanded = false
   private func visibleMoney(_ amount: Int64) -> String { masked ? "••••" : s.visibleMoney(amount) }
   private func moveToArchive(_ o: Obligation) {
-    let linked = (s.db.reminders ?? []).filter { $0.linkedID == o.id }
-    if s.change({ d in finamiRemoveInstallment(o.id, from: &d) }) { linked.forEach { ReminderScheduler.cancel($0) } }
+    s.perform(.removeObligation(o.id, FinamiEditConflictGuard(saved: o)))
   }
   var body: some View {
     List {
@@ -31,7 +30,7 @@ struct Obligations: View {
         HStack(spacing: 10) {
         Button {
           if let payment = s.upcomingPayments.first(where: { $0.id == o.id && !$0.subscription }) { paymentDetails = payment }
-          else { edit = o }
+          else { edit = .saved(o) }
         } label: {
           VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -62,7 +61,7 @@ struct Obligations: View {
         Section {
           DisclosureGroup("Архів розстрочок · \(archived.count)", isExpanded: $archiveExpanded) {
             ForEach(archived) { o in
-              HStack { VStack(alignment: .leading) { Text(o.name); Text(visibleMoney(o.remaining)).font(.caption).foregroundStyle(.secondary) }; Spacer(); Button("Відновити") { s.change { d in finamiRestoreInstallment(o.id, into: &d) } }.buttonStyle(.borderless) }
+              HStack { VStack(alignment: .leading) { Text(o.name); Text(visibleMoney(o.remaining)).font(.caption).foregroundStyle(.secondary) }; Spacer(); Button("Відновити") { s.perform(.restoreInstallment(o)) }.buttonStyle(.borderless) }
             }
             Text("Відновлення повертає графік. Нагадування та прив’язку до партнерської групи налаштуй повторно.").font(.caption).foregroundStyle(.secondary)
           }
@@ -74,11 +73,11 @@ struct Obligations: View {
     } message: { Text("Банківські операції та історія сплати залишаться. Майбутні платежі й нагадування буде прибрано. Розстрочку можна відновити з архіву.") }
     .navigationTitle(kind.title).toolbar {
       Button {
-        edit = Obligation(kind: kind)
+        edit = .new(Obligation(kind: kind))
       } label: {
         Image(systemName: "plus")
       }
-    }.sheet(item: $edit) { ObligationEditor(original: $0) }
+    }.sheet(item: $edit) { ObligationEditor($0) }
       .sheet(item: $paymentDetails) { FinamiPaymentDetails(payment: $0).environment(\.finamiMask, masked) }
   }
 }
@@ -94,18 +93,35 @@ struct ObligationEditor: View {
   @State var log = false
   @State var account = cash
   @State var confirm = false
+  @State private var saving = false
   @State private var undoRecord: String?
-  private let original: Obligation
-  init(original: Obligation) {
-    self.original = original
+  @State private var conflicts: FinamiEditConflictGuard<Obligation>
+  init(_ edit: FinamiEdit<Obligation>) {
+    let original = edit.record
+    _conflicts = State(initialValue: FinamiEditConflictGuard(edit))
     _o = State(initialValue: original)
     _target = State(initialValue: amountText(original.target))
     _paid = State(initialValue: amountText(original.paid))
     _monthly = State(initialValue: amountText(original.monthly))
     _remainingText = State(initialValue: amountText(original.remaining))
   }
+  private var draft: FinamiEditorDraft<Obligation> {
+    FinamiEditorDraft(value: o, fields: [target, paid, monthly, remainingText, payment, account, log ? "1" : "0"])
+  }
+  // Typed separately: the body of this editor is already long for the compiler.
+  @ViewBuilder private var contractBankPicker: some View {
+    let names = ["pumb": "ПУМБ", "privat": "ПриватБанк", "mono": "monobank", "abank": "А-Банк", "otp": "ОТП Банк"]
+    Picker("Банк договору", selection: Binding(get: { o.creditBank ?? "" }, set: { o.creditBank = $0.isEmpty ? nil : $0 })) {
+      Text("Не вказано").tag("")
+      ForEach(FinamiContractIdentity.banks, id: \.self) { Text(names[$0] ?? $0).tag($0) }
+      Text("Інший банк").tag(FinamiContractIdentity.otherBank)
+    }.accessibilityIdentifier("qa.obligation.bank")
+    Text("Cash Flow впізнає оплату кредиту лише за банком і цифрами договору разом.").font(.caption).foregroundStyle(.secondary)
+  }
   var baseTarget: Int64? { cents(target) }
   var basePaid: Int64? { o.kind == .installment ? cents(remainingText).flatMap { r in baseTarget.map { $0 - r } } : cents(paid) }
+  // A date chosen by hand starts a new agreed day.
+  private var dueBinding: Binding<Date> { Binding(get: { o.due }, set: { o.due = $0; o.dueDay = nil }) }
   private var scheduleEditable: Bool {
     guard o.confirmedSchedule != nil else { return true }
     return baseTarget == o.target && basePaid == o.paid && cents(monthly) == o.monthly && o.confirmedScheduleValid && payment.isEmpty
@@ -119,6 +135,45 @@ struct ObligationEditor: View {
       && (payment.isEmpty
         || ((cents(payment) ?? 0) > 0
           && (cents(payment) ?? 0) <= (baseTarget ?? 0) - (basePaid ?? 0)))
+  }
+  private func save() {
+    guard !saving, valid, let t = baseTarget, let p = basePaid, let m = cents(monthly) else { return }
+    // Only this copy changes. After a failed save, the next attempt must not move the date once more.
+    var o = self.o
+    let extra = cents(payment) ?? 0
+    if o.target != t || o.paid != p || o.monthly != m || extra > 0 || conflicts.opened?.due != o.due { o.currentDuePaid = nil }
+    o.target = t
+    o.paid = p + extra
+    o.monthly = m
+    if extra > 0 && (o.kind == .installment || o.kind == .recurring) {
+      let agreedDay = FinamiRecurrence.dayToKeep(o.dueDay, for: o.due)
+      o.due = FinamiRecurrence.nextDue(after: o.due, adding: .month, step: 1, day: o.dueDay) ?? o.due
+      o.dueDay = agreedDay
+    }
+    var operation: Operation?
+    if extra > 0 && log && o.kind != .goal {
+      let kind: Kind = o.kind == .owed ? .movementIn : o.kind == .recurring ? .expense : .creditRepayment
+      operation = Operation(kind: kind, amount: extra, category: "Інше", note: o.name, account: account)
+    }
+    saving = s.perform(.saveObligation(o, payment: operation, conflicts)) { saved in
+      saving = false
+      if saved { dismiss() }
+    }
+  }
+  private func remove() {
+    guard !saving else { return }
+    saving = s.perform(.removeObligation(o.id, conflicts)) { removed in
+      saving = false
+      if removed { dismiss() }
+    }
+  }
+  private func undoPayment() {
+    guard !saving, let id = undoRecord else { return }
+    undoRecord = nil
+    saving = s.perform(.undoPayment(id)) { undone in
+      saving = false
+      if undone { dismiss() }
+    }
   }
   var body: some View {
     NavigationStack {
@@ -142,6 +197,7 @@ struct ObligationEditor: View {
           FinamiField("Назва", text: $o.name)
           if o.kind == .installment {
             TextField("Останні 4 цифри договору (необов’язково)",text:Binding(get:{o.creditContractSuffix ?? ""},set:{o.creditContractSuffix=String($0.filter{$0.isASCII && $0.isNumber}.prefix(4))})).keyboardType(.numberPad)
+            contractBankPicker
             FinamiField("Загальний кредит, ₴", text: $target, keyboard: .decimalPad)
             FinamiField("Поточний залишок розстрочки, ₴", text: $remainingText, keyboard: .decimalPad)
             Text("Введи залишок боргу, не суму вже сплачених платежів.").font(.caption)
@@ -150,10 +206,10 @@ struct ObligationEditor: View {
             FinamiField("Вже сплачено / накопичено", text: $paid, keyboard: .decimalPad)
           }
           FinamiField("Регулярний платіж, ₴", text: $monthly, keyboard: .decimalPad)
-          DatePicker("Наступна дата / термін", selection: $o.due, displayedComponents: [.date, .hourAndMinute])
+          DatePicker("Наступна дата / термін", selection: dueBinding, displayedComponents: [.date, .hourAndMinute])
           if let imageID = o.scanImageID { NavigationLink("Вкладений скриншот") { FinamiScanAttachment(imageID: imageID) } }
           if s.db.obligations.contains(where: { $0.id == o.id }) {
-            NavigationLink("Нагадування") { ReminderEditor(original: PersonalReminder(title: o.name, date: o.due, linkedID: o.id)) }
+            NavigationLink("Нагадування") { ReminderEditor(.new(PersonalReminder(title: o.name, date: o.due, linkedID: o.id))) }
           }
         }
         if !(s.db.paidRecords ?? []).filter({$0.paymentID == o.id}).isEmpty {
@@ -177,51 +233,15 @@ struct ObligationEditor: View {
         if s.db.obligations.contains(where: { $0.id == o.id }) {
           Button("Видалити", role: .destructive) { confirm = true }
         }
-      }.navigationTitle(o.kind.title).navigationBarTitleDisplayMode(.inline).toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("Скасувати") { dismiss() } }
+      }.finamiSaving(saving).navigationTitle(o.kind.title).navigationBarTitleDisplayMode(.inline).toolbar {
         ToolbarItem(placement: .confirmationAction) {
-          Button("Зберегти") {
-            guard valid, let t = baseTarget, let p = basePaid, let m = cents(monthly) else {
-              return
-            }
-            if let live = s.db.obligations.first(where: { $0.id == o.id }),
-               live.paid != original.paid || live.target != original.target || live.monthly != original.monthly || live.due != original.due || live.confirmedSchedule != original.confirmedSchedule || live.currentDuePaid != original.currentDuePaid {
-              s.error = "Договір змінився. Відкрий його знову."; return
-            }
-            let extra = cents(payment) ?? 0
-            if o.target != t || o.paid != p || o.monthly != m || extra > 0 || s.db.obligations.first(where:{$0.id==o.id})?.due != o.due { o.currentDuePaid = nil }
-            o.target = t
-            o.paid = p + extra
-            o.monthly = m
-            if extra > 0 && (o.kind == .installment || o.kind == .recurring) {
-              o.due = shift(o.due, 1)
-            }
-            if s.change({ d in
-              if let i = d.obligations.firstIndex(where: { $0.id == o.id }) {
-                d.obligations[i] = o
-              } else {
-                d.obligations.append(o)
-              }
-              if extra > 0 && log && o.kind != .goal && d.accounts.contains(where:{$0.id==account && $0.code=="UAH"}) {
-                d.operations.append(
-                  Operation(
-                    kind: o.kind == .owed ? .movementIn : o.kind == .recurring ? .expense : .creditRepayment, amount: extra, category: "Інше",
-                    note: o.name, account: account))
-              }
-            }) {
-              dismiss()
-            }
-          }.disabled(!valid)
+          Button("Зберегти", action: save).disabled(!valid || saving)
         }
-      }.confirmationDialog("Скасувати лише зв’язок? Банківська операція залишиться в обліку.",isPresented:Binding(get:{undoRecord != nil},set:{if !$0 {undoRecord=nil}})) { Button("Відновити графік",role:.destructive) { if let id=undoRecord, s.undoObligationPayment(id) { dismiss() };undoRecord=nil } }
+      }
+      .finamiEditor(draft, saving: saving) { dismiss() }
+      .confirmationDialog("Скасувати лише зв’язок? Банківська операція залишиться в обліку.",isPresented:Binding(get:{undoRecord != nil},set:{if !$0 {undoRecord=nil}})) { Button("Відновити графік",role:.destructive,action:undoPayment) }
       .confirmationDialog("Видалити запис?", isPresented: $confirm) {
-        Button("Видалити", role: .destructive) {
-          let linked=(s.db.reminders ?? []).filter{$0.linkedID==o.id}
-        if s.change({d in
-          if o.kind == .installment { finamiRemoveInstallment(o.id, from: &d) }
-          else { d.obligations.removeAll{$0.id==o.id};d.reminders?.removeAll{$0.linkedID==o.id} }
-        }) {linked.forEach{ReminderScheduler.cancel($0)};dismiss()}
-        }
+        Button("Видалити", role: .destructive, action: remove)
       }
     }
   }

@@ -10,9 +10,9 @@ struct FinamiNextReviewView: View {
     @State private var analyzedVersion:UInt64?
     private func refresh() async {
         running=true
-        let rows=s.db.operations, version=s.databaseVersion
+        let rows=s.db.operations, version=s.financialRevision
         let result=await Task.detached(priority:.userInitiated) { (finamiReviewPairs(rows),finamiPriceChanges(rows)) }.value
-        if s.databaseVersion == version {pairs=result.0;prices=result.1;analyzedVersion=version}
+        if s.financialRevision == version {pairs=result.0;prices=result.1;analyzedVersion=version}
         running=false
     }
     private func row(_ id:String)->some View {
@@ -29,9 +29,9 @@ struct FinamiNextReviewView: View {
                 Text("Лише підказки. Схожі покупки можуть бути справжніми. Нічого не видаляється автоматично.").font(.caption)
                 Button("Перевірити зараз") {Task {await refresh()}}.disabled(running)
                 if running {ProgressView()}
-                if let version=analyzedVersion,version != s.databaseVersion {Text("База змінилася. Онови перевірку.").foregroundStyle(.orange)}
+                if let version=analyzedVersion,version != s.financialRevision {Text("База змінилася. Онови перевірку.").foregroundStyle(.orange)}
             }
-            if analyzedVersion==s.databaseVersion {
+            if analyzedVersion==s.financialRevision {
                 Section("Схожі операції · \(pairs.count)") {
                     if pairs.isEmpty {Text("Не знайдено за поточними правилами").foregroundStyle(.secondary)}
                     ForEach(pairs) {pair in VStack(alignment:.leading,spacing:8){row(pair.first);Divider();row(pair.second)}}
@@ -40,7 +40,7 @@ struct FinamiNextReviewView: View {
                 Section("Зміни ціни підписок · \(prices.count)") {
                     if prices.isEmpty {Text("Не знайдено за поточними правилами").foregroundStyle(.secondary)}
                     ForEach(prices) {price in
-                        let masked=s.privateAmounts || s.db.accounts.contains{$0.id==price.account && $0.hideAmounts==true}
+                        let masked=s.accountMasked(price.account) || s.privacyPolicy.maskedOperations.contains(price.currentID)
                         VStack(alignment:.leading,spacing:6) {
                             Text(finamiMerchantDisplay(price.merchant)).font(.headline)
                             Text(masked ? "••••" : currencyMoney(price.previous,price.currency)+" → "+currencyMoney(price.current,price.currency)).font(.subheadline)
@@ -50,7 +50,7 @@ struct FinamiNextReviewView: View {
                     Text("Потрібні три щомісячні операції у категорії підписок зі стабільною попередньою ціною. Не гарантує виявлення всіх підписок.").font(.caption)
                 }
             }
-        }.navigationTitle("Перевірка операцій").task {await refresh()}.sheet(item:$edit){OpEditor(original:$0)}
+        }.navigationTitle("Перевірка операцій").task {await refresh()}.sheet(item:$edit){OpEditor(.saved($0))}
     }
 }
 
@@ -58,16 +58,16 @@ struct FinamiNextInsightsView: View {
     @EnvironmentObject private var s:Store
     @State private var end=Date()
     @State private var months=12
-    private struct Query:Hashable {let version:UInt64;let end:Date;let months:Int}
+    private struct Query:Hashable {let version:UInt64;let end:Date;let months:Int;let hidden:Set<String>}
     @State private var computed:[FinamiMonthInsight]=[]
     @State private var applied:Query?
-    private var query:Query {Query(version:s.databaseVersion,end:Calendar.current.startOfDay(for:end),months:months)}
+    private var query:Query {Query(version:s.financialRevision,end:Calendar.current.startOfDay(for:end),months:months,hidden:s.privacyPolicy.maskedOperations)}
     private func refresh(_ q:Query) async {
-        let accounts=s.db.accounts, operations=s.db.operations
+        let accounts=s.db.accounts, operations=s.db.operations, hidden=s.privacyPolicy.maskedOperations
         let cutoff=min(Date(),Calendar.current.date(byAdding:.day,value:1,to:q.end)?.addingTimeInterval(-0.001) ?? q.end)
         let rows=await Task.detached(priority:.userInitiated) {
             let allowed=Set(accounts.filter{$0.hideAmounts != true && $0.excludedFromTotals != true}.map(\.id))
-            return finamiMonthInsights(operations.filter{allowed.contains($0.account)},ending:cutoff,months:q.months)
+            return finamiMonthInsights(operations.filter{allowed.contains($0.account) && !hidden.contains($0.id)},ending:cutoff,months:q.months)
         }.value
         guard !Task.isCancelled,query==q else{return}
         computed=rows;applied=q
@@ -80,7 +80,7 @@ struct FinamiNextInsightsView: View {
                 DatePicker("До дати",selection:$end,in:...Date(),displayedComponents:.date)
                 Picker("Місяців",selection:$months) {Text("3").tag(3);Text("6").tag(6);Text("12").tag(12);Text("24").tag(24)}.pickerStyle(.segmented)
                 NavigationLink("Історія позиції рахунків") { FinamiPositionHistoryView() }
-                Text("Розрахунок за історичною сумою UAH. Перекази, кредити та неуточнені надходження не є доходом. Приховані й виключені рахунки не враховано.").font(.caption)
+                Text("Розрахунок за історичною сумою UAH. Перекази, кредити та неуточнені надходження не є доходом. Приховані рахунки, оплати прихованих підписок і виключені рахунки не враховано.").font(.caption)
             }
             if applied != current {Section {ProgressView("Розрахунок…")}}
             if !s.privateAmounts && !data.isEmpty {
@@ -112,7 +112,7 @@ struct FinamiNextInsightsView: View {
 
 struct FinamiExchangeDiaryView:View {
     @EnvironmentObject private var s:Store
-    @State private var editing:FinamiExchangeRecord?
+    @State private var editing:FinamiEdit<FinamiExchangeRecord>?
     @State private var deleting:FinamiExchangeRecord?
     @State private var confirmDelete=false
     private var records:[FinamiExchangeRecord] {s.db.exchangeDiary ?? []}
@@ -122,13 +122,13 @@ struct FinamiExchangeDiaryView:View {
             Section("Окремий журнал біржі") {
                 Text("Веди вручну зарплату та продаж USDT з точністю до 8 знаків. Це окремий журнал: не створює операцій UAH/USD, не входить у загальний баланс і не замінює банківську звірку. Початковий залишок введи як надходження.").font(.caption)
                 LabeledContent("Залишок за журналом",value:finamiExchangeBalance(records).map{token($0)} ?? "Некоректна історія")
-                Button {editing=FinamiExchangeRecord()} label:{Label("Додати надходження USDT",systemImage:"plus.circle")}
-                Button {editing=FinamiExchangeRecord(kind:"sale")} label:{Label("Додати продаж USDT",systemImage:"arrow.left.arrow.right")}
+                Button {editing = .new(FinamiExchangeRecord())} label:{Label("Додати надходження USDT",systemImage:"plus.circle")}
+                Button {editing = .new(FinamiExchangeRecord(kind:"sale"))} label:{Label("Додати продаж USDT",systemImage:"arrow.left.arrow.right")}
             }
             Section("Історія") {
                 if records.isEmpty {Text("Записів ще немає").foregroundStyle(.secondary)}
                 ForEach(records.sorted{$0.date>$1.date}) {r in
-                    Button {editing=r} label:{VStack(alignment:.leading,spacing:4){
+                    Button {editing = .saved(r)} label:{VStack(alignment:.leading,spacing:4){
                         Text(r.kind=="income" ? "Надходження" : "Продаж").font(.headline)
                         Text(token(r.units)).monospacedDigit()
                         if r.kind=="sale" {
@@ -142,13 +142,11 @@ struct FinamiExchangeDiaryView:View {
                     }}.buttonStyle(.plain).swipeActions {Button("Видалити",role:.destructive){deleting=r;confirmDelete=true}}
                 }
             }
-        }.navigationTitle("Журнал USDT").sheet(item:$editing){FinamiExchangeEditor(record:$0)}
+        }.navigationTitle("Журнал USDT").sheet(item:$editing){FinamiExchangeEditor($0)}
          .confirmationDialog("Видалити запис журналу?",isPresented:$confirmDelete,titleVisibility:.visible) {
              Button("Видалити",role:.destructive) {
                  guard let deleting else{return}
-                 let next=records.filter{$0.id != deleting.id}
-                 guard finamiExchangeBalance(next) != nil else{s.error="Видалення призведе до від’ємного залишку USDT.";return}
-                 s.change{$0.exchangeDiary=next}
+                 s.perform(.removeExchange(deleting.id,FinamiEditConflictGuard(saved:deleting)))
              }
          }
     }
@@ -162,7 +160,11 @@ private struct FinamiExchangeEditor:View {
     @State private var order:String
     @State private var received:String
     @State private var linked:Set<String>
-    init(record:FinamiExchangeRecord) {
+    @State private var saving=false
+    @State private var conflicts:FinamiEditConflictGuard<FinamiExchangeRecord>
+    init(_ edit:FinamiEdit<FinamiExchangeRecord>) {
+        let record=edit.record
+        _conflicts=State(initialValue:FinamiEditConflictGuard(edit))
         _record=State(initialValue:record)
         _units=State(initialValue:record.units==0 ? "" : finamiTokenText(record.units))
         _fee=State(initialValue:finamiTokenText(record.fee))
@@ -187,6 +189,13 @@ private struct FinamiExchangeEditor:View {
         let rows=(s.db.exchangeDiary ?? []).filter{$0.id != candidate.id}+[candidate]
         return finamiExchangeBalance(rows) == nil ? nil:rows
     }
+    private func save() {
+        guard !saving,updated != nil,let candidate else{return}
+        saving=s.perform(.saveExchange(candidate,conflicts)) {saved in
+            saving=false
+            if saved {dismiss()}
+        }
+    }
     private var receipts:[Operation] {
         let used=Set((s.db.exchangeDiary ?? []).filter{$0.id != record.id}.flatMap{$0.linkedReceiptIDs ?? []})
         return s.db.operations.filter { o in
@@ -208,6 +217,9 @@ private struct FinamiExchangeEditor:View {
                 }
             }
         }
+    }
+    private var draft:FinamiEditorDraft<FinamiExchangeRecord> {
+        FinamiEditorDraft(value:record,fields:[units,fee,order,received,linked.sorted().joined(separator:"|")])
     }
     var body:some View {
         NavigationStack {
@@ -235,17 +247,16 @@ private struct FinamiExchangeEditor:View {
                 }
                 if record.kind=="sale" {receiptSection}
                 if updated==nil {Text("Перевір суми, курс, залишок USDT і суму вибраних зарахувань.").font(.caption).foregroundStyle(.orange)}
-            }.navigationTitle("USDT").navigationBarTitleDisplayMode(.inline).toolbar {
-                ToolbarItem(placement:.cancellationAction){Button("Скасувати"){dismiss()}}
-                ToolbarItem(placement:.confirmationAction){Button("Зберегти"){if let updated,s.change({$0.exchangeDiary=updated}){dismiss()}}.disabled(updated==nil)}
-            }
+            }.finamiSaving(saving).navigationTitle("USDT").navigationBarTitleDisplayMode(.inline).toolbar {
+                ToolbarItem(placement:.confirmationAction){Button("Зберегти",action:save).disabled(saving || updated==nil)}
+            }.finamiEditor(draft,saving:saving){dismiss()}
         }
     }
 }
 
 struct FinamiPartnerCalculatorView:View {
     @EnvironmentObject private var s:Store
-    @State private var editing:FinamiPartnerGroup?
+    @State private var editing:FinamiEdit<FinamiPartnerGroup>?
     @State private var deleting:FinamiPartnerGroup?
     @State private var confirm=false
     private var groups:[FinamiPartnerGroup] {s.db.partnerGroups ?? []}
@@ -253,7 +264,7 @@ struct FinamiPartnerCalculatorView:View {
         List {
             Section {
                 Text("Групуй договори одного кредитного партнера. Група — представлення наявних розстрочок, а не ще один борг у загальній сумі. Передоплата окремо до фактичного погашення.").font(.caption)
-                Button {editing=FinamiPartnerGroup()} label:{Label("Новий спільний ліміт",systemImage:"plus.circle")}
+                Button {editing = .new(FinamiPartnerGroup())} label:{Label("Новий спільний ліміт",systemImage:"plus.circle")}
             }
             ForEach(groups) {g in
                 let rows=s.db.obligations.filter{$0.kind == .installment && g.obligationIDs.contains($0.id)}
@@ -265,13 +276,13 @@ struct FinamiPartnerCalculatorView:View {
                     LabeledContent("Баланс для оплати",value:s.visibleMoney(g.prepaid))
                     if rows.count != g.obligationIDs.count {Text("Один або кілька договорів видалено. Перевір групу.").font(.caption).foregroundStyle(.orange)}
                     ForEach(rows) {o in LabeledContent(o.name,value:s.visibleMoney(o.remaining))}
-                    Button("Редагувати") {editing=g}
+                    Button("Редагувати") {editing = .saved(g)}
                     Button("Видалити групу",role:.destructive){deleting=g;confirm=true}
                 }
             }
-        }.navigationTitle("Спільні кредитні ліміти").sheet(item:$editing){FinamiPartnerEditor(group:$0)}
+        }.navigationTitle("Спільні кредитні ліміти").sheet(item:$editing){FinamiPartnerEditor($0)}
          .confirmationDialog("Видалити групу? Договори залишаться.",isPresented:$confirm,titleVisibility:.visible) {
-             Button("Видалити",role:.destructive){if let deleting {s.change{$0.partnerGroups=groups.filter{$0.id != deleting.id}}}}
+             Button("Видалити",role:.destructive){if let deleting {s.perform(.removePartnerGroup(deleting.id,FinamiEditConflictGuard(saved:deleting)))}}
          }
     }
 }
@@ -282,7 +293,11 @@ private struct FinamiPartnerEditor:View {
     @State private var limit:String
     @State private var prepaid:String
     @State private var selected:Set<String>
-    init(group:FinamiPartnerGroup) {
+    @State private var saving=false
+    @State private var conflicts:FinamiEditConflictGuard<FinamiPartnerGroup>
+    init(_ edit:FinamiEdit<FinamiPartnerGroup>) {
+        let group=edit.record
+        _conflicts=State(initialValue:FinamiEditConflictGuard(edit))
         _group=State(initialValue:group)
         _limit=State(initialValue:group.limit==0 ? "" : amountText(group.limit))
         _prepaid=State(initialValue:amountText(group.prepaid))
@@ -292,12 +307,22 @@ private struct FinamiPartnerEditor:View {
         let used=Set((s.db.partnerGroups ?? []).filter{$0.id != group.id}.flatMap(\.obligationIDs))
         return s.db.obligations.filter{$0.kind == .installment && !used.contains($0.id)}
     }
-    private var updated:[FinamiPartnerGroup]? {
+    private var updated:FinamiPartnerGroup? {
         guard let cap=bankMinor(limit),cap>0,let advance=bankMinor(prepaid),advance>=0 else{return nil}
         var value=group;value.limit=cap;value.prepaid=advance;value.name=value.name.trimmingCharacters(in:.whitespacesAndNewlines)
         value.obligationIDs=selected.intersection(Set(candidates.map(\.id))).sorted()
         let next=(s.db.partnerGroups ?? []).filter{$0.id != group.id}+[value]
-        return finamiValidPartnerGroups(next) ? next:nil
+        return finamiValidPartnerGroups(next) ? value:nil
+    }
+    private func save() {
+        guard !saving,let updated else{return}
+        saving=s.perform(.savePartnerGroup(updated,conflicts)) {saved in
+            saving=false
+            if saved {dismiss()}
+        }
+    }
+    private var draft:FinamiEditorDraft<FinamiPartnerGroup> {
+        FinamiEditorDraft(value:group,fields:[limit,prepaid,selected.sorted().joined(separator:"|")])
     }
     var body:some View {
         NavigationStack {
@@ -315,10 +340,9 @@ private struct FinamiPartnerEditor:View {
                         }
                     }
                 }
-            }.navigationTitle("Кредитний партнер").navigationBarTitleDisplayMode(.inline).toolbar {
-                ToolbarItem(placement:.cancellationAction){Button("Скасувати"){dismiss()}}
-                ToolbarItem(placement:.confirmationAction){Button("Зберегти"){if let updated,s.change({$0.partnerGroups=updated}){dismiss()}}.disabled(updated==nil)}
-            }
+            }.finamiSaving(saving).navigationTitle("Кредитний партнер").navigationBarTitleDisplayMode(.inline).toolbar {
+                ToolbarItem(placement:.confirmationAction){Button("Зберегти",action:save).disabled(saving || updated==nil)}
+            }.finamiEditor(draft,saving:saving){dismiss()}
         }
     }
 }
@@ -331,10 +355,10 @@ struct FinamiPositionHistoryView:View {
     @State private var version:UInt64?
     private func refresh() async {
         running=true
-        let accounts=s.db.accounts,operations=s.db.operations,rate=s.currentRate,count=months,v=s.databaseVersion
+        let accounts=s.db.accounts,operations=s.db.operations,rate=s.currentRate,count=months,v=s.financialRevision
         let ending=Date()
         let values=await Task.detached(priority:.userInitiated) {finamiHistoricalPositions(accounts:accounts,operations:operations,ending:ending,months:count,usdRate:rate)}.value
-        if s.databaseVersion==v && count==months {result=values;version=v}
+        if s.financialRevision==v && count==months {result=values;version=v}
         running=false
     }
     var body:some View {
@@ -345,9 +369,9 @@ struct FinamiPositionHistoryView:View {
                 Button("Розрахувати") {Task {await refresh()}}.disabled(running || s.privateAmounts)
                 if running {ProgressView()}
                 if s.privateAmounts {Text("Суми приховано.").font(.caption)}
-                if let version,version != s.databaseVersion {Text("База змінилася. Повтори розрахунок.").foregroundStyle(.orange)}
+                if let version,version != s.financialRevision {Text("База змінилася. Повтори розрахунок.").foregroundStyle(.orange)}
             }
-            if !s.privateAmounts,version==s.databaseVersion,!result.isEmpty {
+            if !s.privateAmounts,version==s.financialRevision,!result.isEmpty {
                 Section("Чиста позиція рахунків") {
                     Chart {ForEach(result){point in LineMark(x:.value("Дата",point.date),y:.value("UAH",Double(point.net)/100)).foregroundStyle(Color.accentColor)}}.frame(height:160)
                 }

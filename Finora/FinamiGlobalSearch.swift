@@ -34,7 +34,7 @@ struct FinamiGlobalSearch: View {
                 if matches("usdt біржа зарплата комісія") { NavigationLink("Журнал USDT"){FinamiExchangeDiaryView()} }
                 if matches("підсумки аналітика місяць") { NavigationLink("Фінансові підсумки"){FinamiNextInsightsView()} }
                 if matches("дублікат перевірка ціна підписки") { NavigationLink("Центр перевірки операцій"){FinamiNextReviewView()} }
-                if matches("планування прогноз бюджет зарплата") { NavigationLink("Розумне планування"){FinamiPlanningView()} }
+                if matches("cash flow планування прогноз залишок бюджет зарплата аванс") { NavigationLink("Cash Flow"){FinamiPlanningView()} }
                 if matches("кредит борг розстрочки ліміт") { NavigationLink("Кредитний центр"){FinamiCreditCenter()} }
                 if matches("календар платежі нагадування") { NavigationLink("Календар платежів"){CalendarView()} }
                 if matches("конверти бюджет категорії ліміти") { NavigationLink("Віртуальні конверти"){FinamiEnvelopesView()} }
@@ -42,6 +42,7 @@ struct FinamiGlobalSearch: View {
                 if matches("підписки регулярні платежі") { NavigationLink("Підписки"){SubscriptionsView()} }
                 if matches("дизайн стилі тема іконки") { NavigationLink("Finami Design"){AppearanceView()} }
                 if matches("захист резервна копія face id налаштування") { NavigationLink("Захист та резервні копії"){Settings()} }
+                if matches("health check стан перевірка помилки графіки копії") { NavigationLink("Health Check"){FinamiHealthView()} }
                 if matches("діагностика версія збірка") { NavigationLink("Діагностика Finami"){FinamiDiagnostics()} }
             }
             if !term.isEmpty {
@@ -79,8 +80,8 @@ struct FinamiGlobalSearch: View {
              operationResults = rows
              completed = key
          }
-         .sheet(item:$operation){OpEditor(original:$0)}
-         .sheet(item:$account){AccountEditor(a:$0)}
+         .sheet(item:$operation){OpEditor(.saved($0))}
+         .sheet(item:$account){AccountEditor(.saved($0))}
          .sheet(item:$payment){FinamiPaymentDetails(payment:$0)}
     }
 }

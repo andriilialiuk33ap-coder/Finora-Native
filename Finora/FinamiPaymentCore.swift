@@ -88,7 +88,11 @@ func finamiAdvanceObligation(_ o: inout Obligation, scheduled: Date, amount: Int
     let expected = o.monthly > 0 ? min(o.monthly, o.remaining) : o.remaining
     guard expected == amount else { return false }
     let remainder = o.remaining - amount
-    if remainder > 0 { guard let next = calendar.date(byAdding: .month, value: 1, to: o.due), next > o.due else { return false }; o.due = next }
+    if remainder > 0 {
+        guard let next = FinamiRecurrence.nextDue(after: o.due, adding: .month, step: 1, day: o.dueDay, calendar: calendar) else { return false }
+        o.dueDay = FinamiRecurrence.dayToKeep(o.dueDay, for: o.due, calendar: calendar)
+        o.due = next
+    }
     o.paid += amount
     return true
 }
@@ -181,7 +185,11 @@ func finamiApplyInstallment(_ o: inout Obligation, scheduled: Date, amount: Int6
     }
     if amount < due { o.currentDuePaid = max(0,o.currentDuePaid ?? 0) + amount }
     else {
-        if o.remaining > amount { guard let next=calendar.date(byAdding:.month,value:1,to:o.due),next>o.due else{return false};o.due=next }
+        if o.remaining > amount {
+            guard let next = FinamiRecurrence.nextDue(after: o.due, adding: .month, step: 1, day: o.dueDay, calendar: calendar) else { return false }
+            o.dueDay = FinamiRecurrence.dayToKeep(o.dueDay, for: o.due, calendar: calendar)
+            o.due = next
+        }
         o.currentDuePaid=nil
     }
     o.paid += amount; return true

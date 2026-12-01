@@ -10,24 +10,132 @@ import UserNotifications
   @Published private(set) var db = Database() {
     didSet {
       mutationVersion &+= 1
+      // Anything that is not only appearance counts as financial, so a new field can never leave an old forecast in the cache.
+      if !assigningAppearanceOnly { financialRevision &+= 1 }
       let privacyChanged = oldValue.preferences?.hideAmounts != db.preferences?.hideAmounts || oldValue.preferences?.designHiddenSubscriptions != db.preferences?.designHiddenSubscriptions
       if privacyChanged { cachedPrivacyPolicy = nil; historyCache.removeAll() }
       if assigningAppearanceOnly { return }
+      cachedCaptureIndex = nil
       cachedPrivacyPolicy = nil
       historyCache.removeAll() // payment links may change visibility
       cachedPaymentLookup = nil
       paymentRevision &+= 1
-      if oldValue.operations != db.operations { ledgerIndex = nil; reportCache.removeAll(); comparisonCache.removeAll(); activityCache.removeAll(); historyCache.removeAll(); dashboardMonthCache.removeAll(); dashboardMetricsCache.removeAll() }
-      if oldValue.accounts.map(\.id) != db.accounts.map(\.id) || oldValue.accounts.map(\.name) != db.accounts.map(\.name) || oldValue.accounts.map(\.hideAmounts) != db.accounts.map(\.hideAmounts) { historyCache.removeAll() }
-      if oldValue.accounts.map(\.reconciliationDate) != db.accounts.map(\.reconciliationDate) || oldValue.accounts.map(\.reconciliationNet) != db.accounts.map(\.reconciliationNet) || oldValue.accounts.map(\.id) != db.accounts.map(\.id) {ledgerIndex=nil}
+      // An unchanged array shares its storage with the old one, so these comparisons end at once for untouched data.
+      let operationsChanged = oldValue.operations != db.operations
+      if operationsChanged { cachedAttention = nil; cachedInsights = nil; cachedForecast = nil; cachedRecurring = nil; cachedCategoryHistory = nil; ledgerIndex = nil; reportCache.removeAll(); comparisonCache.removeAll(); activityCache.removeAll(); historyCache.removeAll(); dashboardMonthCache.removeAll(); dashboardMetricsCache.removeAll() }
+      if oldValue.accounts != db.accounts { accountsChanged(from: oldValue.accounts) }
+      if oldValue.obligations != db.obligations || oldValue.subscriptions != db.subscriptions { cachedUpcoming = nil }
+      let rulesChanged = oldValue.merchantRules != db.merchantRules
+      if rulesChanged { cachedRules = nil }
+      if operationsChanged || rulesChanged || oldValue.expenseCategories != db.expenseCategories || oldValue.incomeCategories != db.incomeCategories
+          || oldValue.hiddenExpenseCategories != db.hiddenExpenseCategories || oldValue.hiddenIncomeCategories != db.hiddenIncomeCategories { categoryRevision &+= 1 }
     }
   }
+  private func accountsChanged(from old: [Account]) {
+    let new = db.accounts, idsChanged = old.map(\.id) != new.map(\.id)
+    if idsChanged || old.map(\.code) != new.map(\.code) { cachedRecurring = nil }
+    if idsChanged || old.map(\.name) != new.map(\.name) || old.map(\.hideAmounts) != new.map(\.hideAmounts) { historyCache.removeAll() }
+    if idsChanged || old.map(\.reconciliationDate) != new.map(\.reconciliationDate) || old.map(\.reconciliationNet) != new.map(\.reconciliationNet) { ledgerIndex = nil }
+  }
+  /// Changes only with the data behind category suggestions: operations, saved rules and available categories.
+  private(set) var categoryRevision: UInt64 = 0
+  private var cachedUpcoming: [FinamiPayment]?
+  var upcomingPayments: [FinamiPayment] {
+    if let cachedUpcoming { return cachedUpcoming }
+    let value = makeUpcomingPayments()
+    cachedUpcoming = value
+    return value
+  }
+  private var cachedRules: FinamiMerchantRules?
+  var merchantRuleIndex: FinamiMerchantRules {
+    if let cachedRules { return cachedRules }
+    let value = FinamiMerchantRules(db.merchantRules ?? [:])
+    cachedRules = value
+    return value
+  }
+  private var cachedForecast: (day: Date, value: FinamiSpendingForecast?)?
+  /// The assistant and its details use one forecast. It depends on the operations and the calendar day only.
+  func spendingForecast(_ now: Date = Date()) -> FinamiSpendingForecast? {
+    let day = Calendar.current.startOfDay(for: now)
+    if let cachedForecast, cachedForecast.day == day { return cachedForecast.value }
+    let value = FinamiAssistant.forecast(db.operations, now: now)
+    cachedForecast = (day, value)
+    return value
+  }
+  private var cachedCash: (revision: UInt64, day: Date, schedule: Bool, value: FinamiCashBase)?
+  func knownCashBase(schedule: Bool, now: Date) -> FinamiCashBase? {
+    guard let cachedCash, cachedCash.revision == financialRevision, cachedCash.schedule == schedule,
+          cachedCash.day == Calendar.current.startOfDay(for: now) else { return nil }
+    return cachedCash.value
+  }
+  private var cachedPlans: [(revision: UInt64, day: Date, settings: ForecastPreferences, plan: FinamiCashPlan)] = []
+  /// The complete forecast of one scenario. Other financial data and other days are dropped, never reused.
+  func knownCashPlan(_ settings: ForecastPreferences, now: Date = Date()) -> FinamiCashPlan? {
+    let day = Calendar.current.startOfDay(for: now)
+    return cachedPlans.first { $0.revision == financialRevision && $0.day == day && $0.settings == settings }?.plan
+  }
+  /// revision: the one the data was read from. A result for older data is not kept.
+  func rememberCash(_ result: FinamiCashWork.Result, settings: ForecastPreferences, revision: UInt64, now: Date) {
+    guard revision == financialRevision else { return }
+    let day = Calendar.current.startOfDay(for: now)
+    cachedCash = (revision, day, settings.includeSchedule != false, result.base)
+    cachedPlans.removeAll { $0.revision != revision || $0.day != day || $0.settings == settings }
+    if cachedPlans.count >= 4 { cachedPlans.removeFirst() }
+    cachedPlans.append((revision, day, settings, result.plan))
+  }
+  private var cachedCaptureIndex: FinamiCaptureIdentityIndex?
+  /// Similar operations in the inbox. A screen asks for them many times, also while a person is typing.
+  var captureIndex: FinamiCaptureIdentityIndex {
+    if let cachedCaptureIndex { return cachedCaptureIndex }
+    let value = FinamiCaptureBatch.index(db)
+    cachedCaptureIndex = value
+    return value
+  }
   private var cachedPrivacyPolicy: FinamiPrivacyPolicy?
+  // Every change, also of appearance only. Saving uses it to never overwrite anything newer.
   private var mutationVersion: UInt64 = 0
+  /// Every change except appearance only. For the results of calculations: a new color does not make them old. They must
+  /// still check privacy themselves, because it belongs to appearance.
+  private(set) var financialRevision: UInt64 = 0
+  /// Notifications follow the saved reminders. Every write goes through it, so no screen has to remember them.
+  private(set) lazy var reminderSync: FinamiReminderSync = makeReminderSync()
+  // How many commands wait for another save.
+  @Published private(set) var waitingSaves = 0
   private var backgroundCommitInProgress = false
   private var writeBusyMessage: String { "Зберігається попередня зміна. Повтори дію після завершення." }
   private var assigningAppearanceOnly = false
   private var paymentRevision: UInt64 = 0
+  // Derived from the whole journal and read many times while a screen is drawn.
+  private var cachedAttention: Int?
+  var savedAttentionCount: Int {
+    if let cachedAttention { return cachedAttention }
+    let value = db.operations.reduce(0) { $1.needsCaptureAttention ? $0 + 1 : $0 }
+    cachedAttention = value
+    return value
+  }
+  private var cachedInsights: (day: Date, budget: Int64, value: [FinamiInsight])?
+  func assistantInsights(_ now: Date = Date()) -> [FinamiInsight] {
+    let day = Calendar.current.startOfDay(for: now)
+    if let cachedInsights, cachedInsights.day == day, cachedInsights.budget == db.budget { return cachedInsights.value }
+    let value = FinamiAssistant.insights(db.operations, budget: db.budget, now: now, money: { finamiShortMoney($0) })
+    cachedInsights = (day, db.budget, value)
+    return value
+  }
+  private var cachedRecurring: (day: Date, value: [FinamiRecurringCandidate])?
+  var recurringCandidates: [FinamiRecurringCandidate] {
+    let day = Calendar.current.startOfDay(for: Date())
+    if let cachedRecurring, cachedRecurring.day == day { return cachedRecurring.value }
+    let value = finamiRecurringCandidates(operations: db.operations, accounts: db.accounts)
+    cachedRecurring = (day, value)
+    return value
+  }
+  private var cachedCategoryHistory: FinamiCategoryHistory?
+  var categoryHistory: FinamiCategoryHistory {
+    if let cachedCategoryHistory { return cachedCategoryHistory }
+    let value = FinamiCategoryHistory(operations: db.operations)
+    cachedCategoryHistory = value
+    return value
+  }
   private var cachedPaymentLookup: (revision: UInt64, value: FinamiPaymentLookup)?
   var paymentLookup: FinamiPaymentLookup {
     if let cachedPaymentLookup, cachedPaymentLookup.revision == paymentRevision { return cachedPaymentLookup.value }
@@ -84,6 +192,8 @@ import UserNotifications
     ledgerIndex = index
     return index
   }
+  /// For calculations outside the main thread. It shares its storage with the index of Store.
+  var ledgerCopy: FinamiLedgerIndex { indexedLedger }
   func historyForAccount(_ id: String) -> [Operation] { indexedLedger.history(id) }
   func accountActivity(_ account: Account, month: Date) -> AccountActivity {
     let key = ActivityKey(account:account.id,currency:account.code,month:Calendar.current.dateInterval(of:.month,for:month)?.start ?? month)
@@ -99,7 +209,13 @@ import UserNotifications
   @Published var error: String? = nil
   @Published var capturePending: [CapturedPayment] = []
   @Published var captureWarning: String? = nil
+  // Events whose answer is being saved. Their buttons wait.
+  @Published var captureAnswering: Set<String> = []
   var captureRefreshInProgress = false
+  // The queue and database version of a failed automatic save, and when the background timer may try again.
+  var captureRetry: (queue: [String], version: UInt64, after: Date)? = nil
+  // The last check that had nothing to save. The same queue and database can only give the same result.
+  var captureIdle: FinamiCaptureIdle? = nil
   @Published private var ready = false
   private let url: URL = {
     let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -148,6 +264,7 @@ import UserNotifications
         return (migrated, warnings.isEmpty ? nil : warnings)
       }.value
       db = result.0; error = result.1; ready = true
+      checkUnfinishedSaves()
     } catch let loadError { self.error = "База не читається. Запис заблоковано, щоб не втратити дані. " + loadError.localizedDescription }
     loading = false
   }
@@ -157,26 +274,181 @@ import UserNotifications
     if saved && newlyCaptured > 0 { FinamiSavedNotification.post(count: newlyCaptured) }
     return saved
   }
-  // Batch actions encode and persist immutable candidates off MainActor.
-  // During disk replacement, a single-writer reservation rejects competing edits.
-  @discardableResult func changeInBackground(forceSnapshot: Bool = true, _ update: (inout Database) -> Void) async -> Bool {
-    guard ready, !backgroundCommitInProgress else { error = ready ? writeBusyMessage : "Запис заблоковано. Віднови базу з копії."; return false }
-    let version = mutationVersion
-    let before = db
-    var revised = before; update(&revised)
-    revised.appearanceRevision = UUID().uuidString
-    let draft = revised
+  // BEGIN_BACKGROUND_SAVING
+  // Saving outside the main thread. Data is never shown as saved before it is on the disk. The end of the process can stop
+  // a save at any moment. Then the file has the complete old or the complete new data, and the next launch says what is
+  // missing.
+  //
+  // Only a typed command can wait for another save. It changes its own records and is checked with the newest data when its
+  // turn comes. Any other change is refused with a message and never waits: some of them replace a part of the database
+  // that was read earlier, so a late one would remove newer data.
+
+  /// One change. The database stays reserved until its copy is written or rejected.
+  private struct ReservedSave {
+    let before: Database
+    let revision: String
+    let time: FinamiSaveTime
+    /// Makes the complete new database from before, outside the main thread.
+    let draft: @Sendable () throws -> Database
+  }
+  /// Marks of changes by a person, from their start to the end of each save. Only the end of the process leaves some here.
+  private lazy var saveMarks = FinamiServiceList(file: url.deletingLastPathComponent().appendingPathComponent("FinamiUnfinishedSaves.json"))
+  private var warnedAboutMarks = false
+  // What the last process could not write, until a person can see the message.
+  private var missingSaves: [String] = []
+  private var unknownSaves = false
+  /// Only while the database is being loaded: later the list can also have saves that are still running.
+  private func checkUnfinishedSaves() {
+    unknownSaves = saveMarks.damaged
+    missingSaves = finamiUnfinishedSaves(saveMarks.items, saved: db.appearanceRevision)
+    if missingSaves != saveMarks.items { saveMarks.save(missingSaves) }
+  }
+  /// Only while the app is on the screen. After a launch in the background, the marks stay for the next one.
+  func reportUnfinishedSaves() {
+    var texts: [String] = []
+    if !missingSaves.isEmpty {
+      texts.append("Finami закрився до завершення запису. Незбережених змін: \(missingSaves.count). Попередні дані не пошкоджено. Перевір останню дію та за потреби повтори її.")
+      let reported = Set(missingSaves)
+      missingSaves = []
+      saveMarks.save(saveMarks.items.filter { !reported.contains($0) })
+    }
+    if unknownSaves {
+      unknownSaves = false
+      texts.append("Не вдалося прочитати список незавершених змін, тому невідомо, чи записано останню дію. Фінансова база відкрилася без помилок. Перевір останню дію.")
+      saveMarks.forgetDamagedFile()
+    }
+    guard !texts.isEmpty else { return }
+    error = ([error].compactMap { $0 } + texts).joined(separator: "\n\n")
+  }
+  /// A failed mark never stops the financial save itself, because that would be worse. It is shown once and in Health Check.
+  private func mark(_ revision: String) {
+    guard !saveMarks.save(saveMarks.items + [revision]), !warnedAboutMarks else { return }
+    warnedAboutMarks = true
+    error = "Зміна зберігається, але її службову позначку записати не вдалося. Якщо Finami закриється до завершення, він може не попередити про втрачену зміну. Перевір вільне місце на iPhone."
+  }
+  private func unmark(_ revision: String) { saveMarks.save(saveMarks.items.filter { $0 != revision }) }
+  var saveMarksFailed: Bool { saveMarks.writeFailed }
+  var saveMarksDamaged: Bool { saveMarks.damaged }
+  /// The change is applied to a copy in the same moment in which its button was pressed.
+  private func reserveSave(_ update: (inout Database) -> Void) -> ReservedSave? {
+    guard !backgroundCommitInProgress else { error = writeBusyMessage; return nil }
+    guard ready else { error = "Запис заблоковано. Віднови базу з копії."; return nil }
+    var copy = db
+    update(&copy)
+    let revision = UUID().uuidString
+    copy.appearanceRevision = revision
+    let draft = copy
+    mark(revision)
+    backgroundCommitInProgress = true
+    return ReservedSave(before: db, revision: revision, time: FinamiSaveTime(), draft: { draft })
+  }
+  private func writeReserved(_ save: ReservedSave, forceSnapshot: Bool) async -> Bool {
+    let before = save.before, draft = save.draft
     do {
       let prepared = try await Task.detached(priority: .userInitiated) {
-        let (copy, newlyCaptured) = try FinamiMutationPreparation.prepare(before: before, candidate: draft)
-        return (copy, newlyCaptured, try JSONEncoder().encode(copy))
+        try FinamiMutationPreparation.encoded(before: before, candidate: draft())
       }.value
-      guard ready, !Task.isCancelled, version == mutationVersion else { error = "Дані змінилися під час підготовки. Повтори дію."; return false }
-      let saved = await commitInBackground(prepared.0, data: prepared.2, expectedVersion: version, forceSnapshot: forceSnapshot)
-      if saved && prepared.1 > 0 { FinamiSavedNotification.post(count: prepared.1) }
-      return saved
+      guard await commitReserved(prepared.database, data: prepared.data, forceSnapshot: forceSnapshot) else { return false }
+      if prepared.captured > 0 { FinamiSavedNotification.post(count: prepared.captured) }
+      return true
     } catch { self.error = error.localizedDescription; return false }
   }
+  /// It was confirmed by a person, so closing its screen never stops it. completion runs when the database is free again,
+  /// before the next command, so it can change something itself.
+  private func finishSave(_ save: ReservedSave, forceSnapshot: Bool, completion: @MainActor (Bool) -> Void = { _ in }) async -> Bool {
+    let saved = await writeReserved(save, forceSnapshot: forceSnapshot)
+    unmark(save.revision)
+    backgroundCommitInProgress = false
+    completion(saved)
+    startNextCommand()
+    save.time.end()
+    return saved
+  }
+  /// For buttons. false: nothing has started, and error says why. true: completion is called exactly once, after the data
+  /// is on the disk or was rejected. Until then the screen keeps its data and does not allow editing it.
+  func startSaving(forceSnapshot: Bool = false, _ update: (inout Database) -> Void, completion: @escaping @MainActor (Bool) -> Void) -> Bool {
+    guard let save = reserveSave(update) else { return false }
+    Task { @MainActor in _ = await finishSave(save, forceSnapshot: forceSnapshot, completion: completion) }
+    return true
+  }
+
+  private struct WaitingCommand {
+    let command: FinamiCommand
+    let revision: String
+    let time: FinamiSaveTime
+    let forceSnapshot: Bool
+    let completion: @MainActor (Bool) -> Void
+  }
+  private var waitingCommands: [WaitingCommand] = [] { didSet { waitingSaves = waitingCommands.count } }
+  /// Only something unusual can make so many commands wait. Then a message is better than a longer queue.
+  static let waitingLimit = 50
+  /// For buttons that change one record. false: the database is blocked, and error says why. true: completion is called
+  /// exactly once, as in startSaving. During another save the command waits, in the order in which the buttons were
+  /// pressed. Nobody can know the result before its turn, so an editor waits too.
+  @discardableResult func perform(_ command: FinamiCommand, forceSnapshot: Bool = false, completion: @escaping @MainActor (Bool) -> Void = { _ in }) -> Bool {
+    guard ready else { error = "Запис заблоковано. Віднови базу з копії."; return false }
+    guard waitingCommands.count < Self.waitingLimit else {
+      error = "Забагато змін чекає на запис. Цю зміну не додано. Дочекайся завершення й повтори її."
+      return false
+    }
+    let revision = UUID().uuidString
+    mark(revision)
+    waitingCommands.append(WaitingCommand(command: command, revision: revision, time: FinamiSaveTime(), forceSnapshot: forceSnapshot, completion: completion))
+    startNextCommand()
+    return true
+  }
+  /// Called after everything that releases the database.
+  private func startNextCommand() {
+    guard !backgroundCommitInProgress, !waitingCommands.isEmpty else { return }
+    let next = waitingCommands.removeFirst()
+    let before = db, command = next.command, revision = next.revision
+    backgroundCommitInProgress = true
+    // Nothing else can change the database now, so it is the newest one until the end.
+    let save = ReservedSave(before: before, revision: revision, time: next.time, draft: {
+      var copy = before
+      try command.apply(to: &copy)
+      copy.appearanceRevision = revision
+      return copy
+    })
+    Task { @MainActor in _ = await finishSave(save, forceSnapshot: next.forceSnapshot, completion: next.completion) }
+  }
+  @discardableResult func changeInBackground(forceSnapshot: Bool = true, _ update: (inout Database) -> Void) async -> Bool {
+    guard let save = reserveSave(update) else { return false }
+    return await finishSave(save, forceSnapshot: forceSnapshot)
+  }
+
+  enum AutomaticSave { case saved, postponed, failed }
+  /// For changes that nobody is waiting for. Anything a person does while the copy is being prepared wins: the copy is
+  /// dropped without a message, and the caller starts again from the new data. The database is reserved only while its
+  /// file is being replaced. It has no mark of an unfinished save: its events stay in their queue.
+  func saveAutomatically(_ candidate: Database, expectedVersion: UInt64) async -> AutomaticSave {
+    func current() -> Bool {
+      ready && !backgroundCommitInProgress && waitingCommands.isEmpty && expectedVersion == mutationVersion && !Task.isCancelled
+    }
+    guard current() else { return .postponed }
+    let time = FinamiSaveTime()
+    defer { time.end() }
+    var revised = candidate
+    revised.appearanceRevision = UUID().uuidString
+    let before = db, draft = revised
+    do {
+      let prepared = try await Task.detached(priority: .utility) {
+        try FinamiMutationPreparation.encoded(before: before, candidate: draft)
+      }.value
+      guard current() else { return .postponed }
+      backgroundCommitInProgress = true
+      defer { backgroundCommitInProgress = false; startNextCommand() }
+      guard await commitReserved(prepared.database, data: prepared.data, forceSnapshot: false) else { return .failed }
+      if prepared.captured > 0 { FinamiSavedNotification.post(count: prepared.captured) }
+      return .saved
+    } catch {
+      // A rejected copy of older data says nothing about the current data.
+      guard current() else { return .postponed }
+      self.error = error.localizedDescription
+      return .failed
+    }
+  }
+  // END_BACKGROUND_SAVING
   private func prepareChange(_ update: (inout Database) -> Void) -> (Database, Int)? {
     guard !backgroundCommitInProgress else { error = writeBusyMessage; return nil }
     guard ready else { error = "Запис заблоковано. Віднови базу з копії."; return nil }
@@ -209,6 +481,8 @@ import UserNotifications
     guard ready else { error = "Запис заблоковано."; return false }
     let version = mutationVersion
     let previous = db
+    let time = FinamiSaveTime()
+    defer { time.end() }
     do {
       let prepared = try await Task.detached(priority: .userInitiated) {
         try FinamiImportPreparation.prepare(before: previous, operations: operations, recordUndo: recordUndo)
@@ -223,35 +497,49 @@ import UserNotifications
       error = "Дані змінилися. Повтори дію."; return false
     }
     backgroundCommitInProgress = true
-    defer { backgroundCommitInProgress = false }
+    defer { backgroundCommitInProgress = false; startNextCommand() }
+    return await commitReserved(candidate, data: data, forceSnapshot: forceSnapshot)
+  }
+  // The caller holds the reservation before this call and releases it afterwards, so db cannot change in between.
+  private func commitReserved(_ candidate: Database, data: Data, forceSnapshot: Bool) async -> Bool {
     let previous = db
     let file = url, appearance = appearanceURL
+    holdReminders(for: candidate, restored: false)
     do {
-      // Once disk replacement begins it must finish, even if the initiating view
-      // is dismissed. Publishing the matching state is part of that transaction.
+      // Once disk replacement begins, closing the initiating view must not stop it.
+      // Publishing the matching state is part of that transaction.
       try await Task.detached(priority: .userInitiated) {
         try FinamiLocalSnapshots.persist(before: previous, candidate: candidate, bytes: data,
                                          file: file, appearance: appearance, healthy: true, forceSnapshot: forceSnapshot)
       }.value
       db = candidate
       ready = true
+      releaseReminders(saved: true)
       return true
-    } catch { self.error = "Не вдалося зберегти: " + error.localizedDescription; return false }
+    } catch {
+      releaseReminders(saved: false)
+      self.error = "Не вдалося зберегти: " + error.localizedDescription; return false
+    }
   }
-  private func write(_ copy: Database, forceSnapshot: Bool = false) -> Bool {
+  private func write(_ copy: Database, forceSnapshot: Bool = false, restored: Bool = false) -> Bool {
     do {
       var candidate = copy; candidate.appearanceRevision = UUID().uuidString
-      return commit(candidate,data:try JSONEncoder().encode(candidate), forceSnapshot: forceSnapshot)
+      return commit(candidate,data:try JSONEncoder().encode(candidate), forceSnapshot: forceSnapshot, restored: restored)
     } catch { self.error = "Не вдалося зберегти: " + error.localizedDescription; return false }
   }
-  private func commit(_ copy: Database, data: Data, forceSnapshot: Bool = false) -> Bool {
+  private func commit(_ copy: Database, data: Data, forceSnapshot: Bool = false, restored: Bool = false) -> Bool {
+    holdReminders(for: copy, restored: restored)
     do {
       try FinamiLocalSnapshots.persist(before: db, candidate: copy, bytes: data, file: url,
                                       appearance: appearanceURL, healthy: ready, forceSnapshot: forceSnapshot)
       db = copy
       ready = true
+      releaseReminders(saved: true)
       return true
-    } catch { self.error = "Не вдалося зберегти: \(error.localizedDescription)"; return false }
+    } catch {
+      releaseReminders(saved: false)
+      self.error = "Не вдалося зберегти: \(error.localizedDescription)"; return false
+    }
   }
   func totals(_ operations: [Operation], _ kind: Kind) -> Int64 {
     if kind == .expense {return operations.reduce(0) { $0 + $1.expenseValue }}
@@ -270,6 +558,8 @@ import UserNotifications
   func nativeBalance(_ a: Account) -> Int64 {
     indexedLedger.balance(a)
   }
+  /// Operations with a later date are not part of it, unlike nativeBalance.
+  func balance(_ a: Account, at date: Date) -> Int64 { indexedLedger.balanceAt(a, date: date) }
   func cardPosition(_ a: Account) -> CardPosition { CardPosition(net:nativeBalance(a),limit:a.limit) }
   func ownFunds(_ a: Account) -> Int64 { cardPosition(a).own }
   func debt(_ a: Account) -> Int64 { cardPosition(a).used }
@@ -298,6 +588,21 @@ import UserNotifications
   }
   var hiddenSubscriptionOperationIDs: Set<String> { privacyPolicy.maskedOperations }
   func operationAmountsMasked(_ o: Operation) -> Bool { privacyPolicy.masks(o) }
+  /// For every value made from several operations, accounts or payments. Use it for charts, percentages, comparisons,
+  /// rankings and warnings too: they can reveal a hidden amount without showing it. visibleMoney checks only the
+  /// global switch, so it is for one record whose own privacy has already been checked.
+  var aggregatesMasked: Bool { privacyPolicy.masksAggregates }
+  func aggregateMoney(_ n: Int64, _ code: String = "UAH") -> String { aggregatesMasked ? "••••" : currencyMoney(n, code) }
+  func accountMasked(_ id: String?) -> Bool { privateAmounts || (id.map { privacyPolicy.maskedAccounts.contains($0) } ?? false) }
+  func paymentMasked(_ id: String) -> Bool { privateAmounts || (db.preferences?.designHiddenSubscriptions ?? []).contains(id) }
+  /// A suggestion repeats the amounts of its charges, so it is as private as its account, charges and subscription.
+  func recurringMasked(_ candidate: FinamiRecurringCandidate) -> Bool {
+    if accountMasked(candidate.account) || !privacyPolicy.maskedOperations.isDisjoint(with: candidate.operationIDs) { return true }
+    let hidden = Set(db.preferences?.designHiddenSubscriptions ?? [])
+    guard !hidden.isEmpty else { return false }
+    let merchant = finamiMerchantKey(candidate.merchant)
+    return (db.subscriptions ?? []).contains { hidden.contains($0.id) && finamiMerchantKey($0.name) == merchant }
+  }
   var privateAmounts: Bool { db.preferences?.hideAmounts == true }
   func visibleMoney(_ n: Int64, _ code: String = "UAH") -> String { privateAmounts ? "••••" : currencyMoney(n,code) }
   func displayed(_ n:Int64)->String {
@@ -335,7 +640,7 @@ import UserNotifications
     } catch { self.error = "Не вдалося відкрити локальну копію: " + error.localizedDescription }
   }
   private func restoreDatabase(_ data: Data, localSnapshot: Bool, recovery: Bool = false) {
-    guard !backgroundCommitInProgress else { error = writeBusyMessage; return }
+    guard !backgroundCommitInProgress, waitingCommands.isEmpty else { error = writeBusyMessage; return }
     guard !loading else { error = "Дочекайся завантаження бази."; return }
     do {
       var decoded = try JSONDecoder().decode(Database.self, from: data)
@@ -379,7 +684,7 @@ import UserNotifications
         catch { var safe = decoded.preferences ?? .init(); safe.hideAmounts = true; decoded.preferences = safe }
       }
       decoded = FinamiScanStorage.externalized(decoded, file: url)
-      if write(decoded, forceSnapshot: true) { error = nil }
+      if write(decoded, forceSnapshot: true, restored: true) { error = nil }
     } catch { self.error = "Не вдалося відновити JSON: \(error.localizedDescription)" }
   }
   func importLegacy(_ data: Data) {
@@ -424,6 +729,8 @@ import UserNotifications
       }
     } catch { self.error = "Не вдалося прочитати стару базу: \(error.localizedDescription)" }
   }
+  /// For checks that only read. Store is still the only writer of this file.
+  var databaseFile: URL { url }
   func snapshotURLs() -> [URL] { FinamiLocalSnapshots.urls(for: url) }
   var storageHealthy: Bool { ready }
   func backupData() throws -> Data {

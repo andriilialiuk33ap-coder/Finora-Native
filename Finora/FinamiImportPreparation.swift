@@ -45,6 +45,16 @@ enum FinamiMutationPreparation {
             }
         }
     }
+    struct Encoded {
+        let database: Database
+        let data: Data
+        let captured: Int
+    }
+    /// The complete check and the bytes of exactly the checked database.
+    static func encoded(before: Database, candidate: Database) throws -> Encoded {
+        let (database, captured) = try prepare(before: before, candidate: candidate)
+        return Encoded(database: database, data: try JSONEncoder().encode(database), captured: captured)
+    }
     static func prepare(before: Database, candidate: Database) throws -> (Database, Int) {
         var copy = candidate
         try FinamiDatabaseSafety.validate(copy)

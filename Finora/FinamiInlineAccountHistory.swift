@@ -9,7 +9,7 @@ struct FinamiInlineAccountHistory: View {
     @State private var category = "all"
     @State private var pageSize = 30
     @State private var monthOnly = false
-    @State private var edit: Operation?
+    @State private var edit: FinamiEdit<Operation>?
     private var account: Account? { s.db.accounts.first { $0.id == accountID } }
     private var calendar: Calendar { Calendar.current }
     private var rows: [Operation] {
@@ -24,7 +24,7 @@ struct FinamiInlineAccountHistory: View {
                 Spacer()
                 Menu {
                     ForEach([Kind.expense, .income, .transfer], id: \.self) { type in
-                        Button(type.title) { if let a = account { edit = Operation(kind: type, category: "Без категорії", account: a.id, entryCurrency: a.code) } }
+                        Button(type.title) { if let a = account { edit = .new(Operation(kind: type, category: "Без категорії", account: a.id, entryCurrency: a.code)) } }
                     }
                 } label: { Image(systemName: "plus.circle.fill").font(.title2) }.accessibilityLabel("Додати операцію рахунку")
             }
@@ -43,7 +43,7 @@ struct FinamiInlineAccountHistory: View {
                 ForEach(groups, id: \.self) { day in
                     Text(day.formatted(date: .abbreviated, time: .omitted)).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     ForEach(visible.filter { calendar.isDate($0.date, inSameDayAs: day) }) { o in
-                        Button { edit = o } label: {
+                        Button { edit = .saved(o) } label: {
                             HStack {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(o.note.isEmpty ? o.category : o.note).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
@@ -59,6 +59,6 @@ struct FinamiInlineAccountHistory: View {
                 if rows.count > pageSize { Button("Показати ще") { pageSize += 30 } }
             }
         }.padding(14).modifier(FinamiCardStyle(tint: .teal))
-            .sheet(item: $edit) { OpEditor(original: $0, preserveAccount: true) }
+            .sheet(item: $edit) { OpEditor($0, preserveAccount: true) }
     }
 }

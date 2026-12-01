@@ -25,6 +25,7 @@ struct Categories: View {
   @State private var parent = ""
   @State private var deleting: String? = nil
   @State private var replacement = "Інше"
+  private var draft: FinamiEditorDraft<String?> { FinamiEditorDraft(value: editing, fields: [name, parent]) }
   var cats: [String] { income ? s.db.incomeCategories : s.db.expenseCategories }
   var hidden: [String] { income ? s.db.hiddenIncomeCategories ?? [] : s.db.hiddenExpenseCategories ?? [] }
   var body: some View {
@@ -57,7 +58,7 @@ struct Categories: View {
         }
       }
     }.modifier(FinamiOriginalListSurface()).navigationTitle("Категорії").toolbar { EditButton(); Button { editing=nil;name="";parent="";adding=true } label:{Image(systemName:"plus.circle.fill")}.accessibilityLabel("Додати категорію").accessibilityIdentifier("qa.category.add") }
-      .sheet(isPresented:$adding) { NavigationStack { Form { TextField("Іконка та назва",text:$name); NavigationLink { FinamiCategoryIconPicker(name:$name) } label: { Label("Обрати іконку",systemImage:"face.smiling") }.accessibilityIdentifier("qa.category.icons"); if !income { TextField("Батьківська категорія (необов’язково)",text:$parent) }; Button("Зберегти") { save() }.disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || (cats.contains(name.trimmingCharacters(in:.whitespacesAndNewlines)) && editing != name.trimmingCharacters(in:.whitespacesAndNewlines))) }.navigationTitle(editing == nil ? "Нова категорія" : "Редагування").toolbar { Button("Скасувати") { adding=false } } } }
+      .sheet(isPresented:$adding) { NavigationStack { Form { TextField("Іконка та назва",text:$name); NavigationLink { FinamiCategoryIconPicker(name:$name) } label: { Label("Обрати іконку",systemImage:"face.smiling") }.accessibilityIdentifier("qa.category.icons"); if !income { TextField("Батьківська категорія (необов’язково)",text:$parent) }; Button("Зберегти") { save() }.disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || (cats.contains(name.trimmingCharacters(in:.whitespacesAndNewlines)) && editing != name.trimmingCharacters(in:.whitespacesAndNewlines))) }.navigationTitle(editing == nil ? "Нова категорія" : "Редагування").finamiEditor(draft) { adding = false } } }
       .confirmationDialog("Перенести операції перед видаленням",isPresented:Binding(get:{deleting != nil},set:{if !$0 {deleting=nil}}),titleVisibility:.visible) { ForEach(cats.filter{$0 != deleting},id:\.self) { c in Button("Перенести в «"+c+"»") { if let old=deleting { replace(old,with:c,remove:true) };deleting=nil } }; Button("Скасувати",role:.cancel){deleting=nil} } message:{Text("Операції не видаляються. Бюджет і правила категорії буде перенесено.")}
   }
   private func categoryRow(_ c: String) -> some View {
@@ -86,80 +87,132 @@ struct Categories: View {
 }
 struct Insights: View {
   @EnvironmentObject var s: Store
+  // One rule for the whole screen. Amounts, percentages, comparisons and warnings are all made from several records,
+  // so any of them could reveal an amount hidden for a single account or subscription.
+  private var masked: Bool { s.aggregatesMasked }
+  private var hiddenNote: some View {
+    Text("Частину сум приховано. Показники з’являться, коли всі суми будуть видимі.").font(.caption).foregroundStyle(.secondary)
+  }
+  private func total(_ value: Int64, _ identifier: String) -> some View {
+    Text(s.aggregateMoney(value)).font(.title.bold()).accessibilityIdentifier(identifier)
+  }
   var body: some View {
-    let ops = s.month(Date())
-    let inc = s.totals(ops, .income)
-    let exp = s.totals(ops, .expense)
-    let previous = s.totals(s.month(shift(Date(), -1)), .expense)
-    let elapsed = Calendar.current.component(.day, from: Date())
-    let days = Calendar.current.range(of: .day, in: .month, for: Date())?.count ?? 30
-    let forecast = Int64(Double(exp) / Double(max(1, elapsed)) * Double(days))
     ScrollView {
       VStack(spacing: 14) {
+        FinamiAssistantPanel()
         Panel {
           Label("Локальний аналіз", systemImage: "sparkles").font(.headline)
           Text("Розрахунки виконуються на телефоні, без ШІ API.").foregroundStyle(.secondary)
         }
-        Panel {
-          Text("Прогноз витрат місяця").font(.headline)
-          Text(s.visibleMoney(forecast)).font(.title.bold())
-          Text("Оцінка за поточним середнім темпом, не гарантія.").font(.caption)
-        }
-        Panel {
-          Text("Грошовий потік").font(.headline)
-          Text(s.visibleMoney(inc - exp)).font(.title.bold())
-          if inc > 0 && !s.privateAmounts {
-            Text(
-              "Частка невитраченого доходу: \((Double(inc-exp)/Double(inc)*100).formatted(.number.precision(.fractionLength(1))))%"
-            )
-          }
-          Text("Витрати минулого місяця: \(s.visibleMoney(previous))")
-          if s.db.budget > 0 {
-            Text(
-              forecast > s.db.budget
-                ? "За поточного темпу бюджет може бути перевищено." : "Прогноз у межах бюджету.")
-          }
-        }
-        Panel {
-          Label("Платежі та ризики", systemImage: "calendar.badge.exclamationmark").font(.headline)
-          let overdue = s.upcomingPayments.filter(\.overdue)
-          let planned = s.scheduledThisMonth(currency: "UAH")
-          let overdueUAH = overdue.filter { $0.currency == "UAH" }.reduce(Int64(0)) { $0 + $1.amount }
-          let reserve = max(0, s.db.forecast?.reserve ?? 0)
-          if !s.privateAmounts {
-            LabeledContent("До кінця місяця · UAH", value: s.visibleMoney(planned))
-            LabeledContent("Прострочено · UAH", value: s.visibleMoney(overdueUAH))
-            let ownUAH = s.includedAccounts.filter { $0.code == "UAH" }.reduce(Int64(0)) { $0 + s.ownFunds($1) }
-            let free = ownUAH - planned - overdueUAH - reserve
-            LabeledContent("Вільні власні кошти · UAH", value: s.visibleMoney(max(0,free)))
-            if free < 0 { Label("Можлива нестача коштів на заплановані оплати",systemImage:"exclamationmark.triangle").foregroundStyle(.orange) }
-            if s.scheduledThisMonth(currency: "USD") > 0 { Text("Доларові зобов’язання рахуються окремо.").font(.caption).foregroundStyle(.secondary) }
-          }
-          if !overdue.isEmpty { Text("Прострочені платежі: \(overdue.count)").foregroundStyle(.orange) }
-          NavigationLink("Відкрити календар") { CalendarView() }
-          Text("Прогноз, а не фактичне списання. Не включає незаплановані витрати та очікувану зарплату.").font(.caption).foregroundStyle(.secondary)
-        }
-        Panel {
-          Label("Розумні підказки",systemImage:"sparkles").font(.headline)
-          let suggestions = s.recurringSuggestions
-          if !suggestions.isEmpty { Text("Можливі нові підписки: \(suggestions.count)") }
-          let increases = s.recurringPriceChanges
-          if !increases.isEmpty { Label("Можливе зростання тарифів: \(increases.count)",systemImage:"exclamationmark.circle").foregroundStyle(.orange) }
-          ForEach(Array(increases.prefix(3))) { candidate in
-            HStack { Text(candidate.merchant).lineLimit(2); Spacer(); Text(s.db.accounts.first(where:{$0.id == candidate.account})?.hideAmounts == true ? "••••" : s.visibleMoney(candidate.amount,candidate.currency)).font(.subheadline.bold()) }
-          }
-          if !increases.isEmpty { NavigationLink("Перевірити тарифи підписок") { SubscriptionsView() } }
-          let review = s.db.operations.filter { $0.requiresReview }.count + s.capturePending.count
-          Text("Потребують уточнення: \(review)").font(.subheadline)
-          NavigationLink("Виявлення підписок") { FinamiRecurringSuggestionsView() }
-          NavigationLink("Звірити залишки") { FinamiReconciliation() }
-          NavigationLink("Уточнити операції") { FinamiImportHub() }
-        }
+        forecastPanel
+        cashFlowPanel
+        paymentsPanel
+        suggestionsPanel
         Panel {
           Text("Найбільші витрати").font(.headline)
-          Breakdown(ops: ops)
+          Breakdown(ops: s.month(Date()))
         }
       }.padding()
     }.navigationTitle("Помічник")
+  }
+  private var forecastPanel: some View {
+    let estimate = masked ? nil : s.spendingForecast()
+    return Panel {
+      Text("Прогноз витрат місяця").font(.headline)
+      total(estimate?.total ?? 0, "qa.insights.forecast")
+      if masked { hiddenNote }
+      else if let estimate { forecastDetails(estimate) }
+      else { Text("Прогноз недоступний.").font(.caption).foregroundStyle(.secondary) }
+    }
+  }
+  @ViewBuilder private func forecastDetails(_ estimate: FinamiSpendingForecast) -> some View {
+    if estimate.low < estimate.high {
+      LabeledContent("Можливий діапазон", value: s.visibleMoney(estimate.low) + " – " + s.visibleMoney(estimate.high)).font(.subheadline)
+    }
+    LabeledContent("Уже витрачено", value: s.visibleMoney(estimate.actual)).font(.subheadline)
+    LabeledContent("Звичайні витрати до кінця місяця", value: s.visibleMoney(estimate.ordinary)).font(.subheadline)
+    if estimate.planned > 0 {
+      LabeledContent("Записано на майбутні дати", value: s.visibleMoney(estimate.planned)).font(.subheadline)
+      LabeledContent("З них входить у звичайні", value: s.visibleMoney(estimate.overlap)).font(.subheadline)
+      Text("Збіг оцінено за категоріями. Нижня межа: усі записані витрати входять у звичайні. Верхня: усі вони додаткові.").font(.caption)
+    }
+    Text(estimate.explanation + ". Платежі, які є лише в графіках, сюди не входять. Це оцінка, не гарантія.").font(.caption)
+  }
+  private var cashFlowPanel: some View {
+    let ops = masked ? [] : s.month(Date())
+    let income = s.totals(ops, .income), expense = s.totals(ops, .expense)
+    return Panel {
+      Text("Грошовий потік").font(.headline)
+      total(income - expense, "qa.insights.cashflow")
+      if masked { hiddenNote }
+      else {
+        if income > 0 {
+          Text("Частка невитраченого доходу: \((Double(income - expense) / Double(income) * 100).formatted(.number.precision(.fractionLength(1))))%")
+        }
+        Text("Витрати минулого місяця: \(s.visibleMoney(s.totals(s.month(shift(Date(), -1)), .expense)))")
+        if s.db.budget > 0, let estimate = s.spendingForecast() { Text(budgetText(estimate)) }
+      }
+    }
+  }
+  private func budgetText(_ estimate: FinamiSpendingForecast) -> String {
+    if estimate.total > s.db.budget { return "За поточного темпу бюджет може бути перевищено." }
+    return estimate.high > s.db.budget ? "Прогноз у межах бюджету, але його верхня межа більша за бюджет." : "Прогноз у межах бюджету."
+  }
+  private var paymentsPanel: some View {
+    let hryvnia = s.dueThisMonth(currency: "UAH"), dollars = s.dueThisMonth(currency: "USD")
+    let overdue = (hryvnia?.overdueCount ?? 0) + (dollars?.overdueCount ?? 0)
+    return Panel {
+      Label("Платежі та ризики", systemImage: "calendar.badge.exclamationmark").font(.headline)
+      if masked { hiddenNote }
+      else if let hryvnia, let dollars { paymentDetails(hryvnia, dollars: dollars) }
+      else {
+        Text("Не вдалося порахувати всі платежі. Перевір суми й дати графіків.").foregroundStyle(.orange)
+        NavigationLink("Знайти причину") { FinamiHealthView() }
+      }
+      if hryvnia != nil && dollars != nil && overdue > 0 { Text("Прострочені платежі: \(overdue)").foregroundStyle(.orange) }
+      NavigationLink("Cash Flow") { FinamiPlanningView() }
+      NavigationLink("Відкрити календар") { CalendarView().environment(\.finamiMask, masked) }
+      Text("Платежі — до кінця місяця. Прогноз Cash Flow — на \(cashSettings.days) дн., з резервом, відомими доходами та звичайними витратами, якщо для них є дані. Це оцінка, не гарантія.").font(.caption).foregroundStyle(.secondary)
+    }
+  }
+  private var cashSettings: ForecastPreferences { s.db.forecast ?? ForecastPreferences() }
+  @ViewBuilder private func paymentDetails(_ due: FinamiDueTotals, dollars: FinamiDueTotals) -> some View {
+    LabeledContent("До кінця місяця · UAH", value: s.visibleMoney(due.planned))
+    LabeledContent("Прострочено · UAH", value: s.visibleMoney(due.overdue))
+    if dollars.planned > 0 || dollars.overdue > 0 { Text("Доларові платежі в цих двох сумах не враховано.").font(.caption).foregroundStyle(.secondary) }
+    Divider()
+    FinamiCashLoader(settings: cashSettings, masked: masked) { plan, updating in cashDetails(plan, updating: updating) }
+  }
+  /// The same assessment as in Cash Flow. The assistant used to have its own estimate of free money, which counted future
+  /// income as available and could disagree with the forecast.
+  @ViewBuilder private func cashDetails(_ plan: FinamiCashPlan?, updating: Bool) -> some View {
+    if let plan, let state = plan.assessment {
+      Group {
+        Label(state.title { s.aggregateMoney($0) }, systemImage: state.level.icon)
+          .font(.subheadline.weight(.semibold)).foregroundStyle(state.level.color).accessibilityIdentifier("qa.insights.cash")
+        Text(updating ? "Оновлюю прогноз…" : state.detail({ s.aggregateMoney($0) }, { cashDay($0) })).font(.caption).foregroundStyle(.secondary)
+        if let daily = plan.daily { LabeledContent(daily.title, value: s.aggregateMoney(daily.cautious)).font(.subheadline) }
+      }.opacity(updating ? 0.5 : 1)
+    } else if updating { Text("Рахую прогноз…").font(.caption).foregroundStyle(.secondary) }
+    else if !masked { Text("Прогноз недоступний. Перевір параметри Cash Flow.").font(.caption).foregroundStyle(.orange) }
+  }
+  private func cashDay(_ date: Date) -> String { date.formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "uk_UA"))) }
+  private var suggestionsPanel: some View {
+    let suggestions = s.recurringSuggestions.count
+    // A hidden subscription must not reveal even that its price has changed.
+    let increases = s.privateAmounts ? [] : s.recurringPriceChanges.filter { !s.recurringMasked($0) }
+    return Panel {
+      Label("Розумні підказки", systemImage: "sparkles").font(.headline)
+      if suggestions > 0 { Text("Можливі регулярні платежі: \(suggestions)") }
+      if !increases.isEmpty { Label("Можливе зростання тарифів: \(increases.count)", systemImage: "exclamationmark.circle").foregroundStyle(.orange) }
+      ForEach(Array(increases.prefix(3))) { candidate in
+        HStack { Text(candidate.merchant).lineLimit(2); Spacer(); Text(s.visibleMoney(candidate.amount, candidate.currency)).font(.subheadline.bold()) }
+      }
+      if !increases.isEmpty { NavigationLink("Перевірити тарифи підписок") { SubscriptionsView() } }
+      Text("Потребують уточнення: \(s.db.operations.filter { $0.requiresReview }.count + s.capturePending.count)").font(.subheadline)
+      NavigationLink("Виявлення регулярних платежів") { FinamiRecurringSuggestionsView() }
+      NavigationLink("Звірити залишки") { FinamiReconciliation() }
+      NavigationLink("Уточнити операції") { FinamiImportHub() }
+    }
   }
 }

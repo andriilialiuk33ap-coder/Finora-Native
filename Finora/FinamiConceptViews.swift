@@ -1,18 +1,28 @@
 import SwiftUI
 
+private struct FinamiPanelFillKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    // Panels side by side share the height of the taller one.
+    var finamiPanelFill: Bool {
+        get { self[FinamiPanelFillKey.self] }
+        set { self[FinamiPanelFillKey.self] = newValue }
+    }
+}
+
 // Presentation only. The existing Store remains the sole financial authority.
 struct FinamiConceptPanel: ViewModifier {
     let design: FinamiDesign
     var hero = false
     var previewAccent: Color? = nil
     @EnvironmentObject private var s: Store
+    @Environment(\.finamiPanelFill) private var fillsRow
     private var accent: Color { previewAccent ?? finamiResolvedAccent(s.db.preferences ?? .init()) }
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     private var radius: CGFloat { s.db.preferences?.designRadius.map { CGFloat(FinamiDesignPolicy.radius($0)) } ?? (design == .bentoFocus ? 18 : design.isOriginalNext ? design.corner : 23) }
     func body(content: Content) -> some View {
         content.padding(hero ? 20 : design == .bentoFocus || design == .obsidianBlack ? 11 : 14)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: fillsRow ? .infinity : nil, alignment: fillsRow ? .topLeading : .leading)
             .background {
                 let shape = RoundedRectangle(cornerRadius: radius)
                 if design.isOriginalNext {
@@ -30,6 +40,12 @@ struct FinamiConceptPanel: ViewModifier {
             }
             .overlay { RoundedRectangle(cornerRadius: radius).strokeBorder(accent.opacity(hero ? 0.40 : 0.16),lineWidth:1).allowsHitTesting(false) }
     }
+}
+
+// The header and every row use the same widths. A width that depended on the amount moved the columns from row to row.
+private enum FinamiJournalColumns {
+    static let account: CGFloat = 80
+    static let amount: CGFloat = 88
 }
 
 struct FinamiConceptJournalRow: View {
@@ -58,7 +74,7 @@ struct FinamiConceptJournalRow: View {
     }
     private var amountLabel: some View {
         VStack(alignment:.trailing,spacing:3) {
-            Text(amount).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(operation.kind.incoming ? Color.green : Color.primary).fixedSize(horizontal:false,vertical:true)
+            Text(amount).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(operation.kind.incoming ? Color.green : Color.primary).lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.65)
             if let n = operation.originalAmount, let code = operation.originalCurrency, code != "UAH" {
                 Text(masked || s.operationAmountsMasked(operation) ? "••••" : s.visibleMoney(n,code)).font(.caption2).foregroundStyle(.secondary)
             }
@@ -71,8 +87,8 @@ struct FinamiConceptJournalRow: View {
                 VStack(alignment:.leading,spacing:4) {
                     Text(operation.displayKindTitle).font(.caption2.weight(.medium)).padding(4).background(accent.opacity(0.10),in:Capsule())
                     Text(s.accountName(operation.account)).font(.caption2).foregroundStyle(.secondary)
-                }.frame(width:80,alignment:.leading)
-                amountLabel.frame(minWidth:64,alignment:.trailing)
+                }.frame(width:FinamiJournalColumns.account,alignment:.leading)
+                amountLabel.frame(width:FinamiJournalColumns.amount,alignment:.trailing)
             }.frame(minHeight:52)
         } else if typeSize.isAccessibilitySize {
             VStack(alignment:.leading,spacing:6) { merchant; amountLabel }
@@ -91,6 +107,7 @@ struct FinamiConceptDashboard: View {
     @State private var edit: Operation?
     @State private var selectedAccount: Account?
     @State private var selectedPayment: FinamiPayment?
+    @State private var accountVisibility = false
     private var accent: Color { finamiResolvedAccent(s.db.preferences ?? .init()) }
     private var metrics: FinamiDashboardMetrics { s.dashboardMetrics(date) }
     private var aggregateMasked: Bool { s.privacyPolicy.masksAggregates }
@@ -144,7 +161,7 @@ struct FinamiConceptDashboard: View {
                             Image(systemName:"chart.bar.xaxis").foregroundStyle(accent).accessibilityHidden(true)
                         }.modifier(FinamiConceptPanel(design:design))
                     }
-                }
+                }.environment(\.finamiPanelFill, true).fixedSize(horizontal: false, vertical: true)
                 if s.db.preferences?.showIncome == true { metric("Доходи місяця",metrics.income,item,.green) }
             }
         } else {
@@ -194,7 +211,7 @@ struct FinamiConceptDashboard: View {
         let rows = Array(metrics.recent.prefix(item.size == .small ? 1 : item.size == .large ? 5 : 3))
         return VStack(alignment:.leading,spacing:8) {
             header(item,"Журнал операцій")
-            if pro && !typeSize.isAccessibilitySize { HStack(spacing:6) { Text("ОПЕРАЦІЯ").frame(maxWidth:.infinity,alignment:.leading); Text("ТИП / РАХУНОК").frame(width:80,alignment:.leading); Text("СУМА").frame(minWidth:64,alignment:.trailing) }.font(.caption2).foregroundStyle(.secondary) }
+            if pro && !typeSize.isAccessibilitySize { HStack(spacing:6) { Text("ОПЕРАЦІЯ").frame(maxWidth:.infinity,alignment:.leading); Text("ТИП / РАХУНОК").frame(width:FinamiJournalColumns.account,alignment:.leading); Text("СУМА").frame(width:FinamiJournalColumns.amount,alignment:.trailing) }.font(.caption2).foregroundStyle(.secondary) }
             if rows.isEmpty { Text("Немає операцій").font(.caption).foregroundStyle(.secondary) }
             ForEach(rows) { operation in
                 Button { edit = operation } label: { FinamiConceptJournalRow(operation:operation,design:design,pro:pro).environment(\.finamiMask,masked(item)) }.buttonStyle(.plain)
@@ -215,7 +232,12 @@ struct FinamiConceptDashboard: View {
                 }.buttonStyle(.plain)
                 if account.id != visible.last?.id { Divider() }
             }
-            NavigationLink { Accounts() } label: { Label("Усі рахунки (\(shown.count))", systemImage: "arrow.right").font(.caption.weight(.medium)).frame(minHeight: 44) }
+            HStack(spacing: 4) {
+                NavigationLink { Accounts() } label: { Label("Усі рахунки (\(s.db.accounts.count))", systemImage: "arrow.right").font(.caption.weight(.medium)).frame(minHeight: 44) }
+                Spacer(minLength: 0)
+                Button { accountVisibility = true } label: { Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).accessibilityLabel("Які рахунки показувати").accessibilityIdentifier("qa.concept.accounts.visibility")
+            }
         }.modifier(FinamiConceptPanel(design: design))
     }
     private func payments(_ item: DashboardItem, compact: Bool) -> some View {
@@ -284,7 +306,14 @@ struct FinamiConceptDashboard: View {
                     Text(value(max(0, budget - current.expense), item)).font(.title2.bold()).monospacedDigit().minimumScaleFactor(0.65)
                     Text("Залишок · з " + value(budget, item)).font(.caption).foregroundStyle(.secondary)
                     if !masked(item) && s.db.preferences?.noCharts == false {
-                        ProgressView(value: min(1, max(0, Double(current.expense) / Double(budget)))).tint(current.expense > budget ? .red : accent)
+                        let today = sameMonth(date, Date()) ? s.dailyLimit() : nil
+                        if let today {
+                            FinamiBudgetBar(spent: today.spentFraction, elapsed: today.elapsedFraction, fill: current.expense > budget ? .red : accent, track: accent.opacity(0.18), mark: .primary)
+                            Text(today.left >= 0 ? "Сьогодні можна: " + finamiWholeMoney(today.left) : "Ліміт дня перевищено на " + finamiWholeMoney(-today.left))
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(today.left >= 0 ? Color.primary : Color.orange).fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            ProgressView(value: min(1, max(0, Double(current.expense) / Double(budget)))).tint(current.expense > budget ? .red : accent)
+                        }
                     }
                 } else { Text("Бюджет не задано").font(.caption).foregroundStyle(.secondary) }
             case .statistics:
@@ -369,11 +398,16 @@ struct FinamiConceptDashboard: View {
         let groups = self.groups
         LazyVStack(spacing:12) {
             ForEach(groups.indices,id:\.self) { index in
-                HStack(alignment:.top,spacing:10) { ForEach(groups[index]) { item in block(item, compact: groups[index].count == 2) } }
+                let paired = groups[index].count == 2
+                HStack(alignment:.top,spacing:10) { ForEach(groups[index]) { item in block(item, compact: paired) } }
+                    .environment(\.finamiPanelFill, paired).fixedSize(horizontal: false, vertical: paired)
                 if design.isOriginalNext && groups[index].contains(where: { $0.kind == .ownFunds }) { shortcuts }
             }
             if design.isOriginalNext && !items.contains(where: { $0.kind == .ownFunds }) { shortcuts }
-        }.sheet(item:$edit) { OpEditor(original:$0) }
+        }.sheet(item:$edit) { OpEditor(.saved($0)) }
+        .sheet(isPresented: $accountVisibility) {
+            FinamiAccountVisibilityView().finamiInSheet { accountVisibility = false }
+        }
         .sheet(item: $selectedAccount) { account in
             FinamiConceptAccountDetails(account: account, date: date, masked: aggregateMasked || items.first(where: { $0.kind == .accounts })?.hideAmounts == true || s.db.preferences?.accountsHideOwn == true || s.db.preferences?.accountsHideCredit == true)
         }

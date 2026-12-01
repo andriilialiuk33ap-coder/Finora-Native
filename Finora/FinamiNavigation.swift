@@ -28,7 +28,7 @@ struct FinamiAccountsBalance: View {
         }
     }
     private func metric(_ own: Bool) -> some View {
-        let hidden = s.privateAmounts || (own ? prefs.accountsHideOwn == true : prefs.accountsHideCredit == true)
+        let hidden = s.aggregatesMasked || (own ? prefs.accountsHideOwn == true : prefs.accountsHideCredit == true)
         let tint: Color = own ? .green : .blue
         let key = own ? "own" : "credit"
         return VStack(alignment: .leading, spacing: 7) {
@@ -37,7 +37,7 @@ struct FinamiAccountsBalance: View {
                 Spacer(minLength: 0)
                 Button { change { p in if own { p.accountsHideOwn = !(p.accountsHideOwn ?? false) } else { p.accountsHideCredit = !(p.accountsHideCredit ?? false) } } } label: {
                     Image(systemName: hidden ? "eye.slash" : "eye").frame(width: 44, height: 44)
-                }.buttonStyle(.plain).disabled(s.privateAmounts).accessibilityLabel((hidden ? "Показати " : "Приховати ") + (own ? "власний баланс" : "кредитний баланс"))
+                }.buttonStyle(.plain).disabled(s.aggregatesMasked).accessibilityLabel((hidden ? "Показати " : "Приховати ") + (own ? "власний баланс" : "кредитний баланс"))
             }
             Button { change { $0.accountsMode = key } } label: {
                 VStack(alignment: .leading, spacing: 6) {
