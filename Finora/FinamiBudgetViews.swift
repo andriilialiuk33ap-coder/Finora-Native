@@ -12,7 +12,7 @@ struct Budgets: View {
   @State private var amount = ""
   @State private var editing = false
   var body: some View {
-    List {
+    FinamiList {
       Section("Загальний бюджет") {
         Button {
           cat = ""
@@ -41,7 +41,7 @@ struct Budgets: View {
           }.buttonStyle(.plain)
         }
       }
-    }.modifier(FinamiOriginalListSurface()).navigationTitle("Бюджети").alert(cat.isEmpty ? "Місячний ліміт" : cat, isPresented: $editing)
+    }.modifier(FinamiOriginalListSurface()).finamiPage().navigationTitle("Бюджети").alert(cat.isEmpty ? "Місячний ліміт" : cat, isPresented: $editing)
     {
       TextField("Сума, ₴ (0 = без ліміту)", text: $amount).keyboardType(.decimalPad)
       Button("Скасувати", role: .cancel) {}

@@ -11,7 +11,7 @@ struct FinamiAuditView: View {
     var body: some View {
         let currentIssues = issues
         let reviewIDs = s.db.operations.filter { $0.requiresReview }.map(\.id)
-        List {
+        FinamiList {
             Section("Стан бази") {
                 LabeledContent("Операцій",value:String(s.db.operations.count))
                 NavigationLink { FinamiReportReviewList(ids: reviewIDs, account: nil, maskAmounts: s.privateAmounts) } label: {
@@ -32,7 +32,7 @@ struct FinamiAuditView: View {
             }
             if !incomes.isEmpty { incomeSection }
             Section("Можливі старі оплати") { ForEach(s.db.obligations.filter{$0.kind == .installment}) { o in historicalRow(o) } }
-        }.navigationTitle("Якість фінансових даних").sheet(item:$operation){OpEditor(.saved($0))}
+        }.finamiPage().navigationTitle("Якість фінансових даних").sheet(item:$operation){OpEditor(.saved($0))}
         .confirmationDialog("Підтвердити, що всі запропоновані зарахування є доходами?",isPresented:$confirmIncome){Button("Підтвердити"){applyIncome()}}
         .confirmationDialog("Об’єднати два підтверджені записи переказу? Баланси залишаться незмінними.",isPresented:Binding(get:{selectedPair != nil},set:{if !$0 {selectedPair=nil}})){Button("Об’єднати переказ"){mergePair()}}
         .confirmationDialog("Підтвердити, що ця оплата ВЖЕ врахована в поточному залишку розстрочки? Сума боргу, дата й баланс рахунку не зміняться.",isPresented:Binding(get:{oldPayment != nil},set:{if !$0 {oldPayment=nil}})){Button("Додати лише до історії"){linkHistorical()}}
@@ -86,12 +86,12 @@ struct FinamiRulesView: View {
     private var incomes: [String] { s.db.incomeCategories.filter{!(s.db.hiddenIncomeCategories ?? []).contains($0)} }
     private var groups: [FinamiCategoryGroup] { finamiCategoryGroups(operations:s.db.operations,expense:expense,income:incomes,learned:s.db.merchantRules ?? [:]) }
     var body: some View {
-        List {
+        FinamiList {
             Section("Словник") { Button("Додати погоджений набір категорій і правил") { install() }; Text("Додає категорії та правила продавців, не змінюючи старі операції. Невідомі Clover і KIOSK залишаються без автоматичної категорії.").font(.caption) }
             Section("Нове правило / заміна") { TextField("Назва продавця",text:$merchant);Toggle("Для доходів",isOn:$income);Picker("Категорія",selection:$chosen){Text("Обрати").tag("Без категорії");ForEach((income ? incomes:expense).filter{$0 != "Без категорії"},id:\.self){Text($0).tag($0)}};Button("Зберегти правило"){saveRule()}.disabled(finamiMerchantKey(merchant).isEmpty || !(income ? incomes:expense).contains(chosen) || chosen == "Без категорії") }
             Section("Без категорії · \(groups.reduce(0){$0+$1.ids.count})") { ForEach(groups) { group in VStack(alignment:.leading) {Text(group.merchant).bold();Text("\(group.ids.count) операцій").font(.caption);Picker("Категорія",selection:Binding(get:{selected[group.id] ?? group.suggestion},set:{selected[group.id]=$0})){Text("Залишити без категорії").tag("Без категорії");ForEach((group.kind == .income ? incomes:expense).filter{$0 != "Без категорії"},id:\.self){Text($0).tag($0)}} } };Button("Застосувати вибрані категорії") {confirm=true}.disabled(groups.isEmpty) }
             Section("Збережені правила") { ForEach((s.db.merchantRules ?? [:]).keys.sorted(),id:\.self){key in VStack(alignment:.leading){Text(key);Text(s.db.merchantRules?[key] ?? "").font(.caption)}.swipeActions{Button(role:.destructive){s.change{$0.merchantRules?.removeValue(forKey:key)}}label:{Label("Видалити",systemImage:"trash")}} } }
-        }.navigationTitle("Правила категорій").confirmationDialog("Застосувати лише вибрані категорії? Суми не зміняться.",isPresented:$confirm){Button("Застосувати"){apply()}}
+        }.finamiPage().navigationTitle("Правила категорій").confirmationDialog("Застосувати лише вибрані категорії? Суми не зміняться.",isPresented:$confirm){Button("Застосувати"){apply()}}
     }
     private func saveRule() {
         var rules = s.db.merchantRules ?? [:]

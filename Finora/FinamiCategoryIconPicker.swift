@@ -20,11 +20,11 @@ struct FinamiCategoryIconPicker: View {
                     Text(Self.groups[i].0.components(separatedBy:" ").prefix(3).joined(separator:" ")).font(.headline)
                     LazyVGrid(columns:[GridItem(.adaptive(minimum:48),spacing:8)],spacing:8) {
                         ForEach(Self.sortedIcons[i],id:\.self) { icon in
-                            Button { name=FinamiSearchPolicy.categoryName(name,icon:icon);dismiss() } label:{Text(icon).font(.title2).frame(minWidth:44,minHeight:44).frame(maxWidth:.infinity).background(Color(uiColor:.secondarySystemGroupedBackground),in:RoundedRectangle(cornerRadius:10))}.buttonStyle(.plain).accessibilityLabel(icon)
+                            Button { name=FinamiSearchPolicy.categoryName(name,icon:icon);dismiss() } label:{Text(icon).font(.title2).frame(minWidth:44,minHeight:44).frame(maxWidth:.infinity).background { FinamiSurfaceShape(cornerRadius: 10) }}.buttonStyle(.plain).accessibilityLabel(icon)
                         }
                     }
                 }
             }
-        }.padding() }.navigationTitle("Іконки категорій").searchable(text:$query,placement:.navigationBarDrawer(displayMode:.always),prompt:"Їжа, спорт, транспорт…")
+        }.padding() }.finamiPage().navigationTitle("Іконки категорій").searchable(text:$query,placement:.navigationBarDrawer(displayMode:.always),prompt:"Їжа, спорт, транспорт…")
     }
 }

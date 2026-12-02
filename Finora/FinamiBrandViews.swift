@@ -43,13 +43,13 @@ private struct FinamiBrandImage: View {
 struct FinamiBrandSettings: View {
     @AppStorage("finami.brand.enabled") private var enabled = true
     var body: some View {
-        List {
+        FinamiList {
             Section { Toggle("Автоматичні бренд-іконки", isOn: $enabled) }
             Section("Банки та сервіси") {
                 ForEach(FinamiBrand.allCases) { brand in FinamiBrandSettingRow(brand: brand) }
             }
             Section { Text("Вбудовані графічні іконки працюють без інтернету. Можна додати власне зображення кожного бренду. Зберігається лише на цьому пристрої; фінансовий облік не змінюється.").font(.caption).foregroundStyle(.secondary) }
-        }.navigationTitle("Brand Icons")
+        }.finamiPage().navigationTitle("Brand Icons")
     }
 }
 private struct FinamiBrandSettingRow: View {

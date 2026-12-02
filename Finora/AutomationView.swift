@@ -200,7 +200,7 @@ struct AutomationCenter: View {
         })
     }
     var body: some View {
-        List {
+        FinamiList {
             templateSection
             setupSection
             walletBindingSection
@@ -208,7 +208,7 @@ struct AutomationCenter: View {
             autoSection
             guideSection
             testSection
-        }.navigationTitle("Автоматизація")
+        }.finamiPage().navigationTitle("Автоматизація")
             .onAppear {if account.isEmpty {account=s.db.accounts.first(where:{$0.id != cash})?.id ?? s.db.accounts.first?.id ?? ""};s.refreshCaptures()}
             .alert("Не вдалося відкрити Команди", isPresented: $openFailed) { Button("OK", role: .cancel) {} } message: { Text("Відкрий системний застосунок Команди вручну.") }
     }
@@ -276,7 +276,7 @@ struct AutomationCenter: View {
             Button { templateEditor = true } label: { Label("Посилання на власні шаблони", systemImage: "link") }.buttonStyle(.borderless)
         }.sheet(isPresented: $templateEditor) {
             NavigationStack {
-                Form {
+                FinamiForm {
                     Section("Експортовані команди Finami") {
                         TextField("Сповіщення банку · iCloud URL", text: $notificationShortcutLink).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
                         if !notificationShortcutLink.isEmpty && finamiSharedShortcutURL(notificationShortcutLink) == nil { Text("Некоректне власне посилання. Використовується стандартний шаблон Finami.").foregroundStyle(.orange) }
@@ -287,7 +287,7 @@ struct AutomationCenter: View {
                         Text("Створи команду з дією Finami, потім у Командах → Поділитися → Копіювати посилання iCloud. Не використовуй шаблон іншого застосунку: він викликає чужу дію.").font(.caption)
                     }
                     Section("Перший запуск") { ShortcutsLink(); Text("Налаштуй тригер, передай текст сповіщення або параметри Apple Pay, вибери рахунок та увімкни автоматизацію. Перевірка зв’язку не підтверджує встановлення тригера.").font(.caption) }
-                }.navigationTitle("Шаблони команд").toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { templateEditor = false } } }
+                }.finamiPage().navigationTitle("Шаблони команд").toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { templateEditor = false } } }
             }
         }
     }
@@ -492,7 +492,7 @@ struct CaptureReview: View {
         let duplicate = repeated || !similar.isEmpty
         let separate = duplicate && similar.isSubset(of: accepted) && (!repeated || acceptedRepeat)
         NavigationStack {
-            Form {
+            FinamiForm {
                 suggestionRow
                 LabeledContent("Джерело",value:event.source)
                 FinamiOperationAccountPicker(title: "Рахунок", identifier: "qa.capture.account", accounts: accountChoices, selection: $accountID, allowEmpty: true, showsBalances: false)
@@ -532,7 +532,7 @@ struct CaptureReview: View {
                 learningRows
                 Button("Зберегти операцію"){confirm=true}.disabled(!complete || s.capturedOperation(selectedEvent,kind:kind)==nil || (duplicate && !separate))
                 Button("Відхилити подію",role:.destructive){discard=true}
-            }.finamiSaving(saving).navigationTitle("Перевірка платежу").navigationBarTitleDisplayMode(.inline)
+            }.finamiSaving(saving).finamiPage().navigationTitle("Перевірка платежу").navigationBarTitleDisplayMode(.inline)
                 .toolbar{ToolbarItem(placement:.cancellationAction){Button("Закрити"){dismiss()}.disabled(saving)}}
                 .interactiveDismissDisabled(saving)
                 .onAppear(perform: prepare).onChange(of: kind) { value in category = hint?.kind == value ? hint?.category ?? "" : ""; receiptTreatment = .pending }.onChange(of: category) { value in if kind == .receipt { receiptTreatment = FinamiReceiptTreatment.suggestion(value) } }.onChange(of: accountID) { _ in clearAccepted() }
@@ -561,7 +561,7 @@ struct FinamiLearnedAnswersView: View {
     }
     var body: some View {
         let rows = self.rows
-        List {
+        FinamiList {
             Section {
                 Text("Finami запам’ятовує, як ти уточнив подію, і підказує це для такого самого повідомлення або магазину. Суми, номери карток, дати й тексти не зберігаються. Якщо вибрати інший варіант, він замінить попередній.").font(.caption)
                 if rows.isEmpty { Text("Ще немає відповідей. Вони з’являться після уточнення подій у Вхідних операціях.").foregroundStyle(.secondary) }
@@ -574,7 +574,7 @@ struct FinamiLearnedAnswersView: View {
                 }.accessibilityElement(children: .combine)
             }.onDelete { offsets in forget(offsets.map { rows[$0].key }) }
             if !rows.isEmpty { Button("Забути всі відповіді", role: .destructive) { forgetAll = true } }
-        }.navigationTitle("Навчені відповіді").toolbar { EditButton() }
+        }.finamiPage().navigationTitle("Навчені відповіді").toolbar { EditButton() }
             .confirmationDialog("Забути всі відповіді?", isPresented: $forgetAll, titleVisibility: .visible) {
                 Button("Забути", role: .destructive) { s.change { $0.captureLessons = nil } }
             } message: { Text("Операції, категорії та правила магазинів не зміняться.") }
@@ -596,7 +596,7 @@ struct AutomationGuide: View {
                     Text(entry.element).frame(maxWidth:.infinity,alignment:.leading).textSelection(.enabled)
                 }
             }
-        }.padding()}.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+        }.padding()}.finamiPage().navigationTitle(title).navigationBarTitleDisplayMode(.inline)
     }
     static let wallet=[
         "У Finami → Рахунки створіть картку, перевірте валюту та кредитний ліміт. У Ще → Автоматизація виберіть цю картку і скопіюйте її код.",
@@ -660,7 +660,7 @@ private struct FinamiAttemptJournalView: View {
         catch { unavailable = true }
     }
     var body: some View {
-        List {
+        FinamiList {
             Section {
                 Text(note).font(.caption)
                 if unavailable { Text("Журнал недоступний. Спробуй оновити.").foregroundStyle(.orange) }
@@ -672,6 +672,6 @@ private struct FinamiAttemptJournalView: View {
                     Text(row.date.formatted(date: .abbreviated, time: .standard)).font(.caption).foregroundStyle(.secondary)
                 }
             }
-        }.navigationTitle(title).onAppear(perform: reload).refreshable { reload() }
+        }.finamiPage().navigationTitle(title).onAppear(perform: reload).refreshable { reload() }
     }
 }

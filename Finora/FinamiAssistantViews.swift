@@ -98,7 +98,7 @@ struct FinamiSmartCategoriesView: View {
         }.frame(minHeight: 44).contentShape(Rectangle())
     }
     var body: some View {
-        List {
+        FinamiList {
             Section { Text("Підказки беруться зі збережених правил, відомих магазинів і твоїх попередніх операцій. Зніми позначку, якщо підказка не підходить. Суми й баланс не змінюються.").font(.caption) }
             if outdated > 0 { Label("Не змінено: \(outdated). Операції або підказки встигли змінитися, перевір оновлений список.", systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(.orange) }
             if loaded && rows.isEmpty { Text("Немає операцій, для яких є надійна підказка.").foregroundStyle(.secondary) }
@@ -107,7 +107,7 @@ struct FinamiSmartCategoriesView: View {
                     .buttonStyle(.plain).accessibilityAddTraits(skipped.contains(row.id) ? [] : .isSelected)
             }
             if !rows.isEmpty { Button("Застосувати: \(chosen.count)") { outdated = 0; confirming = chosen.map { .init(id: $0.id, kind: $0.operation.kind, note: $0.operation.note, category: $0.category) } }.disabled(chosen.isEmpty).accessibilityIdentifier("qa.assistant.categories.apply") }
-        }.navigationTitle("Категорії")
+        }.finamiPage().navigationTitle("Категорії")
             .onAppear(perform: reload)
             // Only what suggestions depend on. Other changes leave the list alone.
             .onChange(of: s.categoryRevision) { _ in reload() }

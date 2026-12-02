@@ -225,7 +225,7 @@ struct FinamiDesignGallery: View {
         VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Студія дизайну").font(.title3.bold())
-                Text("Торкнися дизайну, щоб побачити його. Він зміниться лише після кнопки «Застосувати».").font(.caption).foregroundStyle(.secondary)
+                Text("Торкнися дизайну, щоб побачити його. Після кнопки «Застосувати» він змінить усі сторінки Finami.").font(.caption).foregroundStyle(.secondary)
             }
             Group {
                 if typeSize.isAccessibilitySize {
@@ -235,15 +235,13 @@ struct FinamiDesignGallery: View {
                 }
             }
             VStack(alignment: .leading, spacing: 10) {
-                Text("Основні").font(.headline).accessibilityAddTraits(.isHeader)
-                row(FinamiDesign.primary)
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Потік").font(.headline).accessibilityAddTraits(.isHeader)
+                Text("Варіант 1 · Потік").font(.headline).accessibilityAddTraits(.isHeader)
+                Text("Світлі сторінки, які читаються згори вниз").font(.caption).foregroundStyle(.secondary)
                 row(FinamiDesign.flow)
             }
             VStack(alignment: .leading, spacing: 10) {
-                Text("Модулі").font(.headline).accessibilityAddTraits(.isHeader)
+                Text("Варіант 2 · Модулі").font(.headline).accessibilityAddTraits(.isHeader)
+                Text("Темні сторінки з блоками, які видно разом").font(.caption).foregroundStyle(.secondary)
                 row(FinamiDesign.modules)
             }
             VStack(alignment: .leading, spacing: 10) {
@@ -354,7 +352,7 @@ struct FinamiApprovedDesignStudio: View {
     var body: some View {
         ScrollView { FinamiDesignGallery(chosen: $chosen, pro: $pro).padding() }
             .safeAreaInset(edge: .bottom, spacing: 0) { FinamiDesignApplyBar(chosen: $chosen, pro: $pro, undo: $undo) }
-            .navigationTitle("Finami Studio")
+            .finamiPage().navigationTitle("Finami Studio")
             .onAppear {
                 guard !initialized else { return }
                 initialized = true

@@ -136,7 +136,7 @@ struct FinamiPlanningView: View {
         let result = current.settings == nil ? nil : shown
         let updating = current.settings != nil && result?.request != current
         let snapshot = result?.plan.snapshot
-        Form {
+        FinamiForm {
             resultSection(result?.plan, updating: updating)
             periodSection
             incomeSection
@@ -146,7 +146,7 @@ struct FinamiPlanningView: View {
             stepsSection(snapshot, updating: updating)
             linksSection
         }
-        .navigationTitle("Cash Flow")
+        .finamiPage().navigationTitle("Cash Flow")
         // The number pad has no key of its own to close it.
         .scrollDismissesKeyboard(.immediately)
         .onAppear(perform: load)
@@ -455,7 +455,7 @@ struct FinamiIncomeEditor: View {
     }
     var body: some View {
         NavigationStack {
-            Form {
+            FinamiForm {
                 if let failure { Text(failure).font(.subheadline).foregroundStyle(.orange) }
                 TextField("Назва, наприклад «Аванс»", text: $income.name).accessibilityIdentifier("qa.cash.income.name")
                 FinamiField("Сума після комісій, ₴", text: $amount, keyboard: .decimalPad)
@@ -464,7 +464,7 @@ struct FinamiIncomeEditor: View {
                 Text("Якщо в місяці немає такого числа, прогноз бере його останній день. Це не операція, баланс рахунку не зміниться.").font(.caption).foregroundStyle(.secondary)
                 if original != nil { Button("Видалити дохід", role: .destructive) { confirm = true } }
             }
-            .navigationTitle("Очікуваний дохід").navigationBarTitleDisplayMode(.inline)
+            .finamiPage().navigationTitle("Очікуваний дохід").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Зберегти", action: save).disabled(value == nil) } }
             .finamiEditor(draft) { dismiss() }
             .confirmationDialog("Видалити дохід із прогнозу?", isPresented: $confirm, titleVisibility: .visible) {

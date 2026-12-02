@@ -66,7 +66,7 @@ struct FinamiBalanceView: View {
     }
     private var proposedOpening:Int64? {guard let a=anchorAccount,let n=anchorNet,anchorDate<=Date() else{return nil};return finamiOpeningForAnchor(account:a,operations:s.db.operations,net:n,at:anchorDate)}
     var body:some View {
-        List {
+        FinamiList {
             Section("Майстер звірки") {
                 Picker("Завдання",selection:$mode){Text("Перенести імпортовані записи").tag("move");Text("Об’єднати валютний переказ").tag("group");Text("Баланс на дату").tag("anchor")}
                 Text("Зміни лише після підтвердження. Не використовуй доступний кредит як чистий баланс.").font(.caption)
@@ -99,7 +99,7 @@ struct FinamiBalanceView: View {
             }
         }
         .finamiSaving(saving)
-        .navigationTitle(mode == "anchor" ? "Звірити баланс" : "Розумна звірка")
+        .finamiPage().navigationTitle(mode == "anchor" ? "Звірити баланс" : "Розумна звірка")
         .onAppear {
             undoCache.refresh(s.db.reconciliationUndo)
             if mode=="anchor",anchorAccount?.isCredit == true,anchorText.isEmpty,usedText.isEmpty { anchorKind="components" }
@@ -259,9 +259,9 @@ struct FinamiFXEditor:View {
         return FinamiFXAmounts(grossUSD:g,feeUSD:f,receivedUAH:r)
     }
     private var draft:[Operation]? {guard let a=s.db.accounts.first(where:{$0.id==source}),let b=s.db.accounts.first(where:{$0.id==destination}) else{return nil};return amounts?.operations(source:a,destination:b,date:date)}
-    var body:some View {Form {
+    var body:some View {FinamiForm {
         Section("Рахунки") {Picker("Звідки USD",selection:$source){Text("Обрати").tag("");ForEach(s.db.accounts.filter{$0.code=="USD"}){Text($0.name).tag($0.id)}};Picker("Куди UAH",selection:$destination){Text("Обрати").tag("");ForEach(s.db.accounts.filter{$0.code=="UAH"}){Text($0.name).tag($0.id)}};DatePicker("Дата і час",selection:$date,in:...Date())}
         Section("Суми") {FinamiField("Віддано USD разом з комісією",text:$gross,keyboard:.decimalPad);Picker("Тип комісії",selection:$feeMode){Text("USD").tag("fixed");Text("Відсоток").tag("percent")};FinamiField(feeMode=="fixed" ? "Комісія USD":"Комісія, %",text:$fee,keyboard:.decimalPad);FinamiField("Фактично отримано UAH",text:$received,keyboard:.decimalPad);if let a=amounts {LabeledContent("Комісія",value:s.visibleMoney(a.feeUSD,"USD"));LabeledContent("Чистий обмін",value:s.visibleMoney(a.netUSD,"USD"));LabeledContent("Фактичний курс",value:fxString(a.rate))}}
         Section {Text("Створює внутрішній переказ та, за потреби, окрему витрату комісії. Не створює зарплату повторно. Для вже імпортованих надходжень використовуй групову звірку.").font(.caption);Button("Записати обмін",action:save).disabled(saving || draft==nil)}
-    }.finamiSaving(saving).navigationTitle("Обмін валют")}
+    }.finamiSaving(saving).finamiPage().navigationTitle("Обмін валют")}
 }

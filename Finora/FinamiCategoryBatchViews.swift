@@ -6,7 +6,7 @@ struct FinamiReceiptCategoriesView: View {
     @State private var editing: String?
     @State private var merging: String?
     var body: some View {
-        List {
+        FinamiList {
             Section("Зарахування коштів") {
                 ForEach(s.db.availableReceiptCategories, id: \.self) { category in
                     Text(category).swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -24,7 +24,7 @@ struct FinamiReceiptCategoriesView: View {
                 if editing != nil { Button("Скасувати") { editing = nil; name = "" } }
             }
             Text("Перейменування переносить категорію у транзакціях та правилах навчання. Спосіб обліку наявних зарахувань не змінюється.").font(.caption)
-        }.navigationTitle("Категорії зарахувань")
+        }.finamiPage().navigationTitle("Категорії зарахувань")
             .confirmationDialog("Перенести всі операції та правила", isPresented: Binding(get: { merging != nil }, set: { if !$0 { merging = nil } }), titleVisibility: .visible) {
                 ForEach(s.db.availableReceiptCategories.filter { $0 != merging }, id: \.self) { category in
                     Button(category) { if let old = merging { save(old: old, new: category, merge: true) }; merging = nil }
@@ -60,7 +60,7 @@ struct FinamiBatchCategoriesView: View {
     }
     var body: some View {
         NavigationStack {
-            List {
+            FinamiList {
                 Section("Змінити категорію") {
                     Picker("Тип", selection: $kind) {
                         ForEach([Kind.expense, .income, .receipt, .unclassifiedCredit]) { Text($0.title).tag($0) }
@@ -87,7 +87,7 @@ struct FinamiBatchCategoriesView: View {
                     }
                     if rows.count > limit { Button("Показати ще") { limit += 100 } }
                 }
-            }.disabled(saving).interactiveDismissDisabled(saving).navigationTitle("Масове уточнення")
+            }.disabled(saving).interactiveDismissDisabled(saving).finamiPage().navigationTitle("Масове уточнення")
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Готово") { dismiss() }.disabled(saving) } }
                 .onChange(of: kind) { _ in selected.removeAll(); category = ""; treatment = .pending; limit = 100 }
                 .onChange(of: category) { value in treatment = FinamiReceiptTreatment.suggestion(value) }

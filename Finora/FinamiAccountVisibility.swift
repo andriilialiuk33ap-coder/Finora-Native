@@ -58,7 +58,7 @@ struct FinamiAccountVisibilityView: View {
         }
     }
     var body: some View {
-        List {
+        FinamiList {
             Section { Text("Натисни око, щоб показати або приховати рахунок на головній чи у вкладці «Рахунки». Операції, баланс і загальні суми не змінюються. Віджет балансу показує лише рахунки, видимі в обох місцях.").font(.caption) }
             Section {
                 ForEach(accounts) { row($0) }
@@ -75,6 +75,6 @@ struct FinamiAccountVisibilityView: View {
                 }
                 NavigationLink("Змінити порядок рахунків") { FinamiOrderEditor(target: .accounts, closeButton: false) }
             }
-        }.navigationTitle("Видимість рахунків").navigationBarTitleDisplayMode(.inline)
+        }.finamiPage().navigationTitle("Видимість рахунків").navigationBarTitleDisplayMode(.inline)
     }
 }

@@ -109,8 +109,8 @@ struct FinamiHomeAccountCard: View {
     var template: String? = nil
     @State private var route: Route?
     private enum Route: Identifiable {
-        case settings, history, reconcile, edit(Account), operation(Operation)
-        var id: String { switch self { case .settings: return "settings"; case .history: return "history"; case .reconcile: return "reconcile"; case .edit: return "edit"; case .operation: return "operation" } }
+        case settings, history, reconcile, privacy, edit(Account), operation(Operation)
+        var id: String { switch self { case .settings: return "settings"; case .history: return "history"; case .reconcile: return "reconcile"; case .privacy: return "privacy"; case .edit: return "edit"; case .operation: return "operation" } }
     }
     var body: some View {
         if let a = s.db.accounts.first(where: { $0.id == accountID }) {
@@ -132,6 +132,7 @@ struct FinamiHomeAccountCard: View {
                     case .settings: NavigationStack { FinamiHomeAccountSettings(accountID: a.id, closeButton: true) }
                     case .history: NavigationStack { HomeAccountHistory(accountID: a.id, blockMasked: isMasked(a)) }
                     case .reconcile: FinamiBalanceView(initialMode:"anchor",accountID:a.id).finamiInSheet { self.route = nil }
+                    case .privacy: FinamiHiddenAmountsView().finamiInSheet { self.route = nil }
                     case .edit(let account): AccountEditor(.saved(account))
                     case .operation(let operation): OpEditor(.new(operation), preserveAccount: true)
                     }
@@ -162,8 +163,10 @@ struct FinamiHomeAccountCard: View {
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }.buttonStyle(.plain).accessibilityLabel("Історія: " + a.name)
             if a.cardOptions?.pinned == true { Image(systemName: "pin.fill").font(.caption).foregroundStyle(tint).accessibilityLabel("Закріплений") }
-            Button { toggleMask(a) } label: { Image(systemName: baseMask(a) ? "eye.slash" : "eye").frame(minWidth: 44, minHeight: 44) }
-                .buttonStyle(.plain).disabled(blockMasked || s.privateAmounts).accessibilityLabel("Приховати або показати суми рахунку")
+            // Its own switch shows it again. Anything else that hides it is explained instead of doing nothing.
+            Button { if a.hideAmounts == true || !isMasked(a) { toggleMask(a) } else { route = .privacy } } label: {
+                Image(systemName: isMasked(a) ? "eye.slash" : "eye").frame(minWidth: 44, minHeight: 44)
+            }.buttonStyle(.plain).accessibilityLabel("Приховати або показати суми рахунку").accessibilityValue(isMasked(a) ? "Приховано" : "Показано")
             Menu {
                 Button { route = .settings } label: { Label("Оформлення картки", systemImage: "paintpalette") }
                 Button { route = .history } label: { Label("Історія операцій", systemImage: "clock") }
@@ -337,7 +340,7 @@ struct FinamiHomeAccountsSettings: View {
         })
     }
     var body: some View {
-        List {
+        FinamiList {
             Section { NavigationLink { FinamiAccountVisibilityView() } label: { Label("Які рахунки показувати", systemImage: "eye") }.accessibilityIdentifier("qa.home.accounts.visibility") }
             Section("Загальний стиль") {
                 FinamiComponentStylePicker(component: "accounts", title: "Design 3.0")
@@ -357,7 +360,7 @@ struct FinamiHomeAccountsSettings: View {
             Section("Закріплені") { accountRows(accounts.filter { $0.cardOptions?.pinned == true }, pinned: true) }
             Section("Інші рахунки") { accountRows(accounts.filter { $0.cardOptions?.pinned != true }, pinned: false) }
             Section { Text("Натисни «Редагувати», щоб змінити порядок у кожній групі. Персональне оформлення має пріоритет над загальними налаштуваннями. Історія й залишки не змінюються.").font(.caption) }
-        }.navigationTitle("Мої рахунки").toolbar { EditButton() }
+        }.finamiPage().navigationTitle("Мої рахунки").toolbar { EditButton() }
         .confirmationDialog("Скинути індивідуальні шаблони та праві частини?", isPresented: $resetOverrides, titleVisibility: .visible) {
             Button("Застосувати до всіх") {
                 s.change { d in
@@ -410,7 +413,7 @@ struct FinamiHomeAccountSettings: View {
         })
     }
     var body: some View {
-        Form {
+        FinamiForm {
             if let a = account {
                 Section("На головній") {
                     Toggle("Показувати рахунок", isOn: Binding(get: { account?.hiddenInOverview != true }, set: { v in s.change { d in if let i = d.accounts.firstIndex(where: { $0.id == accountID }) { d.accounts[i].hiddenInOverview = !v } } }))
@@ -445,7 +448,7 @@ struct FinamiHomeAccountSettings: View {
                 }
                 Section { Button("Скинути індивідуальний дизайн") { update { $0.style = nil; $0.right = nil; $0.fields = nil; $0.accent = nil }; s.changeAppearance { $0.setDesignAccountStyle(nil, for: accountID) } } }
             } else { Text("Рахунок не знайдено") }
-        }.navigationTitle(account?.name ?? "Оформлення рахунку")
+        }.finamiPage().navigationTitle(account?.name ?? "Оформлення рахунку")
             .toolbar { if closeButton { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } } }
             .onChange(of: photo) { item in
                 guard let item = item else { return }
@@ -467,7 +470,7 @@ private struct HomeAccountHistory: View {
     var blockMasked: Bool
     var body: some View {
         ScrollView { FinamiInlineAccountHistory(accountID: accountID, blockMasked: blockMasked).padding() }
-            .navigationTitle("Операції рахунку")
+            .finamiPage().navigationTitle("Операції рахунку")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
     }
 }
@@ -612,7 +615,7 @@ struct FinamiCompactAccountsGrid: View {
                         FinamiHomeAccountCard(accountID:a.id,date:date,fallbackTint:.teal,mode:mode,onAccountsScreen:onAccountsScreen,template:template)
                         FinamiInlineAccountHistory(accountID: a.id, blockMasked: masked || (onAccountsScreen && (s.db.preferences?.accountsHideOwn == true || s.db.preferences?.accountsHideCredit == true)))
                     }.environment(\.finamiMask,masked).padding()
-                }.navigationTitle("Деталі рахунку").toolbar { ToolbarItem(placement:.confirmationAction) { Button("Готово") { selected=nil } } }
+                }.finamiPage().navigationTitle("Деталі рахунку").toolbar { ToolbarItem(placement:.confirmationAction) { Button("Готово") { selected=nil } } }
             }
         }
     }

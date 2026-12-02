@@ -24,7 +24,7 @@ struct CreditImportCorrection: View {
     private var changes: [Operation] {candidates.filter {proposed($0) != $0.kind}}
     private var pending: [Operation] {s.db.operations.filter {$0.account == account && $0.kind.needsReview}.sorted {$0.date > $1.date}}
     var body: some View {
-        List {
+        FinamiList {
             Section {
                 Picker("Рахунок", selection:$account) {
                     Text("Вибрати").tag("")
@@ -53,7 +53,7 @@ struct CreditImportCorrection: View {
                 ForEach(pending) { o in Button {edited=o} label: {OperationRow(o:o)}.buttonStyle(.plain) }
                 if pending.isEmpty {Text("Немає операцій")}
             }
-        }.navigationTitle("Виправлення обліку")
+        }.finamiPage().navigationTitle("Виправлення обліку")
         .sheet(item:$edited) {OpEditor(.saved($0))}
         .confirmationDialog("Застосувати зміни типів?",isPresented:$confirm) {
             Button("Застосувати") {

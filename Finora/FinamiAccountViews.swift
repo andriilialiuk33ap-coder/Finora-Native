@@ -24,9 +24,9 @@ struct Accounts: View {
       FinamiAccountsBalance()
       VStack(spacing: 8) {
         Button { visibility = true } label: { Label("Які рахунки показувати", systemImage: "eye").font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal, 12).contentShape(Rectangle()) }.accessibilityIdentifier("qa.accounts.visibility")
-          .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+          .background { FinamiSurfaceShape(cornerRadius: 14) }
         Button { reorder = true } label: { Label("Змінити порядок рахунків", systemImage: "arrow.up.arrow.down").font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal, 12).contentShape(Rectangle()) }
-          .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+          .background { FinamiSurfaceShape(cornerRadius: 14) }
       }.buttonStyle(.plain)
       Picker("Розділ",selection:Binding(get:{mode},set:{v in update{$0.accountsMode=v}})){Text("Власні").tag("own");Text("Кредитні").tag("credit");Text("Усі").tag("all")}.pickerStyle(.segmented)
       if mode != "own" { FinamiCreditSummary(showLimit:prefs.accountsShowLimit ?? true,showUsed:prefs.accountsShowUsed ?? true,showAvailable:prefs.accountsShowAvailable ?? true).environment(\.finamiMask, prefs.accountsHideCredit == true) }
@@ -61,7 +61,7 @@ struct Accounts: View {
       Button {edit=Account(name:"",accountType:"debit")} label:{Label("Додати рахунок",systemImage:"plus.circle.fill").frame(maxWidth:.infinity).padding(8)}.buttonStyle(.borderedProminent)
       NavigationLink { FinamiScanView(initialMode: .balance) } label: { Label("Звірити зі скриншота", systemImage: "doc.viewfinder") }
       NavigationLink("Перевірити старі імпортовані операції") { CreditImportCorrection() }
-    }.padding() }.background(finamiScreenBackground(s.db.preferences)).navigationTitle("Рахунки").toolbar {
+    }.padding() }.background(finamiScreenBackground(s.db.preferences)).finamiPage().navigationTitle("Рахунки").toolbar {
       ToolbarItemGroup(placement:.navigationBarTrailing) {
         Button {configure=true} label:{Image(systemName:"slider.horizontal.3")}.accessibilityLabel("Налаштування рахунків")
         Button {edit=Account(name:"",accountType:"debit")} label:{Image(systemName:"plus.circle.fill")}.accessibilityLabel("Додати рахунок")
@@ -74,12 +74,12 @@ struct FinamiAccountSettings:View {
   @EnvironmentObject var s:Store
   @Environment(\.dismiss) var dismiss
   func binding<T>(_ key:WritableKeyPath<AppearancePreferences,T?>,_ fallback:T)->Binding<T>{Binding(get:{(s.db.preferences ?? .init())[keyPath:key] ?? fallback},set:{v in s.changeAppearance { p in p[keyPath:key]=v }})}
-  var body:some View {Form {
+  var body:some View {FinamiForm {
     Section("Відображення") {Picker("Картки",selection:binding(\.accountsLayout,"split")){Text("Дві половини").tag("split");Text("Один спільний блок").tag("full")};Toggle("Показати приховані рахунки",isOn:binding(\.accountsShowHidden,false));Toggle("Приховати власний баланс",isOn:binding(\.accountsHideOwn,false));Toggle("Приховати кредитний баланс",isOn:binding(\.accountsHideCredit,false));Toggle("Приховати всі суми",isOn:binding(\.hideAmounts,false))}
     Section("Кредитні показники") {Toggle("Загальний ліміт",isOn:binding(\.accountsShowLimit,true));Toggle("Використано",isOn:binding(\.accountsShowUsed,true));Toggle("Доступно",isOn:binding(\.accountsShowAvailable,true))}
     Section("Спільне оформлення рахунків") { NavigationLink("Змінити порядок рахунків") { FinamiOrderEditor(target: .accounts, closeButton: false) }; NavigationLink("Вигляд, показники та порядок") { FinamiHomeAccountsSettings() } }
     Section("Рахунки") { NavigationLink { FinamiAccountVisibilityView() } label: { Label("Які рахунки показувати", systemImage: "eye") } }
-  }.navigationTitle("Налаштування рахунків").toolbar{ToolbarItem(placement:.confirmationAction){Button("Готово"){dismiss()}}} }
+  }.finamiPage().navigationTitle("Налаштування рахунків").toolbar{ToolbarItem(placement:.confirmationAction){Button("Готово"){dismiss()}}} }
 }
 struct CreditAccountRow: View {
   @EnvironmentObject var s: Store
@@ -185,7 +185,7 @@ struct AccountEditor: View {
   }
   var body: some View {
     NavigationStack {
-      Form {
+      FinamiForm {
         TextField("Назва", text: $a.name)
         Picker("Тип рахунку",selection:Binding(get:{a.accountType ?? (a.id == cash ? "cash" : "other")},set:{a.accountType=$0;if $0 != "credit" {actualMode="net"}})) {
           Text("Готівка").tag("cash");Text("Дебетова картка").tag("debit");Text("Кредитна картка").tag("credit");Text("Інший рахунок").tag("other")
@@ -216,7 +216,7 @@ struct AccountEditor: View {
         }
         if a.code == "USD" && s.currentRate == nil {Text("Спочатку вкажи поточний курс у Ще → Валюти.").foregroundStyle(.orange)}
         Text("Якщо вже винен банку, введи від’ємний чистий баланс. Невикористаний ліміт не є початковим балансом.").font(.caption)
-      }.navigationTitle("Рахунок").onAppear {
+      }.finamiPage().navigationTitle("Рахунок").onAppear {
         // Once: returning from another screen must not replace what the user has entered.
         guard !prepared else { return }
         prepared = true

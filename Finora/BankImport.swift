@@ -150,7 +150,7 @@ struct BankCenter: View {
         [.pdf, UTType(filenameExtension: "xlsx") ?? .spreadsheet]
     }
     var body: some View {
-        List {
+        FinamiList {
             statementSection
             monoSection
             if busy { ProgressView() }
@@ -158,7 +158,7 @@ struct BankCenter: View {
                 reviewSection(batch)
             }
         }
-        .navigationTitle("Банки та імпорт")
+        .finamiPage().navigationTitle("Банки та імпорт")
         .onAppear {
             if token.isEmpty { token = MonoKeychain.get() }
         }
@@ -350,7 +350,7 @@ struct BankReview: View {
         let moves=reassignments
         let moveCount=repairAccounts ? moves.count:0
         let needsReview = rows.filter { (!(matches[$0.id] ?? []).isEmpty || otherKeys.contains($0.key)) && linked[$0.id] == nil && !isSelected($0,matches:matches[$0.id] ?? [],otherKeys:otherKeys) }.count
-        return List {
+        return FinamiList {
             Section {
                 LabeledContent("Рахунок",value:s.accountName(account))
                 LabeledContent("Нові рядки",value:String(rows.count))
@@ -369,7 +369,7 @@ struct BankReview: View {
             }
             if !moves.isEmpty { repairSection(moves) }
             ForEach(rows) { row in rowView(row,matches:matches[row.id] ?? [],otherKeys:otherKeys) }
-        }.disabled(saving).overlay { if saving { ProgressView("Збереження…").padding().background(.regularMaterial,in:RoundedRectangle(cornerRadius:12)) } }.navigationTitle("Перевірити імпорт").toolbar{Button("Зберегти (\(selected.count + linkedCount + enrichCount + moveCount))"){confirmedVersion=s.databaseVersion;confirm=true}.disabled(saving || (selected.isEmpty && linkedCount==0 && enrichCount==0 && moveCount==0))}.confirmationDialog("Зберегти вибрані операції?",isPresented:$confirm){Button("Зберегти") { save() }}
+        }.disabled(saving).overlay { if saving { ProgressView("Збереження…").padding().background(.regularMaterial,in:RoundedRectangle(cornerRadius:12)) } }.finamiPage().navigationTitle("Перевірити імпорт").toolbar{Button("Зберегти (\(selected.count + linkedCount + enrichCount + moveCount))"){confirmedVersion=s.databaseVersion;confirm=true}.disabled(saving || (selected.isEmpty && linkedCount==0 && enrichCount==0 && moveCount==0))}.confirmationDialog("Зберегти вибрані операції?",isPresented:$confirm){Button("Зберегти") { save() }}
     }
     private func repairSection(_ moves:[String:String])->some View {
         let ids=Set(moves.values)
@@ -445,13 +445,13 @@ struct ReceiptScanView: View {
     @EnvironmentObject var s:Store
     @State private var item:PhotosPickerItem?;@State private var recognized="";@State private var amount="";@State private var merchant="";@State private var busy=false;@State private var edit:Operation?
     var body: some View {
-        Form {
+        FinamiForm {
             PhotosPicker(selection:$item,matching:.images){Label("Обрати фото або скриншот",systemImage:"photo.on.rectangle")}
             if busy {ProgressView()};TextField("Магазин",text:$merchant);TextField("Сума, грн",text:$amount).keyboardType(.decimalPad)
             if !recognized.isEmpty {Section("Розпізнаний текст"){Text(recognized).font(.caption).textSelection(.enabled)}}
             Button("Перевірити та створити витрату"){guard let n=cents(amount),n>0 else{return};edit=Operation(kind:.expense,amount:n,category:s.smartCategory(merchant, kind: .expense),note:merchant,account:s.db.accounts.first(where:{$0.code == "UAH"})?.id ?? cash)}.disabled((cents(amount) ?? 0)<=0)
             Text("Розпізнавання Vision на пристрої. Перевір суму та дату перед збереженням. Якщо платіж уже є у виписці, не створюй другий.").font(.caption)
-        }.navigationTitle("Сканер чеків").sheet(item:$edit){OpEditor(.new($0))}.onChange(of:item){new in guard let new else{return};busy=true;Task{defer{busy=false};do{guard let data=try await new.loadTransferable(type:Data.self),data.count<=25_000_000 else{throw BankFailure.format};let lines=try await Task.detached(priority:.userInitiated){() throws -> [String] in let req=VNRecognizeTextRequest();req.recognitionLevel = .accurate;let available=try req.supportedRecognitionLanguages();req.recognitionLanguages=["uk-UA","en-US","ru-RU"].filter{available.contains($0)};try VNImageRequestHandler(data:data,options:[:]).perform([req]);return (req.results ?? []).compactMap{$0.topCandidates(1).first?.string}}.value;recognized=lines.joined(separator:"\n");merchant=lines.first ?? "";amount="";for line in lines where ["сума","разом","total","всього","усього","до сплати"].contains(where:{line.lowercased().contains($0)}) {if let match=line.range(of:#"\d+[,.]\d{2}(?!\d)"#,options:.regularExpression){amount=String(line[match])}}}catch{s.error=error.localizedDescription}} }
+        }.finamiPage().navigationTitle("Сканер чеків").sheet(item:$edit){OpEditor(.new($0))}.onChange(of:item){new in guard let new else{return};busy=true;Task{defer{busy=false};do{guard let data=try await new.loadTransferable(type:Data.self),data.count<=25_000_000 else{throw BankFailure.format};let lines=try await Task.detached(priority:.userInitiated){() throws -> [String] in let req=VNRecognizeTextRequest();req.recognitionLevel = .accurate;let available=try req.supportedRecognitionLanguages();req.recognitionLanguages=["uk-UA","en-US","ru-RU"].filter{available.contains($0)};try VNImageRequestHandler(data:data,options:[:]).perform([req]);return (req.results ?? []).compactMap{$0.topCandidates(1).first?.string}}.value;recognized=lines.joined(separator:"\n");merchant=lines.first ?? "";amount="";for line in lines where ["сума","разом","total","всього","усього","до сплати"].contains(where:{line.lowercased().contains($0)}) {if let match=line.range(of:#"\d+[,.]\d{2}(?!\d)"#,options:.regularExpression){amount=String(line[match])}}}catch{s.error=error.localizedDescription}} }
     }
 }
 
@@ -465,7 +465,7 @@ struct BankImportHistory: View {
     struct BatchGroup:Identifiable {let id:String;let operations:[Operation]}
     var batches:[BatchGroup] { Dictionary(grouping:s.db.operations.filter{$0.importBatch != nil},by:{$0.importBatch ?? ""}).map{BatchGroup(id:$0.key,operations:$0.value)}.sorted{($0.operations.map(\.date).max() ?? .distantPast)>($1.operations.map(\.date).max() ?? .distantPast)} }
     var body:some View {
-        List {
+        FinamiList {
             if batches.isEmpty {Text("Немає імпортованих пакетів")}
             ForEach(batches) { batch in
                 let group=batch.operations
@@ -473,6 +473,6 @@ struct BankImportHistory: View {
                     VStack(alignment:.leading,spacing:8){Text(first.sourceBank ?? first.captureSource ?? "Виписка").font(.headline);Text("\(group.count) операцій · \(s.accountName(first.account))").font(.caption);if let d=group.map(\.date).max(){Text("Остання операція: \(d.formatted(date:.abbreviated,time:.omitted))").font(.caption)};Button("Скасувати імпорт",role:.destructive){pending=id;confirm=true}}
                 }
             }
-        }.finamiSaving(saving).navigationTitle("Історія імпорту").confirmationDialog("Видалити всі операції пакета, включно з відредагованими?",isPresented:$confirm){Button("Видалити пакет",role:.destructive){if let id=pending { if s.db.operations.contains(where:{($0.mergedImportBatches ?? []).contains(id)}) {s.error="Пакет містить звірений переказ. Щоб не видалити обидві сторони, віднови попередню копію або перевір операцію окремо."} else {removeBatch(id)} };pending=nil};Button("Скасувати",role:.cancel){pending=nil}}
+        }.finamiSaving(saving).finamiPage().navigationTitle("Історія імпорту").confirmationDialog("Видалити всі операції пакета, включно з відредагованими?",isPresented:$confirm){Button("Видалити пакет",role:.destructive){if let id=pending { if s.db.operations.contains(where:{($0.mergedImportBatches ?? []).contains(id)}) {s.error="Пакет містить звірений переказ. Щоб не видалити обидві сторони, віднови попередню копію або перевір операцію окремо."} else {removeBatch(id)} };pending=nil};Button("Скасувати",role:.cancel){pending=nil}}
     }
 }
