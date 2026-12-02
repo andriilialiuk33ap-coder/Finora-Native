@@ -1,4 +1,4 @@
-# Finami — 6.4.41 (Build 124)
+# Finami — 6.4.41 (Build 125)
 
 Приватний локальний фінансовий застосунок для iPhone, SwiftUI, iOS 16+. Рахунки, операції, розстрочки, підписки, бюджети, звіти, OCR, автоматизація та резервні копії. Aurora Balance і Fusion Crystal збережено.
 
@@ -17,7 +17,7 @@
 
 ## Документація
 
-- [CHANGELOG](CHANGELOG.md) — зміни всіх збірок і межі перевірки; найновіша — Build 124.
+- [CHANGELOG](CHANGELOG.md) — зміни всіх збірок і межі перевірки; найновіша — Build 125.
 - [Build 89: фінансова цілісність та межі перевірки](docs/stable/build89-ledger-integrity.md).
 - [Build 88: накопичувальний кандидат та межі перевірки](docs/stable/build88-architecture-candidate.md).
 - [Build 80: підтверджені банківські графіки](docs/stable/build80-installment-engine.md).

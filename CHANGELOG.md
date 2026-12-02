@@ -1,3 +1,15 @@
+# Build 125 — A test of the main design
+
+- Add «ТЕСТ ОСНОВНИЙ» to Finami Design, as the owner asked. It is the direction «Ясний» of the main design, for testing. It is not the default: nobody gets it until they apply it, and a person without a chosen design keeps Original. The stored name is `Test Main`.
+- The home screen: first how much can be spent today, with the bar of the month and «Витрачено … з …». Without a monthly budget it shows the spending of the month and «Задати бюджет». Then four quick actions: «Витрата», «Дохід», «Переказ» and «Чек». They follow the setting «Швидкі дії на головній». Then «Найближче» with three payments and «Сьогодні» with four operations. The user's other blocks follow below. Over-spending, a limit of the day that is exceeded and planned operations use the same calculation and the same words as «Ліміт дня».
+- The design has its own colours, light and dark by the system: a blue accent, white cards and a light grey-blue background. As every design since Build 124, it changes every page. The bottom bar has «Головна», «Операції», «+», «Рахунки» and «Ще». Reports open from the home screen and from «Ще».
+- Privacy: if one amount is hidden, the limit, the bar and the totals are hidden too. Payments and operations follow their own hiding, as in «Ліміт дня».
+- The gallery has a row «Тест · Основний дизайн» above the two variants. The design is not in «Інші дизайни».
+- Schema: no changes.
+- Tests: add `check-build125.sh`. It checks that the design exists, has its own home and gallery row, is never the default and hides totals. Its rules were tried by a Python copy: they refuse Build 124 and accept Build 125. Add a UI scenario that opens the design, checks the limit, the payments, the centred «+» and the tabs, and takes pictures of the home screen, «Рахунки» and «Операції». The gallery scenario checks that the test design is visible and not in use. There are now 54 UI scenarios.
+- Reports: Builds 123, 124 and 125 have not been run in CI yet. Build 125 contains Build 124.
+- Verification: no Swift toolchain was available. All Swift files passed the bracket, string and spacing check. The strict source manifest matches. For Build 125, nobody has run Swift compilation, regression scripts, iOS build, XCUITest or tests on a device yet.
+
 # Build 124 — One design for the whole app, and hidden amounts that come back
 
 - Fix hidden amounts that could not be shown again. If one account or subscription has hidden amounts, every total that contains it is hidden too, because it could be calculated. The eye of «Власні кошти» and «Кредитні кошти» on «Рахунки» was then switched off, so tapping it did nothing. The eyes of blocks on the home screen, of report sections and of an account card were switched off in the same way. An account card also showed an open eye while its amount was hidden by «Власні кошти», and the eye of the app showed an open eye while totals were hidden by an account.
