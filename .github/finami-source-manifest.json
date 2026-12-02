@@ -244,7 +244,7 @@
     "Tests/main.swift": "749e7d8be5e7df1be038a83c7f10a916df67969c8cb94ce7b9995d66a0446728",
     "Tests/model-safety-fixture.sh": "a48ea74ec70ac0ef3e5086a5ba803e817dec67124935e08c2719ac0124e79869",
     "Tests/run-regression.sh": "35f8daa5642882c3b737f54d599f0f1db1ed6dbdde229ca7195dcb10c4aca249",
-    "UITests/FinamiUITests.swift": "0f8da2cec496da6710bd668452ce2bcedcb8e12ba8794dd256077ea74c208359",
+    "UITests/FinamiUITests.swift": "a1ba4d78293abc3d9cc80fc58aa4e1c01255d96be6afc8008ddc5210b5ec4f24",
     "WidgetShared/FinamiWidgetData.swift": "15d16556875bc4a82a88bea2c87a42fbbd953d6f511a58ad1120619a7ed4fee8",
     "project-widget-groups.yml": "2a0f5cccf0fa89c56ac42f6cc4904d044964c8e2b9b40eafd1711e4aaad20d4f",
     "project.yml": "36785a8f72516a923ce41618a3edbc6ebade25ae84bf6b81985b76e8ae3da738"
