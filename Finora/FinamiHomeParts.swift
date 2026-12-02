@@ -34,6 +34,9 @@ struct FinamiHomePalette {
     static func of(_ design: FinamiDesign, _ scheme: ColorScheme) -> Self? {
         let dark = scheme == .dark
         switch design {
+        case .testMain:
+            if dark { return Self([0x0B1220, 0x141C2E, 0xF1F5F9, 0xA3B1C6, 0x26324A, 0x26324A], [(0x60A5FA, 0x0B1220)]) }
+            return Self([0xF5F7FB, 0xFFFFFF, 0x0F172A, 0x556274, 0xE2E8F0, 0xDCE4EF], [(0x2563EB, 0xFFFFFF)])
         case .horizon:
             if dark { return Self([0x0B1424, 0x14213A, 0xEDF3FF, 0xAABBD6, 0x2A3B5A, 0x1D3357], [(0x8DB8FF, 0x0B1424)]) }
             return Self([0xF2F6FC, 0xFFFFFF, 0x10213D, 0x4A5B78, 0xDFE7F3, 0xD3E2FA], [(0x1B56C0, 0xFFFFFF)])

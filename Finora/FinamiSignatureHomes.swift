@@ -196,6 +196,7 @@ struct FinamiSignatureHome: View {
             switch design {
             case .walletStack: FinamiWalletHome(items: items)
             case .dailyLimit: FinamiDailyLimitHome(items: items)
+            case .testMain: FinamiClearHome(items: items)
             default: FinamiNewHome(design: design, items: items)
             }
         }

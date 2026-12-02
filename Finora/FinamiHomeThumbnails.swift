@@ -188,6 +188,24 @@ struct FinamiHomeThumbnail: View {
         }.clipShape(RoundedRectangle(cornerRadius: 10))
     }
 
+    // MARK: Тест основного
+
+    private var clear: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                bar(60, palette.muted.opacity(0.7))
+                amount("1 120 ₴", 24, palette.ink)
+                ZStack(alignment: .leading) { bar(130, palette.track, height: 6); bar(86, design.tint, height: 6) }
+            }.padding(10).frame(maxWidth: .infinity, alignment: .leading).background(palette.surface, in: RoundedRectangle(cornerRadius: 10))
+            HStack(spacing: 0) {
+                ForEach(0..<4, id: \.self) { _ in
+                    RoundedRectangle(cornerRadius: 8).fill(palette.surface).frame(width: 28, height: 28).overlay { bar(12, design.tint, height: 3) }.frame(maxWidth: .infinity)
+                }
+            }
+            VStack(spacing: 10) { line(70); line(56); line(64) }.padding(10).background(palette.surface, in: RoundedRectangle(cornerRadius: 10))
+        }
+    }
+
     @ViewBuilder private var content: some View {
         switch design {
         case .horizon: horizon
@@ -197,6 +215,7 @@ struct FinamiHomeThumbnail: View {
         case .mosaic: mosaic
         case .heatMap: heat
         case .levels: levels
+        case .testMain: clear
         default: split
         }
     }
