@@ -662,6 +662,13 @@ final class FinamiUITests: XCTestCase {
         func select(_ kind: String, title: String, key: String, value: String) {
             let button = control(kind)
             revealAppearanceControl(button); button.tap()
+            // A tap right after scrolling can be lost. The picture shows the screen when it happens, and one more tap follows.
+            if !app.navigationBars[title].waitForExistence(timeout: 5) {
+                capture("appearance-sheet-missing-" + kind)
+                // The log keeps what was on the screen, so the cause can be found without the pictures.
+                print("FINAMI-LOST-TAP " + kind + "\n" + app.debugDescription)
+                revealAppearanceControl(button); button.tap()
+            }
             visible(app.navigationBars[title])
             let option = app.buttons["qa.design." + kind + ".option." + key]
             revealAppearanceControl(option); option.tap()

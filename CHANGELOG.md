@@ -1,3 +1,10 @@
+# Build 125 · CI fix — The appearance sheets test
+
+- CI of Build 125: the app was built, every regression script passed and 53 of 54 UI scenarios passed, the new ones included. `testAppearanceSheetsSelectionAndPersistence` tapped «Режим» right after scrolling, and its sheet did not open. «Акцент» opened its sheet by the same code a moment before. No cause in the app was found.
+- The test now waits 5 seconds. If the sheet is not open, it saves the picture `appearance-sheet-missing-<kind>` and taps once more. If the second tap fails too, the test fails as before. The picture shows whether the tap was lost or the sheet does not open.
+- A second CI run of Build 125 failed in the same way, so the tap is probably not lost by chance. The test also prints the whole screen to the log as FINAMI-LOST-TAP. A failed test skips the IPA, so the second tap stays until the cause is known.
+- Only the UI test, this file and the source manifest change. The build number stays 125.
+
 # Build 125 — A test of the main design
 
 - Add «ТЕСТ ОСНОВНИЙ» to Finami Design, as the owner asked. It is the direction «Ясний» of the main design, for testing. It is not the default: nobody gets it until they apply it, and a person without a chosen design keeps Original. The stored name is `Test Main`.
