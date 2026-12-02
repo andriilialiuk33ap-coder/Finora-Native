@@ -259,17 +259,19 @@ final class FinamiUITests: XCTestCase {
     func testOtherDesignsStayAvailable() {
         let others = app.buttons["qa.design.others"]
         let graphite = app.buttons["qa.design.option.Original Graphite Pro"]
-        launchConcept("bento")
+        launchConcept("horizon")
         openDesignGallery()
-        for name in ["Daily Limit", "Wallet Stack", "Dark Classic", "Bento Focus", "Finami Crimson",
-                     "Horizon", "Month Route", "Month Stack", "Account Bars", "Mosaic", "Heat Map", "Levels", "Now and Later"] {
+        // The main choice: two variants of four designs.
+        for name in ["Horizon", "Month Route", "Month Stack", "Account Bars", "Mosaic", "Heat Map", "Levels", "Now and Later"] {
             visible(app.buttons["qa.design.option." + name])
         }
         revealAppearanceControl(others); awaitValue(others, "Приховано")
         XCTAssertFalse(graphite.exists, "Other designs are closed while a main design is used")
+        XCTAssertFalse(app.buttons["qa.design.option.Dark Classic"].exists, "Original is one of the other designs now")
         capture("design-main")
         others.tap(); awaitValue(others, "Показано")
-        for name in ["Aurora Glass", "Original Neo Classic", "Original Graphite Pro", "Original Soft Glass", "Original Sapphire Blue", "Original Obsidian Black"] {
+        for name in ["Daily Limit", "Wallet Stack", "Dark Classic", "Bento Focus", "Finami Crimson",
+                     "Aurora Glass", "Original Neo Classic", "Original Graphite Pro", "Original Soft Glass", "Original Sapphire Blue", "Original Obsidian Black"] {
             visible(app.buttons["qa.design.option." + name])
         }
         capture("design-others")
@@ -280,6 +282,31 @@ final class FinamiUITests: XCTestCase {
         visible(graphite); XCTAssertEqual(graphite.value as? String, "Використовується зараз")
         XCTAssertFalse(app.buttons["qa.design.apply"].exists, "Opening the gallery must not offer a change")
         capture("design-others-current")
+    }
+    // Amounts hidden by one account used to hide the totals for good: the eye of the totals was switched off.
+    func testHiddenAmountsCanBeShownAgain() {
+        for key in ["horizon", "original"] {
+            launchConcept(key, ["--finami-qa-masked-account"])
+            tabButton("Рахунки").tap()
+            let eye = app.buttons["qa.accounts.own.eye"], total = app.buttons["qa.accounts.own.total"]
+            visible(eye); visible(total)
+            XCTAssertTrue(total.label.contains("••••"), "One hidden account hides the total")
+            eye.tap()
+            let showAll = app.buttons["qa.privacy.showAll"]
+            visible(showAll); capture("hidden-amounts-" + key)
+            visible(app.buttons["qa.privacy.show.account.qa-concept-cash"])
+            showAll.tap()
+            let deadline = Date().addingTimeInterval(15)
+            while total.label.contains("••••") && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.5)) }
+            XCTAssertFalse(total.label.contains("••••"), key + ": the total must be visible again")
+            capture("hidden-amounts-shown-" + key)
+        }
+        // The eye of the app still hides and shows everything.
+        tabButton("Головна").tap()
+        let toggle = app.buttons["qa.amounts.toggle"]
+        visible(toggle); awaitValue(toggle, "Показано")
+        toggle.tap(); awaitValue(toggle, "Приховано")
+        toggle.tap(); awaitValue(toggle, "Показано")
     }
     func testDesignGalleryAppliesAndRestores() {
         launchConcept("bento")
