@@ -160,6 +160,7 @@ struct FinamiDesignGallery: View {
     private var othersDetail: String { usesOther ? "Зараз: " + current.title : "Усього: \(FinamiDesign.others.count)" }
     private func caption(_ design: FinamiDesign) -> String {
         switch design {
+        case .testMain: return "Ясний: перше, що видно, скільки можна витратити сьогодні. Далі швидкі дії, найближчі платежі й сьогоднішні операції. Це тест основного дизайну: його ввімкнено, лише якщо ти його застосуєш."
         case .dailyLimit: return "Перше, що видно: скільки ще можна витратити сьогодні. Далі заплановані платежі та сьогоднішні операції. Потрібен місячний бюджет."
         case .walletStack: return "Рахунки лежать стопкою. Торкнися картки, щоб побачити її залишок, операції та швидкі дії."
         case .horizon: return "Лінія показує, як змінювалися власні кошти і що залишиться після платежів до кінця місяця."
@@ -233,6 +234,11 @@ struct FinamiDesignGallery: View {
                 } else {
                     HStack(alignment: .center, spacing: 18) { FinamiDesignThumbnail(design: shown, width: 150); information }
                 }
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Тест · Основний дизайн").font(.headline).accessibilityAddTraits(.isHeader)
+                Text("Пробний вигляд Finami. Нічого не зміниться, поки ти його не застосуєш").font(.caption).foregroundStyle(.secondary)
+                row([.testMain])
             }
             VStack(alignment: .leading, spacing: 10) {
                 Text("Варіант 1 · Потік").font(.headline).accessibilityAddTraits(.isHeader)
