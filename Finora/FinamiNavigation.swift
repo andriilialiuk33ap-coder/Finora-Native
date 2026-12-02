@@ -3,6 +3,7 @@ import SwiftUI
 struct FinamiAccountsBalance: View {
     @EnvironmentObject var s: Store
     @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var reasons = false
     private var prefs: AppearancePreferences { s.db.preferences ?? .init() }
     private func change(_ action: (inout AppearancePreferences) -> Void) {
         s.changeAppearance { p in action(&p) }
@@ -25,7 +26,7 @@ struct FinamiAccountsBalance: View {
                     metric(false).padding(12).modifier(FinamiCardStyle(tint: .blue))
                 }
             }
-        }
+        }.finamiHiddenAmounts($reasons)
     }
     private func metric(_ own: Bool) -> some View {
         let hidden = s.aggregatesMasked || (own ? prefs.accountsHideOwn == true : prefs.accountsHideCredit == true)
@@ -35,9 +36,14 @@ struct FinamiAccountsBalance: View {
             HStack(spacing: 0) {
                 FinamiIconTile(icon: own ? "wallet.pass.fill" : "creditcard.fill", tint: tint, side: 32)
                 Spacer(minLength: 0)
-                Button { change { p in if own { p.accountsHideOwn = !(p.accountsHideOwn ?? false) } else { p.accountsHideCredit = !(p.accountsHideCredit ?? false) } } } label: {
+                Button {
+                    // Hidden by an account, a subscription or the eye of the app. This switch alone could not show it, so the
+                    // button did nothing. Now it says why and shows it again.
+                    if s.aggregatesMasked { reasons = true }
+                    else { change { p in if own { p.accountsHideOwn = !(p.accountsHideOwn ?? false) } else { p.accountsHideCredit = !(p.accountsHideCredit ?? false) } } }
+                } label: {
                     Image(systemName: hidden ? "eye.slash" : "eye").frame(width: 44, height: 44)
-                }.buttonStyle(.plain).disabled(s.aggregatesMasked).accessibilityLabel((hidden ? "Показати " : "Приховати ") + (own ? "власний баланс" : "кредитний баланс"))
+                }.buttonStyle(.plain).accessibilityIdentifier(own ? "qa.accounts.own.eye" : "qa.accounts.credit.eye").accessibilityLabel((hidden ? "Показати " : "Приховати ") + (own ? "власний баланс" : "кредитний баланс"))
             }
             Button { change { $0.accountsMode = key } } label: {
                 VStack(alignment: .leading, spacing: 6) {
@@ -45,7 +51,7 @@ struct FinamiAccountsBalance: View {
                     Text(hidden ? "••••" : s.displayed(own ? s.totalOwnFunds : s.totalAvailableCredit)).font(.title2.bold()).monospacedDigit().minimumScaleFactor(0.6).fixedSize(horizontal: false, vertical: true)
                     Text(own ? "Без кредиту" : "Доступний кредит").font(.caption).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-            }.buttonStyle(.plain)
+            }.buttonStyle(.plain).accessibilityIdentifier(own ? "qa.accounts.own.total" : "qa.accounts.credit.total")
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -59,7 +65,7 @@ struct FinamiOrderEditor: View {
     private var accounts: [Account] { finamiOrderedAccounts(s.db.accounts) }
     private var blocks: [DashboardItem] { DashboardItem.merged(s.db.dashboard) }
     var body: some View {
-        List {
+        FinamiList {
             if target == .accounts {
                 Section("Закріплені") { accountRows(accounts.filter { $0.cardOptions?.pinned == true }) }
                 Section("Інші рахунки") { accountRows(accounts.filter { $0.cardOptions?.pinned != true }) }
@@ -68,7 +74,7 @@ struct FinamiOrderEditor: View {
                 Section("Видимі блоки") { blockRows(blocks.filter(\.enabled)) }
                 Section { Text("Перетягни блок або скористайся стрілками. Приховані блоки та їхні налаштування зберігаються.").font(.caption).foregroundStyle(.secondary) }
             }
-        }.navigationTitle(target == .accounts ? "Порядок рахунків" : "Порядок блоків")
+        }.finamiPage().navigationTitle(target == .accounts ? "Порядок рахунків" : "Порядок блоків")
         .environment(\.editMode, .constant(.active))
         .toolbar { if closeButton { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } } }
     }

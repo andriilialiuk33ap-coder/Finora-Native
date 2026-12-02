@@ -51,7 +51,7 @@ struct FinamiRecurringSuggestionsView: View {
     }
     var body: some View {
         let suggestions = s.recurringSuggestions
-        List {
+        FinamiList {
             Section { Text("Finami шукає щотижневі, щомісячні та щорічні списання одного продавця на одному рахунку, зокрема рахунки зі змінною сумою. Це лише пропозиції: гроші не списуються, історія не змінюється.").font(.caption).foregroundStyle(.secondary) }
             Section("Знайдено: \(suggestions.count)") {
                 if suggestions.isEmpty { Text("Поки немає нових пропозицій.").foregroundStyle(.secondary).accessibilityIdentifier("qa.recurring.empty") }
@@ -71,7 +71,7 @@ struct FinamiRecurringSuggestionsView: View {
                 }
             }
             if !(s.db.dismissedRecurringSuggestions ?? []).isEmpty { Button("Повернути пропущені пропозиції") { s.change { $0.dismissedRecurringSuggestions = [] } } }
-        }.navigationTitle("Регулярні платежі").alert("Додати підписку?", isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } })) {
+        }.finamiPage().navigationTitle("Регулярні платежі").alert("Додати підписку?", isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } })) {
             Button("Додати") { if let selected { _ = s.acceptRecurringSuggestion(selected) }; selected = nil }
             Button("Скасувати", role: .cancel) { selected = nil }
         } message: { Text("Буде створено лише графік. Існуючі операції залишаться без змін. Тариф і дату можна відредагувати.") }

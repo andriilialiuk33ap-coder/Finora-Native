@@ -203,7 +203,7 @@ struct Operations: View {
           Button("Показати ще (\(values.count - displayedValues.count))") { pageSize += 150 }.frame(maxWidth: .infinity).buttonStyle(.bordered)
         }
       }.padding()
-    }.background(finamiScreenBackground(s.db.preferences)).navigationTitle("Операції")
+    }.background(finamiScreenBackground(s.db.preferences)).finamiPage().navigationTitle("Операції")
       .task(id: searchTerm) {
         let term = searchTerm
         if !term.isEmpty {
@@ -232,7 +232,7 @@ struct Operations: View {
       .sheet(isPresented: $voice) { FinamiVoice() }
       .sheet(isPresented: $scan) { FinamiScanView().finamiInSheet("Закрити") { scan = false } }
       .sheet(isPresented: $operationSettings) {
-        NavigationStack { Form {
+        NavigationStack { FinamiForm {
           FinamiComponentStylePicker(component: "operations", title: "Стиль операцій")
           Picker("Тип", selection: filterBinding) { Text("Усі").tag("all"); ForEach(Kind.allCases) { Text($0.title).tag($0.rawValue) }; Text("Зняття готівки").tag("cashWithdrawal") }
           Picker("Рахунок", selection: $accountFilter) { Text("Усі").tag("all"); ForEach(s.db.accounts) { Text($0.name).tag($0.id) } }
@@ -244,7 +244,7 @@ struct Operations: View {
           if !s.privateAmounts { FinamiField("Сума від, ₴",text:$minimum,keyboard:.decimalPad);FinamiField("Сума до, ₴",text:$maximum,keyboard:.decimalPad) }
           Picker("Сортування", selection: sortBinding) { ForEach(OperationSort.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
           Button("Скинути фільтри") { resetFilters() }
-        }.navigationTitle("Фільтри операцій").toolbar { Button("Готово") { pageSize=150;operationSettings = false } } }
+        }.finamiPage().navigationTitle("Фільтри операцій").toolbar { Button("Готово") { pageSize=150;operationSettings = false } } }
       }
   }
 }
@@ -625,7 +625,7 @@ struct OpEditor: View {
     }
   }
   private var editorForm: some View {
-    Form {
+    FinamiForm {
       editorHeaderFields
       editorAmountFields
       editorAccountFields
@@ -637,16 +637,16 @@ struct OpEditor: View {
   }
   private var calculatorSheet: some View {
     NavigationStack {
-      Form {
+      FinamiForm {
         LabeledContent("Початкова сума", value: amount)
         Picker("Дія", selection: $calculatorMode) { ForEach(["+","−","×","÷"],id: \.self) { Text($0).tag($0) } }.pickerStyle(.segmented)
         FinamiField("Друге число", text: $calculatorInput, keyboard: .decimalPad)
         Button("Застосувати") { if let result = FinamiDesignPolicy.calculate(amount, calculatorInput, operation: calculatorMode) { amount = result; calculator = false } }.disabled(FinamiDesignPolicy.calculate(amount, calculatorInput, operation: calculatorMode) == nil)
-      }.navigationTitle("Калькулятор").toolbar { Button("Скасувати") { calculator = false } }
+      }.finamiPage().navigationTitle("Калькулятор").toolbar { Button("Скасувати") { calculator = false } }
     }
   }
   private var titledEditor: some View {
-    editorForm.modifier(FinamiOriginalListSurface()).finamiSaving(savingOperation).navigationTitle("Операція").navigationBarTitleDisplayMode(.inline).toolbar {
+    editorForm.modifier(FinamiOriginalListSurface()).finamiSaving(savingOperation).finamiPage().navigationTitle("Операція").navigationBarTitleDisplayMode(.inline).toolbar {
     ToolbarItem(placement: .confirmationAction) {
       Button("Зберегти") { if s.db.preferences?.designEditorConfirm == true { confirmSave = true } else { saveOperation() } }.disabled(savingOperation || (o.groupedBankParts == nil && !valid))
     }

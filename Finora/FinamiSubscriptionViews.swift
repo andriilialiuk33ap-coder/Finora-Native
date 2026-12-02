@@ -11,7 +11,7 @@ struct SubscriptionsView: View {
         return s.visibleMoney(value, currency)
     }
     var body: some View {
-        List {
+        FinamiList {
             Section { NavigationLink("Виявити підписки за операціями") { FinamiRecurringSuggestionsView() } }
             Section("Активні") {
                 ForEach(["UAH", "USD"], id: \.self) { currency in
@@ -40,7 +40,7 @@ struct SubscriptionsView: View {
                     }.buttonStyle(.borderless).accessibilityLabel(collapsed ? "Розгорнути підписку" : "Згорнути підписку").accessibilityIdentifier("qa.subscription.collapse." + r.id)
                 }
             }
-        }.modifier(FinamiOriginalListSurface()).navigationTitle("Підписки").toolbar { Button { edit = .new(SubscriptionRecord()) } label: { Image(systemName:"plus.circle.fill").font(.title2) } }.sheet(item:$edit){ SubscriptionEditor($0) }
+        }.modifier(FinamiOriginalListSurface()).finamiPage().navigationTitle("Підписки").toolbar { Button { edit = .new(SubscriptionRecord()) } label: { Image(systemName:"plus.circle.fill").font(.title2) } }.sheet(item:$edit){ SubscriptionEditor($0) }
     }
 }
 struct SubscriptionEditor: View {
@@ -85,7 +85,7 @@ struct SubscriptionEditor: View {
     }
     var body: some View {
         NavigationStack {
-            Form {
+            FinamiForm {
                 TextField("Назва сервісу",text:$r.name)
                 FinamiField("Тариф", text: $amount, keyboard: .decimalPad)
                 FinamiStringSelection(title: "Валюта", identifier: "qa.subscription.currency", options: [FinamiSelectionOption(id: "UAH", title: "Гривня · UAH", icon: "hryvniasign.circle"), FinamiSelectionOption(id: "USD", title: "Долар · USD", icon: "dollarsign.circle")], selection: $r.currency)
@@ -119,7 +119,7 @@ struct SubscriptionEditor: View {
                     NavigationLink("Додати нагадування") { ReminderEditor(.new(.init(title:r.name,date:r.next,linkedID:r.id))) }
                     Button("Видалити підписку",role:.destructive){confirm=true}
                 }
-            }.modifier(FinamiOriginalListSurface()).finamiSaving(saving).navigationTitle("Підписка").toolbar {
+            }.modifier(FinamiOriginalListSurface()).finamiSaving(saving).finamiPage().navigationTitle("Підписка").toolbar {
                 ToolbarItem(placement:.confirmationAction){Button("Зберегти", action: save).disabled(!valid || saving)}
             }
             .finamiEditor(draft, saving: saving) { dismiss() }

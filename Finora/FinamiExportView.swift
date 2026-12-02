@@ -57,12 +57,12 @@ struct FinamiExportView: View {
     }
     private var filtered: [Operation] { let cal=Calendar.current; let lower=cal.startOfDay(for:start), upper=cal.date(byAdding:.day,value:1,to:cal.startOfDay(for:end)) ?? end; return s.db.operations.filter { $0.date >= lower && $0.date < upper && (account == "all" || $0.account == account || ($0.kind == .transfer && $0.destination == account)) && (category == "all" || $0.category == category) }.sorted {$0.date < $1.date} }
     var body: some View {
-        Form {
+        FinamiForm {
             Section("Формат") { Picker("Файл",selection:$format) { ForEach(FinamiReportExportFormat.allCases) { Text($0.rawValue).tag($0) } } }
             Section("Період") { DatePicker("Від",selection:$start,displayedComponents:.date); DatePicker("До",selection:$end,displayedComponents:.date); if format != .calendar { Picker("Рахунок",selection:$account) { Text("Усі").tag("all"); ForEach(s.db.accounts) { Text($0.name).tag($0.id) } };Picker("Категорія",selection:$category){Text("Усі").tag("all");ForEach(Array(Set(s.db.expenseCategories+s.db.incomeCategories+s.db.availableReceiptCategories)).sorted(),id:\.self){Text($0).tag($0)}} } }
             Section("Приватність") { Toggle("Показувати суми",isOn:$includeAmounts).disabled(s.privacyPolicy.masksAggregates); Toggle("Назви рахунків і платежів",isOn:$includeNames); if format != .calendar { Toggle("Оригінальні описи операцій",isOn:$includeNotes) }; Text("За замовчуванням суми, назви та банківські описи приховані. Експорт не є зашифрованою резервною копією.").font(.caption) }
             Section("Попередній перегляд") { if format != .calendar { LabeledContent("Операцій",value:String(filtered.count)) }; Text(format == .calendar ? "Заплановані платежі за вибраний період, без автоматичного додавання до календаря." : "Операції та підсумки вибраного періоду. Залишки рахунків і зобов’язань — поточні, якщо обрано всі рахунки.").font(.caption); Button("Створити файл") { make() }.disabled(busy || start > end); if busy { ProgressView() }; if !status.isEmpty { Text(status).font(.caption) } }
-        }.disabled(busy).navigationTitle("Експорт звітів").fileExporter(isPresented:$exporting,document:document,contentType:format.type,defaultFilename:"Finami-report.\(format.ext)") { result in if case .failure(let error)=result {status=error.localizedDescription}; document=nil }
+        }.disabled(busy).finamiPage().navigationTitle("Експорт звітів").fileExporter(isPresented:$exporting,document:document,contentType:format.type,defaultFilename:"Finami-report.\(format.ext)") { result in if case .failure(let error)=result {status=error.localizedDescription}; document=nil }
     }
     private func make() {
         let chosen = format

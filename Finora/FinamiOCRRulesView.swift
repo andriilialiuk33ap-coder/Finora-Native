@@ -8,7 +8,7 @@ struct FinamiOCRRulesView: View {
     @AppStorage(FinamiOCRLayoutMemory.storageKey) private var layouts: Data = Data()
     @State private var reset = false
     var body: some View {
-        List {
+        FinamiList {
             ForEach(FinamiOCRProfiles.banks, id: \.self) { bank in
                 Section(bank) {
                     let entries = rules[bank] ?? [:]
@@ -24,7 +24,7 @@ struct FinamiOCRRulesView: View {
                 Text("Позиції пропонуються лише при збігу підписів і структури екрана.").font(.caption).foregroundStyle(.secondary)
             }
             Section { Button("Очистити вивчені правила", role: .destructive) { reset = true }.disabled(rules.isEmpty && layouts.isEmpty) }
-        }.navigationTitle("Навчання OCR").confirmationDialog("Очистити лише вивчені підписи?", isPresented: $reset) {
+        }.finamiPage().navigationTitle("Навчання OCR").confirmationDialog("Очистити лише вивчені підписи?", isPresented: $reset) {
             Button("Очистити", role: .destructive) { data = Data(); layouts = Data() }
             Button("Скасувати", role: .cancel) {}
         } message: { Text("Договори та фінансові дані залишаться без змін.") }

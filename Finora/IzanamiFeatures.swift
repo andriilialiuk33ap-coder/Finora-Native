@@ -108,7 +108,7 @@ struct IzanamiShell: View {
     var scheme: ColorScheme? { p.mode == "dark" ? .dark : p.mode == "light" ? .light : p.mode == "preset" ? preset.scheme : nil }
     var design: Font.Design { p.font == "rounded" ? .rounded : p.font == "serif" ? .serif : p.font == "monospaced" ? .monospaced : p.font == "preset" ? preset.font : .default }
     var body: some View {
-        Root(navigationAccent: accent).tint(accent).preferredColorScheme(scheme).environment(\.font, .system(.body, design: design)).environment(\.locale, Locale(identifier:"uk_UA"))
+        Root(navigationAccent: accent).tint(accent).environment(\.finamiTheme, FinamiTheme.of(p)).preferredColorScheme(scheme).environment(\.font, .system(.body, design: design)).environment(\.locale, Locale(identifier:"uk_UA"))
     }
 }
 // A single visual vocabulary for menus and overview cards.
@@ -161,7 +161,7 @@ struct AppearanceView: View {
     }
 
     var body: some View {
-        Form {
+        FinamiForm {
             Section {
                 FinamiDesignGallery(chosen: $studioChosen, pro: $studioPro)
             }
@@ -219,7 +219,7 @@ struct AppearanceView: View {
         .scrollContentBackground(.hidden)
         .background(finamiScreenBackground(s.db.preferences))
         .safeAreaInset(edge: .bottom, spacing: 0) { FinamiDesignApplyBar(chosen: $studioChosen, pro: $studioPro, undo: $studioUndo) }
-        .navigationTitle("Finami Design")
+        .finamiPage().navigationTitle("Finami Design")
         .onAppear { initializeStudioIfNeeded() }
     }
 }
@@ -363,7 +363,7 @@ struct DashboardSettings: View {
     var items: [DashboardItem] { DashboardItem.merged(s.db.dashboard) }
     func modify(_ id: String, _ action: (inout DashboardItem)->Void) { s.change { d in var all = DashboardItem.merged(d.dashboard); if let i = all.firstIndex(where: { $0.id == id }) { action(&all[i]) }; d.dashboard = all } }
     var body: some View {
-        List {
+        FinamiList {
             NavigationLink("Мої конфігурації головної") { FinamiDashboardPresetsView() }
             NavigationLink("Змінити порядок видимих блоків") { FinamiOrderEditor(target: .dashboard, closeButton: false) }
             Toggle("Швидкі дії на головній", isOn: Binding(get: { s.db.preferences?.qualityQuickActions != false }, set: { value in s.changeAppearance { $0.qualityQuickActions = value } }))
@@ -380,7 +380,7 @@ struct DashboardSettings: View {
             }
             Section("Назва вкладки") { Picker("Назва", selection: Binding(get: { s.db.preferences?.homeTitle ?? "Головна" }, set: { v in s.changeAppearance { p in p.homeTitle=v } })) { ForEach(["Головна","Огляд","Мої фінанси","Гаманець"],id:\.self){Text($0).tag($0)} } }
             Button("Повернути стандартні блоки") { s.change { $0.dashboard = DashboardItem.defaults } }
-        }.navigationTitle("Блоки головної").toolbar { EditButton() }
+        }.finamiPage().navigationTitle("Блоки головної").toolbar { EditButton() }
     }
 }
 struct ForecastPreferences: Codable, Equatable { var expected: Int64 = 0; var planned: Int64 = 0; var reserve: Int64 = 0; var days: Int = 30; var daily: Int64? = nil; var incomeDate: Date? = nil; var includeSchedule: Bool? = nil; var incomes: [FinamiExpectedIncome]? = nil; var weekend: Int64? = nil; var spendingFromHistory: Bool? = nil }
@@ -407,25 +407,25 @@ struct SnapshotView: View {
     @EnvironmentObject var s: Store
     @State private var selected: URL?; @State private var confirm = false
     var body: some View {
-        List {
+        FinamiList {
             Text("Зберігаються до 12 останніх, щоденні за 14 днів, щотижневі за 4 календарні тижні та до 8 захищених точок перед важливими змінами. Частина копій збігається. Оформлення зберігається окремо до наступного запису бази. Вони не захищають від видалення застосунку. Для цього експортуй JSON у «Файли».").font(.caption)
             ForEach(s.snapshotURLs(), id: \.self) { u in
                 Button { selected = u; confirm = true } label: { Text((u.resourceValuesDate ?? Date.distantPast).formatted(date:.abbreviated,time:.standard)) }
             }
-        }.navigationTitle("Локальні копії").confirmationDialog("Замінити поточні дані попередньою копією?",isPresented:$confirm){Button("Відновити",role:.destructive){if let selected { s.restoreSnapshot(selected) } };Button("Скасувати",role:.cancel){} }
+        }.finamiPage().navigationTitle("Локальні копії").confirmationDialog("Замінити поточні дані попередньою копією?",isPresented:$confirm){Button("Відновити",role:.destructive){if let selected { s.restoreSnapshot(selected) } };Button("Скасувати",role:.cancel){} }
     }
 }
 struct CurrencyCalculator: View {
     @State private var amount = ""; @AppStorage("izanami.converter.rate") private var rate = ""; @State private var usd = true
     var result: Int64? { guard let a = cents(amount), a >= 0, let r = fxRate(rate) else { return nil }; return fxMinor(a, rate: r, divide: !usd) }
     var body: some View {
-        Form {
+        FinamiForm {
             Picker("Напрямок",selection:$usd){Text("USD → UAH").tag(true);Text("UAH → USD").tag(false)}.pickerStyle(.segmented)
             FinamiField("Сума", text: $amount, keyboard: .decimalPad)
             FinamiField("Власний курс: грн за 1 USD", text: $rate, keyboard: .decimalPad)
             if let result { Text(currencyMoney(result, usd ? "UAH" : "USD")).font(.largeTitle.bold()) }
             Text("Довідковий калькулятор. Не створює валютної операції та не змінює баланс.").font(.caption)
-        }.navigationTitle("Конвертер валют")
+        }.finamiPage().navigationTitle("Конвертер валют")
     }
 }
 
@@ -433,13 +433,13 @@ struct CurrencySettings: View {
     @EnvironmentObject var s:Store
     @State private var rate=""; @State private var display="dual"
     var body:some View {
-        Form {
+        FinamiForm {
             Section("Поточний курс") { FinamiField("UAH за 1 USD", text: $rate, keyboard: .decimalPad);Text("Використовується для оцінки залишків і довідкового відображення. Старі операції зберігають власний курс.").font(.caption) }
             Picker("Відображення огляду",selection:$display){Text("Гривня").tag("UAH");Text("Долар (еквівалент)").tag("USD");Text("Обидві").tag("dual")}
             Button("Зберегти"){s.change{$0.currencyPreferences=CurrencyPreferences(usdRate:rate,display:display)}}.disabled(fxRate(rate)==nil)
             Section("Операції цього місяця за оригінальною валютою") {ForEach(["UAH","USD"],id:\.self){code in let ops=s.month(Date()).filter{($0.originalCurrency ?? "UAH")==code}; LabeledContent("Дохід \(code)",value:s.aggregateMoney(ops.filter{$0.countsAsIncome}.reduce(0){$0+($1.originalAmount ?? $1.amount)},code)); LabeledContent("Витрати \(code)",value:s.aggregateMoney(ops.filter{$0.kind == .expense}.reduce(0){$0+($1.originalAmount ?? $1.amount)},code))}}
             Section("Окремі залишки") {ForEach(["UAH","USD"],id:\.self){code in LabeledContent(code,value:s.aggregateMoney(s.db.accounts.filter{$0.code==code}.reduce(0){$0+s.nativeBalance($1)},code))}}
             Text("Щоб записати доларовий дохід, створи рахунок USD або вибери USD при введенні операції на рахунку UAH. Для обміну обери переказ між рахунками різних валют і фактичний курс.").font(.caption)
-        }.navigationTitle("Валюти та курси").onAppear {rate=s.db.currencyPreferences?.usdRate ?? "";display=s.db.currencyPreferences?.display ?? "dual"}
+        }.finamiPage().navigationTitle("Валюти та курси").onAppear {rate=s.db.currencyPreferences?.usdRate ?? "";display=s.db.currencyPreferences?.display ?? "dual"}
     }
 }

@@ -17,7 +17,7 @@ struct FinamiGlobalSearch: View {
     private var term: String { query.trimmingCharacters(in:.whitespacesAndNewlines) }
     private func matches(_ text:String)->Bool { FinamiSearchPolicy.matches(term, text: text) }
     var body: some View {
-        List {
+        FinamiList {
             Section {
                 HStack {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -67,7 +67,7 @@ struct FinamiGlobalSearch: View {
                     }
                 }
             } else { Text("Шукай назви рахунків, продавців, платежів та функцій. Суми можна шукати, якщо вони не приховані.").font(.caption).foregroundStyle(.secondary) }
-        }.navigationTitle("Пошук Finami")
+        }.finamiPage().navigationTitle("Пошук Finami")
          .task(id: request) {
              let key = request
              completed = nil

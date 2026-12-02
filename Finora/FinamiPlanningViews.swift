@@ -13,7 +13,7 @@ struct CalendarView: View {
     ScrollView { VStack(alignment: .leading, spacing: 16) {
         FinamiCalendarGrid(masked: maskAmounts).padding(14).modifier(FinamiCardStyle(tint: .teal))
         FinamiMonthPayments()
-    }.padding() }.background(finamiScreenBackground(s.db.preferences)).navigationTitle("Календар платежів")
+    }.padding() }.background(finamiScreenBackground(s.db.preferences)).finamiPage().navigationTitle("Календар платежів")
   }
 }
 struct Categories: View {
@@ -29,7 +29,7 @@ struct Categories: View {
   var cats: [String] { income ? s.db.incomeCategories : s.db.expenseCategories }
   var hidden: [String] { income ? s.db.hiddenIncomeCategories ?? [] : s.db.hiddenExpenseCategories ?? [] }
   var body: some View {
-    List {
+    FinamiList {
       Picker("Тип", selection: $income) { Text("Витрати").tag(false); Text("Доходи").tag(true) }.pickerStyle(.segmented)
       NavigationLink("Категорії зарахувань") { FinamiReceiptCategoriesView() }
       if !income { Button("Додати стандартні категорії") { s.change { d in for c in expenseDefaults where !d.expenseCategories.contains(c) { d.expenseCategories.append(c) } } } }
@@ -57,8 +57,8 @@ struct Categories: View {
           }
         }
       }
-    }.modifier(FinamiOriginalListSurface()).navigationTitle("Категорії").toolbar { EditButton(); Button { editing=nil;name="";parent="";adding=true } label:{Image(systemName:"plus.circle.fill")}.accessibilityLabel("Додати категорію").accessibilityIdentifier("qa.category.add") }
-      .sheet(isPresented:$adding) { NavigationStack { Form { TextField("Іконка та назва",text:$name); NavigationLink { FinamiCategoryIconPicker(name:$name) } label: { Label("Обрати іконку",systemImage:"face.smiling") }.accessibilityIdentifier("qa.category.icons"); if !income { TextField("Батьківська категорія (необов’язково)",text:$parent) }; Button("Зберегти") { save() }.disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || (cats.contains(name.trimmingCharacters(in:.whitespacesAndNewlines)) && editing != name.trimmingCharacters(in:.whitespacesAndNewlines))) }.navigationTitle(editing == nil ? "Нова категорія" : "Редагування").finamiEditor(draft) { adding = false } } }
+    }.modifier(FinamiOriginalListSurface()).finamiPage().navigationTitle("Категорії").toolbar { EditButton(); Button { editing=nil;name="";parent="";adding=true } label:{Image(systemName:"plus.circle.fill")}.accessibilityLabel("Додати категорію").accessibilityIdentifier("qa.category.add") }
+      .sheet(isPresented:$adding) { NavigationStack { FinamiForm { TextField("Іконка та назва",text:$name); NavigationLink { FinamiCategoryIconPicker(name:$name) } label: { Label("Обрати іконку",systemImage:"face.smiling") }.accessibilityIdentifier("qa.category.icons"); if !income { TextField("Батьківська категорія (необов’язково)",text:$parent) }; Button("Зберегти") { save() }.disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || (cats.contains(name.trimmingCharacters(in:.whitespacesAndNewlines)) && editing != name.trimmingCharacters(in:.whitespacesAndNewlines))) }.finamiPage().navigationTitle(editing == nil ? "Нова категорія" : "Редагування").finamiEditor(draft) { adding = false } } }
       .confirmationDialog("Перенести операції перед видаленням",isPresented:Binding(get:{deleting != nil},set:{if !$0 {deleting=nil}}),titleVisibility:.visible) { ForEach(cats.filter{$0 != deleting},id:\.self) { c in Button("Перенести в «"+c+"»") { if let old=deleting { replace(old,with:c,remove:true) };deleting=nil } }; Button("Скасувати",role:.cancel){deleting=nil} } message:{Text("Операції не видаляються. Бюджет і правила категорії буде перенесено.")}
   }
   private func categoryRow(_ c: String) -> some View {
@@ -113,7 +113,7 @@ struct Insights: View {
           Breakdown(ops: s.month(Date()))
         }
       }.padding()
-    }.navigationTitle("Помічник")
+    }.finamiPage().navigationTitle("Помічник")
   }
   private var forecastPanel: some View {
     let estimate = masked ? nil : s.spendingForecast()

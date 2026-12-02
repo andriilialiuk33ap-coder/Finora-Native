@@ -41,9 +41,9 @@ struct Reports: View {
                     Button("Повернутися до поточного періоду") { date = Date() }
                 }
             }.padding()
-        }.background(finamiScreenBackground(s.db.preferences)).navigationTitle("Звіти")
+        }.background(finamiScreenBackground(s.db.preferences)).finamiPage().navigationTitle("Звіти")
         .toolbar {
-            Button { s.changeAppearance { p in p.hideAmounts = !(p.hideAmounts ?? false) } } label: { Image(systemName: s.privateAmounts ? "eye.slash" : "eye") }.accessibilityLabel("Приховати або показати всі суми")
+            FinamiHideAmountsButton(compact: true)
             Button { settings = true } label: { Image(systemName: "slider.horizontal.3") }.accessibilityLabel("Налаштування звітів")
         }.sheet(isPresented: $settings) { NavigationStack { reportSettings } }
         .sheet(item: $accountSettings) { selection in
@@ -296,7 +296,7 @@ struct Reports: View {
         }
     }
     private var reportSettings: some View {
-        Form {
+        FinamiForm {
             Section("Дизайн блоків") {
                 FinamiComponentStylePicker(component: "reports", title: "Загальний стиль")
                 ForEach(prefs.designOrderedReportBlocks, id: \.self) { key in
@@ -327,7 +327,7 @@ struct Reports: View {
                 Toggle("Приховати всі суми", isOn: binding(\.hideAmounts, false))
                 Button("Скинути приховування окремих блоків") { s.changeAppearance { p in p.reportsHiddenSections = [] } }
             }
-        }.navigationTitle("Налаштування звітів").toolbar { Button("Готово") { settings = false } }
+        }.finamiPage().navigationTitle("Налаштування звітів").toolbar { Button("Готово") { settings = false } }
     }
 }
 
@@ -351,7 +351,7 @@ private struct FinamiAccountReportSettings: View {
         save(values)
     }
     var body: some View {
-        Form {
+        FinamiForm {
             Section {
                 Button("Компактний: витрати й доходи") { save(FinamiAccountReportField.compact) }
                     .accessibilityIdentifier("qa.report.fields.compact")
@@ -381,7 +381,7 @@ private struct FinamiAccountReportSettings: View {
                 Text("Зміни діють лише для цього рахунку й зберігаються автоматично. Нульові додаткові рухи не відображаються. Глобальне приховування доходів має пріоритет. Підсумки, баланс та операції не змінюються.")
             }
         }
-        .navigationTitle(s.accountName(account))
+        .finamiPage().navigationTitle(s.accountName(account))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
     }
@@ -482,11 +482,11 @@ struct FinamiReportReviewList: View {
         }
     }
     var body: some View {
-        List {
+        FinamiList {
             Section { Text(inboxOnly ? "Натисни подію, щоб перевірити її. Finami запам’ятає відповідь і підкаже її для схожих подій." : "Оберіть операцію та уточніть її тип або категорію. Дохід — лише справжнє надходження, а не переказ власних коштів або кредит.").font(.caption) }
             if inboxOnly { inboxSection; savedSection }
             else { savedSection; if includeInbox { inboxSection } }
-        }.navigationTitle(inboxOnly ? "Вхідні операції" : "Уточнення операцій")
+        }.finamiPage().navigationTitle(inboxOnly ? "Вхідні операції" : "Уточнення операцій")
             .onAppear { if showsInbox { s.refreshCaptures(auto: false) }; refreshStates() }
             .onChange(of: s.capturePending) { _ in refreshStates() }
             .onChange(of: s.databaseVersion) { _ in refreshStates() }
@@ -511,6 +511,6 @@ private struct FinamiReportCategoryOperations: View {
         }.sorted { $0.date > $1.date }
     }
     var body: some View {
-        List(operations) { o in Button { selected = o } label: { OperationRow(o: o) }.buttonStyle(.plain) }.navigationTitle(category).sheet(item: $selected) { OpEditor(.saved($0)) }
+        FinamiList { ForEach(operations) { o in Button { selected = o } label: { OperationRow(o: o) }.buttonStyle(.plain) } }.finamiPage().navigationTitle(category).sheet(item: $selected) { OpEditor(.saved($0)) }
     }
 }

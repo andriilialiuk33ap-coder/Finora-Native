@@ -20,7 +20,7 @@ struct FinamiRecoveryView: View {
     @State private var confirmingSnapshot = false
     var body: some View {
         NavigationStack {
-            Form {
+            FinamiForm {
                 Section("Дані захищено") {
                     Text("База не пройшла перевірку. Звичайні фінансові операції заблоковано. Оригінал не буде замінено без підтвердження та створення карантинної копії.")
                     Text(status).font(.caption).textSelection(.enabled)
@@ -60,7 +60,7 @@ struct FinamiRecoveryView: View {
                     }
                     if store.snapshotURLs().isEmpty { Text("Локальних копій немає.").foregroundStyle(.secondary) }
                 }
-            }.navigationTitle("Відновлення бази")
+            }.finamiPage().navigationTitle("Відновлення бази")
                 .task {
                     do {
                         let bytes = try store.recoveryOriginal()

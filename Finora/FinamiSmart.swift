@@ -31,7 +31,7 @@ struct FinamiImportHub: View {
     @EnvironmentObject private var s: Store
     @State private var voice = false
     var body: some View {
-        List {
+        FinamiList {
             Section("Додати дані") {
                 NavigationLink("Скриншоти операцій") { FinamiScanView(initialMode: .transactions) }
                 NavigationLink("Скриншоти розстрочок") { FinamiScanView(initialMode: .installment) }
@@ -47,7 +47,7 @@ struct FinamiImportHub: View {
                 NavigationLink("Історія та скасування імпорту") { BankImportHistory() }
                 NavigationLink("Локальні попередні копії") { SnapshotView() }
             }
-        }.navigationTitle("Імпорт та експорт")
+        }.finamiPage().navigationTitle("Імпорт та експорт")
         .sheet(isPresented: $voice) { FinamiVoice() }
     }
 }
@@ -72,7 +72,7 @@ struct FinamiDiagnostics: View {
     @AppStorage("finami.walletShortcutLink") private var walletLink = ""
     private func stamp(_ t: Double) -> String { t > 0 ? Date(timeIntervalSince1970: t).formatted(date: .abbreviated, time: .shortened) : "Ще не отримано" }
     var body: some View {
-        List {
+        FinamiList {
             Section { NavigationLink("Health Check") { FinamiHealthView() } }
             Section("Версія застосунку") {
                 LabeledContent("Версія / Build",value:FinamiBuildInfo.version)
@@ -134,7 +134,7 @@ struct FinamiDiagnostics: View {
                 }.disabled(checkingSafety).accessibilityIdentifier("qa.diagnostics.run")
                 Text("Тест не додає операцій і не змінює баланс.").font(.caption)
             }
-        }.navigationTitle("Діагностика").task { await refresh() }.fileExporter(isPresented:$exportingDiagnostics,document:diagnosticDocument,contentType:.json,defaultFilename:"Finami-diagnostics") { result in if case .failure(let e)=result {s.error=e.localizedDescription} }
+        }.finamiPage().navigationTitle("Діагностика").task { await refresh() }.fileExporter(isPresented:$exportingDiagnostics,document:diagnosticDocument,contentType:.json,defaultFilename:"Finami-diagnostics") { result in if case .failure(let e)=result {s.error=e.localizedDescription} }
     }
     @MainActor private func refresh() async {
         let center = UNUserNotificationCenter.current()
@@ -156,7 +156,7 @@ struct FinamiSecureBackupView: View {
     @State private var pending: Data?
     @State private var status = ""
     var body: some View {
-        Form {
+        FinamiForm {
             Section("Пароль копії") {
                 SecureField("Пароль", text: $password)
                 SecureField("Повтори пароль для експорту", text: $confirmation)
@@ -170,7 +170,7 @@ struct FinamiSecureBackupView: View {
                 if !status.isEmpty { Text(status).foregroundStyle(.orange) }
                 Text("AES-GCM та PBKDF2-SHA256. Звичайний JSON-експорт і локальні попередні копії залишаються незашифрованими цим паролем. Вхідна черга та системні налаштування не входять до копії бази.").font(.caption)
             }
-        }.navigationTitle("Зашифровані копії")
+        }.finamiPage().navigationTitle("Зашифровані копії")
         .fileExporter(isPresented: $exporting, document: document, contentType: .json, defaultFilename: "Finami-encrypted") { result in
             switch result {
             case .success: lastExport = Date().timeIntervalSince1970
@@ -190,7 +190,7 @@ struct FinamiSecureBackupView: View {
 struct FinamiReconciliation: View {
     @EnvironmentObject private var s: Store
     var body: some View {
-        List {
+        FinamiList {
             Section {
                 NavigationLink("Ввести контрольний баланс банку") { FinamiBalanceView(initialMode:"anchor") }
                 NavigationLink("Перенести записи або об’єднати обмін") { FinamiBalanceView() }
@@ -222,6 +222,6 @@ struct FinamiReconciliation: View {
                 }
                 if (s.db.balanceObservations ?? [:]).isEmpty { Text("Ще немає підтверджених повідомлень із доступним залишком.").foregroundStyle(.secondary) }
             }
-        }.navigationTitle("Звірка залишків")
+        }.finamiPage().navigationTitle("Звірка залишків")
     }
 }

@@ -99,12 +99,33 @@ struct FinamiBudgetBar: View {
         }.frame(height: 22).accessibilityHidden(true)
     }
 }
+/// The eye of the whole app. If amounts are also hidden somewhere else, it says where instead of doing nothing.
 struct FinamiHideAmountsButton: View {
     @EnvironmentObject private var s: Store
+    /// For toolbars: the size and style of the other buttons there.
+    var compact = false
+    @State private var reasons = false
+    private func tap() {
+        if s.hiddenAmounts.onlyAll { s.changeAppearance { $0.hideAmounts = false } }
+        else if s.privateAmounts || s.aggregatesMasked { reasons = true }
+        else { s.changeAppearance { $0.hideAmounts = true } }
+    }
+    @ViewBuilder private var button: some View {
+        let hidden = s.privateAmounts || s.aggregatesMasked
+        if compact {
+            Button(action: tap) { Image(systemName: hidden ? "eye.slash" : "eye") }
+        } else {
+            Button(action: tap) {
+                Image(systemName: hidden ? "eye.slash" : "eye").font(.title3).frame(width: 44, height: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+        }
+    }
     var body: some View {
-        Button { s.changeAppearance { $0.hideAmounts = !($0.hideAmounts ?? false) } } label: {
-            Image(systemName: s.privateAmounts ? "eye.slash" : "eye").font(.title3).frame(width: 44, height: 44).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityLabel("Приховати або показати суми")
+        button
+            .accessibilityLabel("Приховати або показати суми")
+            .accessibilityValue(s.privateAmounts || s.aggregatesMasked ? "Приховано" : "Показано")
+            .accessibilityIdentifier("qa.amounts.toggle")
+            .finamiHiddenAmounts($reasons)
     }
 }
 /// Everything the navigation bar of the other designs offers.
@@ -180,7 +201,7 @@ struct FinamiSignatureHome: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         // Names the back button of the screens opened from here.
-        .navigationTitle(s.db.preferences?.homeTitle ?? "Головна")
+        .finamiPage().navigationTitle(s.db.preferences?.homeTitle ?? "Головна")
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("qa.home.design." + design.rawValue)
     }

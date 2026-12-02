@@ -24,7 +24,7 @@ struct FinamiNextReviewView: View {
         }
     }
     var body: some View {
-        List {
+        FinamiList {
             Section {
                 Text("Лише підказки. Схожі покупки можуть бути справжніми. Нічого не видаляється автоматично.").font(.caption)
                 Button("Перевірити зараз") {Task {await refresh()}}.disabled(running)
@@ -50,7 +50,7 @@ struct FinamiNextReviewView: View {
                     Text("Потрібні три щомісячні операції у категорії підписок зі стабільною попередньою ціною. Не гарантує виявлення всіх підписок.").font(.caption)
                 }
             }
-        }.navigationTitle("Перевірка операцій").task {await refresh()}.sheet(item:$edit){OpEditor(.saved($0))}
+        }.finamiPage().navigationTitle("Перевірка операцій").task {await refresh()}.sheet(item:$edit){OpEditor(.saved($0))}
     }
 }
 
@@ -75,7 +75,7 @@ struct FinamiNextInsightsView: View {
     var body:some View {
         let current=query
         let data=applied==current ? computed:[]
-        List {
+        FinamiList {
             Section("Період") {
                 DatePicker("До дати",selection:$end,in:...Date(),displayedComponents:.date)
                 Picker("Місяців",selection:$months) {Text("3").tag(3);Text("6").tag(6);Text("12").tag(12);Text("24").tag(24)}.pickerStyle(.segmented)
@@ -106,7 +106,7 @@ struct FinamiNextInsightsView: View {
                     if r.review+r.uncategorized>0 {Label("Підсумок попередній — перевір класифікацію",systemImage:"exclamationmark.circle").font(.caption).foregroundStyle(.orange)}
                 }
             }
-        }.navigationTitle("Фінансові підсумки").task(id:current){await refresh(current)}
+        }.finamiPage().navigationTitle("Фінансові підсумки").task(id:current){await refresh(current)}
     }
 }
 
@@ -118,7 +118,7 @@ struct FinamiExchangeDiaryView:View {
     private var records:[FinamiExchangeRecord] {s.db.exchangeDiary ?? []}
     private func token(_ n:Int64)->String {s.privateAmounts ? "••••" : finamiTokenText(n)+" USDT"}
     var body:some View {
-        List {
+        FinamiList {
             Section("Окремий журнал біржі") {
                 Text("Веди вручну зарплату та продаж USDT з точністю до 8 знаків. Це окремий журнал: не створює операцій UAH/USD, не входить у загальний баланс і не замінює банківську звірку. Початковий залишок введи як надходження.").font(.caption)
                 LabeledContent("Залишок за журналом",value:finamiExchangeBalance(records).map{token($0)} ?? "Некоректна історія")
@@ -142,7 +142,7 @@ struct FinamiExchangeDiaryView:View {
                     }}.buttonStyle(.plain).swipeActions {Button("Видалити",role:.destructive){deleting=r;confirmDelete=true}}
                 }
             }
-        }.navigationTitle("Журнал USDT").sheet(item:$editing){FinamiExchangeEditor($0)}
+        }.finamiPage().navigationTitle("Журнал USDT").sheet(item:$editing){FinamiExchangeEditor($0)}
          .confirmationDialog("Видалити запис журналу?",isPresented:$confirmDelete,titleVisibility:.visible) {
              Button("Видалити",role:.destructive) {
                  guard let deleting else{return}
@@ -223,7 +223,7 @@ private struct FinamiExchangeEditor:View {
     }
     var body:some View {
         NavigationStack {
-            Form {
+            FinamiForm {
                 Section("Запис") {
                     Picker("Тип",selection:$record.kind){Text("Надходження").tag("income");Text("Продаж").tag("sale")}
                     DatePicker("Дата та час",selection:$record.date,in:...Date())
@@ -247,7 +247,7 @@ private struct FinamiExchangeEditor:View {
                 }
                 if record.kind=="sale" {receiptSection}
                 if updated==nil {Text("Перевір суми, курс, залишок USDT і суму вибраних зарахувань.").font(.caption).foregroundStyle(.orange)}
-            }.finamiSaving(saving).navigationTitle("USDT").navigationBarTitleDisplayMode(.inline).toolbar {
+            }.finamiSaving(saving).finamiPage().navigationTitle("USDT").navigationBarTitleDisplayMode(.inline).toolbar {
                 ToolbarItem(placement:.confirmationAction){Button("Зберегти",action:save).disabled(saving || updated==nil)}
             }.finamiEditor(draft,saving:saving){dismiss()}
         }
@@ -261,7 +261,7 @@ struct FinamiPartnerCalculatorView:View {
     @State private var confirm=false
     private var groups:[FinamiPartnerGroup] {s.db.partnerGroups ?? []}
     var body:some View {
-        List {
+        FinamiList {
             Section {
                 Text("Групуй договори одного кредитного партнера. Група — представлення наявних розстрочок, а не ще один борг у загальній сумі. Передоплата окремо до фактичного погашення.").font(.caption)
                 Button {editing = .new(FinamiPartnerGroup())} label:{Label("Новий спільний ліміт",systemImage:"plus.circle")}
@@ -280,7 +280,7 @@ struct FinamiPartnerCalculatorView:View {
                     Button("Видалити групу",role:.destructive){deleting=g;confirm=true}
                 }
             }
-        }.navigationTitle("Спільні кредитні ліміти").sheet(item:$editing){FinamiPartnerEditor($0)}
+        }.finamiPage().navigationTitle("Спільні кредитні ліміти").sheet(item:$editing){FinamiPartnerEditor($0)}
          .confirmationDialog("Видалити групу? Договори залишаться.",isPresented:$confirm,titleVisibility:.visible) {
              Button("Видалити",role:.destructive){if let deleting {s.perform(.removePartnerGroup(deleting.id,FinamiEditConflictGuard(saved:deleting)))}}
          }
@@ -326,7 +326,7 @@ private struct FinamiPartnerEditor:View {
     }
     var body:some View {
         NavigationStack {
-            Form {
+            FinamiForm {
                 Section("Параметри ліміту UAH") {
                     TextField("Назва партнера",text:$group.name)
                     FinamiField("Ліміт",text:$limit,keyboard:.decimalPad)
@@ -340,7 +340,7 @@ private struct FinamiPartnerEditor:View {
                         }
                     }
                 }
-            }.finamiSaving(saving).navigationTitle("Кредитний партнер").navigationBarTitleDisplayMode(.inline).toolbar {
+            }.finamiSaving(saving).finamiPage().navigationTitle("Кредитний партнер").navigationBarTitleDisplayMode(.inline).toolbar {
                 ToolbarItem(placement:.confirmationAction){Button("Зберегти",action:save).disabled(saving || updated==nil)}
             }.finamiEditor(draft,saving:saving){dismiss()}
         }
@@ -362,7 +362,7 @@ struct FinamiPositionHistoryView:View {
         running=false
     }
     var body:some View {
-        List {
+        FinamiList {
             Section("Розрахунок") {
                 Picker("Місяців",selection:$months){Text("3").tag(3);Text("6").tag(6);Text("12").tag(12);Text("24").tag(24)}.pickerStyle(.segmented).onChange(of:months){_ in version=nil;result=[]}
                 Text("Історична позиція рахунків за записами Finami. USD оцінено за одним поточним курсом; це не історичний курс. Початкові залишки можуть включатися до дат до фактичного відкриття рахунка, якщо дата відкриття невідома. Розстрочки й зовнішні зобов’язання тут окремо не віднімаються, щоб не подвоїти борг. Приховані та виключені рахунки не враховано.").font(.caption)
@@ -384,6 +384,6 @@ struct FinamiPositionHistoryView:View {
                     }
                 }
             }
-        }.navigationTitle("Історія рахунків")
+        }.finamiPage().navigationTitle("Історія рахунків")
     }
 }

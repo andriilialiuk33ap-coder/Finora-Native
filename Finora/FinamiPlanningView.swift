@@ -4,7 +4,7 @@ struct FinamiEnvelopesView: View {
     @EnvironmentObject private var s: Store
     @State private var month = Date()
     var body: some View {
-        List {
+        FinamiList {
             Section { MonthControl(date:$month); Text("Конверти — це наявні ліміти категорій, а не окремі гроші. Вони не створюють переказів і не зменшують баланс.").font(.caption) }
             Section("Ліміти категорій") {
                 let ops = s.month(month)
@@ -22,7 +22,7 @@ struct FinamiEnvelopesView: View {
                 if !s.db.limits.values.contains(where:{$0 > 0}) { Text("Налаштуй ліміти категорій у бюджетах.").foregroundStyle(.secondary) }
                 NavigationLink("Змінити ліміти") { Budgets() }
             }
-        }.navigationTitle("Віртуальні конверти")
+        }.finamiPage().navigationTitle("Віртуальні конверти")
     }
 }
 struct FinamiCreditCenter: View {
@@ -31,7 +31,7 @@ struct FinamiCreditCenter: View {
     @State private var editAccount: Account?
     @State private var editLoan: Obligation?
     var body: some View {
-        List {
+        FinamiList {
             Section("Кредитні рахунки") {
                 LabeledContent("Загальний ліміт",value:s.aggregateMoney(s.totalCreditLimit))
                 LabeledContent("Використано",value:s.aggregateMoney(s.totalCreditUsed))
@@ -71,6 +71,6 @@ struct FinamiCreditCenter: View {
                 }
                 NavigationLink("Повний календар") { CalendarView() }
             }
-        }.navigationTitle("Кредитний центр").sheet(item:$payment) { FinamiPaymentDetails(payment:$0) }.sheet(item:$editAccount) { AccountEditor(.saved($0)) }.sheet(item:$editLoan) { ObligationEditor(.saved($0)) }
+        }.finamiPage().navigationTitle("Кредитний центр").sheet(item:$payment) { FinamiPaymentDetails(payment:$0) }.sheet(item:$editAccount) { AccountEditor(.saved($0)) }.sheet(item:$editLoan) { ObligationEditor(.saved($0)) }
     }
 }

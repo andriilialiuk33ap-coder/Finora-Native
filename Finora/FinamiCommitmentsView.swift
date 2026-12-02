@@ -64,7 +64,7 @@ struct FinamiCommitmentsView: View {
     }
     var body: some View {
         let suggestions = s.recurringSuggestions.count
-        List {
+        FinamiList {
             Section {
                 Picker("Період", selection: $months) { ForEach([3, 6, 12], id: \.self) { Text("\($0) міс.").tag($0) } }
                     .pickerStyle(.segmented).accessibilityIdentifier("qa.commitments.period")
@@ -84,6 +84,6 @@ struct FinamiCommitmentsView: View {
                 }
             }
             Section { NavigationLink("Календар платежів") { CalendarView().environment(\.finamiMask, masked) } }
-        }.navigationTitle("Майбутні зобов’язання").modifier(FinamiOriginalListSurface())
+        }.finamiPage().navigationTitle("Майбутні зобов’язання").modifier(FinamiOriginalListSurface())
     }
 }

@@ -21,7 +21,7 @@ struct Settings: View {
   @State private var pending: Data?
   @State private var restoreSummary = ""
   var body: some View {
-    List {
+    FinamiList {
       Section("Безпека") {
         Toggle("Face ID / код-пароль", isOn: $lock)
         Toggle("Приховувати огляд у перемикачі застосунків",isOn:$hideAppSwitcher)
@@ -59,7 +59,7 @@ struct Settings: View {
           "Старий імпорт переносить доходи, витрати, категорії та загальний бюджет. Рахунки, перекази, борги й цілі зі старих копій не переносяться автоматично."
         ).font(.caption)
       }
-    }.navigationTitle("Налаштування").fileExporter(
+    }.finamiPage().navigationTitle("Налаштування").fileExporter(
       isPresented: $exporting, document: doc, contentType: format, defaultFilename: fileName
     ) { result in
       switch result {

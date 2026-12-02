@@ -26,7 +26,7 @@ struct FinamiScanView: View {
             scanStatus
             scanList
         }
-        .navigationTitle("Finami Scan")
+        .finamiPage().navigationTitle("Finami Scan")
         .navigationDestination(isPresented: $singleReview) {
             if let photo = photos.first { reviewDestination(photo) }
         }
@@ -35,7 +35,7 @@ struct FinamiScanView: View {
         }
     }
     private var scanList: some View {
-        List {
+        FinamiList {
             Section {
                 VStack(alignment: .leading, spacing: 10) {
                     Image(systemName: "doc.viewfinder").font(.system(size: 36)).foregroundStyle(.purple)
@@ -323,7 +323,7 @@ private struct ScanTransactionsReview: View {
         return Array(Set(list.filter { !(hidden ?? []).contains($0) } + ["Без категорії", row.category])).sorted()
     }
     var body: some View {
-        Form {
+        FinamiForm {
             ScanSourceSection(photo: photo)
             Section {
                 Text("Вибери операції для імпорту та підтвердь їхні дату, суму, тип і рахунок. Перекази між власними рахунками краще записувати через звичайний редактор переказів.").font(.caption)
@@ -383,7 +383,7 @@ private struct ScanTransactionsReview: View {
                 Button("Імпортувати обрані (\(chosen.count))", action: save).disabled(saving || chosen.isEmpty || chosen.contains { !valid($0) })
                 Text("Однакові рядки того самого скриншота повторно не зберігаються. Інший знімок або виписка можуть вимагати ручної звірки.").font(.caption)
             }
-        }.finamiSaving(saving).navigationTitle("Перевірка операцій").onAppear {
+        }.finamiSaving(saving).finamiPage().navigationTitle("Перевірка операцій").onAppear {
             guard !initialized else { return }; initialized = true
             let accounts = s.db.accounts.map { a in
                 (id: a.id, name: a.name, bankName: a.bankName ?? "", currency: a.code, masks: finamiAccountMasks(a))
@@ -516,7 +516,7 @@ private struct ScanInstallmentReview: View {
     }
     private var valid: Bool { blockers.isEmpty }
     var body: some View {
-        Form {
+        FinamiForm {
             ScanSourceSection(photo: photo)
             Section("Новий запис або оновлення") {
                 Picker("Запис", selection: $targetID) { Text("Створити розстрочку").tag(""); ForEach(existing) { Text($0.name).tag($0.id) } }
@@ -611,7 +611,7 @@ private struct ScanInstallmentReview: View {
                 Button(targetID.isEmpty ? "Додати розстрочку" : "Оновити договір") { save() }
                     .disabled(!valid || busy).accessibilityIdentifier("qa.scan.save.installment")
             }
-        }.finamiSaving(busy).navigationTitle("Перевірка розстрочки").onChange(of: targetID) { id in
+        }.finamiSaving(busy).finamiPage().navigationTitle("Перевірка розстрочки").onChange(of: targetID) { id in
             duplicateOverride = false; checked = false; dateChecked = false; useSchedule = false; replaceSchedule = false
             if let old = existing.first(where: { $0.id == id }) {
                 if name.isEmpty { name = old.name }; if total.isEmpty { total = amountText(old.target) }; if remaining.isEmpty { remaining = amountText(old.remaining) }; if monthly.isEmpty { monthly = amountText(old.monthly) }
@@ -739,7 +739,7 @@ struct FinamiScanAttachment: View {
             if !reveal { Button("Показати конфіденційний скриншот") { reveal = true }.padding() }
             else if let data = s.scanImageData(imageID), let image = UIImage(data: data) { Image(uiImage: image).resizable().scaledToFit().padding() }
             else { Text("Вкладення недоступне").padding() }
-        }.navigationTitle("Скриншот").onDisappear { reveal = false }
+        }.finamiPage().navigationTitle("Скриншот").onDisappear { reveal = false }
     }
 }
 
@@ -773,7 +773,7 @@ private struct ScanBalanceReview: View {
     private var proposedValid: Bool { proposed.map { (-1_000_000_000_000...1_000_000_000_000).contains($0) } ?? false }
     private var valid: Bool { confirmed && account != nil && proposedValid && (!changeLimit || (account?.isCredit == true && (bankMinor(limit) ?? -1) >= 0)) }
     var body: some View {
-        Form {
+        FinamiForm {
             ScanSourceSection(photo: photo)
             Section("Рахунок для звірки") {
                 FinamiOperationAccountPicker(title: "Рахунок", identifier: "qa.scan.balance.account", accounts: s.db.accounts, selection: $accountID, allowEmpty: true, showsBalances: false, emptyTitle: "Вибрати")
@@ -798,7 +798,7 @@ private struct ScanBalanceReview: View {
                     Text("Це коригування початкового залишку з урахуванням записаної історії. Воно не створює дохід або витрату. Старі скриншоти можуть спотворити актуальний баланс.").font(.caption)
                 }
             }
-        }.finamiSaving(saving).navigationTitle("Звірка зі скриншота")
+        }.finamiSaving(saving).finamiPage().navigationTitle("Звірка зі скриншота")
             .onChange(of: accountID) { _ in
                 confirmed = false; changeLimit = false; mode = "net"; net = ""; own = ""; used = ""; limit = ""
                 guard let a = account else { return }

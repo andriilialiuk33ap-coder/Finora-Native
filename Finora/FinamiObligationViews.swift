@@ -19,7 +19,7 @@ struct Obligations: View {
     s.perform(.removeObligation(o.id, FinamiEditConflictGuard(saved: o)))
   }
   var body: some View {
-    List {
+    FinamiList {
       if kind == .installment { NavigationLink { FinamiScanView(initialMode: .installment) } label: { Label("Додати зі скриншота", systemImage: "doc.viewfinder") } }
       Section("Загальний залишок") {
         Text(visibleMoney(s.db.obligations.filter { $0.kind == kind }.reduce(0) { $0 + $1.remaining }))
@@ -71,7 +71,7 @@ struct Obligations: View {
       Button("Видалити в архів", role: .destructive) { if let o = remove { moveToArchive(o) }; remove = nil }
       Button("Скасувати", role: .cancel) { remove = nil }
     } message: { Text("Банківські операції та історія сплати залишаться. Майбутні платежі й нагадування буде прибрано. Розстрочку можна відновити з архіву.") }
-    .navigationTitle(kind.title).toolbar {
+    .finamiPage().navigationTitle(kind.title).toolbar {
       Button {
         edit = .new(Obligation(kind: kind))
       } label: {
@@ -177,7 +177,7 @@ struct ObligationEditor: View {
   }
   var body: some View {
     NavigationStack {
-      Form {
+      FinamiForm {
       if let rows = o.confirmedSchedule {
         Section("Підтверджений залишок графіка") {
           ForEach(rows) { row in LabeledContent(row.date.formatted(date: .abbreviated, time: .omitted), value: s.visibleMoney(row.amount)) }
@@ -233,7 +233,7 @@ struct ObligationEditor: View {
         if s.db.obligations.contains(where: { $0.id == o.id }) {
           Button("Видалити", role: .destructive) { confirm = true }
         }
-      }.finamiSaving(saving).navigationTitle(o.kind.title).navigationBarTitleDisplayMode(.inline).toolbar {
+      }.finamiSaving(saving).finamiPage().navigationTitle(o.kind.title).navigationBarTitleDisplayMode(.inline).toolbar {
         ToolbarItem(placement: .confirmationAction) {
           Button("Зберегти", action: save).disabled(!valid || saving)
         }

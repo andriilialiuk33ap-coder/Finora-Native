@@ -276,7 +276,7 @@ struct FinamiConceptNavigation: View {
                             }
                         }.padding()
                     }.background(finamiScreenBackground(s.db.preferences))
-                        .navigationTitle("Швидка дія").navigationBarTitleDisplayMode(.inline)
+                        .finamiPage().navigationTitle("Швидка дія").navigationBarTitleDisplayMode(.inline)
                         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Скасувати") { pendingAction = nil; showingActions = false } } }
                 }.finamiSheetStyle()
             }

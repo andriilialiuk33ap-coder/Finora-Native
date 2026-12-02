@@ -157,7 +157,7 @@ import UserNotifications
 struct ReminderList: View {
     @EnvironmentObject var s: Store
     var body: some View {
-        List {
+        FinamiList {
             ForEach((s.db.reminders ?? []).sorted{$0.date < $1.date}) { r in
                 NavigationLink { ReminderEditor(.saved(r)) } label: { VStack(alignment: .leading) { IzanamiLabel(title: r.title, icon: r.enabled ? "bell.fill" : "bell.slash", color: .red); Text(r.date.formatted(date:.abbreviated,time:.shortened) + " · " + r.recurrence.rawValue).font(.caption).foregroundStyle(.secondary) } }
             }.onDelete { offsets in let sorted = (s.db.reminders ?? []).sorted{$0.date < $1.date}; s.perform(.removeReminders(offsets.map{sorted[$0]})) }
@@ -166,7 +166,7 @@ struct ReminderList: View {
                 Button { s.activateReminders() } label: { Label("Встановити сповіщення на цьому iPhone", systemImage: "bell.badge") }.accessibilityIdentifier("qa.reminders.activate")
             }
             Text("Нагадування локальні. Після відновлення бази на іншому iPhone натисни кнопку вище або збережи потрібні нагадування повторно. Якщо сповіщення працюють і на старому пристрої, вони надходитимуть на обидва.").font(.caption)
-        }.navigationTitle("Нагадування")
+        }.finamiPage().navigationTitle("Нагадування")
     }
 }
 struct ReminderEditor: View {
@@ -202,7 +202,7 @@ struct ReminderEditor: View {
         }
     }
     var body: some View {
-        Form {
+        FinamiForm {
             TextField("Назва", text: $r.title)
             Toggle("Увімкнено", isOn: $r.enabled)
             DatePicker("Дата та час", selection: $r.date, displayedComponents: [.date,.hourAndMinute])
@@ -210,7 +210,7 @@ struct ReminderEditor: View {
             if r.recurrence != .once { Text("Повторення починається з найближчого відповідного дня й часу; для конкретної майбутньої дати обери «Один раз».").font(.caption) }
             Toggle("Приховувати деталі", isOn: $r.hideDetails)
             Button("Зберегти нагадування", action: save).disabled(r.title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
-        }.disabled(busy).navigationTitle("Нагадування")
+        }.disabled(busy).finamiPage().navigationTitle("Нагадування")
             .finamiEditor(r, saving: busy, pushed: true) { dismiss() }
     }
 }

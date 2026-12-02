@@ -28,7 +28,7 @@ struct FinamiAllUpcomingPayments: View {
         let all = payments
         let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
         let visible = term.isEmpty ? all : all.filter { $0.name.localizedCaseInsensitiveContains(term) || $0.kind.localizedCaseInsensitiveContains(term) }
-        List {
+        FinamiList {
             Section(term.isEmpty ? "Усього: \(all.count)" : "Знайдено: \(visible.count) з \(all.count)") {
                 if visible.isEmpty { Text(term.isEmpty ? "Немає запланованих платежів" : "Нічого не знайдено").foregroundStyle(.secondary) }
                 ForEach(visible) { p in
@@ -55,7 +55,7 @@ struct FinamiAllUpcomingPayments: View {
             }
             if filter == "all" || filter == "installments" { NavigationLink("Усі розстрочки, включно зі сплаченими") { Obligations(kind: .installment).environment(\.finamiMask, maskAmounts) } }
             NavigationLink("Календар платежів") { CalendarView().environment(\.finamiMask, maskAmounts) }
-        }.navigationTitle("Усі платежі").searchable(text: $search, prompt: "Назва або тип платежу")
+        }.finamiPage().navigationTitle("Усі платежі").searchable(text: $search, prompt: "Назва або тип платежу")
         .sheet(item: $selected) { p in FinamiPaymentDetails(payment: p).environment(\.finamiMask, maskAmounts || (s.db.preferences?.designHiddenSubscriptions ?? []).contains(p.id)) }
         .confirmationDialog("Видалити розстрочку з активного плану?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
             Button("Видалити в архів", role: .destructive) {

@@ -247,7 +247,7 @@ struct FinamiHealthView: View {
     var body: some View {
         let current = run
         let shown = finished.flatMap { $0.run == current ? $0 : nil }
-        List {
+        FinamiList {
             Section {
                 summary(shown)
                 Button("Перевірити ще раз") { attempt += 1 }.disabled(shown == nil).accessibilityIdentifier("qa.health.run")
@@ -260,7 +260,7 @@ struct FinamiHealthView: View {
             }
         }
         .modifier(FinamiOriginalListSurface())
-        .navigationTitle("Health Check")
+        .finamiPage().navigationTitle("Health Check")
         .task(id: current) { await check(current) }
         // A permission may have changed in iPhone settings.
         .onChange(of: phase) { value in

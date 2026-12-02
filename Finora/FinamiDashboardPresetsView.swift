@@ -7,7 +7,7 @@ struct FinamiDashboardPresetsView: View {
     @State private var preview: FinamiDashboardLayoutPreset?
     private var presets: [String: Data] { s.db.preferences?.dashboardLayoutPresets ?? [:] }
     var body: some View {
-        List {
+        FinamiList {
             Section("Зберегти поточну конфігурацію") {
                 TextField("Назва", text: $name)
                 Button("Зберегти") { save() }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -35,7 +35,7 @@ struct FinamiDashboardPresetsView: View {
                     Button("Скасувати") { self.preview = nil; self.pending = nil }
                 }
             }
-        }.navigationTitle("Конфігурації головної")
+        }.finamiPage().navigationTitle("Конфігурації головної")
     }
     private func save() {
         let key = name.trimmingCharacters(in: .whitespacesAndNewlines)

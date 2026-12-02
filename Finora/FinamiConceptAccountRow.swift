@@ -84,7 +84,7 @@ struct FinamiConceptAccountDetails: View {
                     FinamiHomeAccountCard(accountID: account.id, date: date, fallbackTint: .teal, mode: mode, onAccountsScreen: true)
                     FinamiInlineAccountHistory(accountID: account.id, blockMasked: masked)
                 }.environment(\.finamiMask, masked).padding()
-            }.navigationTitle("Деталі рахунку").toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
+            }.finamiPage().navigationTitle("Деталі рахунку").toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
         }
     }
 }

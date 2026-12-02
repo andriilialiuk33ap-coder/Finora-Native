@@ -198,7 +198,7 @@ struct FinamiDesignLab: View {
         }.frame(maxWidth:.infinity,alignment:.leading).padding(10).modifier(FinamiCardStyle(tint:design.tint))
     }
     var body: some View {
-        Form {
+        FinamiForm {
             Section("Попередній перегляд · демонстрація") { preview }
             Section("Компонування") {
                 Picker("Рахунки",selection:Binding(get:{p.finamiLayout},set:{v in s.changeAppearance { $0.designLayout=v;$0.modernAccountGrid=v == "grid" }})) { Text("Сітка").tag("grid");Text("Список").tag("list");Text("Картки").tag("cards") }
@@ -262,7 +262,7 @@ struct FinamiDesignLab: View {
                 }
                 Text("Пресети змінюють лише вигляд. Суми, приватність, порядок рахунків та операції не змінюються.").font(.caption).foregroundStyle(.secondary)
             }
-        }.navigationTitle("Design Lab 3.0")
+        }.finamiPage().navigationTitle("Design Lab 3.0")
         .confirmationDialog("Видалити пресет?",isPresented:Binding(get:{pendingDelete != nil},set:{if !$0 { pendingDelete=nil }}),titleVisibility:.visible) {
             Button("Видалити",role:.destructive) { if let name=pendingDelete { s.changeAppearance { $0.designPresets?.removeValue(forKey:name) } };pendingDelete=nil }
             Button("Скасувати",role:.cancel) { pendingDelete=nil }
@@ -365,7 +365,7 @@ struct FinamiAppearancePicker: View {
         NavigationStack {
             ScrollView { choicesContent }
                 .background(finamiScreenBackground(p))
-                .navigationTitle(kind.title)
+                .finamiPage().navigationTitle(kind.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {

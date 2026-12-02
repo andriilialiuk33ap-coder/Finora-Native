@@ -70,7 +70,7 @@ struct FinamiOperationSelection<Value: Hashable>: View {
         NavigationStack {
             ScrollView { results }
                 .background(finamiScreenBackground(s.db.preferences))
-                .navigationTitle(title)
+                .finamiPage().navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
@@ -126,7 +126,7 @@ private struct FinamiSelectionSearch: View {
                     .buttonStyle(.plain).accessibilityLabel("Очистити пошук")
             }
         }.padding(.horizontal, 12).frame(minHeight: 44)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+            .background { FinamiSurfaceShape(cornerRadius: 12) }
     }
 }
 
@@ -163,7 +163,7 @@ private struct FinamiSelectionButton: View {
                 .accessibilityHidden(true)
         }
         .padding(12).frame(minHeight: 54).contentShape(Rectangle())
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+        .background { FinamiSurfaceShape(cornerRadius: 16) }
         .overlay {
             RoundedRectangle(cornerRadius: 16)
                 .strokeBorder(selected ? Color.accentColor : Color.primary.opacity(0.07), lineWidth: 1)

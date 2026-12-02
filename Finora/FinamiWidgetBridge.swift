@@ -34,7 +34,7 @@ struct FinamiWidgetsSettings: View {
     @AppStorage("finami.widgets.shareAmounts") private var share = false
     @AppStorage("lockEnabled") private var lockEnabled = false
     var body: some View {
-        Form {
+        FinamiForm {
             Section("Віджети iPhone") {
                 Label("Швидкі дії · додати витрату", systemImage: "plus.circle")
                 Label("Найближчий платіж", systemImage: "calendar")
@@ -46,6 +46,6 @@ struct FinamiWidgetsSettings: View {
                 LabeledContent("Спільний контейнер", value: FinamiWidgetSnapshot.url() == nil ? "Недоступний" : "Доступний")
                 Text("Без App Groups віджети відкривають відповідні розділи без показу сум. З увімкненим Face ID або приховуванням сум фінансова копія видаляється; iOS може оновити вже намальований віджет із затримкою. Не вмикай показ сум, якщо потрібна абсолютна приватність.").font(.caption)
             }
-        }.navigationTitle("Віджети").onChange(of: share) { value in FinamiWidgetBridge.update(store:s,enabled:value,locked:lockEnabled) }
+        }.finamiPage().navigationTitle("Віджети").onChange(of: share) { value in FinamiWidgetBridge.update(store:s,enabled:value,locked:lockEnabled) }
     }
 }

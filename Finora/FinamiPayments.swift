@@ -80,7 +80,7 @@ struct FinamiPaymentDetails:View {
     @State private var historyOperation: Operation?
     @State private var editSubscription: SubscriptionRecord?
     @State private var editObligation: Obligation?
-    var body:some View { NavigationStack { Form {
+    var body:some View { NavigationStack { FinamiForm {
         Section {FinamiPaymentCard(payment:payment).environment(\.finamiMask, hidePayment)}
         if let facts = s.db.obligations.first(where: { $0.id == payment.id })?.bankContractSnapshot {
             FinamiBankFactsView(facts: facts, masked: hidePayment)
@@ -113,7 +113,7 @@ struct FinamiPaymentDetails:View {
             NavigationLink {ReminderEditor(.new(.init(title:payment.name,date:max(Date().addingTimeInterval(3600),payment.date.addingTimeInterval(-86400)),linkedID:payment.id,hideDetails:true)))} label:{Label("Додати нагадування",systemImage:"bell.badge")}
             Text("Можна створити кілька нагадувань із власними датою та часом.").font(.caption)
         }
-    }.navigationTitle("Деталі платежу").toolbar{ToolbarItem(placement:.cancellationAction){Button("Готово"){dismiss()}}}.sheet(item:$checkout,onDismiss:{if paymentSaved {dismiss()}}) { FinamiPaymentCheckout(payment:$0,onComplete:{paymentSaved=true;checkout=nil}).environment(\.finamiMask, hidePayment) }
+    }.finamiPage().navigationTitle("Деталі платежу").toolbar{ToolbarItem(placement:.cancellationAction){Button("Готово"){dismiss()}}}.sheet(item:$checkout,onDismiss:{if paymentSaved {dismiss()}}) { FinamiPaymentCheckout(payment:$0,onComplete:{paymentSaved=true;checkout=nil}).environment(\.finamiMask, hidePayment) }
         .sheet(item:$historyOperation) { OpEditor(.saved($0)) }
         .sheet(item:$editSubscription) { SubscriptionEditor(.saved($0)).environment(\.finamiMask, hidePayment) }
         .sheet(item:$editObligation) { ObligationEditor(.saved($0)) }
@@ -204,7 +204,7 @@ struct FinamiPaymentCheckout: View {
         return (payment.currency != "USD" || s.currentRate != nil) && similar.isSubset(of: accepted)
     }
     var body: some View {
-        NavigationStack { Form {
+        NavigationStack { FinamiForm {
             Section { LabeledContent("Платіж",value:payment.name); LabeledContent("Плановий платіж",value:displayedAmount(payment.amount,currency:payment.currency,account:accountID)); if payment.kind == "Розстрочка" { FinamiField("Фактично сплачено (порожньо = планова сума)",text:$enteredAmount,keyboard:.decimalPad); Text(payment.confirmedSchedule == nil ? "Часткова оплата залишає поточну дату; дострокова оплата зменшує борг. Графік банку перевір окремо." : "Підтверджений графік: сплати частину внеску, поточний внесок або весь борг. Для іншої дострокової суми спочатку онови графік банку.").font(.caption) }; DatePicker("Дата оплати",selection:$paidDate,in:...Date(),displayedComponents:.date) }
             if !recentPayments.isEmpty {
                 Section("Уже записані оплати") {
@@ -265,7 +265,7 @@ struct FinamiPaymentCheckout: View {
                 }
             }
             Section { Button("Підтвердити оплату", action: confirm).disabled(!valid || saving).accessibilityIdentifier("qa.payment.confirm"); Text("Finami записує фактичну оплату в облік, але не здійснює банківський платіж.").font(.caption).foregroundStyle(.secondary) }
-        }.finamiSaving(saving).navigationTitle("Записати оплату").toolbar { ToolbarItem(placement:.cancellationAction){Button("Скасувати"){dismiss()}.disabled(saving)} }
+        }.finamiSaving(saving).finamiPage().navigationTitle("Записати оплату").toolbar { ToolbarItem(placement:.cancellationAction){Button("Скасувати"){dismiss()}.disabled(saving)} }
         .interactiveDismissDisabled(saving)
         .onAppear { paymentKind = payment.subscription || payment.kind == "Регулярний платіж" ? .expense : .creditRepayment }
         .onChange(of:accountID) { _ in chosen=nil;accepted=[] }

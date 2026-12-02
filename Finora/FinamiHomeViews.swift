@@ -98,7 +98,7 @@ struct Home: View {
           if ops.isEmpty { Text("Додай першу операцію").foregroundStyle(.secondary) }
         }
       }.padding()
-    }.background(Color(uiColor: .systemGroupedBackground)).navigationTitle("Finami").sheet(
+    }.background(Color(uiColor: .systemGroupedBackground)).finamiPage().navigationTitle("Finami").sheet(
       isPresented: $add
     ) { OpEditor(.new(Operation(account: s.db.accounts.first?.id ?? cash))) }
   }

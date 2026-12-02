@@ -80,10 +80,10 @@ struct FinamiSimpleHome: View {
                     FinamiUpcomingDesign(item: DashboardItem.merged(s.db.dashboard).first { $0.kind == .obligations } ?? .init(kind: .obligations, enabled: true, size: .medium), open: { payment = $0 }).environment(\.finamiMask,masked)
                 } else { ForEach(Array(s.upcomingPayments.prefix(5))) { item in paymentRow(item) }; FinamiAllPaymentsLink(count: s.upcomingPayments.count, masked: masked) }
             }
-        }.padding() }.background(finamiScreenBackground(s.db.preferences)).navigationTitle(p.homeTitle ?? "Головна")
+        }.padding() }.background(finamiScreenBackground(s.db.preferences)).finamiPage().navigationTitle(p.homeTitle ?? "Головна")
         .toolbar {
             NavigationLink {FinamiGlobalSearch()} label:{Image(systemName:"magnifyingglass")}.accessibilityLabel("Пошук Finami")
-            Button {s.changeAppearance{$0.hideAmounts = !s.privateAmounts}} label:{Image(systemName:s.privateAmounts ? "eye.slash":"eye")}.accessibilityLabel("Приховати або показати суми")
+            FinamiHideAmountsButton(compact: true)
             NavigationLink {AppearanceView()} label:{Image(systemName:"paintpalette")}.accessibilityLabel("Finami Design")
         }.sheet(item:$operation){OpEditor(.new($0))}.sheet(item:$payment){FinamiPaymentDetails(payment:$0).environment(\.finamiMask, masked || (p.designHiddenSubscriptions ?? []).contains($0.id))}
     }

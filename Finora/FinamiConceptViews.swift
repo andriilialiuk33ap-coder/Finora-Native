@@ -108,6 +108,7 @@ struct FinamiConceptDashboard: View {
     @State private var selectedAccount: Account?
     @State private var selectedPayment: FinamiPayment?
     @State private var accountVisibility = false
+    @State private var privacy = false
     private var accent: Color { finamiResolvedAccent(s.db.preferences ?? .init()) }
     private var metrics: FinamiDashboardMetrics { s.dashboardMetrics(date) }
     private var aggregateMasked: Bool { s.privacyPolicy.masksAggregates }
@@ -119,7 +120,11 @@ struct FinamiConceptDashboard: View {
     private func header(_ item: DashboardItem, _ title: String, compact: Bool = false) -> some View {
         HStack {
             Button { toggle(item) } label: { Group { if compact { Text(title).font(.subheadline.weight(.semibold)) } else { Label(title,systemImage:item.kind.icon).font(.headline) } }.frame(maxWidth:.infinity,alignment:.leading) }.buttonStyle(.plain).accessibilityLabel("Згорнути " + item.kind.title)
-            Button { s.change { d in var all = DashboardItem.merged(d.dashboard); if let i = all.firstIndex(where:{$0.id == item.id}) { all[i].hideAmounts = !(all[i].hideAmounts ?? false) }; d.dashboard = all } } label: { Image(systemName:masked(item) ? "eye.slash" : "eye").frame(width:44,height:44) }.buttonStyle(.plain).disabled(aggregateMasked).accessibilityIdentifier("qa.dashboard.hide." + item.id).accessibilityLabel("Показати або приховати суми блоку")
+            Button {
+                // Hidden by something else: this block alone cannot show its amounts again.
+                if aggregateMasked && item.hideAmounts != true { privacy = true }
+                else { s.change { d in var all = DashboardItem.merged(d.dashboard); if let i = all.firstIndex(where:{$0.id == item.id}) { all[i].hideAmounts = !(all[i].hideAmounts ?? false) }; d.dashboard = all } }
+            } label: { Image(systemName:masked(item) ? "eye.slash" : "eye").frame(width:44,height:44) }.buttonStyle(.plain).accessibilityIdentifier("qa.dashboard.hide." + item.id).accessibilityLabel("Показати або приховати суми блоку")
         }
     }
     private func metric(_ title: String, _ number: Int64, _ item: DashboardItem, _ tint: Color) -> some View {
@@ -411,6 +416,7 @@ struct FinamiConceptDashboard: View {
         .sheet(isPresented: $accountVisibility) {
             FinamiAccountVisibilityView().finamiInSheet { accountVisibility = false }
         }
+        .finamiHiddenAmounts($privacy)
         .sheet(item: $selectedAccount) { account in
             FinamiConceptAccountDetails(account: account, date: date, masked: aggregateMasked || items.first(where: { $0.kind == .accounts })?.hideAmounts == true || s.db.preferences?.accountsHideOwn == true || s.db.preferences?.accountsHideCredit == true)
         }

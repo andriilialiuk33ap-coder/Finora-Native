@@ -107,6 +107,9 @@ struct FinamiReportPanel<Content: View>: View {
     var tint: Color
     @Binding var hidden: Bool
     @ViewBuilder var content: () -> Content
+    @State private var reasons = false
+    // Hidden for the whole app or by one account or subscription. The switch of this section cannot change that.
+    private var locked: Bool { s.privateAmounts || (block != "review" && s.privacyPolicy.masksAggregates) }
     private var block: String { ["wallet.pass.fill":"flow", "arrow.left.arrow.right":"comparison", "chart.bar.xaxis":"chart", "tag.fill":"categories", "creditcard.fill":"accounts", "calendar":"months", "checkmark.shield":"review"][icon] ?? icon }
     private var prefs: AppearancePreferences { s.db.preferences ?? .init() }
     private var style: String { prefs.designReportStyle(block) }
@@ -116,11 +119,11 @@ struct FinamiReportPanel<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: style == "minimalReports" ? 6 : 14) {
             HStack { if style != "minimalReports" { FinamiIconTile(icon: icon, tint: tint, side: style == "bankingPremium" ? 44 : 36) }; Button { toggleCollapsed() } label: { Text(title).font(.headline).foregroundStyle(.primary).frame(minHeight:44,alignment:.leading) }.buttonStyle(.plain).accessibilityLabel((collapsed ? "Розгорнути " : "Згорнути ") + title); Spacer(minLength: 4)
-                Button { hidden.toggle() } label: { Image(systemName: hidden ? "eye.slash" : "eye").frame(minWidth: 44, minHeight: 44) }.buttonStyle(.plain).disabled(s.privateAmounts || (block != "review" && s.privacyPolicy.masksAggregates)).accessibilityLabel(hidden ? "Показати суми" : "Приховати суми")
+                Button { if locked { reasons = true } else { hidden.toggle() } } label: { Image(systemName: hidden ? "eye.slash" : "eye").frame(minWidth: 44, minHeight: 44) }.buttonStyle(.plain).accessibilityLabel(hidden ? "Показати суми" : "Приховати суми")
             }
             if collapsed { Button("Розгорнути") { toggleCollapsed() }.font(.caption) }
             else if hidden { Text("••••").font(.title.bold()).accessibilityLabel("Суми приховано") } else { content() }
-        }.modifier(FinamiAdaptiveConceptPanel(tint: style == "minimalReports" ? .gray : tint, padding: size == "S" ? 8 : size == "L" ? 20 : prefs.modernCompactSpacing == true ? 12 : 16))
+        }.finamiHiddenAmounts($reasons).modifier(FinamiAdaptiveConceptPanel(tint: style == "minimalReports" ? .gray : tint, padding: size == "S" ? 8 : size == "L" ? 20 : prefs.modernCompactSpacing == true ? 12 : 16))
     }
 }
 struct FinamiMenuGroup<Content: View>: View {

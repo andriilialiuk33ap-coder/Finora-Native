@@ -102,8 +102,8 @@ struct CustomDashboard: View {
                 Button { scan = true } label: { Image(systemName: "doc.viewfinder").frame(minWidth:44,minHeight:44) }.buttonStyle(.bordered).accessibilityLabel("Імпорт зі скриншота").accessibilityIdentifier("qa.home.scan")
             }.padding(.horizontal).padding(.vertical,7).background(Color(uiColor:.systemGroupedBackground))
         }
-        }.background(finamiScreenBackground(s.db.preferences)).navigationTitle(s.db.preferences?.homeTitle ?? "Головна")
-            .toolbar { reportsLink; NavigationLink { FinamiGlobalSearch() } label: { Image(systemName:"magnifyingglass") }.accessibilityLabel("Пошук Finami"); Button { s.changeAppearance { p in p.hideAmounts = !(p.hideAmounts ?? false) } } label: { Image(systemName:s.privateAmounts ? "eye.slash" : "eye") }.accessibilityLabel("Приховати або показати суми"); blockSettings }
+        }.background(finamiScreenBackground(s.db.preferences)).finamiPage().navigationTitle(s.db.preferences?.homeTitle ?? "Головна")
+            .toolbar { reportsLink; NavigationLink { FinamiGlobalSearch() } label: { Image(systemName:"magnifyingglass") }.accessibilityLabel("Пошук Finami"); FinamiHideAmountsButton(compact: true); blockSettings }
             .sheet(isPresented: $add) { OpEditor(.new(Operation(category: "Без категорії", account: s.db.accounts.first?.id ?? cash))) }
             .sheet(item: $quickDraft) { OpEditor(.new($0)) }
             .sheet(isPresented:$voice) { FinamiVoice() }
@@ -127,6 +127,7 @@ struct DashboardTile: View {
     var small: Bool { item.size == .small && ![.balance,.ownFunds,.creditLimit,.creditPortfolio,.obligations,.allAvailable,.monthlyPayments,.accounts,.paymentCalendar].contains(item.kind) && !dynamicTypeSize.isAccessibilitySize }
     @State private var paymentDetails: FinamiPayment?
     @State private var accountSettings = false
+    @State private var privacyReasons = false
     var masked: Bool {
         if inheritedMask || s.privateAmounts || item.hideAmounts == true { return true }
         // Only independent account/operation rows can use their own masking policy.
@@ -188,6 +189,7 @@ struct DashboardTile: View {
         .accessibilityIdentifier("qa.dashboard.tile." + item.id)
         .sheet(item:$paymentDetails) { FinamiPaymentDetails(payment:$0).environment(\.finamiMask, masked || (s.db.preferences?.designHiddenSubscriptions ?? []).contains($0.id)) }
         .sheet(isPresented:$accountSettings) { FinamiHomeAccountsSettings().finamiInSheet { accountSettings = false } }
+        .finamiHiddenAmounts($privacyReasons)
     }
     private var reviewOperations: [Operation] { s.db.operations.filter { $0.needsCaptureAttention } }
     private var reviewCount: Int { reviewOperations.count + s.capturePending.count }
@@ -230,7 +232,11 @@ struct DashboardTile: View {
     }
     private func toggleCollapsed() { s.changeAppearance { p in var ids = Set(p.collapsedDashboard ?? []); if ids.contains(item.id) { ids.remove(item.id) } else { ids.insert(item.id) }; p.collapsedDashboard = ids.sorted() } }
     var privacyButton: some View {
-        Button { s.change { d in var all=DashboardItem.merged(d.dashboard);if let i=all.firstIndex(where:{$0.id==item.id}){all[i].hideAmounts = !(all[i].hideAmounts ?? false)};d.dashboard=all } } label:{Image(systemName:masked ? "eye.slash" : "eye").frame(minWidth:44,minHeight:44)}.buttonStyle(.plain).accessibilityLabel("Показати або приховати суми блоку").disabled(s.privateAmounts).accessibilityIdentifier("qa.dashboard.hide." + item.id)
+        Button {
+            // Hidden by something else: this block alone cannot show its amounts again.
+            if masked && item.hideAmounts != true { privacyReasons = true }
+            else { s.change { d in var all=DashboardItem.merged(d.dashboard);if let i=all.firstIndex(where:{$0.id==item.id}){all[i].hideAmounts = !(all[i].hideAmounts ?? false)};d.dashboard=all } }
+        } label:{Image(systemName:masked ? "eye.slash" : "eye").frame(minWidth:44,minHeight:44)}.buttonStyle(.plain).accessibilityLabel("Показати або приховати суми блоку").accessibilityIdentifier("qa.dashboard.hide." + item.id)
     }
     var cardBackground: some View {
         ZStack {
