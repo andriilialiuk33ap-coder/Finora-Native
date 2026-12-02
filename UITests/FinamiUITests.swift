@@ -142,6 +142,29 @@ final class FinamiUITests: XCTestCase {
             app.swipeUp(); capture("design-flow-" + key + "-below")
         }
     }
+    // «ТЕСТ ОСНОВНИЙ» works like the other designs with their own home. The owner turns it on; it is never the default.
+    func testMainTestDesign() {
+        launchConcept("testMain")
+        visible(homeElement("qa.home.design.Test Main"))
+        visible(homeElement("qa.clear.limit"))
+        visible(homeElement("qa.clear.payments"))
+        let add = app.buttons["qa.concept.add"], screen = app.windows.firstMatch.frame
+        visible(add); XCTAssertTrue(add.isHittable)
+        XCTAssertEqual(add.frame.midX, screen.midX, accuracy: 2, "The plus button must be centred")
+        XCTAssertFalse(tabButton("Звіти").exists)
+        visible(homeElement("qa.home.reports"))
+        for title in ["Головна", "Операції", "Рахунки", "Ще"] {
+            let tab = tabButton(title)
+            visible(tab)
+            XCTAssertGreaterThanOrEqual(tab.frame.width, 43.5); XCTAssertGreaterThanOrEqual(tab.frame.height, 43.5)
+            XCTAssertTrue(screen.contains(tab.frame), title + " must fit on the screen")
+        }
+        capture("design-test-main")
+        app.swipeUp(); capture("design-test-main-below")
+        // The colours of the design are on the other pages too.
+        tabButton("Рахунки").tap(); capture("design-test-main-accounts")
+        tabButton("Операції").tap(); capture("design-test-main-operations")
+    }
     func testModuleHomeDesigns() {
         for (key, name) in [("mosaic", "Mosaic"), ("heat", "Heat Map"), ("levels", "Levels"), ("split", "Now and Later")] {
             launchConcept(key)
@@ -268,6 +291,9 @@ final class FinamiUITests: XCTestCase {
         revealAppearanceControl(others); awaitValue(others, "Приховано")
         XCTAssertFalse(graphite.exists, "Other designs are closed while a main design is used")
         XCTAssertFalse(app.buttons["qa.design.option.Dark Classic"].exists, "Original is one of the other designs now")
+        // The test of the main design has its own row and does not replace the design in use.
+        visible(app.buttons["qa.design.option.Test Main"])
+        XCTAssertNotEqual(app.buttons["qa.design.option.Test Main"].value as? String, "Використовується зараз")
         capture("design-main")
         others.tap(); awaitValue(others, "Показано")
         for name in ["Daily Limit", "Wallet Stack", "Dark Classic", "Bento Focus", "Finami Crimson",
