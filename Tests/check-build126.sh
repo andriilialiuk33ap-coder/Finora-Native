@@ -22,8 +22,12 @@ grep -q 'var design: String? = nil' Finora/IzanamiFeatures.swift || { echo "FAIL
 grep -q 'preferences.design ?? "Dark Classic"' Finora/FinamiTheme.swift || { echo "FAIL: without a choice the app keeps Original"; exit 1; }
 grep -q 'if self == .darkClassic || isReference { return nil }' Finora/FinamiDesignSystem.swift || { echo "FAIL: Original and the new designs are never replaced"; exit 1; }
 grep -q 'store.adoptNewDesignIfRetired()' Finora/Finora.swift || { echo "FAIL: older designs are replaced after a successful start"; exit 1; }
-grep -q 'arguments.contains("--finami-qa-concept") && !arguments.contains("--finami-qa-adopt")' Finora/FinamiDesignSystem.swift \
+grep -q 'arguments.contains("--finami-qa-concept") || arguments.contains("--finami-qa-keep-retired-design")' Finora/FinamiDesignSystem.swift \
   || { echo "FAIL: a QA launch that names a design keeps it"; exit 1; }
+grep -qF 'arguments.contains("--finami-qa") && !arguments.contains("--finami-qa-adopt")' Finora/FinamiDesignSystem.swift || { echo "FAIL: only QA can retain retired designs"; exit 1; }
+grep -qF '#if DEBUG && targetEnvironment(simulator)' Finora/FinamiDesignSystem.swift || { echo "FAIL: QA exception must not ship"; exit 1; }
+grep -qF 'app.launchArguments = ["--finami-qa", "--finami-qa-keep-retired-design"]' UITests/FinamiUITests.swift || { echo "FAIL: wallet relaunch must retain the old layout without resetting the fixture"; exit 1; }
+grep -qF 'row.minY >= top && row.maxY <= bottom && element.isHittable' UITests/FinamiUITests.swift || { echo "FAIL: appearance rows must not be tapped behind navigation"; exit 1; }
 for kept in 'p.selectFinamiAccent(previousAccent)' 'p.mode = previousMode' 'p.font = previousFont'; do
   grep -qF "$kept" Finora/FinamiDesignSystem.swift || { echo "FAIL: the replacement keeps $kept"; exit 1; }
 done

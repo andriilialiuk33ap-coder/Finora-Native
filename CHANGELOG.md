@@ -1,3 +1,10 @@
+# Build 126 · CI fix — Appearance viewport and retired Wallet relaunch
+
+- CI run of Build 126 (commit c3fa1dc903928f6ffd44a69e53df9f67bd1e62d0, Xcode 26.6 / Swift 6.3.3): simulator build and regression step passed; 53/55 UI scenarios passed. The IPA was blocked by two failures.
+- `testAppearanceSheetsSelectionAndPersistence`: the recorded template row spans y=45.7–119.7 while the navigation bar spans y=62–116. The row's midpoint lies behind navigation, despite `isHittable`. The test now scrolls within the actual unobstructed viewport until the entire row is visible, waits for sheet dismissal, and retains diagnostics on failure instead of retrying an obstructed tap. The sheet scroll view has a stable accessibility identifier. Runtime verification of the fix requires XCUITest.
+- `testWalletCardSelectionPersists`: Build 126 migrates Wallet Stack to Bank Classic on a normal restart. A DEBUG simulator-only QA launch argument now retains the retired design without resetting or repopulating the fixture. The test still checks both card selections after real restarts and then restarts without the exception to verify migration to Bank Classic. The production migration remains enabled.
+- No changes to financial calculations, storage schema, design appearance, or IPA test gate. Build number remains 126. No UI scenarios removed.
+
 # Build 126 — The designs start over: the eight references of the owner
 
 - As the owner asked, the designs start over, exactly as the references show. Finami Design offers «1. Structured Ledger»: Grid Precision, Ledger Compact, Titanium Mono and Studio Crisp, and «2. Expressive Flow»: Crimson Pulse, Aurora Surface, Bento Analytics and Bank Classic. The stored names are the names of the references.

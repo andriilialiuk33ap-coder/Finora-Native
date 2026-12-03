@@ -279,7 +279,7 @@ final class FinamiUITests: XCTestCase {
         visible(cashCard); XCTAssertTrue(cashCard.isHittable); cashCard.tap()
         let selected = app.staticTexts["qa.wallet.selected.qa-concept-cash"]
         visible(selected); capture("wallet-cash-selected")
-        app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch()
+        app.terminate(); app.launchArguments = ["--finami-qa", "--finami-qa-keep-retired-design"]; app.launch()
         // The fixture itself must survive the relaunch; distinguish that from selection loss.
         visible(app.staticTexts["qa.wallet.total"])
         visible(selected)
@@ -290,6 +290,10 @@ final class FinamiUITests: XCTestCase {
         app.terminate(); app.launch()
         visible(app.staticTexts["qa.wallet.total"])
         visible(cardSelected)
+        // Without the QA exception, the same saved database must adopt Bank Classic.
+        app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch()
+        visible(homeElement("qa.home.design.Bank Classic"))
+        XCTAssertFalse(app.staticTexts["qa.wallet.total"].exists)
     }
     func testAccountVisibilityHidesAndShowsOnHome() {
         launchConcept("wallet", ["--finami-qa-hidden-account"])
@@ -673,15 +677,41 @@ final class FinamiUITests: XCTestCase {
         XCTAssertGreaterThan(debit.frame.minY,credit.frame.minY)
         capture("design-list")
     }
-    private func revealAppearanceControl(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        for up in [true, false] {
-            for _ in 0..<12 {
-                if element.exists && element.isHittable { return }
-                if up { app.swipeUp() } else { app.swipeDown() }
+    private func revealAppearanceControl(_ element: XCUIElement, title: String = "Finami Design", file: StaticString = #filePath, line: UInt = #line) {
+        let root = title == "Finami Design"
+        let sheetScroll = app.scrollViews["qa.design.sheet.scroll"]
+        let scroll = root ? app.collectionViews["qa.design.settings"] : (sheetScroll.exists ? sheetScroll : app.scrollViews.firstMatch)
+        let bar = app.navigationBars[title]
+        visible(scroll, file: file, line: line)
+        visible(bar, file: file, line: line)
+        // isHittable alone accepts a row partly covered by the navigation bar.
+        // Use only the unobstructed scroll viewport, and scroll the row fully into it.
+        for attempt in 0..<48 {
+            let frame = scroll.frame
+            let window = app.windows.firstMatch.frame
+            let top = max(frame.minY, bar.frame.maxY, window.minY) + 8
+            var bottom = min(frame.maxY, window.maxY) - 8
+            if root {
+                let dock = tabButton("Головна")
+                if dock.exists { bottom = min(bottom, dock.frame.minY - 8) }
             }
+            guard bottom - top > 60, frame.width > 0 else { break }
+            let row = element.exists ? element.frame : .null
+            if !row.isNull && row.minY >= top && row.maxY <= bottom && element.isHittable { return }
+            let up: Bool
+            if !row.isNull && row.midY < (top + bottom) / 2 { up = false }
+            else if !row.isNull { up = true }
+            else { up = attempt < 24 }
+            let startY = top + (bottom - top) * (up ? 0.78 : 0.22)
+            let endY = top + (bottom - top) * (up ? 0.22 : 0.78)
+            let origin = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+            let start = origin.withOffset(CGVector(dx: frame.width / 2, dy: startY - frame.minY))
+            let end = origin.withOffset(CGVector(dx: frame.width / 2, dy: endY - frame.minY))
+            start.press(forDuration: 0.05, thenDragTo: end)
         }
         capture("appearance-missing-" + element.identifier)
-        XCTFail("Appearance control not reachable: " + element.identifier, file: file, line: line)
+        print("FINAMI-APPEARANCE-VIEWPORT " + element.identifier + "\n" + app.debugDescription)
+        XCTFail("Appearance control not fully visible: " + element.identifier, file: file, line: line)
     }
     func testAppearanceSheetsSelectionAndPersistence() {
         func openDesign() {
@@ -695,16 +725,14 @@ final class FinamiUITests: XCTestCase {
         func select(_ kind: String, title: String, key: String, value: String) {
             let button = control(kind)
             revealAppearanceControl(button); button.tap()
-            // A tap right after scrolling can be lost. The picture shows the screen when it happens, and one more tap follows.
-            if !app.navigationBars[title].waitForExistence(timeout: 5) {
+            if !app.navigationBars[title].waitForExistence(timeout: 15) {
                 capture("appearance-sheet-missing-" + kind)
-                // The log keeps what was on the screen, so the cause can be found without the pictures.
                 print("FINAMI-LOST-TAP " + kind + "\n" + app.debugDescription)
-                revealAppearanceControl(button); button.tap()
+                XCTFail("Appearance sheet did not open: " + title)
+                return
             }
-            visible(app.navigationBars[title])
             let option = app.buttons["qa.design." + kind + ".option." + key]
-            revealAppearanceControl(option); option.tap()
+            revealAppearanceControl(option, title: title); option.tap()
             let sheetGone = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.navigationBars[title])], timeout: 15)
             XCTAssertEqual(sheetGone, .completed)
             revealAppearanceControl(button); awaitValue(button, value)
@@ -718,6 +746,7 @@ final class FinamiUITests: XCTestCase {
         revealAppearanceControl(accent); accent.tap()
         visible(app.navigationBars["Акцент"]); capture("appearance-accent-sheet")
         app.buttons["qa.design.sheet.cancel"].tap()
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.navigationBars["Акцент"])], timeout: 15), .completed)
         revealAppearanceControl(accent); awaitValue(accent, "Синій")
         select("mode", title: "Режим", key: "light", value: "Світлий")
         select("font", title: "Шрифт", key: "rounded", value: "Rounded")

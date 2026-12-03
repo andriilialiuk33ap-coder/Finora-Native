@@ -364,6 +364,7 @@ struct FinamiAppearancePicker: View {
     private var sheetContent: some View {
         NavigationStack {
             ScrollView { choicesContent }
+                .accessibilityIdentifier("qa.design.sheet.scroll")
                 .background(finamiScreenBackground(p))
                 .finamiPage().navigationTitle(kind.title)
                 .navigationBarTitleDisplayMode(.inline)

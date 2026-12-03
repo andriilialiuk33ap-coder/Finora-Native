@@ -23,8 +23,13 @@ extension FinamiDesign {
 @MainActor extension Store {
     /// After a successful start. A QA launch that names a design keeps it, so the older screens can still be tested.
     @discardableResult func adoptNewDesignIfRetired() -> Bool {
+        #if DEBUG && targetEnvironment(simulator)
         let arguments = ProcessInfo.processInfo.arguments
-        if arguments.contains("--finami-qa-concept") && !arguments.contains("--finami-qa-adopt") { return false }
+        if arguments.contains("--finami-qa") && !arguments.contains("--finami-qa-adopt") {
+            // Keep a retired screen on a genuine relaunch without recreating its fixture.
+            if arguments.contains("--finami-qa-concept") || arguments.contains("--finami-qa-keep-retired-design") { return false }
+        }
+        #endif
         guard let name = db.preferences?.design, let old = FinamiDesign(rawValue: name), let new = old.replacement else { return false }
         return changeAppearance { p in
             let previousAccent = p.designAccent
