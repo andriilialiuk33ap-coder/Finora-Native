@@ -646,7 +646,7 @@ struct OpEditor: View {
     }
   }
   private var titledEditor: some View {
-    editorForm.modifier(FinamiOriginalListSurface()).finamiSaving(savingOperation).finamiPage().navigationTitle("Операція").navigationBarTitleDisplayMode(.inline).toolbar {
+    editorForm.accessibilityIdentifier("qa.editor.scroll").modifier(FinamiOriginalListSurface()).finamiSaving(savingOperation).finamiPage().navigationTitle("Операція").navigationBarTitleDisplayMode(.inline).toolbar {
     ToolbarItem(placement: .confirmationAction) {
       Button("Зберегти") { if s.db.preferences?.designEditorConfirm == true { confirmSave = true } else { saveOperation() } }.disabled(savingOperation || (o.groupedBankParts == nil && !valid))
     }

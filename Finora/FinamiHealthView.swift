@@ -260,6 +260,7 @@ struct FinamiHealthView: View {
             }
         }
         .modifier(FinamiOriginalListSurface())
+        .accessibilityIdentifier("qa.health.scroll")
         .finamiPage().navigationTitle("Health Check")
         .task(id: current) { await check(current) }
         // A permission may have changed in iPhone settings.

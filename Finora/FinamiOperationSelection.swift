@@ -69,6 +69,7 @@ struct FinamiOperationSelection<Value: Hashable>: View {
     private var sheetContent: some View {
         NavigationStack {
             ScrollView { results }
+                .accessibilityIdentifier(identifier + ".scroll")
                 .background(finamiScreenBackground(s.db.preferences))
                 .finamiPage().navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)

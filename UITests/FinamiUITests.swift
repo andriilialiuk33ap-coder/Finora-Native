@@ -427,35 +427,35 @@ final class FinamiUITests: XCTestCase {
         visible(manual); manual.tap()
         visible(app.navigationBars["Операція"])
         let kind = app.buttons["qa.editor.kind"]
-        revealAppearanceControl(kind); awaitValue(kind, "Витрата"); kind.tap()
+        revealEditorControl(kind); awaitValue(kind, "Витрата"); kind.tap()
         visible(app.navigationBars["Тип"])
         app.buttons["qa.editor.kind.cancel"].tap()
         awaitValue(kind, "Витрата")
         let category = app.buttons["qa.editor.category"]
-        revealAppearanceControl(category); category.tap()
+        revealEditorControl(category); category.tap()
         let search = app.textFields["qa.editor.category.search"]
         visible(search)
         let taxi = app.buttons["qa.editor.category.option.🚕 Таксі"]
-        revealAppearanceControl(taxi); taxi.tap()
-        revealAppearanceControl(category); awaitValue(category, "Транспорт / 🚕 Таксі")
+        revealSelectionOption(taxi, title: "Категорія", identifier: "qa.editor.category"); taxi.tap()
+        revealEditorControl(category); awaitValue(category, "Транспорт / 🚕 Таксі")
         let account = app.buttons["qa.editor.account"]
-        revealAppearanceControl(account); account.tap()
+        revealEditorControl(account); account.tap()
         let accountSearch = app.textFields["qa.editor.account.search"]
         visible(accountSearch); accountSearch.tap(); accountSearch.typeText("1234")
         let card = app.buttons["qa.editor.account.option.qa-concept-card"]
-        revealAppearanceControl(card); card.tap()
-        revealAppearanceControl(account); awaitValue(account, "Демо картка")
-        revealAppearanceControl(kind); kind.tap()
+        revealSelectionOption(card, title: "Рахунок", identifier: "qa.editor.account"); card.tap()
+        revealEditorControl(account); awaitValue(account, "Демо картка")
+        revealEditorControl(kind); kind.tap()
         let transfer = app.buttons["qa.editor.kind.option.transfer"]
-        revealAppearanceControl(transfer); transfer.tap()
-        revealAppearanceControl(kind); awaitValue(kind, "Переказ коштів")
+        revealSelectionOption(transfer, title: "Тип", identifier: "qa.editor.kind"); transfer.tap()
+        revealEditorControl(kind); awaitValue(kind, "Переказ коштів")
         let destination = app.buttons["qa.editor.destination"]
-        revealAppearanceControl(destination); destination.tap()
+        revealEditorControl(destination); destination.tap()
         visible(app.navigationBars["Куди"])
         XCTAssertFalse(app.buttons["qa.editor.destination.option.qa-concept-card"].exists)
         let cash = app.buttons["qa.editor.destination.option.qa-concept-cash"]
-        revealAppearanceControl(cash); capture("editor-destination-sheet"); cash.tap()
-        revealAppearanceControl(destination); awaitValue(destination, "Готівка")
+        revealSelectionOption(cash, title: "Куди", identifier: "qa.editor.destination"); capture("editor-destination-sheet"); cash.tap()
+        revealEditorControl(destination); awaitValue(destination, "Готівка")
         // Changes are never discarded without a question. Opening an editor without changes closes at once.
         app.navigationBars["Операція"].buttons["Скасувати"].tap()
         let discard = app.buttons["Відхилити зміни"].firstMatch
@@ -492,7 +492,7 @@ final class FinamiUITests: XCTestCase {
     }
     // Scrolling closes the number pad, so it never covers the next control.
     private func enter(_ text: String, in field: XCUIElement) {
-        revealAppearanceControl(field); field.tap(); field.typeText(text)
+        revealCashControl(field); field.tap(); field.typeText(text)
         app.swipeUp()
     }
     func testCashFlowIncomeAndSimulation() {
@@ -504,7 +504,7 @@ final class FinamiUITests: XCTestCase {
         visible(status); capture("cash-flow")
         // Expected income has its own editor and is saved at once.
         let add = app.buttons["qa.cash.income.add"]
-        revealAppearanceControl(add); add.tap()
+        revealCashControl(add); add.tap()
         visible(app.navigationBars["Очікуваний дохід"])
         let name = app.textFields["qa.cash.income.name"]
         visible(name); name.tap(); name.typeText("QA Advance")
@@ -516,7 +516,7 @@ final class FinamiUITests: XCTestCase {
         // A purchase larger than all the money is only a simulation.
         enter("9000000", in: app.textFields["Покупка, ₴"])
         let result = app.descendants(matching: .any).matching(identifier: "qa.cash.trial.result").firstMatch
-        revealAppearanceControl(result)
+        revealCashControl(result)
         // The calculation runs outside the main thread, so the label can change a moment later.
         let shortage = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "Може не вистачити"), object: result)
         XCTAssertEqual(XCTWaiter.wait(for: [shortage], timeout: 15), .completed, result.label)
@@ -526,7 +526,7 @@ final class FinamiUITests: XCTestCase {
         app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch()
         visible(tabButton("Ще")); tabButton("Ще").tap()
         openMenuItem("qa.planning.open")
-        revealAppearanceControl(income)
+        revealCashControl(income)
         XCTAssertFalse(result.exists, "A simulation must not be saved")
     }
     func testCashFlowShowsBothDailyAmountsAndSavesScenario() {
@@ -536,11 +536,11 @@ final class FinamiUITests: XCTestCase {
         visible(app.navigationBars["Cash Flow"])
         visible(app.descendants(matching: .any).matching(identifier: "qa.cash.status").firstMatch)
         for identifier in ["qa.cash.daily.cautious", "qa.cash.daily.usual"] {
-            revealAppearanceControl(app.descendants(matching: .any).matching(identifier: identifier).firstMatch)
+            revealCashControl(app.descendants(matching: .any).matching(identifier: identifier).firstMatch)
         }
         capture("cash-flow-daily")
         let save = app.buttons["qa.cash.save"]
-        revealAppearanceControl(save); XCTAssertTrue(save.isEnabled); save.tap()
+        revealCashControl(save); XCTAssertTrue(save.isEnabled); save.tap()
         let saved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Сценарій збережено"), object: save)
         XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 15), .completed, save.label)
         XCTAssertFalse(save.isEnabled)
@@ -557,7 +557,7 @@ final class FinamiUITests: XCTestCase {
         XCTAssertTrue(broken.label.contains("QA old date") && broken.label.contains("Помилка"), broken.label)
         visible(app.descendants(matching: .any).matching(identifier: "qa.health.status").firstMatch)
         capture("health-check")
-        revealAppearanceControl(broken); broken.tap()
+        revealControl(broken, title: "Health Check", scrollID: "qa.health.scroll", collection: true, showsDock: true); broken.tap()
         visible(app.navigationBars["Підписка"])
         app.navigationBars["Підписка"].buttons["Скасувати"].tap()
         visible(broken)
@@ -679,22 +679,36 @@ final class FinamiUITests: XCTestCase {
     }
     private func revealAppearanceControl(_ element: XCUIElement, title: String = "Finami Design", file: StaticString = #filePath, line: UInt = #line) {
         let root = title == "Finami Design"
-        let sheetScroll = app.scrollViews["qa.design.sheet.scroll"]
-        let scroll = root ? app.collectionViews["qa.design.settings"] : (sheetScroll.exists ? sheetScroll : app.scrollViews.firstMatch)
+        revealControl(element, title: title, scrollID: root ? "qa.design.settings" : "qa.design.sheet.scroll",
+                      collection: root, showsDock: root, file: file, line: line)
+    }
+    private func revealEditorControl(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        revealControl(element, title: "Операція", scrollID: "qa.editor.scroll", collection: true, file: file, line: line)
+    }
+    private func revealCashControl(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        revealControl(element, title: "Cash Flow", scrollID: "qa.cash.scroll", collection: true, showsDock: true, file: file, line: line)
+    }
+    private func revealSelectionOption(_ element: XCUIElement, title: String, identifier: String, file: StaticString = #filePath, line: UInt = #line) {
+        revealControl(element, title: title, scrollID: identifier + ".scroll", collection: false, file: file, line: line)
+    }
+    private func revealControl(_ element: XCUIElement, title: String, scrollID: String, collection: Bool, showsDock: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
         let bar = app.navigationBars[title]
-        visible(scroll, file: file, line: line)
         visible(bar, file: file, line: line)
-        // isHittable alone accepts a row partly covered by the navigation bar.
-        // Use only the unobstructed scroll viewport, and scroll the row fully into it.
+        let scroll = collection ? app.collectionViews[scrollID] : app.scrollViews[scrollID]
+        visible(scroll, file: file, line: line)
+        // The navigation bar, dock and keyboard can cover a row even when isHittable is true.
+        // Scroll only the explicitly named page or presented sheet, never its underlying form.
         for attempt in 0..<48 {
             let frame = scroll.frame
             let window = app.windows.firstMatch.frame
             let top = max(frame.minY, bar.frame.maxY, window.minY) + 8
             var bottom = min(frame.maxY, window.maxY) - 8
-            if root {
+            if showsDock {
                 let dock = tabButton("Головна")
                 if dock.exists { bottom = min(bottom, dock.frame.minY - 8) }
             }
+            let keyboard = app.keyboards.firstMatch
+            if keyboard.exists && keyboard.frame.intersects(frame) { bottom = min(bottom, keyboard.frame.minY - 8) }
             guard bottom - top > 60, frame.width > 0 else { break }
             let row = element.exists ? element.frame : .null
             if !row.isNull && row.minY >= top && row.maxY <= bottom && element.isHittable { return }
@@ -709,9 +723,9 @@ final class FinamiUITests: XCTestCase {
             let end = origin.withOffset(CGVector(dx: frame.width / 2, dy: endY - frame.minY))
             start.press(forDuration: 0.05, thenDragTo: end)
         }
-        capture("appearance-missing-" + element.identifier)
-        print("FINAMI-APPEARANCE-VIEWPORT " + element.identifier + "\n" + app.debugDescription)
-        XCTFail("Appearance control not fully visible: " + element.identifier, file: file, line: line)
+        capture("viewport-missing-" + element.identifier)
+        print("FINAMI-VIEWPORT " + title + " / " + scrollID + " / " + element.identifier + "\n" + app.debugDescription)
+        XCTFail("Control not fully visible in " + title + ": " + element.identifier, file: file, line: line)
     }
     func testAppearanceSheetsSelectionAndPersistence() {
         func openDesign() {
@@ -768,8 +782,21 @@ final class FinamiUITests: XCTestCase {
             visible(design); design.tap()
             let picker = app.segmentedControls["qa.home.layout"]
             revealAppearanceControl(picker)
-            visible(picker.buttons[title]); picker.buttons[title].tap()
-            app.navigationBars.buttons.firstMatch.tap()
+            let choice = picker.buttons[title]
+            revealAppearanceControl(choice)
+            choice.tap()
+            let selected = NSPredicate { object, _ in (object as? XCUIElement)?.isSelected == true }
+            if XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selected, object: choice)], timeout: 5) != .completed {
+                // A tap can be lost while the collection settles. Do not hide a persistence alert.
+                XCTAssertFalse(app.alerts.firstMatch.exists, app.debugDescription)
+                capture("home-layout-unacknowledged-" + title)
+                print("FINAMI-HOME-LAYOUT-UNACKNOWLEDGED " + title + "\n" + app.debugDescription)
+                revealAppearanceControl(choice)
+                choice.tap()
+            }
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selected, object: choice)], timeout: 15), .completed, app.debugDescription)
+            XCTAssertFalse(app.alerts.firstMatch.exists)
+            app.navigationBars["Finami Design"].buttons.firstMatch.tap()
             tabButton("Головна").tap()
         }
         selectLayout("Спрощена")
@@ -778,7 +805,13 @@ final class FinamiUITests: XCTestCase {
         tabButton("Головна").tap(); visible(summary)
         selectLayout("Поточна")
         let gone = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: summary)], timeout: 30)
-        XCTAssertEqual(gone, .completed)
+        XCTAssertEqual(gone, .completed, app.debugDescription)
+        visible(app.buttons["qa.home.scan"])
+        // Restoration, just like enabling the alternate layout, must survive a genuine restart.
+        app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch()
+        visible(tabButton("Головна")); tabButton("Головна").tap()
+        visible(app.buttons["qa.home.scan"])
+        XCTAssertFalse(summary.exists)
     }
     func testAllFiveTabsOpen() {
         for title in ["Головна", "Операції", "Рахунки", "Звіти", "Ще"] {
@@ -1131,7 +1164,7 @@ final class FinamiUITests: XCTestCase {
         for _ in 0..<8 { if picker.exists && picker.isHittable { break }; app.swipeUp() }
         visible(picker); picker.tap()
         let loan = app.buttons["qa.operation.payment.option.qa-loan"]
-        revealAppearanceControl(loan); loan.tap()
+        revealSelectionOption(loan, title: "Розстрочка, кредит або підписка", identifier: "qa.operation.payment"); loan.tap()
         let save = app.navigationBars.buttons["Зберегти"]; visible(save); XCTAssertTrue(save.isEnabled); save.tap()
         visible(debit); XCTAssertEqual(app.staticTexts.matching(identifier: "QA existing debit").count, 1)
         app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch()

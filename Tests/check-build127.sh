@@ -33,3 +33,30 @@ grep -q 'finamiReferenceSubscriptionTotals(payments, before: limit)' "$file"
 grep -q 'refreshCapturesInBackground(force: true)' Finora/AutomationView.swift
 grep -q 'refreshCapturesInBackground(force: true)' Finora/FinamiReports.swift
 echo 'PASS: reference display flags, privacy and explicit inbox retry wiring (source checks)'
+
+# CI regression: the design-specific viewport helper is not a generic page helper.
+python3 - <<'PY'
+from pathlib import Path
+import re
+source = Path('UITests/FinamiUITests.swift').read_text()
+for name, expected in {
+    'testOperationSelectionSheets': ('revealEditorControl(', 'revealSelectionOption('),
+    'testCashFlowIncomeAndSimulation': ('revealCashControl(',),
+    'testCashFlowShowsBothDailyAmountsAndSavesScenario': ('revealCashControl(',),
+    'testHealthCheckNamesBrokenSchedule': ('scrollID: "qa.health.scroll"',),
+    'testExistingOperationLinksToInstallment': ('identifier: "qa.operation.payment"', 'revealSelectionOption('),
+}.items():
+    match = re.search(r'^    func ' + name + r'\(\) \{(.*?)(?=^    (?:private )?func |\Z)', source, re.M | re.S)
+    assert match, name
+    body = match.group(1)
+    assert 'revealAppearanceControl(' not in body, name + ': wrong design viewport'
+    assert all(token in body for token in expected), name + ': missing explicit viewport'
+    print('PASS: explicit page context ' + name)
+for file, token in [('FinamiOperations.swift', '"qa.editor.scroll"'), ('FinamiCashFlowView.swift', '"qa.cash.scroll"'), ('FinamiHealthView.swift', '"qa.health.scroll"'), ('FinamiOperationSelection.swift', 'identifier + ".scroll"')]:
+    assert '.accessibilityIdentifier(' + token + ')' in (Path('Finora') / file).read_text(), file
+    assert token in source or file == 'FinamiOperationSelection.swift', file
+body = source.split('func testAlternateHomeCanBeEnabledAndRestored()', 1)[1].split('func testAllFiveTabsOpen()', 1)[0]
+assert '?.isSelected == true' in body and body.count('app.terminate()') == 2 and 'XCTAssertFalse(summary.exists)' in body
+assert len(re.findall(r'^\s*func test\w+\s*\(', source, re.M)) >= 55
+print('PASS: layout selection acknowledged and both directions checked after restart; all 55 UI scenarios retained (source checks)')
+PY
