@@ -167,6 +167,12 @@ struct AppearanceView: View {
             }
             Section { NavigationLink { FinamiAccountVisibilityView() } label: { Label("Які рахунки показувати", systemImage: "eye") }.accessibilityIdentifier("qa.design.accounts") }
 
+            Section {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Додаткові стилі").font(.headline).accessibilityAddTraits(.isHeader)
+                    Text("Тонке налаштування поверх обраного дизайну: головна, картки, акцент, режим, шрифт і щільність. Можна нічого не змінювати.").font(.caption).foregroundStyle(.secondary)
+                }.accessibilityElement(children: .combine).accessibilityIdentifier("qa.design.styles")
+            }
             Section("Головний екран") {
                 Picker("Головна",selection:Binding(get:{s.db.preferences?.simpleHome == true},set:{v in s.changeAppearance{$0.simpleHome=v}})) {
                     Text("Поточна").tag(false)

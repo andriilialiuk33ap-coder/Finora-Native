@@ -129,6 +129,8 @@ struct Root: View {
           // Reserve layout space rather than overlaying a nested bottom inset.
           if !keyboardVisible { dock }
         }
+        // Build 126: an older design becomes the nearest new one, once, after a successful start.
+        .onAppear { store.adoptNewDesignIfRetired() }
         .task(id: phase) {
           guard phase == .active else {return}
           do { try await Task.sleep(nanoseconds: 350_000_000) } catch { return }

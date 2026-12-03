@@ -197,6 +197,7 @@ struct FinamiSignatureHome: View {
             case .walletStack: FinamiWalletHome(items: items)
             case .dailyLimit: FinamiDailyLimitHome(items: items)
             case .testMain: FinamiClearHome(items: items)
+            case .gridPrecision, .ledgerCompact, .titaniumMono, .studioCrisp, .crimsonPulse, .auroraSurface, .bentoAnalytics, .bankClassic: FinamiReferenceHome(design: design, items: items)
             default: FinamiNewHome(design: design, items: items)
             }
         }

@@ -188,6 +188,29 @@ struct FinamiHomeThumbnail: View {
         }.clipShape(RoundedRectangle(cornerRadius: 10))
     }
 
+    // MARK: Build 126
+
+    private var hero: Bool { [.crimsonPulse, .auroraSurface, .bankClassic].contains(design) }
+    private var reference: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack { amount("Finami", 13, palette.ink); Spacer(minLength: 0); Capsule().fill(palette.fill(1).color).frame(width: 36, height: 12) }
+            VStack(alignment: .leading, spacing: 6) {
+                bar(40, (hero ? palette.fill(0).ink : palette.muted).opacity(0.7))
+                amount("148 520 ₴", 18, hero ? palette.fill(0).ink : palette.ink)
+            }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                .background(hero ? palette.fill(0).color : (design == .bentoAnalytics ? finamiPaletteColor(0x0F172A) : palette.surface), in: RoundedRectangle(cornerRadius: 12))
+            if [.gridPrecision, .titaniumMono, .bentoAnalytics].contains(design) {
+                HStack(spacing: 8) { tile(palette.surface, height: 38); tile(design == .bentoAnalytics ? palette.fill(1).color : palette.surface, height: 38) }
+            }
+            VStack(spacing: 8) { line(60); line(50); line(66) }.padding(10).background(palette.surface, in: RoundedRectangle(cornerRadius: 12))
+        }
+    }
+    private var referenceDock: some View {
+        HStack(spacing: 4) {
+            ForEach(0..<5, id: \.self) { index in Capsule().fill(index == 0 ? palette.fill(1).color : palette.muted.opacity(0.25)).frame(height: 14) }
+        }.padding(6).background(palette.surface, in: RoundedRectangle(cornerRadius: 12)).padding(.horizontal, 10).padding(.bottom, 10)
+    }
+
     // MARK: Тест основного
 
     private var clear: some View {
@@ -215,6 +238,7 @@ struct FinamiHomeThumbnail: View {
         case .mosaic: mosaic
         case .heatMap: heat
         case .levels: levels
+        case .gridPrecision, .ledgerCompact, .titaniumMono, .studioCrisp, .crimsonPulse, .auroraSurface, .bentoAnalytics, .bankClassic: reference
         case .testMain: clear
         default: split
         }
@@ -223,7 +247,7 @@ struct FinamiHomeThumbnail: View {
         VStack(spacing: 0) {
             content.padding(.horizontal, 12).padding(.top, 20)
             Spacer(minLength: 0)
-            if design.isModuleHome { moduleDock } else { flowDock }
+            if design.isReference { referenceDock } else if design.isModuleHome { moduleDock } else { flowDock }
         }.background(palette.background)
     }
 }

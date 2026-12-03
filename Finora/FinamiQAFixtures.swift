@@ -38,7 +38,8 @@ enum FinamiQAFixtures {
         let manager = FileManager.default
         if ProcessInfo.processInfo.arguments.contains("--finami-qa"), !manager.fileExists(atPath:file.path) {
           if let index = ProcessInfo.processInfo.arguments.firstIndex(of: "--finami-qa-concept"), ProcessInfo.processInfo.arguments.indices.contains(index + 1) {
-            let variants = ["original": "Dark Classic", "crimson": "Finami Crimson", "aurora": "Aurora Glass", "bento": "Bento Focus", "neoClassic": "Original Neo Classic", "graphitePro": "Original Graphite Pro", "softGlass": "Original Soft Glass", "sapphireBlue": "Original Sapphire Blue", "obsidianBlack": "Original Obsidian Black", "dailyLimit": "Daily Limit", "wallet": "Wallet Stack", "testMain": "Test Main",
+            let variants = ["original": "Dark Classic", "crimson": "Finami Crimson", "aurora": "Aurora Glass", "bento": "Bento Focus", "neoClassic": "Original Neo Classic", "graphitePro": "Original Graphite Pro", "softGlass": "Original Soft Glass", "sapphireBlue": "Original Sapphire Blue", "obsidianBlack": "Original Obsidian Black", "dailyLimit": "Daily Limit", "wallet": "Wallet Stack", "testMain": "Test Main", "gridPrecision": "Grid Precision", "ledgerCompact": "Ledger Compact", "titaniumMono": "Titanium Mono", "studioCrisp": "Studio Crisp",
+                            "crimsonPulse": "Crimson Pulse", "auroraSurface": "Aurora Surface", "bentoAnalytics": "Bento Analytics", "bankClassic": "Bank Classic",
                             "horizon": "Horizon", "route": "Month Route", "stack": "Month Stack", "bars": "Account Bars",
                             "mosaic": "Mosaic", "heat": "Heat Map", "levels": "Levels", "split": "Now and Later"]
             let args = ProcessInfo.processInfo.arguments
