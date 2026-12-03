@@ -9,8 +9,8 @@ grep -q 'preferences.design ?? "Dark Classic"' Finora/FinamiTheme.swift || { ech
 if grep -rn '"Test Main"' Finora --include='*.swift' | grep -vE '^Finora/(FinamiUI|FinamiDesignPolicy|FinamiQAFixtures)\.swift:'; then
   echo "FAIL: only the design, its policy and the QA fixture name the test design"; exit 1
 fi
-grep -q 'row(\[\.testMain\])' Finora/FinamiApprovedDesignStudio.swift || { echo "FAIL: the test design has its own row in the gallery"; exit 1; }
-grep -q '\$0 != \.testMain' Finora/FinamiUI.swift || { echo "FAIL: the test design is not one of the other designs"; exit 1; }
+# Build 126: the designs start over (check-build126.sh). The test design is not offered in the gallery any more.
+if grep -q 'row(\[\.testMain\])' Finora/FinamiApprovedDesignStudio.swift; then echo "FAIL: the test design is not offered any more"; exit 1; fi
 grep -q 'case .testMain: FinamiClearHome(items: items)' Finora/FinamiSignatureHomes.swift || { echo "FAIL: the test design has its own home"; exit 1; }
 for file in Finora/FinamiDesignPolicy.swift Finora/FinamiQAFixtures.swift FinamiWidgets/FinamiWidgets.swift; do
   grep -q '"Test Main"' "$file" || { echo "FAIL: Test Main is missing in $file"; exit 1; }

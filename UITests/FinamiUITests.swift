@@ -165,6 +165,43 @@ final class FinamiUITests: XCTestCase {
         tabButton("Рахунки").tap(); capture("design-test-main-accounts")
         tabButton("Операції").tap(); capture("design-test-main-operations")
     }
+    // Build 126: every design of the references has its home, its tab bar and its colours on the other pages.
+    func testNewDesignSystem() {
+        let designs = [("gridPrecision", "Grid Precision", "qa.ref.accounts"), ("ledgerCompact", "Ledger Compact", "qa.ref.list"),
+                       ("titaniumMono", "Titanium Mono", "qa.ref.accounts"), ("studioCrisp", "Studio Crisp", "qa.ref.categories"),
+                       ("crimsonPulse", "Crimson Pulse", "qa.ref.hero"), ("auroraSurface", "Aurora Surface", "qa.ref.hero"),
+                       ("bentoAnalytics", "Bento Analytics", "qa.ref.days"), ("bankClassic", "Bank Classic", "qa.ref.card")]
+        for (key, name, marker) in designs {
+            launchConcept(key)
+            visible(homeElement("qa.home.design." + name))
+            visible(homeElement("qa.home.total"))
+            visible(homeElement(marker))
+            let screen = app.windows.firstMatch.frame
+            for title in ["Головна", "Операції", "Рахунки", "Звіти", "Ще"] {
+                let tab = tabButton(title)
+                visible(tab)
+                XCTAssertGreaterThanOrEqual(tab.frame.height, 43.5)
+                XCTAssertTrue(screen.contains(tab.frame), title + " must fit on the screen")
+            }
+            if key == "bankClassic" {
+                let expense = app.buttons["qa.ref.quick.expense"]
+                visible(expense); expense.tap()
+                // The quick button opens the editor of a new expense.
+                let cancel = app.buttons["Скасувати"].firstMatch
+                visible(cancel); capture("design-bankClassic-expense"); cancel.tap()
+            }
+            capture("design-" + key)
+            app.swipeUp(); capture("design-" + key + "-below")
+            tabButton("Рахунки").tap(); capture("design-" + key + "-accounts")
+            tabButton("Операції").tap(); capture("design-" + key + "-operations")
+        }
+        // An older design becomes the nearest new one after the start.
+        for (key, expected) in [("horizon", "Grid Precision"), ("bento", "Bento Analytics"), ("dailyLimit", "Ledger Compact")] {
+            launchConcept(key, ["--finami-qa-adopt"])
+            visible(homeElement("qa.home.design." + expected))
+            capture("design-adopted-" + key)
+        }
+    }
     func testModuleHomeDesigns() {
         for (key, name) in [("mosaic", "Mosaic"), ("heat", "Heat Map"), ("levels", "Levels"), ("split", "Now and Later")] {
             launchConcept(key)
@@ -281,31 +318,27 @@ final class FinamiUITests: XCTestCase {
     }
     func testOtherDesignsStayAvailable() {
         let others = app.buttons["qa.design.others"]
-        let graphite = app.buttons["qa.design.option.Original Graphite Pro"]
-        launchConcept("horizon")
+        let original = app.buttons["qa.design.option.Dark Classic"]
+        launchConcept("gridPrecision")
         openDesignGallery()
-        // The main choice: two variants of four designs.
-        for name in ["Horizon", "Month Route", "Month Stack", "Account Bars", "Mosaic", "Heat Map", "Levels", "Now and Later"] {
+        // Build 126: the eight designs of the references. The older designs are not offered any more; Original stays.
+        for name in ["Grid Precision", "Ledger Compact", "Titanium Mono", "Studio Crisp", "Crimson Pulse", "Aurora Surface", "Bento Analytics", "Bank Classic"] {
             visible(app.buttons["qa.design.option." + name])
+        }
+        for name in ["Horizon", "Mosaic", "Test Main", "Wallet Stack", "Bento Focus", "Finami Crimson"] {
+            XCTAssertFalse(app.buttons["qa.design.option." + name].exists, name + " is not offered any more")
         }
         revealAppearanceControl(others); awaitValue(others, "Приховано")
-        XCTAssertFalse(graphite.exists, "Other designs are closed while a main design is used")
-        XCTAssertFalse(app.buttons["qa.design.option.Dark Classic"].exists, "Original is one of the other designs now")
-        // The test of the main design has its own row and does not replace the design in use.
-        visible(app.buttons["qa.design.option.Test Main"])
-        XCTAssertNotEqual(app.buttons["qa.design.option.Test Main"].value as? String, "Використовується зараз")
+        XCTAssertFalse(original.exists, "Original waits in its own section")
         capture("design-main")
         others.tap(); awaitValue(others, "Показано")
-        for name in ["Daily Limit", "Wallet Stack", "Dark Classic", "Bento Focus", "Finami Crimson",
-                     "Aurora Glass", "Original Neo Classic", "Original Graphite Pro", "Original Soft Glass", "Original Sapphire Blue", "Original Obsidian Black"] {
-            visible(app.buttons["qa.design.option." + name])
-        }
+        visible(original)
         capture("design-others")
-        // A design from this section keeps working, and the section opens by itself.
-        launchConcept("graphitePro")
+        // Original keeps working, and its section opens by itself.
+        launchConcept("original")
         openDesignGallery()
         revealAppearanceControl(others); awaitValue(others, "Показано")
-        visible(graphite); XCTAssertEqual(graphite.value as? String, "Використовується зараз")
+        visible(original); XCTAssertEqual(original.value as? String, "Використовується зараз")
         XCTAssertFalse(app.buttons["qa.design.apply"].exists, "Opening the gallery must not offer a change")
         capture("design-others-current")
     }
@@ -339,7 +372,7 @@ final class FinamiUITests: XCTestCase {
         openDesignGallery()
         let apply = app.buttons["qa.design.apply"], undo = app.buttons["qa.design.undo"]
         XCTAssertFalse(apply.exists, "Opening the gallery must not offer a change")
-        let wallet = app.buttons["qa.design.option.Wallet Stack"]
+        let wallet = app.buttons["qa.design.option.Crimson Pulse"]
         revealAppearanceControl(wallet); wallet.tap()
         visible(apply); XCTAssertTrue(apply.isHittable); capture("design-gallery"); apply.tap()
         visible(undo); capture("design-gallery-applied")

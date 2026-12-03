@@ -62,3 +62,4 @@ bash Tests/check-build121.sh
 bash Tests/check-build122.sh
 bash Tests/check-build124.sh
 bash Tests/check-build125.sh
+bash Tests/check-build126.sh
