@@ -1,3 +1,9 @@
+## B127 CI — selectable macOS runner
+
+- Manual IPA, Simulator and Quick Compile runs can choose macos-26 (default) or macos-26-intel; Build IPA forwards the selection to the reusable simulator workflow. Push/PR keep macos-26.
+- Both build paths explicitly select Xcode 26.6 and log machine architecture; fail clearly if that toolchain is absent.
+- No Swift or financial changes, no test or release-gate changes. The Intel runner and actual Xcode execution still require GitHub Actions verification. No automatic retry or guaranteed capacity.
+
 # Build 127 · CI fix — scoped UI viewports and alternate-home verification
 
 - CI run 127448013410, commit `804a10fcd6f1dfccd27ecbd516d512604f0d1c8b`, Xcode 26.6 / Swift 6.3.3: build-for-testing succeeded, financial regression step succeeded (including 13 ledger XCTest), 49/55 XCUITest passed. IPA blocked by exit 65. Appearance sheet persistence, new design system and Wallet selection persistence passed.
