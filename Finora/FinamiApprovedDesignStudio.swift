@@ -160,6 +160,8 @@ struct FinamiDesignGallery: View {
     private var othersDetail: String { usesOther ? "Зараз: " + current.title : "Усього: \(FinamiDesign.others.count)" }
     private func caption(_ design: FinamiDesign) -> String {
         switch design {
+        case .gridPrecision, .ledgerCompact, .titaniumMono, .studioCrisp: return "1. Structured Ledger: чітка сітка, у центрі цифри. " + design.description + ". Дизайн змінює всі сторінки."
+        case .crimsonPulse, .auroraSurface, .bentoAnalytics, .bankClassic: return "2. Expressive Flow: виразні картки й аналітика. " + design.description + ". Дизайн змінює всі сторінки."
         case .testMain: return "Ясний: перше, що видно, скільки можна витратити сьогодні. Далі швидкі дії, найближчі платежі й сьогоднішні операції. Це тест основного дизайну: його ввімкнено, лише якщо ти його застосуєш."
         case .dailyLimit: return "Перше, що видно: скільки ще можна витратити сьогодні. Далі заплановані платежі та сьогоднішні операції. Потрібен місячний бюджет."
         case .walletStack: return "Рахунки лежать стопкою. Торкнися картки, щоб побачити її залишок, операції та швидкі дії."
@@ -236,19 +238,14 @@ struct FinamiDesignGallery: View {
                 }
             }
             VStack(alignment: .leading, spacing: 10) {
-                Text("Тест · Основний дизайн").font(.headline).accessibilityAddTraits(.isHeader)
-                Text("Пробний вигляд Finami. Нічого не зміниться, поки ти його не застосуєш").font(.caption).foregroundStyle(.secondary)
-                row([.testMain])
+                Text("1. Structured Ledger").font(.headline).accessibilityAddTraits(.isHeader)
+                Text("Чітка сітка, у центрі цифри").font(.caption).foregroundStyle(.secondary)
+                row(FinamiDesign.structured)
             }
             VStack(alignment: .leading, spacing: 10) {
-                Text("Варіант 1 · Потік").font(.headline).accessibilityAddTraits(.isHeader)
-                Text("Світлі сторінки, які читаються згори вниз").font(.caption).foregroundStyle(.secondary)
-                row(FinamiDesign.flow)
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Варіант 2 · Модулі").font(.headline).accessibilityAddTraits(.isHeader)
-                Text("Темні сторінки з блоками, які видно разом").font(.caption).foregroundStyle(.secondary)
-                row(FinamiDesign.modules)
+                Text("2. Expressive Flow").font(.headline).accessibilityAddTraits(.isHeader)
+                Text("Виразні картки й аналітика").font(.caption).foregroundStyle(.secondary)
+                row(FinamiDesign.expressive)
             }
             VStack(alignment: .leading, spacing: 10) {
                 othersToggle

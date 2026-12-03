@@ -213,6 +213,37 @@ struct FinamiConceptNavigation: View {
             .overlay(alignment: .top) { Rectangle().fill(palette.line).frame(height: 1).allowsHitTesting(false) }
             .background(palette.surface, ignoresSafeAreaEdges: .bottom)
     }
+    // Build 126: five titled tabs in a rounded bar, the chosen one in a chip, as in the owner's references.
+    private func referenceTabs(_ palette: FinamiHomePalette, titled: Bool) -> some View {
+        HStack(spacing: 2) {
+            ForEach(tabs.indices, id: \.self) { index in
+                let selected = selection == index
+                Button { select(index) } label: {
+                    Group {
+                        if titled { Text(tabs[index].0).font(.caption.weight(selected ? .semibold : .regular)).lineLimit(1).fixedSize() }
+                        else { Image(systemName: tabs[index].1).font(.system(size: 18, weight: selected ? .semibold : .regular)) }
+                    }
+                    .foregroundStyle(selected ? palette.fill(1).ink : palette.muted)
+                    .padding(.horizontal, 4)
+                    .frame(minWidth: 44, maxWidth: .infinity, minHeight: 44)
+                    .background { if selected { RoundedRectangle(cornerRadius: 12).fill(palette.fill(1).color) } }
+                    .contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel(tabs[index].0)
+                    .accessibilityAddTraits(selected ? .isSelected : []).accessibilityIdentifier("qa.tab.\(index)")
+            }
+        }
+    }
+    private func referenceDock(_ palette: FinamiHomePalette) -> some View {
+        ViewThatFits(in: .horizontal) {
+            referenceTabs(palette, titled: true)
+            referenceTabs(palette, titled: false)
+        }
+        .padding(6)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 20))
+        .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(palette.line, lineWidth: 1).allowsHitTesting(false) }
+        .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 4)
+        .background(palette.background, ignoresSafeAreaEdges: .bottom)
+    }
     // «Модулі»: a wide button above five tabs.
     private func moduleTabs(_ palette: FinamiHomePalette, titled: Bool) -> some View {
         HStack(spacing: 0) {
@@ -250,7 +281,7 @@ struct FinamiConceptNavigation: View {
     }
     @ViewBuilder private var dock: some View {
         if let palette = FinamiHomePalette.of(design, scheme) {
-            if design.isModuleHome { moduleDock(palette) } else { flowDock(palette) }
+            if design.isReference { referenceDock(palette) } else if design.isModuleHome { moduleDock(palette) } else { flowDock(palette) }
         } else {
             switch design {
             case .dailyLimit: dailyDock
