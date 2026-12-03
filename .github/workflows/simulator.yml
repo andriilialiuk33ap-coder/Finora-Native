@@ -2,12 +2,23 @@ name: Test Finami on iOS Simulator
 on:
   workflow_call:
     inputs:
+      runner:
+        description: 'macOS runner label'
+        type: string
+        default: macos-26
       build_ipa:
         description: 'Build unsigned IPA after all tests pass'
         type: boolean
         default: true
   workflow_dispatch:
     inputs:
+      runner:
+        description: 'macOS runner (Intel is an alternative to ARM64)'
+        type: choice
+        default: macos-26
+        options:
+          - macos-26
+          - macos-26-intel
       build_ipa:
         description: 'Build unsigned IPA after all tests pass'
         type: boolean
@@ -23,13 +34,23 @@ concurrency:
   cancel-in-progress: true
 jobs:
   simulator:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 110
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v5
+      - name: Select Xcode 26.6 and record architecture
+        run: |
+          developer=/Applications/Xcode_26.6.app/Contents/Developer
+          if [ ! -d "$developer" ]; then
+            echo '::error::Xcode 26.6 is unavailable on this runner.'
+            exit 1
+          fi
+          sudo xcode-select --switch "$developer"
+          uname -m
+          xcodebuild -version
       - name: Verify source inventory and record SHA-256
         run: |
           mkdir -p simulator-results

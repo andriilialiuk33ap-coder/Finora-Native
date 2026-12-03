@@ -1,9 +1,9 @@
 {
   "algorithm": "sha256",
   "files": {
-    ".github/workflows/build.yml": "81e9b91955ac83aa6f54582bb6b00000ab25e4648469f258bdcca802a8253372",
-    ".github/workflows/quick-compile.yml": "cf1b593aa25d616563c6b2b8db5bcbf8e5698b1d97fca694bf21418ac6151bc2",
-    ".github/workflows/simulator.yml": "2d9b9411fe170c016a06b6ea0ed2620c51bda53b1c983d209ace12d3be13fcbe",
+    ".github/workflows/build.yml": "f8e1b3bc46b749d9d4f80b9bc6092f27eceb7d464b0d0013f24c95960d93135c",
+    ".github/workflows/quick-compile.yml": "39230b3daee661f82b181df19f1c19dccc4379b4e058cf622452445acbd6286b",
+    ".github/workflows/simulator.yml": "685c102be5b664779de0a18393c29508d500bb930793aacf9a83f5323d709297",
     "Config/WidgetGroups.entitlements": "9c3251d250b472b4dfdfebee7fa5cd9f326f1fa695b842773cc3fda399805763",
     "FinamiWidgets/FinamiWidgets.swift": "c84db4fb324b24db5083c494217524f9f9fcca2f253dafd48a1c6e8181b0520c",
     "Finora/Assets.xcassets/AppIcon.appiconset/AppIcon.png": "97a04d797542748aebc6994213454f37cd8092bd96f45ea2ff74e07c07270748",

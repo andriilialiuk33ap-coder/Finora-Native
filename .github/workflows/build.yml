@@ -1,6 +1,14 @@
 name: Build Finami IPA
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: 'macOS runner (Intel is an alternative to ARM64)'
+        type: choice
+        default: macos-26
+        options:
+          - macos-26
+          - macos-26-intel
 permissions:
   contents: read
 jobs:
@@ -10,3 +18,4 @@ jobs:
     uses: ./.github/workflows/simulator.yml
     with:
       build_ipa: true
+      runner: ${{ inputs.runner }}

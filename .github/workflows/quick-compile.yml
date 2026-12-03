@@ -1,6 +1,14 @@
 name: Quick Compile Finami
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: 'macOS runner (Intel is an alternative to ARM64)'
+        type: choice
+        default: macos-26
+        options:
+          - macos-26
+          - macos-26-intel
 permissions:
   contents: read
 concurrency:
@@ -8,13 +16,23 @@ concurrency:
   cancel-in-progress: true
 jobs:
   compile:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 35
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v5
+      - name: Select Xcode 26.6 and record architecture
+        run: |
+          developer=/Applications/Xcode_26.6.app/Contents/Developer
+          if [ ! -d "$developer" ]; then
+            echo '::error::Xcode 26.6 is unavailable on this runner.'
+            exit 1
+          fi
+          sudo xcode-select --switch "$developer"
+          uname -m
+          xcodebuild -version
       - name: Verify source inventory and record SHA-256
         run: |
           mkdir -p quick-results
