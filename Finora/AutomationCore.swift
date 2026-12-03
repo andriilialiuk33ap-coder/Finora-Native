@@ -234,7 +234,12 @@ func finamiWalletAmount(_ raw: String) -> (minor: Int64?, currency: String?) {
     guard currencies.count <= 1 else { return (nil, nil) }
     // A written sign may mean a refund, so a person decides.
     let signed = !(captureGroup(match, 1, in: text) + captureGroup(match, 3, in: text)).isEmpty
-    guard !signed, let minor = finamiAmountMinor(captureGroup(match, 4, in: text)), minor > 0 else { return (nil, currencies.first) }
+    let token = captureGroup(match, 4, in: text)
+    if token.contains(where: { $0.isWhitespace || $0 == "'" || $0 == "’" }) {
+        // Only genuine three-digit grouping; "1 2" must not become 12.
+        guard captureHas(#"^\d{1,3}(?:[ '’]\d{3})+(?:[.,]\d{1,2})?$"#, in: token) else { return (nil, currencies.first) }
+    }
+    guard !signed, let minor = finamiAmountMinor(token), minor > 0 else { return (nil, currencies.first) }
     return (minor, currencies.first)
 }
 // A hint is rebuilt from one amount and a known currency. The received text itself is never stored.

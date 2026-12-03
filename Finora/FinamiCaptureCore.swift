@@ -21,7 +21,7 @@ struct FinamiCaptureState {
     var ready: Ready? = nil
 }
 // Says what to check, in the order in which it blocks saving.
-func finamiCaptureReasons(_ e: CapturedPayment, state: FinamiCaptureState) -> [String] {
+func finamiCaptureReasons(_ e: CapturedPayment, state: FinamiCaptureState, autoEnabled: Bool? = nil) -> [String] {
     var reasons: [String] = []
     if state.duplicate { reasons.append(state.repeated ? "Повтор повідомлення" : "Можливий дублікат") }
     if e.amountMissing == true { reasons.append("Вкажи суму") }
@@ -32,6 +32,8 @@ func finamiCaptureReasons(_ e: CapturedPayment, state: FinamiCaptureState) -> [S
     if e.incoming { return ["Підтвердь тип надходження"] }
     if !e.clearPurchase { return ["Перевір статус і тип операції"] }
     if e.rules != CapturedPayment.currentRules { return ["Отримано попередньою версією, перевір"] }
+    if e.currency != "UAH" { return ["Валютна операція потребує підтвердження"] }
+    if autoEnabled == false { return ["Автоматичний запис вимкнено"] }
     return ["Готово до підтвердження"]
 }
 
@@ -103,6 +105,7 @@ struct FinamiCaptureBatch {
             let enabled = e.source == "Apple Pay" ? preferences.walletAuto : preferences.messageAuto
             // Events marked by the rules of an older build are never posted without a person.
             guard auto, enabled, e.rules == CapturedPayment.currentRules, e.currency == "UAH", e.clearPurchase, !e.incoming,
+                  e.amountMissing != true, e.currencyAssumed != true, e.directionUnknown != true, e.ambiguousCard != true,
                   !captureRepeatedMessage(e, handled: staged.captureMessageFingerprints ?? []) else { pending.append(e); continue }
             if identity == nil { identity = Self.index(staged) }
             guard identity?.candidates(e).isEmpty == true,

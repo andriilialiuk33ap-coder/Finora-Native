@@ -24,6 +24,28 @@ struct FinamiPayment: Identifiable {
     }
     var overdue:Bool { Calendar.current.startOfDay(for:date) < Calendar.current.startOfDay(for:Date()) }
 }
+/// Reference-home tile: unpaid subscription occurrences before the horizon, including overdue dates.
+/// Never add different currencies, and never return a partial sum as a complete one.
+func finamiReferenceSubscriptionTotals(_ payments: [FinamiPayment], before end: Date) -> [String: Int64]? {
+    guard FinamiRecurrence.valid(end) else { return nil }
+    var totals: [String: Int64] = [:]
+    var count = 0
+    for payment in payments where payment.subscription {
+        guard FinamiRecurrence.valid(payment.firstDate), payment.amount > 0 else { return nil }
+        guard payment.firstDate < end else { continue }
+        guard let rows = payment.occurrences(in: DateInterval(start: payment.firstDate, end: end)) else { return nil }
+        guard rows.count <= 100_000 - count else { return nil }
+        count += rows.count
+        for row in rows {
+            guard row.amount > 0 else { return nil }
+            let (sum, overflow) = (totals[payment.currency] ?? 0).addingReportingOverflow(row.amount)
+            guard !overflow else { return nil }
+            totals[payment.currency] = sum
+        }
+    }
+    return totals
+}
+
 /// One unpaid date of one payment.
 struct FinamiDuePayment {
     let payment: FinamiPayment

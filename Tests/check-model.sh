@@ -331,10 +331,10 @@ import Foundation
         quiet.automatic = .postponed
         await quiet.refreshCapturesInBackground(inbox:quietDir)
         let afterPostponed = try CaptureInbox.read(in:quietDir)
-        precondition(quiet.writes == 0 && afterPostponed == [quietEvent] && quiet.capturePending.isEmpty && quiet.captureWarning == nil && quiet.captureRetry == nil && !quiet.captureRefreshInProgress)
-        print("PASS: a postponed batch changes nothing and shows nothing")
+        precondition(quiet.writes == 0 && afterPostponed == [quietEvent] && quiet.capturePending.map(\.id) == [quietEvent.id] && quiet.captureWarning != nil && quiet.captureRetry == nil && !quiet.captureRefreshInProgress)
+        print("PASS: a postponed current batch is visible but never written")
         quiet.captureRefreshInProgress = true; quiet.refreshCaptures(inbox:quietDir)
-        precondition(quiet.writes == 0 && quiet.capturePending.isEmpty)
+        precondition(quiet.writes == 0 && quiet.capturePending.map(\.id) == [quietEvent.id])
         quiet.captureRefreshInProgress = false; quiet.automatic = .failed
         await quiet.refreshCapturesInBackground(inbox:quietDir)
         let afterFailed = try CaptureInbox.read(in:quietDir)
@@ -342,8 +342,7 @@ import Foundation
         quiet.automatic = nil
         await quiet.refreshCapturesInBackground(inbox:quietDir)
         precondition(quiet.writes == 0)
-        quiet.captureRetry = nil
-        await quiet.refreshCapturesInBackground(inbox:quietDir)
+        await quiet.refreshCapturesInBackground(inbox:quietDir, force:true)
         let afterSaved = try CaptureInbox.read(in:quietDir)
         precondition(quiet.writes == 1 && quiet.db.operations.count == 1 && afterSaved.isEmpty && quiet.capturePending.isEmpty && quiet.captureWarning == nil)
         print("PASS: a failed batch stays queued and waits, and a saved one leaves the queue")

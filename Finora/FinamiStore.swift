@@ -222,7 +222,7 @@ import UserNotifications
   @Published var captureWarning: String? = nil
   // Events whose answer is being saved. Their buttons wait.
   @Published var captureAnswering: Set<String> = []
-  var captureRefreshInProgress = false
+  @Published var captureRefreshInProgress = false
   // The queue and database version of a failed automatic save, and when the background timer may try again.
   var captureRetry: (queue: [String], version: UInt64, after: Date)? = nil
   // The last check that had nothing to save. The same queue and database can only give the same result.

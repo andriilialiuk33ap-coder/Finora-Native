@@ -23,6 +23,9 @@ struct FinamiReferenceHome: View {
     @State private var account: Account?
 
     private var masked: Bool { s.privacyPolicy.masksAggregates }
+    private var showsIncome: Bool { s.db.preferences?.showIncome == true }
+    private var showsExpenses: Bool { s.db.preferences?.showExpenses != false }
+    private var showsCharts: Bool { s.db.preferences?.noCharts == false }
     // Shown above in these designs. The user's other blocks follow below.
     private var extra: [DashboardItem] {
         items.filter { ![.ownFunds, .balance, .accounts, .recent, .categories, .budget, .subscriptions, .obligations, .review].contains($0.kind) }
@@ -69,9 +72,13 @@ struct FinamiReferenceHome: View {
     }
     /// "↓ +62 400 ₴   ↑ −28 450 ₴": income and spending of the month.
     private var monthFlow: String {
+        guard showsIncome || showsExpenses else { return "Показники приховано" }
         if masked { return "••••" }
         let metrics = FinamiDashboardMetrics(operations: monthOperations)
-        return "↓ +" + finamiShortMoney(metrics.income) + "   ↑ −" + finamiShortMoney(metrics.expense)
+        var parts: [String] = []
+        if showsIncome { parts.append("↓ +" + finamiShortMoney(metrics.income)) }
+        if showsExpenses { parts.append("↑ −" + finamiShortMoney(metrics.expense)) }
+        return parts.joined(separator: "   ")
     }
     private var budgetText: String {
         if masked { return "••••" }
@@ -79,13 +86,15 @@ struct FinamiReferenceHome: View {
         return finamiShare(max(0, limit.budget - limit.spent), of: limit.budget) + " вільно"
     }
     private var subscriptionsText: String {
-        let limit = Calendar.current.date(byAdding: .day, value: 30, to: today) ?? today
-        let payments = s.upcomingPayments.filter { $0.subscription && $0.date < limit }
-        if payments.isEmpty { return "Немає" }
-        if masked || payments.contains(where: { paymentMasked($0) }) { return "••••" }
-        let local = payments.filter { $0.currency == "UAH" }
-        if local.isEmpty { return "\(payments.count) на місяць" }
-        return finamiShortMoney(local.reduce(0) { $0 + $1.amount }) + "/міс"
+        if masked { return "••••" }
+        let calendar = Calendar.current
+        let start = calendar.startOfDay(for: today)
+        guard let limit = calendar.date(byAdding: .day, value: 30, to: start) else { return "Підсумок недоступний" }
+        let payments = s.upcomingPayments.filter { $0.subscription }
+        if payments.contains(where: { paymentMasked($0) }) { return "••••" }
+        guard let totals = finamiReferenceSubscriptionTotals(payments, before: limit) else { return "Підсумок недоступний" }
+        if totals.isEmpty { return "Немає" }
+        return totals.keys.sorted().compactMap { code in totals[code].map { finamiShortMoney($0, code) } }.joined(separator: " + ")
     }
 
     // MARK: Parts
@@ -171,10 +180,7 @@ struct FinamiReferenceHome: View {
     @ViewBuilder private func compactLayout(_ p: FinamiHomePalette) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             totalText("Баланс: " + total, size: .headline)
-            if !masked {
-                let metrics = FinamiDashboardMetrics(operations: monthOperations)
-                Text("Дохід " + finamiThousands(metrics.income, signed: true) + " · Витрати " + finamiThousands(-metrics.expense, signed: true)).font(.caption)
-            }
+            if showsIncome || showsExpenses { Text(monthFlow).font(.caption) }
         }
         .foregroundStyle(p.fill(1).ink).padding(12).frame(maxWidth: .infinity, alignment: .leading)
         .background(p.fill(1).color, in: RoundedRectangle(cornerRadius: 14))
@@ -206,12 +212,16 @@ struct FinamiReferenceHome: View {
                 ForEach(parts) { part in
                     HStack(spacing: 12) {
                         Text(part.title).font(.footnote).foregroundStyle(p.muted).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                        GeometryReader { geometry in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(p.track)
-                                Capsule().fill(p.fill(0).color).frame(width: max(6, geometry.size.width * CGFloat(part.amount) / CGFloat(largest)))
-                            }
-                        }.frame(width: 140, height: 8).accessibilityHidden(true)
+                        if showsCharts {
+                            GeometryReader { geometry in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(p.track)
+                                    Capsule().fill(p.fill(0).color).frame(width: max(6, geometry.size.width * CGFloat(part.amount) / CGFloat(largest)))
+                                }
+                            }.frame(width: 140, height: 8).accessibilityHidden(true)
+                        } else {
+                            Text(finamiShortMoney(part.amount)).font(.footnote).monospacedDigit()
+                        }
                     }
                     .frame(minHeight: 24)
                     .accessibilityElement(children: .ignore)
@@ -228,7 +238,7 @@ struct FinamiReferenceHome: View {
     private func smallTile(_ title: String, _ value: String, _ p: FinamiHomePalette, outlined: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             label(title, p)
-            Text(value).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+            Text(value).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(2).minimumScaleFactor(0.6)
         }
         .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(p.surface, in: RoundedRectangle(cornerRadius: 14))
@@ -246,7 +256,7 @@ struct FinamiReferenceHome: View {
         .accessibilityElement(children: .contain).accessibilityIdentifier("qa.ref.hero")
         LazyVGrid(columns: columns, spacing: 8) {
             smallTile("Бюджет", budgetText, p, outlined: true)
-            smallTile("Підписки", subscriptionsText, p, outlined: false)
+            smallTile("Підписки · 30 днів і борг", subscriptionsText, p, outlined: false)
         }
         operations(p, count: 4, dot: true)
     }
@@ -282,21 +292,25 @@ struct FinamiReferenceHome: View {
             .background(finamiPaletteColor(0x0F172A), in: RoundedRectangle(cornerRadius: 18))
             .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(p.line, lineWidth: 1).allowsHitTesting(false) }
             VStack(alignment: .leading, spacing: 6) {
-                Text("Потік").font(.footnote)
-                if masked { Text("••••").font(.title3.weight(.semibold)) }
+                Text(showsIncome && showsExpenses ? "Потік" : showsIncome ? "Доходи" : showsExpenses ? "Витрати" : "Показники").font(.footnote)
+                if !showsIncome && !showsExpenses { Text("Приховано").font(.title3.weight(.semibold)) }
+                else if masked { Text("••••").font(.title3.weight(.semibold)) }
                 else {
                     let metrics = FinamiDashboardMetrics(operations: monthOperations)
-                    Text(finamiThousands(metrics.income - metrics.expense, signed: true)).font(.title3.weight(.semibold)).monospacedDigit()
+                    let value = showsIncome && showsExpenses ? metrics.income - metrics.expense : showsIncome ? metrics.income : -metrics.expense
+                    Text(finamiThousands(value, signed: true)).font(.title3.weight(.semibold)).monospacedDigit()
                 }
             }
             .foregroundStyle(p.fill(1).ink).padding(14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(p.fill(1).color, in: RoundedRectangle(cornerRadius: 18))
             .accessibilityElement(children: .combine)
         }.fixedSize(horizontal: false, vertical: true)
-        box(p, radius: 18) {
-            label("Динаміка витрат по днях", p)
-            dayBars(p).padding(.top, 6)
-        }.accessibilityElement(children: .contain).accessibilityIdentifier("qa.ref.days")
+        if showsCharts && showsExpenses {
+            box(p, radius: 18) {
+                label("Динаміка витрат по днях", p)
+                dayBars(p).padding(.top, 6)
+            }.accessibilityElement(children: .contain).accessibilityIdentifier("qa.ref.days")
+        }
         HStack(alignment: .top, spacing: 8) {
             box(p, radius: 18) {
                 label("Топ категорія", p)

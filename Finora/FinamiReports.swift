@@ -435,7 +435,7 @@ struct FinamiReportReviewList: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(e.merchant.isEmpty ? (e.source == "Bank message" ? "Повідомлення банку" : e.source) : e.merchant).font(.subheadline.weight(.semibold))
                 Text((e.account.isEmpty ? "Рахунок не визначено" : s.accountName(e.account)) + " · " + e.date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
-                ForEach(finamiCaptureReasons(e, state: states[e.id] ?? .init()), id: \.self) { reasonLabel($0) }
+                ForEach(finamiCaptureReasons(e, state: states[e.id] ?? .init(), autoEnabled: e.source == "Apple Pay" ? (s.db.capturePreferences?.walletAuto ?? false) : (s.db.capturePreferences?.messageAuto ?? false)), id: \.self) { reasonLabel($0) }
             }.frame(maxWidth: .infinity, alignment: .leading)
             Text(inboxAmount(e)).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
         }.frame(minHeight: 44).contentShape(Rectangle())
@@ -464,7 +464,9 @@ struct FinamiReportReviewList: View {
                 }
             }
             if let warning = s.captureWarning { Text(warning).font(.caption).foregroundStyle(.orange) }
-            Button("Оновити чергу") { s.refreshCaptures(auto: false) }.accessibilityIdentifier("qa.inbox.refresh")
+            Button("Оновити чергу") { s.refreshCaptures(auto: false) }.disabled(s.captureRefreshInProgress).accessibilityIdentifier("qa.inbox.refresh")
+            Button("Повторити автоматичну обробку") { Task { await s.refreshCapturesInBackground(force: true) } }
+                .disabled(s.captureRefreshInProgress).accessibilityIdentifier("qa.inbox.retry")
         }
     }
     @ViewBuilder private var savedSection: some View {

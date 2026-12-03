@@ -43,7 +43,7 @@ for text in ["Оплата 100 грн; Магазин: Test", "Оплата ус
 }
 
 // Apple Pay: only the exact format is money.
-for text in ["not paid 125 UAH", "125 UAH (estimated)", "(125 UAH)", "125 UAH pending", "~125 UAH", "125 UAH?", "125.00 UAH x2", "declined 125 UAH", "+125 UAH", "paid 125", "Сума: 125,50 ₴"] {
+for text in ["1 2 UAH", "12 34 UAH", "1'2 UAH", "not paid 125 UAH", "125 UAH (estimated)", "(125 UAH)", "125 UAH pending", "~125 UAH", "125 UAH?", "125.00 UAH x2", "declined 125 UAH", "+125 UAH", "paid 125", "Сума: 125,50 ₴"] {
     let event = finamiWalletPayment(amount: text, merchant: "Shop", account: "card", currency: "UAH")
     check(event.amountMissing == true && event.minor == 0 && !event.clearPurchase, "Wallet text needs a person: " + text)
 }

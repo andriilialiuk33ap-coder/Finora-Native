@@ -41,15 +41,15 @@ import UserNotifications
     }
     // The timer reads files, prepares the batch, checks and saves it outside the UI actor. A scan or a batch prepared before
     // a database change is never applied. The next check starts again, and the events stay in the queue until then.
-    func refreshCapturesInBackground(inbox: URL? = nil) async {
+    func refreshCapturesInBackground(inbox: URL? = nil, force: Bool = false) async {
         guard storageHealthy, !loading, !Task.isCancelled, !captureRefreshInProgress else { return }
         captureRefreshInProgress = true
         defer { captureRefreshInProgress = false }
         let revision = databaseVersion, database = db, rate = currentRate
         // Both belong to exactly this database. After a failed save, the same queue can only fail again, so the timer waits.
         // A new payment, a saved change or opening Automation still tries again at once.
-        let failed = captureRetry.flatMap { $0.version == revision && Date() < $0.after ? $0.queue : nil }
-        let idle = captureIdle.flatMap { $0.version == revision ? $0 : nil }
+        let failed = force ? nil : captureRetry.flatMap { $0.version == revision && Date() < $0.after ? $0.queue : nil }
+        let idle = force ? nil : captureIdle.flatMap { $0.version == revision ? $0 : nil }
         do {
             let (dir, scan, prepared) = try await Task.detached(priority: .utility) { () throws -> (URL, CaptureInbox.Scan, FinamiCaptureBatch?) in
                 let dir = try (inbox ?? CaptureInbox.folder())
@@ -69,8 +69,12 @@ import UserNotifications
                 switch await saveAutomatically(batch.staged, expectedVersion: revision) {
                 case .saved: break
                 case .failed: saved = false
-                // The whole batch is old, including its list for review.
-                case .postponed: return
+                // A busy writer can postpone even a current batch. Keep it visible, without publishing
+                // uncommitted operations or removing queue files. Never publish a stale or cancelled scan.
+                case .postponed:
+                    guard !Task.isCancelled, storageHealthy, !loading, revision == databaseVersion else { return }
+                    showCaptures(batch.pending + batch.accepted, warnings: batch.warnings + ["Запис відкладено: сховище зайняте. Події залишилися у черзі."])
+                    return
                 }
             }
             // Also after a cancellation: the saved events must leave the queue.
@@ -303,6 +307,10 @@ struct AutomationCenter: View {
             Text(FinamiWalletAttemptStatus.display(lastWalletStatus)).font(.caption)
             NavigationLink("Журнал викликів Apple Pay") { FinamiAttemptJournalView.wallet }
             LabeledContent("Очікують перевірки", value: String(s.capturePending.count))
+            if let warning = s.captureWarning { Text(warning).font(.caption).foregroundStyle(.orange) }
+            Button("Повторити обробку вхідних") { Task { await s.refreshCapturesInBackground(force: true) } }
+                .disabled(s.captureRefreshInProgress).accessibilityIdentifier("qa.automation.retry")
+            Text("Повтор обробляє лише збережені події за чинними правилами. Якщо останній виклик Apple Pay не оновився, перевір тригер у Командах; Finami не може отримати платежі, які Команди не передали.").font(.caption).foregroundStyle(.secondary)
             LabeledContent("Остання фонова обробка", value: stamp(lastBackgroundCapture))
             if !backgroundSchedule.isEmpty { Text(backgroundSchedule == "requested" ? "Фонове оновлення запитано. Час запуску визначає iOS." : "Фонове оновлення недоступне або запит відхилено. Черга збережена.").font(.caption).foregroundStyle(.secondary) }
             Button("Запросити фонове оновлення") { FinamiCaptureBackground.schedule() }
