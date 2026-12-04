@@ -104,6 +104,17 @@ enum FinamiQAFixtures {
             let event = CapturedPayment(id: "00000000-0000-4000-8000-000000000068", account: "qa-inbox-card", currency: "UAH", minor: 12345, merchant: "QA Inbox Shop", source: "Apple Pay", incoming: false, clearPurchase: true)
             try CaptureInbox.enqueue(event, in: CaptureInbox.folder())
           }
+          if ProcessInfo.processInfo.arguments.contains("--finami-qa-inbox-saved-category-fixture") {
+            loaded.accounts.append(Account(id: "qa-saved-category-card", name: "QA Saved Capture Card", opening: 100000))
+            var operation = Operation(id: "qa-saved-inbox-category", kind: .expense, amount: 12345,
+                                      category: "Без категорії", note: "QA Saved Inbox Shop", account: "qa-saved-category-card")
+            operation.captureSource = "Apple Pay"
+            operation.sourceMinor = operation.amount
+            operation.entryCurrency = "UAH"
+            operation.originalAmount = operation.amount
+            operation.originalCurrency = "UAH"
+            loaded.operations = [operation]
+          }
           if ProcessInfo.processInfo.arguments.contains("--finami-qa-home-review-fixture") {
             loaded.accounts.append(Account(id:"qa-review-account",name:"QA Review"))
             loaded.operations = [

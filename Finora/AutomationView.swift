@@ -493,6 +493,14 @@ struct CaptureReview: View {
             if chosenIncoming == nil { Text("У повідомленні не вказано напрям. Звір його з банком.").font(.caption).foregroundStyle(.orange) }
         }
     }
+    private func categorySelection(automatic: String) -> some View {
+        let options = [FinamiSelectionOption(id: "", title: "Автоматично: " + automatic, icon: "sparkles")] + categories.map {
+            FinamiSelectionOption(id: $0, title: $0, icon: finamiCategoryDisplayIcon($0, kind: kind))
+        }
+        return FinamiOperationSelection(title: "Категорія", identifier: "qa.capture.category",
+            groups: [FinamiSelectionGroup(id: "categories", title: "", options: options)],
+            selection: $category, searchable: true, navigate: true)
+    }
     var body: some View {
         let reviewCandidates = s.captureReviewCandidates(selectedEvent)
         let similar = Set(reviewCandidates.map { FinamiSimilarRecord($0) })
@@ -529,7 +537,7 @@ struct CaptureReview: View {
                 }
                 if let o=s.capturedOperation(selectedEvent,kind:kind) {
                     if kind.isReportCategory {
-                        Picker("Категорія", selection: $category) { Text("Автоматично: " + o.category).tag(""); ForEach(categories, id: \.self) { Text($0).tag($0) } }
+                        categorySelection(automatic: o.category)
                         if category.isEmpty, let reason = s.categoryReason(event.merchant, kind: kind) { Text(reason).font(.caption).foregroundStyle(.secondary) }
                         if !event.merchant.isEmpty { Toggle("Запам’ятати категорію продавця", isOn: $remember) }
                     }
@@ -540,7 +548,7 @@ struct CaptureReview: View {
                 learningRows
                 Button("Зберегти операцію"){confirm=true}.disabled(!complete || s.capturedOperation(selectedEvent,kind:kind)==nil || (duplicate && !separate))
                 Button("Відхилити подію",role:.destructive){discard=true}
-            }.finamiSaving(saving).finamiPage().navigationTitle("Перевірка платежу").navigationBarTitleDisplayMode(.inline)
+            }.accessibilityIdentifier("qa.capture.scroll").finamiSaving(saving).finamiPage().navigationTitle("Перевірка платежу").navigationBarTitleDisplayMode(.inline)
                 .toolbar{ToolbarItem(placement:.cancellationAction){Button("Закрити"){dismiss()}.disabled(saving)}}
                 .interactiveDismissDisabled(saving)
                 .onAppear(perform: prepare).onChange(of: kind) { value in category = hint?.kind == value ? hint?.category ?? "" : ""; receiptTreatment = .pending }.onChange(of: category) { value in if kind == .receipt { receiptTreatment = FinamiReceiptTreatment.suggestion(value) } }.onChange(of: accountID) { _ in clearAccepted() }

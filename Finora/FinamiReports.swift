@@ -494,7 +494,7 @@ struct FinamiReportReviewList: View {
             .onChange(of: s.databaseVersion) { _ in refreshStates() }
             .sheet(item: $reviewSheet) { item in
                 switch item {
-                case .operation(let operation): OpEditor(.saved(operation))
+                case .operation(let operation): OpEditor(.saved(operation), categoryNavigation: true)
                 case .incoming(let event): CaptureReview(event: event)
                 }
             }

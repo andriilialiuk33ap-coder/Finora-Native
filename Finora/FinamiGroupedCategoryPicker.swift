@@ -7,6 +7,7 @@ struct FinamiGroupedCategoryPicker: View {
     let selection: String
     let choose: (String) -> Void
     var kind: Kind = .expense
+    var navigate = false
     var body: some View {
         let grouped = FinamiCategoryHierarchy.sections(categories, parents: parents)
         let groups = grouped.map { group in
@@ -15,6 +16,6 @@ struct FinamiGroupedCategoryPicker: View {
             })
         }
         let selectedGroup = FinamiCategoryHierarchy.group(selection, parents: parents)
-        FinamiOperationSelection(title: "Категорія", identifier: "qa.editor.category", groups: groups, selection: Binding(get: { selection }, set: { value in if categories.contains(value) { choose(value) } }), searchable: true, selectionLabel: selectedGroup == selection ? selection : selectedGroup + " / " + selection)
+        FinamiOperationSelection(title: "Категорія", identifier: "qa.editor.category", groups: groups, selection: Binding(get: { selection }, set: { value in if categories.contains(value) { choose(value) } }), searchable: true, selectionLabel: selectedGroup == selection ? selection : selectedGroup + " / " + selection, navigate: navigate)
     }
 }

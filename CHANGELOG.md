@@ -1,3 +1,10 @@
+# Build 128 — Inbox category navigation
+
+- Owner reports that category selection flashes but does not open from the saved-operation clarification editor. The source has a row-attached sheet inside a modal editor; the new-event path used a system Picker. For these two review paths use a searchable NavigationLink destination inside the existing NavigationStack instead of another sheet. This is a targeted mitigation; the device-specific presentation failure is not yet reproduced in Xcode.
+- Preserve the current draft, category identity, category grouping and automatic suggestion; cancellation never writes the selection. Other operation selectors retain their existing sheet path. No ledger, import parsing, privacy policy or database schema changes.
+- Extend the existing incoming-event UI scenario to check selection and cancellation; add a saved-operation fixture and scenario for category selection, cancellation, save and persistence after restart (56 UI scenarios). Keep the B127 Runner Choice and 300-minute timeout and the strict IPA gate.
+- Local validation: seven edited Swift files parsed; B127 subscription and source-policy suite passed. Xcode build and new UI scenarios remain unverified.
+
 ## B127 CI — extended simulator job timeout
 
 - Increase the simulator job limit from 110 to 300 minutes to allow serial XCUITest, diagnostics and tested IPA packaging on slower runners. The reported cancellation is consistent with the prior limit but cannot be attributed conclusively from a screenshot alone.

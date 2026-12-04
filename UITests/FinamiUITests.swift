@@ -8,6 +8,7 @@ final class FinamiUITests: XCTestCase {
         app.launchArguments = ["--finami-qa", "--finami-qa-reset"]
         let fixtures = ["testHiddenSubscriptionFromSearch":"--finami-qa-hidden-subscription-fixture",
                         "testIncomingOperationsFromJournal":"--finami-qa-inbox-fixture",
+                        "testInboxSavedCategoryCanBeSelectedAndPersisted":"--finami-qa-inbox-saved-category-fixture",
                         "testHomeReviewOpensMatchingOperations":"--finami-qa-home-review-fixture",
                         "testHomeAccountTemplateAndRightPersist":"--finami-qa-home-accounts-fixture",
                         "testAllUpcomingPaymentsAndArchive":"--finami-qa-upcoming-fixture",
@@ -1027,6 +1028,20 @@ final class FinamiUITests: XCTestCase {
             XCTFail("Incoming event did not open its review"); return
         }
         visible(app.staticTexts["QA Inbox Shop"])
+        // A new event must keep its review open when a category is chosen or cancelled.
+        let category = app.descendants(matching: .any).matching(identifier: "qa.capture.category").firstMatch
+        revealControl(category, title: "Перевірка платежу", scrollID: "qa.capture.scroll", collection: true)
+        category.tap()
+        visible(app.navigationBars["Категорія"])
+        visible(app.textFields["qa.capture.category.search"])
+        let taxi = app.buttons["qa.capture.category.option.🚕 Таксі"]
+        revealSelectionOption(taxi, title: "Категорія", identifier: "qa.capture.category"); taxi.tap()
+        revealControl(category, title: "Перевірка платежу", scrollID: "qa.capture.scroll", collection: true)
+        awaitValue(category, "🚕 Таксі")
+        category.tap(); visible(app.navigationBars["Категорія"])
+        app.buttons["qa.capture.category.cancel"].tap()
+        revealControl(category, title: "Перевірка платежу", scrollID: "qa.capture.scroll", collection: true)
+        awaitValue(category, "🚕 Таксі")
         let discard = app.buttons["Відхилити подію"]
         for _ in 0..<8 { if discard.exists && discard.isHittable { break }; app.swipeUp() }
         visible(discard); discard.tap()
@@ -1035,6 +1050,36 @@ final class FinamiUITests: XCTestCase {
         visible(app.navigationBars["Вхідні операції"])
         XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: event)], timeout: 15) == .completed)
         capture("operations-inbox-resolved")
+    }
+    func testInboxSavedCategoryCanBeSelectedAndPersisted() {
+        tabButton("Операції").tap()
+        let inbox = app.descendants(matching: .any).matching(identifier: "qa.operations.inbox").firstMatch
+        for _ in 0..<8 { if inbox.exists && inbox.isHittable { break }; app.swipeUp() }
+        visible(inbox); awaitValue(inbox, "1"); inbox.tap()
+        visible(app.navigationBars["Вхідні операції"])
+        let saved = app.buttons["qa.review.operation.qa-saved-inbox-category"]
+        visible(saved); saved.tap()
+        let category = app.descendants(matching: .any).matching(identifier: "qa.editor.category").firstMatch
+        revealEditorControl(category); awaitValue(category, "Без категорії"); category.tap()
+        visible(app.navigationBars["Категорія"])
+        visible(app.textFields["qa.editor.category.search"])
+        app.buttons["qa.editor.category.cancel"].tap()
+        revealEditorControl(category); awaitValue(category, "Без категорії"); category.tap()
+        let taxi = app.buttons["qa.editor.category.option.🚕 Таксі"]
+        revealSelectionOption(taxi, title: "Категорія", identifier: "qa.editor.category"); taxi.tap()
+        revealEditorControl(category); awaitValue(category, "Транспорт / 🚕 Таксі")
+        let save = app.navigationBars["Операція"].buttons["Зберегти"]
+        visible(save); XCTAssertTrue(save.isEnabled); save.tap()
+        visible(app.navigationBars["Вхідні операції"])
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: saved)], timeout: 15), .completed)
+        // Relaunch without resetting the fixture. The exact operation must still exist and have the selected category.
+        app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch()
+        visible(tabButton("Операції")); tabButton("Операції").tap()
+        let record = app.buttons["qa.operations.record.qa-saved-inbox-category"]
+        for _ in 0..<12 { if record.exists && record.isHittable { break }; app.swipeUp() }
+        visible(record); record.tap()
+        revealEditorControl(category); awaitValue(category, "Транспорт / 🚕 Таксі")
+        capture("inbox-saved-category-persisted")
     }
     func testHomeReviewOpensMatchingOperations() {
         let open = app.descendants(matching: .any).matching(identifier: "qa.dashboard.review.open").firstMatch

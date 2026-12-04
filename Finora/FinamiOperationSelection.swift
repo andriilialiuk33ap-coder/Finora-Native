@@ -20,9 +20,9 @@ struct FinamiSelectionGroup<Value: Hashable>: Identifiable {
     let options: [FinamiSelectionOption<Value>]
 }
 
+// Review editors already live in a NavigationStack inside a modal. Use a push there
+// rather than asking a lazy Form row to present a second sheet.
 struct FinamiOperationSelection<Value: Hashable>: View {
-    @EnvironmentObject private var s: Store
-    @Environment(\.dynamicTypeSize) private var typeSize
     let title: String
     let identifier: String
     let groups: [FinamiSelectionGroup<Value>]
@@ -30,12 +30,60 @@ struct FinamiOperationSelection<Value: Hashable>: View {
     var searchable = false
     var selectionLabel: String? = nil
     var emptyLabel = "Вибрати"
+    var navigate = false
     @State private var showing = false
-    @State private var query = ""
 
     private var selectedTitle: String {
         selectionLabel ?? groups.lazy.flatMap { $0.options }.first(where: { $0.id == selection })?.title ?? emptyLabel
     }
+    @ViewBuilder var body: some View {
+        if navigate {
+            NavigationLink { page } label: { triggerLabel(showChevron: false) }
+                .accessibilityLabel(title)
+                .accessibilityValue(selectedTitle)
+                .accessibilityIdentifier(identifier)
+        } else {
+            Button { showing = true } label: { triggerLabel(showChevron: true) }
+                .buttonStyle(.plain)
+                .accessibilityLabel(title)
+                .accessibilityValue(selectedTitle)
+                .accessibilityIdentifier(identifier)
+                .sheet(isPresented: $showing) {
+                    NavigationStack { page }.finamiSheetStyle(large: searchable)
+                }
+        }
+    }
+    private func triggerLabel(showChevron: Bool) -> some View {
+        HStack(spacing: 8) {
+            Text(title).foregroundStyle(.primary)
+            Spacer(minLength: 8)
+            Text(selectedTitle).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+            if showChevron {
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            }
+        }.frame(minHeight: 44).contentShape(Rectangle())
+    }
+    private var page: some View {
+        FinamiSelectionPage(title: title, identifier: identifier, groups: groups,
+                            selection: $selection, searchable: searchable, pushed: navigate,
+                            closeSheet: navigate ? nil : { showing = false })
+    }
+}
+
+// The destination owns search and dismiss, not the row underneath it. Popping a
+// category page returns to the same draft; cancellation never writes its binding.
+private struct FinamiSelectionPage<Value: Hashable>: View {
+    @EnvironmentObject private var s: Store
+    @Environment(\.dismiss) private var dismiss
+    let title: String
+    let identifier: String
+    let groups: [FinamiSelectionGroup<Value>]
+    @Binding var selection: Value
+    let searchable: Bool
+    let pushed: Bool
+    let closeSheet: (() -> Void)?
+    @State private var query = ""
+
     private var filtered: [FinamiSelectionGroup<Value>] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return groups }
@@ -44,44 +92,22 @@ struct FinamiOperationSelection<Value: Hashable>: View {
             return rows.isEmpty ? nil : FinamiSelectionGroup(id: group.id, title: group.title, options: rows)
         }
     }
+    private func close() {
+        if let closeSheet { closeSheet() } else { dismiss() }
+    }
     var body: some View {
-        trigger.sheet(isPresented: $showing) { sheetContent }
-    }
-
-    private var trigger: some View {
-        Button(action: open) {
-            HStack(spacing: 8) {
-                Text(title).foregroundStyle(.primary)
-                Spacer(minLength: 8)
-                Text(selectedTitle).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            }.frame(minHeight: 44).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .accessibilityValue(selectedTitle)
-        .accessibilityIdentifier(identifier)
-    }
-
-    private func open() { query = ""; showing = true }
-    private func close() { showing = false }
-
-    private var sheetContent: some View {
-        NavigationStack {
-            ScrollView { results }
-                .accessibilityIdentifier(identifier + ".scroll")
-                .background(finamiScreenBackground(s.db.preferences))
-                .finamiPage().navigationTitle(title)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Скасувати", action: close).accessibilityIdentifier(identifier + ".cancel")
-                    }
+        ScrollView { results }
+            .accessibilityIdentifier(identifier + ".scroll")
+            .background(finamiScreenBackground(s.db.preferences))
+            .finamiPage().navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarBackButtonHidden(pushed)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Скасувати", action: close).accessibilityIdentifier(identifier + ".cancel")
                 }
-        }
-        .finamiSheetStyle(large: searchable)
+            }
     }
-
     private var results: some View {
         let visible = filtered
         let isEmpty = visible.allSatisfy { $0.options.isEmpty }
@@ -94,14 +120,12 @@ struct FinamiOperationSelection<Value: Hashable>: View {
             ForEach(visible) { group in groupRows(group) }
         }.padding()
     }
-
     @ViewBuilder private func groupRows(_ group: FinamiSelectionGroup<Value>) -> some View {
         if !group.title.isEmpty {
             Text(group.title).font(.headline).padding(.top, 6).accessibilityAddTraits(.isHeader)
         }
         ForEach(group.options) { option in optionButton(option) }
     }
-
     private func optionButton(_ option: FinamiSelectionOption<Value>) -> some View {
         let selected: Bool = selection == option.id
         let rowID: String = identifier + ".option." + String(describing: option.id)

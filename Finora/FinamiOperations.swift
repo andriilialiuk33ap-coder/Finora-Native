@@ -118,7 +118,7 @@ struct Operations: View {
     let style = s.db.preferences?.designStyle(for: "operations")
     return LazyVStack(spacing: style == "merchantCards" ? 6 : 0) {
       ForEach(values) { o in
-        Button { edit = .saved(o) } label: { OperationRow(o: o).padding(.vertical, style == "compactLedger" ? 4 : s.db.preferences?.modernCompactSpacing == true ? 7 : 12).padding(.horizontal, 12).contentShape(Rectangle()) }.buttonStyle(.plain)
+        Button { edit = .saved(o) } label: { OperationRow(o: o).padding(.vertical, style == "compactLedger" ? 4 : s.db.preferences?.modernCompactSpacing == true ? 7 : 12).padding(.horizontal, 12).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityIdentifier("qa.operations.record." + o.id)
           .contextMenu {
             if let draft = FinamiRepeatDraft.make(o, accounts: s.db.accounts, masked: s.privateAmounts) {
               Button { edit = .new(draft) } label: { Label("Повторити операцію", systemImage: "doc.on.doc") }
@@ -312,10 +312,12 @@ struct OpEditor: View {
     linkedPaymentID.isEmpty || (editorChoice != .withdrawal && linkedRecord == nil && finamiPaymentDebitKind(o.kind) && selectedPayment.map { p in if let amount=nativeAmount { return amount > 0 && (p.kind == "Розстрочка" ? amount <= (p.remaining ?? 0) : amount == p.amount) };return false } == true && o.date <= Date() && similarPayments.isSubset(of: acceptedSimilar))
   }
   private let preserveAccount: Bool
+  private let categoryNavigation: Bool
   @State private var conflicts: FinamiEditConflictGuard<Operation>
-  init(_ edit: FinamiEdit<Operation>, preserveAccount: Bool = false) {
+  init(_ edit: FinamiEdit<Operation>, preserveAccount: Bool = false, categoryNavigation: Bool = false) {
     let original = edit.record
     self.preserveAccount = preserveAccount
+    self.categoryNavigation = categoryNavigation
     _conflicts = State(initialValue: FinamiEditConflictGuard(edit))
     _o = State(initialValue: original)
     bankIncoming = (original.sourceBank != nil || original.captureSource != nil || original.scanFingerprint != nil) && original.kind != .transfer ? original.kind.incoming : nil
@@ -498,9 +500,9 @@ struct OpEditor: View {
       if let n=received, !o.destination.isEmpty { LabeledContent("Зарахувати",value:s.operationAmountsMasked(o) ? "••••" : currencyMoney(n,destinationCode)) }
     } else if o.kind.isReportCategory {
       if o.kind == .expense || o.kind == .refund {
-        FinamiGroupedCategoryPicker(categories: categories, parents: s.db.categoryParents ?? [:], selection: o.category, choose: selectCategory, kind: o.kind)
+        FinamiGroupedCategoryPicker(categories: categories, parents: s.db.categoryParents ?? [:], selection: o.category, choose: selectCategory, kind: o.kind, navigate: categoryNavigation)
       } else {
-        FinamiOperationSelection(title: "Категорія", identifier: "qa.editor.category", groups: [FinamiSelectionGroup(id: "categories", title: "", options: categories.map { FinamiSelectionOption(id: $0, title: $0, icon: finamiCategoryDisplayIcon($0, kind: o.kind)) })], selection: Binding(get: { o.category }, set: { selectCategory($0) }), searchable: true)
+        FinamiOperationSelection(title: "Категорія", identifier: "qa.editor.category", groups: [FinamiSelectionGroup(id: "categories", title: "", options: categories.map { FinamiSelectionOption(id: $0, title: $0, icon: finamiCategoryDisplayIcon($0, kind: o.kind)) })], selection: Binding(get: { o.category }, set: { selectCategory($0) }), searchable: true, navigate: categoryNavigation)
       }
       if editorStyle != "original" && editorStyle != "minimal" {
         let allowed = Set(categories)
