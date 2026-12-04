@@ -66,3 +66,7 @@ bash Tests/check-build126.sh
 bash Tests/check-build127.sh
 
 bash Tests/check-build129.sh
+
+bash Tests/check-build130.sh
+
+bash Tests/check-build131.sh

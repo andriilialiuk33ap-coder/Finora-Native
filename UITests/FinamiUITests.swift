@@ -203,6 +203,31 @@ final class FinamiUITests: XCTestCase {
             capture("design-adopted-" + key)
         }
     }
+    func testB131StudioHomes() {
+        let designs = [("ivoryLedger", "Ivory Ledger"), ("nordicSlate", "Nordic Slate"), ("metroGlass", "Metro Glass"), ("inkBalance", "Ink Balance"),
+                       ("studioOrbit", "Studio Orbit"), ("studioPulse", "Studio Pulse"), ("studioAtlas", "Studio Atlas"), ("studioPrism", "Studio Prism")]
+        for (key, name) in designs {
+            launchConcept(key)
+            visible(homeElement("qa.home.design." + name))
+            visible(homeElement("qa.studio.scroll"))
+            let add = app.buttons["qa.concept.add"]
+            visible(add)
+            XCTAssertGreaterThanOrEqual(add.frame.height, 43.5)
+            XCTAssertTrue(app.windows.firstMatch.frame.contains(add.frame))
+            capture("b131-" + key + "-home")
+            if key == "ivoryLedger" || key == "studioOrbit" {
+                let eye = app.buttons["qa.amounts.toggle"]
+                visible(eye); eye.tap(); awaitValue(eye, "Приховано")
+                XCTAssertTrue(homeElement("qa.home.total").label.contains("••••"))
+                eye.tap(); awaitValue(eye, "Показано")
+                let accounts = key == "studioOrbit" ? app.buttons["qa.studio.accounts.open"] : tabButton("Рахунки")
+                visible(accounts); accounts.tap(); visible(app.navigationBars["Рахунки"]); capture("b131-" + key + "-accounts")
+                tabButton("Операції").tap(); visible(app.navigationBars["Операції"]); capture("b131-" + key + "-operations")
+                tabButton("Звіти").tap(); visible(app.navigationBars["Звіти"]); capture("b131-" + key + "-reports")
+                tabButton("Ще").tap(); visible(app.navigationBars["Ще"]); capture("b131-" + key + "-more")
+            }
+        }
+    }
     func testModuleHomeDesigns() {
         for (key, name) in [("mosaic", "Mosaic"), ("heat", "Heat Map"), ("levels", "Levels"), ("split", "Now and Later")] {
             launchConcept(key)
@@ -1323,6 +1348,8 @@ final class FinamiUITests: XCTestCase {
         let more = tabButton("Ще"); visible(more); more.tap()
         let open = app.descendants(matching:.any).matching(identifier:"qa.recurring.open").firstMatch
         visible(open); open.tap()
+        let suggestions = app.descendants(matching: .any).matching(identifier: "qa.recurring.suggestions").firstMatch
+        visible(suggestions); suggestions.tap()
         visible(app.staticTexts["QA Streaming"])
         let accept = app.buttons["qa.recurring.accept"]; visible(accept); accept.tap()
         let add = app.alerts.buttons["Додати"]; visible(add); add.tap()
