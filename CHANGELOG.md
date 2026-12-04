@@ -1,3 +1,10 @@
+# Build 131 — CI accessibility fix (same build number)
+
+- GitHub Actions run log 128021455119: Xcode 26.6 ARM64 simulator build and financial regression passed; 54 of 57 XCUITest passed. IPA correctly blocked. `testB131StudioHomes` measured the add button's accessibility frame height at 14 pt; category persistence and installment confirmation tests failed requesting hit points for off-screen elements.
+- Give Clarity header add/accounts buttons explicitly rendered 46 × 46 pt surfaces; Finance Studio dock add uses a 48 pt circle and rectangular hit region. Keep the visual series, actions and navigation unchanged. Strengthen the eight-design UI scenario to check both dimensions, actual tap and quick-action presentation.
+- Identify the category collection and payment form explicitly. Use viewport-aware scrolling rather than application-wide swipes and querying off-screen hittability. Category persistence requires a real visible text frame both before and after relaunch, not tappability of a static label. Payment confirmation still requires an enabled button, actual tap and persistence after relaunch. All 57 UI scenarios and strict IPA gate retained.
+- Local syntax and source-policy checks; Xcode rerun is required to verify accessibility frames and the two viewport fixes. No financial model, ledger, privacy or import changes. ARM/Intel choice and 300-minute timeout retained.
+
 # Build 131 — Clarity & Finance Studio
 
 - Implement eight new selectable home compositions in two series: Ivory Ledger, Nordic Slate, Metro Glass, Ink Balance; Studio Orbit, Studio Pulse, Studio Atlas, Studio Prism. Use the approved ivory/gold and navy/cyan boards as anchors; adapt the other six layouts from the design brief. Real financial values use existing Store and Cash Flow; sample values are gallery-only. Preserve previous designs and Original; no new automatic migration.

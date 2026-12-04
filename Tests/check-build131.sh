@@ -47,4 +47,22 @@ assert 's.change' not in core and '48 520' not in core and '1 240' not in core
 print('PASS: live home is read-only and sample data is thumbnail-only')
 assert 'testB131StudioHomes' in read('UITests/FinamiUITests.swift') and 'FinamiStudioTokens' in read('FinamiWidgets/FinamiWidgets.swift')
 print('PASS: UI scenario and shared widget tokens')
+ui_tests=read('UITests/FinamiUITests.swift')
+header=core.split('private func headerButton(')[1].split('private var capitalValue')[0]
+assert 'RoundedRectangle(cornerRadius: 12).fill(p.surface)' in header and '.frame(width: 46, height: 46)' in header and '.contentShape(Rectangle())' in header
+assert 'label: { headerButton("plus", p) }' in header and 'label: { headerButton("wallet.pass", p) }' in header
+studio_dock=dock.split('private func studioDock(')[1].split('private var dock:')[0]
+assert 'Circle().fill(accent)' in studio_dock and '.frame(width: 48, height: 48)' in studio_dock and '.contentShape(Rectangle())' in studio_dock
+print('PASS: studio add and accounts controls have explicit rendered hit surfaces')
+scenario=ui_tests.split('func testB131StudioHomes()')[1].split('func testModuleHomeDesigns()')[0]
+assert 'add.frame.width, 43.5' in scenario and 'add.frame.height, 43.5' in scenario and 'add.isHittable' in scenario and 'add.tap()' in scenario and 'qa.concept.add.manual' in scenario
+print('PASS: studio hit target assertions and actual quick-action opening retained')
+assert 'qa.categories.scroll' in read('Finora/FinamiPlanningViews.swift') and 'qa.payment.scroll' in read('Finora/FinamiPayments.swift')
+assert ui_tests.count('scrollID: "qa.categories.scroll", collection: true, showsDock: true, requiresHit: false') == 2
+assert 'revealControl(confirm, title: "Записати оплату", scrollID: "qa.payment.scroll", collection: true)' in ui_tests
+assert 'XCTAssertTrue(confirm.isEnabled);confirm.tap()' in ui_tests and 'payment-operation-persisted' in ui_tests and 'category-persisted' in ui_tests
+print('PASS: named viewport checks preserve payment and category persistence assertions')
+viewport=ui_tests.split('private func revealControl(')[1].split('func testAppearanceSheetsSelectionAndPersistence')[0]
+assert '!row.isNull && !row.isInfinite && !row.isEmpty' in viewport and 'if !requiresHit || element.isHittable' in viewport
+print('PASS: viewport checks reject empty frames before requesting hit points')
 PY

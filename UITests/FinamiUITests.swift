@@ -213,8 +213,15 @@ final class FinamiUITests: XCTestCase {
             let add = app.buttons["qa.concept.add"]
             visible(add)
             XCTAssertGreaterThanOrEqual(add.frame.height, 43.5)
+            XCTAssertGreaterThanOrEqual(add.frame.width, 43.5)
             XCTAssertTrue(app.windows.firstMatch.frame.contains(add.frame))
+            XCTAssertTrue(add.isHittable)
             capture("b131-" + key + "-home")
+            add.tap()
+            visible(app.buttons["qa.concept.add.manual"])
+            let cancel = app.navigationBars["Швидка дія"].buttons["Скасувати"]
+            visible(cancel); cancel.tap()
+            visible(homeElement("qa.home.design." + name))
             if key == "ivoryLedger" || key == "studioOrbit" {
                 let eye = app.buttons["qa.amounts.toggle"]
                 visible(eye); eye.tap(); awaitValue(eye, "Приховано")
@@ -717,7 +724,7 @@ final class FinamiUITests: XCTestCase {
     private func revealSelectionOption(_ element: XCUIElement, title: String, identifier: String, file: StaticString = #filePath, line: UInt = #line) {
         revealControl(element, title: title, scrollID: identifier + ".scroll", collection: false, file: file, line: line)
     }
-    private func revealControl(_ element: XCUIElement, title: String, scrollID: String, collection: Bool, showsDock: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
+    private func revealControl(_ element: XCUIElement, title: String, scrollID: String, collection: Bool, showsDock: Bool = false, requiresHit: Bool = true, file: StaticString = #filePath, line: UInt = #line) {
         let bar = app.navigationBars[title]
         visible(bar, file: file, line: line)
         let scroll = collection ? app.collectionViews[scrollID] : app.scrollViews[scrollID]
@@ -737,10 +744,14 @@ final class FinamiUITests: XCTestCase {
             if keyboard.exists && keyboard.frame.intersects(frame) { bottom = min(bottom, keyboard.frame.minY - 8) }
             guard bottom - top > 60, frame.width > 0 else { break }
             let row = element.exists ? element.frame : .null
-            if !row.isNull && row.minY >= top && row.maxY <= bottom && element.isHittable { return }
+            // A lazy collection can expose an off-screen element with an empty frame.
+            // Never ask XCTest for a hit point until its actual frame is inside the viewport.
+            if !row.isNull && !row.isInfinite && !row.isEmpty && row.minY >= top && row.maxY <= bottom && row.maxX > max(frame.minX, window.minX) && row.minX < min(frame.maxX, window.maxX) {
+                if !requiresHit || element.isHittable { return }
+            }
             let up: Bool
-            if !row.isNull && row.midY < (top + bottom) / 2 { up = false }
-            else if !row.isNull { up = true }
+            if !row.isNull && !row.isInfinite && !row.isEmpty && row.midY < (top + bottom) / 2 { up = false }
+            else if !row.isNull && !row.isInfinite && !row.isEmpty { up = true }
             else { up = attempt < 24 }
             let startY = top + (bottom - top) * (up ? 0.78 : 0.22)
             let endY = top + (bottom - top) * (up ? 0.22 : 0.78)
@@ -1219,7 +1230,7 @@ final class FinamiUITests: XCTestCase {
         let mode = app.descendants(matching:.any).matching(identifier:"qa.payment.mode").firstMatch
         visible(mode);mode.tap();let new=app.buttons["Створити списання"];visible(new);new.tap()
         let confirm=app.buttons["qa.payment.confirm"]
-        for _ in 0..<8 { if confirm.exists && confirm.isHittable {break};app.swipeUp() }
+        revealControl(confirm, title: "Записати оплату", scrollID: "qa.payment.scroll", collection: true)
         visible(confirm);XCTAssertTrue(confirm.isEnabled);confirm.tap()
         visible(app.navigationBars["Розстрочка"])
         capture("payment-saved")
@@ -1284,11 +1295,11 @@ final class FinamiUITests: XCTestCase {
         for _ in 0..<8 { if icon.exists && icon.isHittable { break }; app.swipeUp() }
         visible(icon); icon.tap(); visible(app.buttons["Зберегти"]); app.buttons["Зберегти"].tap()
         let category = app.staticTexts["💪 QA Fitness"]
-        for _ in 0..<14 { if category.exists && category.isHittable { break }; app.swipeUp() }
+        revealControl(category, title: "Категорії", scrollID: "qa.categories.scroll", collection: true, showsDock: true, requiresHit: false)
         visible(category)
         app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch()
         visible(tabButton("Ще")); tabButton("Ще").tap(); visible(categories); categories.tap()
-        for _ in 0..<14 { if category.exists && category.isHittable { break }; app.swipeUp() }
+        revealControl(category, title: "Категорії", scrollID: "qa.categories.scroll", collection: true, showsDock: true, requiresHit: false)
         visible(category); capture("category-persisted")
     }
     func testBalanceReconciliationPersists() {

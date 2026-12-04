@@ -105,15 +105,26 @@ struct FinamiStudioHome: View {
     private func heading(_ text: String, _ p: FinamiHomePalette) -> some View {
         Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(p.ink).accessibilityAddTraits(.isHeader)
     }
+    private func headerButton(_ icon: String, _ p: FinamiHomePalette) -> some View {
+        // Give the label a real rendered surface, not just an SF Symbol in an empty frame.
+        ZStack {
+            RoundedRectangle(cornerRadius: 12).fill(p.surface)
+            Image(systemName: icon).font(.system(size: 20, weight: .medium))
+        }
+        .frame(width: 46, height: 46)
+        .contentShape(Rectangle())
+    }
     private func header(_ p: FinamiHomePalette) -> some View {
         HStack(spacing: 4) {
             Image(systemName: "wallet.pass.fill").foregroundStyle(accent).accessibilityHidden(true)
             Text("Finami").font(.title2.bold()).accessibilityAddTraits(.isHeader)
             Spacer(minLength: 4)
             if design.isFinanceStudio {
-                Button { shell.selectTab(2) } label: { Image(systemName: "wallet.pass").frame(width: 44, height: 44) }.buttonStyle(.plain).accessibilityLabel("Рахунки").accessibilityIdentifier("qa.studio.accounts.open")
+                Button { shell.selectTab(2) } label: { headerButton("wallet.pass", p) }
+                    .buttonStyle(.plain).accessibilityLabel("Рахунки").accessibilityIdentifier("qa.studio.accounts.open")
             } else {
-                Button { shell.add() } label: { Image(systemName: "plus").frame(width: 44, height: 44) }.buttonStyle(.plain).accessibilityLabel("Додати операцію").accessibilityIdentifier("qa.concept.add")
+                Button { shell.add() } label: { headerButton("plus", p) }
+                    .buttonStyle(.plain).accessibilityLabel("Додати операцію").accessibilityIdentifier("qa.concept.add")
             }
             FinamiHideAmountsButton()
             FinamiSignatureMenu()

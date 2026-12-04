@@ -265,7 +265,7 @@ struct FinamiPaymentCheckout: View {
                 }
             }
             Section { Button("Підтвердити оплату", action: confirm).disabled(!valid || saving).accessibilityIdentifier("qa.payment.confirm"); Text("Finami записує фактичну оплату в облік, але не здійснює банківський платіж.").font(.caption).foregroundStyle(.secondary) }
-        }.finamiSaving(saving).finamiPage().navigationTitle("Записати оплату").toolbar { ToolbarItem(placement:.cancellationAction){Button("Скасувати"){dismiss()}.disabled(saving)} }
+        }.accessibilityIdentifier("qa.payment.scroll").finamiSaving(saving).finamiPage().navigationTitle("Записати оплату").toolbar { ToolbarItem(placement:.cancellationAction){Button("Скасувати"){dismiss()}.disabled(saving)} }
         .interactiveDismissDisabled(saving)
         .onAppear { paymentKind = payment.subscription || payment.kind == "Регулярний платіж" ? .expense : .creditRepayment }
         .onChange(of:accountID) { _ in chosen=nil;accepted=[] }

@@ -295,8 +295,11 @@ struct FinamiConceptNavigation: View {
             if design.isFinanceStudio {
                 studioTab(1, palette)
                 Button { showingActions = true } label: {
-                    Image(systemName: "plus").font(.title2.weight(.semibold)).foregroundStyle(finamiOnAccent(s.db.preferences, scheme: scheme))
-                        .frame(width: 48, height: 48).background(accent, in: Circle()).frame(maxWidth: .infinity).contentShape(Rectangle())
+                    ZStack {
+                        Circle().fill(accent)
+                        Image(systemName: "plus").font(.title2.weight(.semibold)).foregroundStyle(finamiOnAccent(s.db.preferences, scheme: scheme))
+                    }.frame(width: 48, height: 48)
+                        .frame(minWidth: 44, maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel("Додати операцію").accessibilityIdentifier("qa.concept.add")
             } else {
                 studioTab(2, palette); studioTab(1, palette)
