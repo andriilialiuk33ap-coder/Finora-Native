@@ -1,3 +1,8 @@
+## B127 CI — extended simulator job timeout
+
+- Increase the simulator job limit from 110 to 300 minutes to allow serial XCUITest, diagnostics and tested IPA packaging on slower runners. The reported cancellation is consistent with the prior limit but cannot be attributed conclusively from a screenshot alone.
+- Keep selectable ARM64/Intel, Xcode 26.6, existing concurrency behavior and all regression/UI release gates unchanged. No app code or build number changes. Actual hosted execution remains unverified.
+
 ## B127 CI — selectable macOS runner
 
 - Manual IPA, Simulator and Quick Compile runs can choose macos-26 (default) or macos-26-intel; Build IPA forwards the selection to the reusable simulator workflow. Push/PR keep macos-26.
