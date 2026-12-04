@@ -84,6 +84,6 @@ struct FinamiCommitmentsView: View {
                 }
             }
             Section { NavigationLink("Календар платежів") { CalendarView().environment(\.finamiMask, masked) } }
-        }.finamiPage().navigationTitle("Майбутні зобов’язання").modifier(FinamiOriginalListSurface())
+        }.finamiPage().navigationTitle("Майбутні платежі").modifier(FinamiOriginalListSurface())
     }
 }

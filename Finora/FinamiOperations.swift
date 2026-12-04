@@ -502,7 +502,7 @@ struct OpEditor: View {
       if o.kind == .expense || o.kind == .refund {
         FinamiGroupedCategoryPicker(categories: categories, parents: s.db.categoryParents ?? [:], selection: o.category, choose: selectCategory, kind: o.kind, navigate: categoryNavigation)
       } else {
-        FinamiOperationSelection(title: "Категорія", identifier: "qa.editor.category", groups: [FinamiSelectionGroup(id: "categories", title: "", options: categories.map { FinamiSelectionOption(id: $0, title: $0, icon: finamiCategoryDisplayIcon($0, kind: o.kind)) })], selection: Binding(get: { o.category }, set: { selectCategory($0) }), searchable: true, navigate: categoryNavigation)
+        FinamiOperationSelection(title: "Категорія", identifier: "qa.editor.category", groups: [FinamiSelectionGroup(id: "categories", title: "", options: categories.map { FinamiSelectionOption(id: $0, title: $0, icon: finamiCategoryDisplayIcon($0, kind: o.kind)) })], selection: Binding(get: { o.category }, set: { selectCategory($0) }), searchable: true, navigate: categoryNavigation, compactGrid: true)
       }
       if editorStyle != "original" && editorStyle != "minimal" {
         let allowed = Set(categories)

@@ -35,7 +35,7 @@ struct FinamiAssistantPanel: View {
             if !masked && s.db.budget <= 0 { NavigationLink("Задати бюджет") { Budgets() } }
             NavigationLink { FinamiSmartCategoriesView() } label: { Label("Розкласти операції без категорії", systemImage: "wand.and.stars").frame(minHeight: 44) }
                 .accessibilityIdentifier("qa.assistant.categories")
-            NavigationLink { FinamiCommitmentsView() } label: { Label("Майбутні зобов’язання", systemImage: "calendar.badge.clock").frame(minHeight: 44) }
+            NavigationLink { FinamiCommitmentsView() } label: { Label("Майбутні платежі", systemImage: "calendar.badge.clock").frame(minHeight: 44) }
                 .accessibilityIdentifier("qa.assistant.commitments")
             NavigationLink { FinamiLearnedAnswersView() } label: { Label("Навчені відповіді", systemImage: "brain").frame(minHeight: 44) }
         }

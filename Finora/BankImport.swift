@@ -131,9 +131,16 @@ private enum MonoAPI {
         return try JSONDecoder().decode(T.self,from:data)
     }
 }
+private struct BankStatementEntry: Identifiable {
+    let id = UUID()
+    let label: String
+    let batch: BankBatch
+    var account: String
+    var savedSummary: String? = nil
+}
 struct BankCenter: View {
     @EnvironmentObject var s: Store
-    @State private var importing = false; @State private var pending: BankBatch?; @State private var account = ""; @State private var busy = false
+    @State private var importing = false; @State private var statements: [BankStatementEntry] = []; @State private var fileErrors: [String] = []; @State private var busy = false
     @State private var token = ""; @State private var mono: [MonoAccount] = []; @State private var monoID = ""; @State private var from = Calendar.current.date(byAdding:.day,value:-7,to:Date()) ?? Date(); @State private var lastFetch = Date.distantPast
     private var supportedMonoAccounts: [MonoAccount] {
         mono.filter { $0.currencyCode == 980 }
@@ -154,23 +161,27 @@ struct BankCenter: View {
             statementSection
             monoSection
             if busy { ProgressView() }
-            if let batch = pending {
-                reviewSection(batch)
+            if !fileErrors.isEmpty {
+                Section("Не вдалося прочитати") { ForEach(Array(fileErrors.enumerated()), id: \.offset) { error in Text(error.element).font(.caption).foregroundStyle(.orange) } }
+            }
+            ForEach($statements) { entry in reviewSection(entry) }
+            if !statements.isEmpty && !busy {
+                Button("Очистити список виписок", role: .destructive) { statements.removeAll(); fileErrors.removeAll() }
             }
         }
         .finamiPage().navigationTitle("Банки та імпорт")
         .onAppear {
             if token.isEmpty { token = MonoKeychain.get() }
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: importTypes, onCompletion: importFile)
+        .fileImporter(isPresented: $importing, allowedContentTypes: importTypes, allowsMultipleSelection: true, onCompletion: importFiles)
     }
     private var statementSection: some View {
         Section("Виписки") {
             Button { importing = true } label: {
-                IzanamiLabel(title: "Імпортувати PDF / XLSX", icon: "doc.badge.plus", color: .red)
+                IzanamiLabel(title: "Завантажити виписки PDF / XLSX", icon: "doc.badge.plus", color: .red)
             }
             .disabled(busy)
-            Text("ПУМБ, А-БАНК, ПриватБанк PDF та ОТП XLSX. Лише гривневі рахунки; оригінальні суми в іншій валюті зберігаються. PDF monobank потребує шаблону.")
+            Text("Можна вибрати до 10 файлів за раз. Для кожної виписки перевір рахунок і баланс, потім підтвердь імпорт. ПУМБ, А-БАНК, ПриватБанк PDF та ОТП XLSX. Лише гривневі рахунки; оригінальні суми в іншій валюті зберігаються. PDF monobank потребує шаблону.")
                 .font(.caption)
             NavigationLink { AutomationCenter() } label: { IzanamiLabel(title: "Apple Pay / SMS — налаштування", icon: "bolt.fill", color: .orange) }
             NavigationLink { BankImportHistory() } label: {
@@ -224,54 +235,99 @@ struct BankCenter: View {
                 .disabled(busy || monoID.isEmpty)
         }
     }
-    private func reviewSection(_ batch: BankBatch) -> some View {
-        Section("Перевірка") {
+    private func reviewSection(_ entry: Binding<BankStatementEntry>) -> some View {
+        let batch = entry.wrappedValue.batch
+        let account = entry.wrappedValue.account
+        let id = entry.wrappedValue.id
+        return Section {
+            Text(entry.wrappedValue.label).font(.headline)
+            if let bank = batch.rows.first?.source { Text("Банк: " + bank).font(.caption) }
+            if let summary = entry.wrappedValue.savedSummary { Label(summary, systemImage: "checkmark.circle").font(.caption) }
+            Text(account.isEmpty ? "Обери рахунок вручну" : (finamiStatementAccount(batch, accounts: supportedLocalAccounts) == account ? "Рахунок визначено за реквізитами" : "Рахунок вибрано вручну")).font(.caption)
             Text("Розпізнано \(batch.rows.count), пропущено \(batch.rejected)")
             if let last=batch.statementLastFour { Text("Картка у заголовку: ••"+last).font(.caption) }
             if let iban=batch.statementIBAN { Text("IBAN: ••••"+String(iban.suffix(4))).font(.caption) }
             if !batch.statementMasks.isEmpty { Text("Картки рахунку: "+batch.statementMasks.map{"••"+$0}.joined(separator:", ")).font(.caption) }
             if let a=supportedLocalAccounts.first(where:{$0.id==account}),finamiStatementConflict(batch,account:a,accounts:supportedLocalAccounts) { Text("Рахунок суперечить реквізитам виписки. Виправ вибір або реквізити рахунку.").foregroundStyle(.orange).font(.caption) }
-            if let a=supportedLocalAccounts.first(where:{$0.id==account}), !finamiStatementConflict(batch,account:a,accounts:supportedLocalAccounts), let iban=batch.statementIBAN, a.statementIBAN != iban || !Set(batch.statementMasks).isSubset(of:finamiAccountMasks(a)) {
-                Button("Запам’ятати IBAN та маски для вибраного рахунку") { s.change { d in
-                    guard let i=d.accounts.firstIndex(where:{$0.id==account}) else{return}
-                    d.accounts[i].statementIBAN=iban
-                    if let bank=batch.rows.first?.source {d.accounts[i].bankName=bank}
-                    d.accounts[i].additionalCardMasks=Array(finamiAccountMasks(d.accounts[i]).union(batch.statementMasks)).sorted()
-                } }
+            let masks = Set(batch.statementMasks + [batch.statementLastFour].compactMap { $0 })
+            if let a = supportedLocalAccounts.first(where: { $0.id == account }),
+               !finamiStatementConflict(batch, account: a, accounts: supportedLocalAccounts),
+               (batch.statementIBAN != nil && a.statementIBAN != batch.statementIBAN) || !masks.isSubset(of: finamiAccountMasks(a)) {
+                Button("Запам’ятати реквізити вибраного рахунку") {
+                    s.change { d in
+                        guard let i = d.accounts.firstIndex(where: { $0.id == account }),
+                              !finamiStatementConflict(batch, account: d.accounts[i], accounts: d.accounts) else { return }
+                        if let iban = batch.statementIBAN { d.accounts[i].statementIBAN = iban }
+                        if let bank = batch.rows.first?.source { d.accounts[i].bankName = bank }
+                        d.accounts[i].additionalCardMasks = Array(finamiAccountMasks(d.accounts[i]).union(masks)).sorted()
+                    }
+                }.disabled(busy)
             }
             if let a=supportedLocalAccounts.first(where:{$0.id==account}), let last=batch.statementLastFour, let own=a.lastFour, !finamiAccountMasks(a).contains(last), !own.isEmpty { Text("Номер картки не збігається. Обери правильний рахунок.").foregroundStyle(.orange).font(.caption) }
             if let bank=batch.rows.first?.source,let a=supportedLocalAccounts.first(where:{$0.id==account}),let assigned=a.bankName,!assigned.isEmpty,bankCanonicalName(bank) != bankCanonicalName(assigned) { Text("Банк виписки відрізняється від банку рахунку. Перевір вибір.").foregroundStyle(.orange).font(.caption) }
-            Picker("Рахунок Finami", selection: $account) {
+            if !s.privacyPolicy.masksAggregates, let a = supportedLocalAccounts.first(where: { $0.id == account }), !finamiStatementConflict(batch, account: a, accounts: supportedLocalAccounts) {
+                statementSummary(batch, account: a)
+            }
+            Picker("Рахунок Finami", selection: Binding(get: { entry.wrappedValue.account }, set: { value in
+                if entry.wrappedValue.account != value { entry.wrappedValue.account = value; entry.wrappedValue.savedSummary = nil }
+            })) {
                 Text("Вибрати").tag("")
                 ForEach(supportedLocalAccounts) { a in
-                    Text(a.name).tag(a.id)
+                    Text(([a.name, a.bankName ?? "", a.code] + (a.lastFour.map { ["••" + $0] } ?? [])).filter { !$0.isEmpty }.joined(separator: " · ")).tag(a.id)
                 }
             }
-            NavigationLink("Переглянути та імпортувати") {
-                BankReview(batch: batch, account: account)
+            NavigationLink("Звірити баланс та імпортувати") {
+                BankReview(batch: batch, account: account, onSaved: { summary in
+                    if let i = statements.firstIndex(where: { $0.id == id }) { statements[i].savedSummary = summary }
+                })
             }
-            .disabled(account.isEmpty || (supportedLocalAccounts.first(where:{$0.id==account}).map{finamiStatementConflict(batch,account:$0,accounts:supportedLocalAccounts)} ?? true))
+            .disabled(busy || account.isEmpty || (supportedLocalAccounts.first(where:{$0.id==account}).map{finamiStatementConflict(batch,account:$0,accounts:supportedLocalAccounts)} ?? true))
         }
     }
-    private func importFile(_ result: Result<URL, Error>) {
+    private func statementSummary(_ batch: BankBatch, account: Account) -> some View {
+        let history = s.historyForAccount(account.id)
+        let index = FinamiStatementMatchIndex(operations: history, account: account.id)
+        let rows = index.newRows(batch.rows)
+        let period = batch.rows.map(\.date).max().flatMap { last in
+            batch.rows.map(\.date).min().flatMap { FinamiStatementPeriod(first: $0, last: last) }
+        }
+        return Group {
+            LabeledContent("Рядків без наявного банківського ключа", value: String(rows.count))
+            if let period, let closing = batch.closing,
+               let ledger = FinamiLedgerIndex(checking: history, accounts: [account]) {
+                LabeledContent("Кінцевий баланс банку", value: s.visibleMoney(closing, account.code))
+                LabeledContent("Finami на дату останнього рядка", value: s.visibleMoney(ledger.balanceAt(account, date: period.last), account.code))
+                Text("Попередньо; уточни дати у звірці.").font(.caption)
+            }
+        }
+    }
+    private func importFiles(_ result: Result<[URL], Error>) {
         guard !busy else { return }
-        busy = true
+        let urls: [URL]
+        do { urls = try result.get() } catch { s.error = error.localizedDescription; return }
+        guard !urls.isEmpty else { return }
+        guard urls.count <= 10, statements.count + urls.count <= 10 else { s.error = "До 10 виписок у списку. Спочатку опрацюй або очисти попередні."; return }
+        busy = true; fileErrors = []
         Task { @MainActor in
             defer { busy = false }
-            do {
-                let url = try result.get()
-                let batch = try await Task.detached(priority: .userInitiated) { () throws -> BankBatch in
-                    let access = url.startAccessingSecurityScopedResource()
-                    defer { if access { url.stopAccessingSecurityScopedResource() } }
-                    let bytes = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-                    guard bytes <= 30_000_000 else { throw BankFailure.unsupported }
-                    let parsed = try url.pathExtension.lowercased() == "pdf" ? StatementPDF.read(url) : readOTP(url)
-                    guard !parsed.rows.isEmpty else { throw BankFailure.empty }
-                    return parsed
-                }.value
-                pending = batch; account = ""
-                account = finamiStatementAccount(batch,accounts:supportedLocalAccounts) ?? ""
-            } catch { s.error = error.localizedDescription }
+            for url in urls {
+                do {
+                    let batch = try await Task.detached(priority: .userInitiated) { () throws -> BankBatch in
+                        let access = url.startAccessingSecurityScopedResource()
+                        defer { if access { url.stopAccessingSecurityScopedResource() } }
+                        let bytes = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                        guard bytes > 0, bytes <= 30_000_000 else { throw BankFailure.unsupported }
+                        let ext = url.pathExtension.lowercased()
+                        guard ext == "pdf" || ext == "xlsx" else { throw BankFailure.unsupported }
+                        let parsed = try ext == "pdf" ? StatementPDF.read(url) : readOTP(url)
+                        guard !parsed.rows.isEmpty else { throw BankFailure.empty }
+                        guard parsed.rows.count <= 20_000 else { throw BankFailure.unsupported }
+                        return parsed
+                    }.value
+                    guard statements.reduce(0, { $0 + $1.batch.rows.count }) + batch.rows.count <= 30_000 else { throw BankFailure.unsupported }
+                    statements.append(.init(label: url.lastPathComponent, batch: batch, account: finamiStatementAccount(batch, accounts: supportedLocalAccounts) ?? ""))
+                } catch { fileErrors.append(url.lastPathComponent + ": " + error.localizedDescription) }
+            }
         }
     }
     func loadAccounts() {
@@ -279,15 +335,25 @@ struct BankCenter: View {
         Task { defer { busy=false }; do { try MonoKeychain.save(value); let response=try await MonoAPI.get("/personal/client-info",token:value,as:MonoClient.self);mono=response.accounts;monoID=mono.first(where:{$0.currencyCode == 980})?.id ?? ""; if monoID.isEmpty {s.error="Немає підтримуваного гривневого рахунку"} } catch {s.error=error.localizedDescription} }
     }
     func fetchMono() {
-        guard Date().timeIntervalSince(lastFetch) >= 60 else {s.error=BankFailure.rate.localizedDescription;return}; guard let a=mono.first(where:{$0.id == monoID && $0.currencyCode == 980}), !a.id.isEmpty, a.id.range(of:#"^[A-Za-z0-9_=-]+$"#,options:.regularExpression) != nil else {return}
+        guard statements.count < 10 else {s.error="Очисти список виписок перед завантаженням.";return}; guard Date().timeIntervalSince(lastFetch) >= 60 else {s.error=BankFailure.rate.localizedDescription;return}; guard let a=mono.first(where:{$0.id == monoID && $0.currencyCode == 980}), !a.id.isEmpty, a.id.range(of:#"^[A-Za-z0-9_=-]+$"#,options:.regularExpression) != nil else {return}
         let start=Int64(Calendar.current.startOfDay(for:from).timeIntervalSince1970),end=Int64(Date().timeIntervalSince1970); guard end>start,end-start<=2_682_000 else {s.error="Обери період до 31 дня";return}; let key=MonoKeychain.get();lastFetch=Date();busy=true
-        Task { defer{busy=false}; do {let items=try await MonoAPI.get("/personal/statement/\(a.id)/\(start)/\(end)",token:key,as:[MonoItem].self);pending=monoRows(items,account:a.id);account=""} catch{s.error=error.localizedDescription} }
+        Task { defer{busy=false}; do {let items=try await MonoAPI.get("/personal/statement/\(a.id)/\(start)/\(end)",token:key,as:[MonoItem].self);let batch=monoRows(items,account:a.id); guard statements.reduce(0, { $0 + $1.batch.rows.count }) + batch.rows.count <= 30_000 else {throw BankFailure.unsupported}; statements.append(.init(label:"monobank · ••"+String(a.id.suffix(4)),batch:batch,account:finamiStatementAccount(batch,accounts:supportedLocalAccounts) ?? ""))} catch{s.error=error.localizedDescription} }
     }
 }
 struct BankReview: View {
     @EnvironmentObject var s: Store; @Environment(\.dismiss) var dismiss
     let batch: BankBatch; let account: String
-    private var statementMasked: Bool { s.privacyPolicy.masksAggregates }
+    var onSaved: ((String) -> Void)? = nil
+    @State private var periodStart: Date
+    @State private var periodEnd: Date
+    @State private var periodConfirmed = false
+    @State private var reconciliation: FinamiStatementReconciliation?
+    init(batch: BankBatch, account: String, onSaved: ((String) -> Void)? = nil) {
+        self.batch = batch; self.account = account; self.onSaved = onSaved
+        _periodStart = State(initialValue: batch.rows.map(\.date).min() ?? Date())
+        _periodEnd = State(initialValue: batch.rows.map(\.date).max() ?? Date())
+    }
+    private var statementMasked: Bool { s.privacyPolicy.masksAggregates || s.accountMasked(account) }
     private func statementMoney(_ value: Int64) -> String { statementMasked ? "••••" : s.visibleMoney(value) }
     @State private var excluded: Set<String> = []
     @State private var includedMatches: Set<String> = []
@@ -303,7 +369,10 @@ struct BankReview: View {
     }
     private var otherAccountKeys:Set<String> {Set(s.db.operations.flatMap { o in [o.account != account ? o.bankKey : nil,o.destination != account ? o.destinationBankKey : nil].compactMap{$0} + (o.destination != account ? (o.groupedBankParts ?? []).map(\.key) : []) })}
     private func isSelected(_ row: BankRow, matches: [Operation], otherKeys:Set<String>) -> Bool {
-        !otherKeys.contains(row.key) && linked[row.id] == nil && !excluded.contains(row.id) && (matches.isEmpty || includedMatches.contains(row.id))
+        !otherKeys.contains(row.key) && linked[row.id] == nil && !excluded.contains(row.id) && ((matches.isEmpty && !rowNeedsReview(row)) || includedMatches.contains(row.id))
+    }
+    private func rowNeedsReview(_ row: BankRow) -> Bool {
+        row.warning != nil || (row.postingKnown == true && row.postingDate == nil)
     }
     private func setSelected(_ row: BankRow, _ value: Bool) {
         if value { excluded.remove(row.id); includedMatches.insert(row.id); linked.removeValue(forKey:row.id) }
@@ -349,8 +418,9 @@ struct BankReview: View {
         let enrichCount=finamiEnrichStatementMetadata(batch,operations:s.db.operations,account:account).count
         let moves=reassignments
         let moveCount=repairAccounts ? moves.count:0
-        let needsReview = rows.filter { (!(matches[$0.id] ?? []).isEmpty || otherKeys.contains($0.key)) && linked[$0.id] == nil && !isSelected($0,matches:matches[$0.id] ?? [],otherKeys:otherKeys) }.count
+        let needsReview = rows.filter { (!(matches[$0.id] ?? []).isEmpty || otherKeys.contains($0.key) || rowNeedsReview($0)) && linked[$0.id] == nil && !isSelected($0,matches:matches[$0.id] ?? [],otherKeys:otherKeys) }.count
         return FinamiList {
+            balanceSection
             Section {
                 LabeledContent("Рахунок",value:s.accountName(account))
                 LabeledContent("Нові рядки",value:String(rows.count))
@@ -365,11 +435,67 @@ struct BankReview: View {
                 if let n=batch.closing {LabeledContent("Кінцевий баланс банку",value:statementMoney(n))}
                 if let message=batch.reconciliation {Text(statementMasked ? "Числові підсумки звірки приховано." : message).font(.caption).foregroundStyle(message.hasPrefix("Суми") ? Color.green : Color.orange)}
                 if rows.isEmpty {Label("У цій виписці немає нових операцій",systemImage:"checkmark.shield").foregroundStyle(.green)}
-                else {Text("Повторно імпортуються лише ще не записані рядки. Схожі ручні, скановані та автоматичні операції пропущено до підтвердження.").font(.caption)}
+                else {Text("Нові однозначні рядки вибрано автоматично. Схожі ручні, скановані та автоматичні операції й рядки з попередженнями потребують підтвердження.").font(.caption)}
             }
             if !moves.isEmpty { repairSection(moves) }
             ForEach(rows) { row in rowView(row,matches:matches[row.id] ?? [],otherKeys:otherKeys) }
         }.disabled(saving).overlay { if saving { ProgressView("Збереження…").padding().background(.regularMaterial,in:RoundedRectangle(cornerRadius:12)) } }.finamiPage().navigationTitle("Перевірити імпорт").toolbar{Button("Зберегти (\(selected.count + linkedCount + enrichCount + moveCount))"){confirmedVersion=s.databaseVersion;confirm=true}.disabled(saving || (selected.isEmpty && linkedCount==0 && enrichCount==0 && moveCount==0))}.confirmationDialog("Зберегти вибрані операції?",isPresented:$confirm){Button("Зберегти") { save() }}
+            .onAppear { refreshReconciliation() }
+            .onChange(of: reconciliationTrigger) { _ in refreshReconciliation() }
+            .onChange(of: periodStart) { _ in periodConfirmed = false }
+            .onChange(of: periodEnd) { _ in periodConfirmed = false }
+    }
+    private struct ReconciliationTrigger: Equatable {
+        let version: UInt64
+        let excluded: Set<String>
+        let included: Set<String>
+        let linked: [String: String]
+        let repair: Bool
+        let start: Date
+        let end: Date
+        let masked: Bool
+    }
+    private var reconciliationTrigger: ReconciliationTrigger {
+        .init(version: s.databaseVersion, excluded: excluded, included: includedMatches, linked: linked,
+              repair: repairAccounts, start: periodStart, end: periodEnd, masked: statementMasked)
+    }
+    private var balanceSection: some View {
+        Section("Звірка балансу") {
+            DatePicker("Період з", selection: $periodStart, displayedComponents: .date)
+            DatePicker("Період до", selection: $periodEnd, displayedComponents: .date)
+            Toggle("Дати відповідають періоду виписки", isOn: $periodConfirmed)
+            Text("Початково дати взято з першої й останньої операції, а не з заголовка виписки. Уточни повний період. Порівнюємо чистий баланс за датами операцій (Київ), не доступний кредит; постінг банку може відрізнятися.").font(.caption)
+            if statementMasked {
+                Text("Суми та результат звірки приховано.").font(.caption)
+            } else if let r = reconciliation {
+                if let n = r.bankOpening { LabeledContent("Початковий баланс банку", value: statementMoney(n)) }
+                LabeledContent("Початковий Finami після імпорту", value: statementMoney(r.afterOpening))
+                if let n = r.bankClosing { LabeledContent("Кінцевий баланс банку", value: statementMoney(n)) }
+                LabeledContent("Finami до імпорту", value: statementMoney(r.before))
+                LabeledContent("Finami після вибраних змін", value: statementMoney(r.after))
+                if let n = r.beforeDifference { LabeledContent("Різниця до (Finami − банк)", value: statementMoney(n)) }
+                if let n = r.afterDifference { LabeledContent("Різниця після (Finami − банк)", value: statementMoney(n)) }
+                LabeledContent("Рух коштів у виписці", value: statementMoney(r.bankMovement))
+                LabeledContent("Рух у Finami після імпорту", value: statementMoney(r.movementAfter))
+                LabeledContent("Розбіжність руху", value: statementMoney(r.movementDifference))
+                if !periodConfirmed { Text("Попередній результат — підтвердь дати.").font(.caption).foregroundStyle(.orange) }
+                else if r.matchesBalances { Label("Залишки та рух за періодом збігаються", systemImage: "checkmark.circle").foregroundStyle(.green) }
+                else { Label("Звірку не завершено", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+                if r.incomplete { Text("Виписка або відповідність рядків неповна: перевір підсумки, дати постінгу, ключі та пропущені рядки.").font(.caption) }
+                if r.unresolved > 0 { Text("Не звірено рядків: \(r.unresolved). Перевір можливі дублікати або пропущені операції.").font(.caption) }
+            } else {
+                Text("Неможливо розрахувати попередню звірку. Перевір дати, рахунок і вибір рядків.").font(.caption).foregroundStyle(.orange)
+            }
+            Text("Розбіжність не створює коригувальну операцію автоматично. Записуються лише вибрані рядки виписки після підтвердження.").font(.caption)
+        }.environment(\.timeZone, FinamiStatementPeriod.calendar.timeZone)
+    }
+    private func refreshReconciliation() {
+        guard !statementMasked, let a = s.db.accounts.first(where: { $0.id == account }),
+              let period = FinamiStatementPeriod(first: periodStart, last: periodEnd),
+              let proposal = prepareImport() else { reconciliation = nil; return }
+        reconciliation = FinamiStatementReconciliation.compare(batch: batch, account: a,
+            before: s.historyForAccount(account), proposed: proposal.operations.filter { $0.account == account || ($0.kind == .transfer && $0.destination == account) },
+            period: period, unresolved: proposal.unresolved)
     }
     private func repairSection(_ moves:[String:String])->some View {
         let ids=Set(moves.values)
@@ -405,10 +531,17 @@ struct BankReview: View {
         if let c = mccCategory(row.mcc,incoming:row.signed>0),allowed.contains(c) {return c}
         return "Без категорії"
     }
-    func save() {
-        guard !saving, let selectedAccount=s.db.accounts.first(where:{$0.id == account && $0.code == "UAH"}), !finamiStatementConflict(batch,account:selectedAccount,accounts:s.db.accounts) else {return}
-        let version = s.databaseVersion
-        guard confirmedVersion==version else {s.error="Дані змінилися після перегляду. Підтвердь імпорт повторно.";return}
+    private struct ImportProposal {
+        let operations: [Operation]
+        let added: Int
+        let matched: Int
+        let updated: Int
+        let moved: Int
+        let unresolved: Int
+    }
+    private func prepareImport() -> ImportProposal? {
+        guard let selectedAccount = s.db.accounts.first(where: { $0.id == account && $0.code == "UAH" }),
+              !finamiStatementConflict(batch, account: selectedAccount, accounts: s.db.accounts) else { return nil }
         // Recompute against the live ledger immediately before committing.
         let index = FinamiStatementMatchIndex(operations:s.historyForAccount(account),account:account)
         let rows = index.newRows(batch.rows)
@@ -424,20 +557,33 @@ struct BankReview: View {
         for row in rows {
             if otherKeys.contains(row.key) {continue}
             if let id = linked[row.id] {
-                guard let i = positions[id], finamiAttachStatement(row,to:&operations[i],account:account) else { s.error="Операція змінилася. Перевір звірку ще раз.";return }
+                guard let i = positions[id], finamiAttachStatement(row,to:&operations[i],account:account) else { return nil }
                 matched += 1
             } else if isSelected(row,matches:index.candidates(row),otherKeys:otherKeys) {
+                guard row.signed != 0, row.signed >= -FinamiLedgerBounds.amountLimit, row.signed <= FinamiLedgerBounds.amountLimit else { return nil }
                 var o=Operation(kind:kind(row),amount:abs(row.signed),date:row.date,category:category(row),note:row.note,account:account)
                 o.importBatch=batchID; o.bankKey=row.key; o.sourceBank=row.source; o.originalAmount=row.original; o.originalCurrency=row.currency; o.bankFee=row.fee; o.bankMCC=row.mcc; o.bankType=row.operationType; o.statementIBAN=batch.statementIBAN; o.bankPostingDate=row.postingDate; o.bankPostingKnown=row.postingKnown; o.creditContractSuffix=row.creditContractSuffix
                 operations.append(o);added += 1
             }
         }
-        guard added+matched+enriched.count+moveIDs.count>0 else {s.error="Немає нових або вибраних рядків.";return}
+        let unresolved = max(0, rows.count - added - matched - moves.count)
+        return ImportProposal(operations: operations, added: added, matched: matched, updated: enriched.count, moved: moveIDs.count, unresolved: unresolved)
+    }
+    func save() {
+        guard !saving else { return }
+        let version = s.databaseVersion
+        guard confirmedVersion == version else { s.error = "Дані змінилися після перегляду. Підтвердь імпорт повторно."; return }
+        guard let proposal = prepareImport() else { s.error = "Операції або рахунок змінилися. Перевір звірку ще раз."; return }
+        guard proposal.added + proposal.matched + proposal.updated + proposal.moved > 0 else { s.error = "Немає нових або вибраних рядків."; return }
         saving = true
-        let prepared = operations, newCount = added, linkedCount = matched, updatedCount=enriched.count
         Task { @MainActor in
             defer { saving = false }
-            if await s.replaceOperationsForImport(prepared,expectedVersion:version,recordUndo:!moveIDs.isEmpty) {s.error="Додано: \(newCount). Звірено без зміни балансу: \(linkedCount). Перенесено: \(moveIDs.count). Оновлено реквізитів: \(updatedCount)."; dismiss()}
+            if await s.replaceOperationsForImport(proposal.operations, expectedVersion: version, recordUndo: proposal.moved > 0) {
+                let summary = "Додано: \(proposal.added). Звірено без зміни балансу: \(proposal.matched). Перенесено: \(proposal.moved). Оновлено реквізитів: \(proposal.updated)."
+                s.error = summary
+                onSaved?(summary)
+                dismiss()
+            }
         }
     }
 }

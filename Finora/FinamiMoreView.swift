@@ -49,7 +49,7 @@ struct More: View {
         NavigationLink { FinamiCreditCenter() } label: { FinamiMenuLabel(title: "Кредитний центр", icon: "creditcard.fill", color: .orange) }
         NavigationLink { FinamiEnvelopesView() } label: { FinamiMenuLabel(title: "Віртуальні конверти", icon: "envelope.fill", color: .green) }
         NavigationLink { SubscriptionsView() } label: { FinamiMenuLabel(title: "Підписки", icon: "repeat", color: .purple) }
-        NavigationLink { FinamiCommitmentsView() } label: { FinamiMenuLabel(title: "Майбутні зобов’язання", icon: "calendar.badge.clock", color: .orange) }.accessibilityIdentifier("qa.commitments.open")
+        NavigationLink { FinamiCommitmentsView() } label: { FinamiMenuLabel(title: "Майбутні платежі", icon: "calendar.badge.clock", color: .orange) }.accessibilityIdentifier("qa.commitments.open")
         NavigationLink { FinamiRecurringSuggestionsView() } label: { FinamiMenuLabel(title: "Виявлення регулярних платежів", icon: "sparkles", color: .purple) }.accessibilityIdentifier("qa.recurring.open")
         NavigationLink { ReminderList() } label: { FinamiMenuLabel(title: "Нагадування", icon: "bell.badge.fill", color: .red) }.accessibilityIdentifier("qa.reminders.open")
         NavigationLink { CurrencySettings() } label: { FinamiMenuLabel(title: "Валюти та курси", icon: "dollarsign.circle.fill", color: .green) }

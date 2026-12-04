@@ -591,7 +591,7 @@ final class FinamiUITests: XCTestCase {
         let open = app.descendants(matching: .any).matching(identifier: "qa.commitments.open").firstMatch
         for _ in 0..<12 { if open.exists && open.isHittable { break }; app.swipeUp() }
         visible(open); open.tap()
-        visible(app.navigationBars["Майбутні зобов’язання"])
+        visible(app.navigationBars["Майбутні платежі"])
         visible(app.descendants(matching: .any).matching(identifier: "qa.commitments.period").firstMatch)
         XCTAssertFalse(app.staticTexts["Не вдалося порахувати всі платежі. Перевір суми й дати графіків."].exists)
         capture("future-obligations")

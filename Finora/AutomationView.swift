@@ -499,7 +499,7 @@ struct CaptureReview: View {
         }
         return FinamiOperationSelection(title: "Категорія", identifier: "qa.capture.category",
             groups: [FinamiSelectionGroup(id: "categories", title: "", options: options)],
-            selection: $category, searchable: true, navigate: true)
+            selection: $category, searchable: true, navigate: true, compactGrid: true)
     }
     var body: some View {
         let reviewCandidates = s.captureReviewCandidates(selectedEvent)

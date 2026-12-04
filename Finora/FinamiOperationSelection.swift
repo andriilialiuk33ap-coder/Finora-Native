@@ -31,6 +31,7 @@ struct FinamiOperationSelection<Value: Hashable>: View {
     var selectionLabel: String? = nil
     var emptyLabel = "Вибрати"
     var navigate = false
+    var compactGrid = false
     @State private var showing = false
 
     private var selectedTitle: String {
@@ -65,7 +66,7 @@ struct FinamiOperationSelection<Value: Hashable>: View {
     }
     private var page: some View {
         FinamiSelectionPage(title: title, identifier: identifier, groups: groups,
-                            selection: $selection, searchable: searchable, pushed: navigate,
+                            selection: $selection, searchable: searchable, compactGrid: compactGrid, pushed: navigate,
                             closeSheet: navigate ? nil : { showing = false })
     }
 }
@@ -80,6 +81,8 @@ private struct FinamiSelectionPage<Value: Hashable>: View {
     let groups: [FinamiSelectionGroup<Value>]
     @Binding var selection: Value
     let searchable: Bool
+    let compactGrid: Bool
+    @Environment(\.dynamicTypeSize) private var dynamicType
     let pushed: Bool
     let closeSheet: (() -> Void)?
     @State private var query = ""
@@ -124,7 +127,20 @@ private struct FinamiSelectionPage<Value: Hashable>: View {
         if !group.title.isEmpty {
             Text(group.title).font(.headline).padding(.top, 6).accessibilityAddTraits(.isHeader)
         }
-        ForEach(group.options) { option in optionButton(option) }
+        if compactGrid && !dynamicType.isAccessibilitySize {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: dynamicType >= .xxLarge ? 145 : 98), spacing: 8)], spacing: 8) {
+                ForEach(group.options) { option in gridButton(option) }
+            }
+        } else {
+            ForEach(group.options) { option in optionButton(option) }
+        }
+    }
+    private func gridButton(_ option: FinamiSelectionOption<Value>) -> some View {
+        FinamiCategoryGridButton(title: option.title, icon: option.icon, tint: option.tint,
+            selected: selection == option.id, identifier: identifier + ".option." + String(describing: option.id)) {
+            if selection != option.id { selection = option.id }
+            close()
+        }
     }
     private func optionButton(_ option: FinamiSelectionOption<Value>) -> some View {
         let selected: Bool = selection == option.id
@@ -135,6 +151,32 @@ private struct FinamiSelectionPage<Value: Hashable>: View {
             if selection != option.id { selection = option.id }
             close()
         }
+    }
+}
+
+private struct FinamiCategoryGridButton: View {
+    let title: String
+    let icon: String
+    let tint: Color
+    let selected: Bool
+    let identifier: String
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                FinamiIconTile(icon: icon, tint: tint, side: 28).accessibilityHidden(true)
+                Text(title).font(.caption.weight(.medium)).foregroundStyle(.primary)
+                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            }.padding(6).frame(maxWidth: .infinity, minHeight: 72)
+                .background { FinamiSurfaceShape(cornerRadius: 12) }
+                .overlay(alignment: .topTrailing) {
+                    if selected { Image(systemName: "checkmark.circle.fill").font(.caption).foregroundStyle(Color.accentColor).padding(4).accessibilityHidden(true) }
+                }
+                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(selected ? Color.accentColor : Color.primary.opacity(0.08), lineWidth: 1).allowsHitTesting(false) }
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(Text(title))
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityIdentifier(identifier)
     }
 }
 

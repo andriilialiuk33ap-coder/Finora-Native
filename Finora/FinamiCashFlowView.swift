@@ -413,7 +413,7 @@ struct FinamiPlanningView: View {
     }
     private var linksSection: some View {
         Section {
-            NavigationLink("Майбутні зобов’язання") { FinamiCommitmentsView() }
+            NavigationLink("Майбутні платежі") { FinamiCommitmentsView() }
             NavigationLink("Календар платежів") { CalendarView() }
             NavigationLink("Віртуальні конверти") { FinamiEnvelopesView() }
             NavigationLink("Кредитний центр") { FinamiCreditCenter() }

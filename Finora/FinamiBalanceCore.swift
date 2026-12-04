@@ -7,19 +7,27 @@ func finamiStatementAccount(_ batch:BankBatch, accounts:[Account]) -> String? {
     let bank=bankCanonicalName(batch.rows.first?.source ?? "")
     let candidates=accounts.filter{$0.code == "UAH" && ((($0.bankName ?? "").isEmpty && $0.statementIBAN != nil) || bankCanonicalName($0.bankName ?? "") == bank)}
     if let iban=batch.statementIBAN {
-        let matched=candidates.filter{bankNormalizedIBAN($0.statementIBAN ?? "") == iban}
-        if !matched.isEmpty {return matched.count==1 ? matched[0].id:nil}
+        let owners = accounts.filter { bankNormalizedIBAN($0.statementIBAN ?? "") == iban }
+        if !owners.isEmpty {
+            guard owners.count == 1, let owner = owners.first, candidates.contains(where: { $0.id == owner.id }) else { return nil }
+            return owner.id
+        }
     }
     let masks=Set(batch.statementMasks + [batch.statementLastFour].compactMap{$0})
     guard !masks.isEmpty else{return nil}
     let matched=candidates.filter { a in
         if let iban=batch.statementIBAN,let own=bankNormalizedIBAN(a.statementIBAN ?? ""),iban != own {return false}
-        return !finamiAccountMasks(a).isDisjoint(with:masks)
+        return masks.isSubset(of:finamiAccountMasks(a))
     }
-    return matched.count==1 ? matched[0].id:nil
+    guard matched.count == 1, let identified = matched.first else { return nil }
+    guard !candidates.contains(where: { $0.id != identified.id && !finamiAccountMasks($0).isDisjoint(with: masks) }) else { return nil }
+    return identified.id
 }
 func finamiStatementConflict(_ batch:BankBatch, account:Account, accounts:[Account]) -> Bool {
-    if let iban=batch.statementIBAN,accounts.filter({bankNormalizedIBAN($0.statementIBAN ?? "")==iban}).count>1{return true}
+    if let iban = batch.statementIBAN {
+        let owners = accounts.filter { bankNormalizedIBAN($0.statementIBAN ?? "") == iban }
+        if owners.count > 1 || owners.contains(where: { $0.id != account.id }) { return true }
+    }
     if let bank=batch.rows.first?.source,let assigned=account.bankName,!assigned.isEmpty,bankCanonicalName(bank) != bankCanonicalName(assigned){return true}
     if let iban=batch.statementIBAN,let own=bankNormalizedIBAN(account.statementIBAN ?? ""),iban != own {return true}
     if let identified=finamiStatementAccount(batch,accounts:accounts),identified != account.id{return true}
@@ -27,6 +35,13 @@ func finamiStatementConflict(_ batch:BankBatch, account:Account, accounts:[Accou
     let ownMasks=finamiAccountMasks(account)
     let exactIBAN=batch.statementIBAN != nil && bankNormalizedIBAN(account.statementIBAN ?? "")==batch.statementIBAN
     if !exactIBAN,!masks.isEmpty,!ownMasks.isEmpty,ownMasks.isDisjoint(with:masks){return true}
+    if !exactIBAN {
+        let bank = bankCanonicalName(batch.rows.first?.source ?? "")
+        let otherMasks = accounts.filter { $0.id != account.id && $0.code == "UAH" && bankCanonicalName($0.bankName ?? "") == bank }
+            .reduce(into: Set<String>()) { $0.formUnion(finamiAccountMasks($1)) }
+        // Unknown masks may be manually assigned, but a mask known only on another account is a conflict.
+        if !masks.subtracting(ownMasks).isDisjoint(with: otherMasks) { return true }
+    }
     return false
 }
 // A confirmed balance at a specific instant anchors the opening without erasing historical rows.
