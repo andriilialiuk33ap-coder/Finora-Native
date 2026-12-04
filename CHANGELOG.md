@@ -1,3 +1,9 @@
+# Build 131 — CI regression compatibility fix (same build number)
+
+- GitHub Actions log 128094447520, commit 4b28ae56593d7966edf6d2990f7376536f561abc: ARM64 Xcode 26.6 TEST BUILD SUCCEEDED; 13 financial XCTest passed; regression stopped at check-build126.sh, "appearance rows must not be tapped behind navigation". No XCUITest or IPA step ran.
+- Replace the obsolete literal grep with a source-policy check of the existing two-stage geometry/hittability guard, navigation/dock/keyboard exclusion, and mandatory hit checking for appearance callers. No Swift source, financial algorithms, workflow or UI test changed. All 57 UI tests and the strict IPA gate remain.
+- Local checks B126/B127/B129/B130/B131 passed on Swift 6.2.1. Three negative mutation checks reject removal of the geometry guard, hit check or enabled default. No repeat Xcode/UI run performed locally.
+
 # Build 131 — CI accessibility fix (same build number)
 
 - GitHub Actions run log 128021455119: Xcode 26.6 ARM64 simulator build and financial regression passed; 54 of 57 XCUITest passed. IPA correctly blocked. `testB131StudioHomes` measured the add button's accessibility frame height at 14 pt; category persistence and installment confirmation tests failed requesting hit points for off-screen elements.

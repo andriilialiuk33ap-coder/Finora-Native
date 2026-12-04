@@ -27,7 +27,24 @@ grep -q 'arguments.contains("--finami-qa-concept") || arguments.contains("--fina
 grep -qF 'arguments.contains("--finami-qa") && !arguments.contains("--finami-qa-adopt")' Finora/FinamiDesignSystem.swift || { echo "FAIL: only QA can retain retired designs"; exit 1; }
 grep -qF '#if DEBUG && targetEnvironment(simulator)' Finora/FinamiDesignSystem.swift || { echo "FAIL: QA exception must not ship"; exit 1; }
 grep -qF 'app.launchArguments = ["--finami-qa", "--finami-qa-keep-retired-design"]' UITests/FinamiUITests.swift || { echo "FAIL: wallet relaunch must retain the old layout without resetting the fixture"; exit 1; }
-grep -qF 'row.minY >= top && row.maxY <= bottom && element.isHittable' UITests/FinamiUITests.swift || { echo "FAIL: appearance rows must not be tapped behind navigation"; exit 1; }
+# B131 splits the geometry guard from the hit-point query so off-screen lazy rows
+# never ask XCTest to resolve a hit point. Verify both parts and the appearance
+# caller's mandatory hit check, rather than the old single expression.
+python3 - <<'PYTHON'
+from pathlib import Path
+import re
+source = Path('UITests/FinamiUITests.swift').read_text()
+appearance = source.split('private func revealAppearanceControl(', 1)[1].split('private func revealEditorControl(', 1)[0]
+viewport = source.split('private func revealControl(', 1)[1].split('func testAppearanceSheetsSelectionAndPersistence()', 1)[0]
+signature = viewport.split('{', 1)[0]
+assert 'requiresHit: Bool = true' in signature, 'hit check must be enabled by default'
+assert 'revealControl(element,' in appearance and 'requiresHit:' not in appearance, 'appearance must use mandatory hit check'
+assert 'bar.frame.maxY' in viewport and 'max(frame.minY, bar.frame.maxY, window.minY) + 8' in viewport, 'top must exclude navigation'
+assert 'bottom = min(bottom, dock.frame.minY - 8)' in viewport and 'bottom = min(bottom, keyboard.frame.minY - 8)' in viewport, 'bottom must exclude dock and keyboard'
+assert 'showsDock: root' in appearance, 'appearance root must exclude the dock'
+assert re.search(r'if\s+!row\.isNull\s*&&\s*!row\.isInfinite\s*&&\s*!row\.isEmpty\s*&&\s*row\.minY\s*>=\s*top\s*&&\s*row\.maxY\s*<=\s*bottom[^{}]*\{\s*if\s+!requiresHit\s*\|\|\s*element\.isHittable\s*\{\s*return\s*\}\s*\}', viewport), 'appearance rows must be fully visible before hit check'
+print('PASS: appearance geometry precedes mandatory hit check, outside navigation, dock and keyboard')
+PYTHON
 for kept in 'p.selectFinamiAccent(previousAccent)' 'p.mode = previousMode' 'p.font = previousFont'; do
   grep -qF "$kept" Finora/FinamiDesignSystem.swift || { echo "FAIL: the replacement keeps $kept"; exit 1; }
 done
