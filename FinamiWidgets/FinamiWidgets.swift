@@ -10,13 +10,26 @@ struct FinamiWidgetProvider: TimelineProvider {
     func getSnapshot(in context: Context, completion: @escaping (FinamiWidgetEntry) -> Void) { completion(.init(date: Date(), summary: context.isPreview ? nil : FinamiWidgetSnapshot.read())) }
     func getTimeline(in context: Context, completion: @escaping (Timeline<FinamiWidgetEntry>) -> Void) {
         let now = Date(), summary = FinamiWidgetSnapshot.read()
-        let entries = [FinamiWidgetEntry(date: now, summary: summary)]
+        var entries = [FinamiWidgetEntry(date: now, summary: summary)]
+        // Explicit redacted entry at expiry, even if the next provider refresh is delayed.
+        if let summary, summary.expiresAt > now {
+            entries.append(FinamiWidgetEntry(date: summary.expiresAt, summary: nil))
+        }
         completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(1800))))
     }
 }
 private struct FinamiWidgetView: View {
     let entry: FinamiWidgetEntry
     let kind: String
+    @Environment(\.colorScheme) private var scheme
+    private var studio: FinamiStudioTokens? {
+        guard let name = entry.summary?.appearance else { return nil }
+        return FinamiStudioTokens.resolve(name, dark: scheme == .dark)
+    }
+    private func tokenColor(_ hex: UInt32) -> Color {
+        Color(red: Double((hex >> 16) & 255)/255, green: Double((hex >> 8) & 255)/255, blue: Double(hex & 255)/255)
+    }
+    private var surface: Color { studio.map { tokenColor($0.surface) } ?? Color(uiColor: .secondarySystemBackground) }
     private func money(_ value: Int64, _ currency: String) -> String { (Decimal(value)/100).formatted(.currency(code: currency).locale(Locale(identifier: "uk_UA"))) }
     private var title: String { kind == "balance" ? "Власні кошти" : kind == "payments" ? "Найближчий платіж" : "Швидка витрата" }
     private var icon: String { kind == "balance" ? "wallet.pass" : kind == "payments" ? "calendar" : "plus.circle.fill" }
@@ -31,6 +44,7 @@ private struct FinamiWidgetView: View {
         case "red": return Color(red: 0.90, green: 0.24, blue: 0.24)
         case "cyan": return Color(red: 0.12, green: 0.74, blue: 0.76)
         default:
+            if let studio { return tokenColor(studio.accent) }
             switch entry.summary?.appearance {
             case "Original Neo Classic": return Color(red: 0.65, green: 0.48, blue: 0.21)
             case "Original Graphite Pro": return Color(red: 0.83, green: 0.69, blue: 0.45)
@@ -61,8 +75,8 @@ private struct FinamiWidgetView: View {
         }
     }
     var body: some View {
-        if #available(iOSApplicationExtension 17.0, *) { content.containerBackground(Color(uiColor: .secondarySystemBackground), for: .widget) }
-        else { content.padding().background(Color(uiColor: .secondarySystemBackground)) }
+        if #available(iOSApplicationExtension 17.0, *) { content.containerBackground(surface, for: .widget) }
+        else { content.padding().background(surface) }
     }
     private var content: some View {
         VStack(alignment: .leading, spacing: 7) {
