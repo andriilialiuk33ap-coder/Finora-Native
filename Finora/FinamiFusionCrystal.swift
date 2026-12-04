@@ -279,9 +279,37 @@ struct FinamiConceptNavigation: View {
         }.padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 4)
             .background(palette.background, ignoresSafeAreaEdges: .bottom)
     }
+    private func studioTab(_ index: Int, _ palette: FinamiHomePalette) -> some View {
+        let selected = selection == index
+        return Button { select(index) } label: {
+            VStack(spacing: 3) {
+                Image(systemName: tabs[index].1).font(.system(size: 19, weight: selected ? .semibold : .regular))
+                if !typeSize.isAccessibilitySize { Text(tabs[index].0).font(.caption2).lineLimit(1).minimumScaleFactor(0.65) }
+            }.foregroundStyle(selected ? accent : palette.muted)
+                .frame(minWidth: 44, maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(tabs[index].0).accessibilityAddTraits(selected ? .isSelected : []).accessibilityIdentifier("qa.tab.\(index)")
+    }
+    private func studioDock(_ palette: FinamiHomePalette) -> some View {
+        HStack(spacing: 0) {
+            studioTab(0, palette)
+            if design.isFinanceStudio {
+                studioTab(1, palette)
+                Button { showingActions = true } label: {
+                    Image(systemName: "plus").font(.title2.weight(.semibold)).foregroundStyle(finamiOnAccent(s.db.preferences, scheme: scheme))
+                        .frame(width: 48, height: 48).background(accent, in: Circle()).frame(maxWidth: .infinity).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel("Додати операцію").accessibilityIdentifier("qa.concept.add")
+            } else {
+                studioTab(2, palette); studioTab(1, palette)
+            }
+            studioTab(3, palette); studioTab(4, palette)
+        }.padding(.horizontal, 8).padding(.vertical, 4)
+            .background(palette.surface, in: RoundedRectangle(cornerRadius: 18))
+            .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(palette.line, lineWidth: 1).allowsHitTesting(false) }
+            .padding(.horizontal, 10).padding(.bottom, 4).background(palette.background, ignoresSafeAreaEdges: .bottom)
+    }
     @ViewBuilder private var dock: some View {
         if let palette = FinamiHomePalette.of(design, scheme) {
-            if design.isReference { referenceDock(palette) } else if design.isModuleHome { moduleDock(palette) } else { flowDock(palette) }
+            if design.isStudio { studioDock(palette) } else if design.isReference { referenceDock(palette) } else if design.isModuleHome { moduleDock(palette) } else { flowDock(palette) }
         } else {
             switch design {
             case .dailyLimit: dailyDock

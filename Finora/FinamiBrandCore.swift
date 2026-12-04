@@ -3,6 +3,7 @@ import Foundation
 // Local identifiers; display only, never used to route money or classify a transfer.
 enum FinamiBrand: String, CaseIterable, Identifiable {
     case pumb, mono, privat, abank, spotify, netflix, silpo, atb, youtube, icloud
+    case sense, otp, raif, oschad, ukrsib, izibank, appleMusic, appleTV, disney, megogo, sweettv, googleOne, googlePlay, chatgpt, microsoft365, dropbox, adobe, prime, steam, playstation, xbox, kyivstar, vodafone, lifecell, bolt, boltFood, uklon, uber, novaPoshta, rozetka, epicentr, wog, okko, glovo
     var id: String { rawValue }
     var name: String {
         switch self {
@@ -16,9 +17,51 @@ enum FinamiBrand: String, CaseIterable, Identifiable {
         case .atb: return "АТБ"
         case .youtube: return "YouTube"
         case .icloud: return "iCloud"
+        case .sense: return "Sense Bank"
+        case .otp: return "ОТП Банк"
+        case .raif: return "Райффайзен Банк"
+        case .oschad: return "Ощадбанк"
+        case .ukrsib: return "UKRSIBBANK"
+        case .izibank: return "izibank"
+        case .appleMusic: return "Apple Music"
+        case .appleTV: return "Apple TV"
+        case .disney: return "Disney+"
+        case .megogo: return "MEGOGO"
+        case .sweettv: return "SWEET.TV"
+        case .googleOne: return "Google One"
+        case .googlePlay: return "Google Play"
+        case .chatgpt: return "ChatGPT"
+        case .microsoft365: return "Microsoft 365"
+        case .dropbox: return "Dropbox"
+        case .adobe: return "Adobe"
+        case .prime: return "Amazon Prime"
+        case .steam: return "Steam"
+        case .playstation: return "PlayStation"
+        case .xbox: return "Xbox"
+        case .kyivstar: return "Київстар"
+        case .vodafone: return "Vodafone"
+        case .lifecell: return "lifecell"
+        case .bolt: return "Bolt"
+        case .boltFood: return "Bolt Food"
+        case .uklon: return "Uklon"
+        case .uber: return "Uber"
+        case .novaPoshta: return "Нова пошта"
+        case .rozetka: return "Rozetka"
+        case .epicentr: return "Епіцентр"
+        case .wog: return "WOG"
+        case .okko: return "OKKO"
+        case .glovo: return "Glovo"
         }
     }
-    var isBank: Bool { [.pumb, .mono, .privat, .abank].contains(self) }
+    enum Group: String, CaseIterable { case bank = "Банки", digital = "Цифрові сервіси", daily = "Щоденні покупки та послуги" }
+    var group: Group {
+        switch self {
+        case .pumb, .mono, .privat, .abank, .sense, .otp, .raif, .oschad, .ukrsib, .izibank: return .bank
+        case .silpo, .atb, .kyivstar, .vodafone, .lifecell, .bolt, .boltFood, .uklon, .uber, .novaPoshta, .rozetka, .epicentr, .wog, .okko, .glovo: return .daily
+        default: return .digital
+        }
+    }
+    var isBank: Bool { group == .bank }
     private var aliases: [String] {
         switch self {
         case .pumb: return ["пумб", "pumb", "fuib"]
@@ -31,16 +74,65 @@ enum FinamiBrand: String, CaseIterable, Identifiable {
         case .atb: return ["atb", "атб"]
         case .youtube: return ["youtube", "ютуб"]
         case .icloud: return ["icloud", "айклауд"]
+        case .sense: return ["sense bank", "sense superapp", "сенс банк", "сенс супер апп"]
+        case .otp: return ["отп банк", "otp bank", "otp", "отп"]
+        case .raif: return ["райффайзен", "raiffeisen", "raif"]
+        case .oschad: return ["ощадбанк", "ощад банк", "oschadbank"]
+        case .ukrsib: return ["ukrsibbank", "укрсиббанк", "укрсиб банк"]
+        case .izibank: return ["izibank", "ізібанк"]
+        case .appleMusic: return ["apple music", "епл мюзік"]
+        case .appleTV: return ["apple tv", "apple tv plus"]
+        case .disney: return ["disney plus", "disney+", "дісней"]
+        case .megogo: return ["megogo", "мегого"]
+        case .sweettv: return ["sweet tv", "світ тв"]
+        case .googleOne: return ["google one"]
+        case .googlePlay: return ["google play"]
+        case .chatgpt: return ["chatgpt", "openai"]
+        case .microsoft365: return ["microsoft 365", "office 365"]
+        case .dropbox: return ["dropbox"]
+        case .adobe: return ["adobe", "creative cloud"]
+        case .prime: return ["amazon prime", "prime video"]
+        case .steam: return ["steam", "steamgames"]
+        case .playstation: return ["playstation", "ps network"]
+        case .xbox: return ["xbox", "game pass"]
+        case .kyivstar: return ["київстар", "kyivstar"]
+        case .vodafone: return ["vodafone", "водафон"]
+        case .lifecell: return ["lifecell", "лайфселл"]
+        case .bolt: return ["bolt", "болт"]
+        case .boltFood: return ["bolt food", "болт фуд"]
+        case .uklon: return ["uklon", "уклон"]
+        case .uber: return ["uber", "убер"]
+        case .novaPoshta: return ["нова пошта", "nova poshta", "novaposhta"]
+        case .rozetka: return ["rozetka", "розетка"]
+        case .epicentr: return ["епіцентр", "epicentr", "epicenter"]
+        case .wog: return ["wog", "вог"]
+        case .okko: return ["okko", "окко"]
+        case .glovo: return ["glovo", "глово"]
         }
     }
     private static func normalized(_ value: String) -> String {
         let folded = value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "uk_UA"))
         return folded.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: " ")
     }
+    private static let matchAliases: [FinamiBrand: [String]] = Dictionary(uniqueKeysWithValues: allCases.map { brand in
+        (brand, brand.aliases.map { " " + normalized($0) + " " })
+    })
+    func matchesSearch(_ query: String) -> Bool {
+        let term = Self.normalized(query)
+        return term.isEmpty || Self.normalized(name).contains(term) || (Self.matchAliases[self] ?? []).contains { $0.contains(term) }
+    }
     static func match(_ value: String, banksOnly: Bool = false, merchantsOnly: Bool = false) -> FinamiBrand? {
         let text = " " + normalized(value) + " "
-        let matches = allCases.filter { brand in
-            (!banksOnly || brand.isBank) && (!merchantsOnly || !brand.isBank) && brand.aliases.contains { text.contains(" " + normalized($0) + " ") }
+        var matches = allCases.filter { brand in
+            (!banksOnly || brand.isBank) && (!merchantsOnly || !brand.isBank) && (matchAliases[brand] ?? []).contains { text.contains($0) }
+        }
+        // Explicit Bolt Food identifies a distinct service, not a ride. Other multi-brand strings remain ambiguous.
+        if matches.contains(.boltFood) {
+            var remainder = text
+            for phrase in matchAliases[.boltFood] ?? [] { remainder = remainder.replacingOccurrences(of: phrase, with: " ") }
+            if !(matchAliases[.bolt] ?? []).contains(where: { remainder.contains($0) }) {
+                matches.removeAll { $0 == .bolt }
+            }
         }
         return matches.count == 1 ? matches.first : nil
     }

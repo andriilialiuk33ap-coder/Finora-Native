@@ -9,6 +9,7 @@ import SwiftUI
 extension FinamiDesign {
     /// The new design for an older one. nil: Original and the new designs stay as they are.
     var replacement: FinamiDesign? {
+        if isStudio { return nil }
         if self == .darkClassic || isReference { return nil }
         if [.finamiCrimson, .carbonRed, .rose, .softGlass, .heatMap].contains(self) { return .crimsonPulse }
         if [.walletStack, .digitalBank, .sapphireBlue, .cleanLight].contains(self) { return .bankClassic }

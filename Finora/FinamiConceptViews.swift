@@ -19,13 +19,15 @@ struct FinamiConceptPanel: ViewModifier {
     private var accent: Color { previewAccent ?? finamiResolvedAccent(s.db.preferences ?? .init()) }
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    private var radius: CGFloat { s.db.preferences?.designRadius.map { CGFloat(FinamiDesignPolicy.radius($0)) } ?? (design == .bentoFocus ? 18 : design.isOriginalNext ? design.corner : 23) }
+    private var radius: CGFloat { s.db.preferences?.designRadius.map { CGFloat(FinamiDesignPolicy.radius($0)) } ?? (design.isStudio ? 14 : design == .bentoFocus ? 18 : design.isOriginalNext ? design.corner : 23) }
     func body(content: Content) -> some View {
         content.padding(hero ? 20 : design == .bentoFocus || design == .obsidianBlack ? 11 : 14)
             .frame(maxWidth: .infinity, maxHeight: fillsRow ? .infinity : nil, alignment: fillsRow ? .topLeading : .leading)
             .background {
                 let shape = RoundedRectangle(cornerRadius: radius)
-                if design.isOriginalNext {
+                if design.isStudio, let palette = FinamiHomePalette.of(design, scheme) {
+                    shape.fill(palette.surface)
+                } else if design.isOriginalNext {
                     shape.fill(finamiDesignSurface(design, scheme: scheme))
                         .overlay {
                             if s.db.preferences?.designLowEffects != true && !reduceTransparency {
@@ -38,7 +40,7 @@ struct FinamiConceptPanel: ViewModifier {
                     shape.fill(.regularMaterial).overlay { shape.fill(LinearGradient(colors:[Color.cyan.opacity(0.10),Color.purple.opacity(0.13)],startPoint:.topLeading,endPoint:.bottomTrailing)) }
                 } else { shape.fill(finamiDesignSurface(design,scheme:scheme)) }
             }
-            .overlay { RoundedRectangle(cornerRadius: radius).strokeBorder(accent.opacity(hero ? 0.40 : 0.16),lineWidth:1).allowsHitTesting(false) }
+            .overlay { RoundedRectangle(cornerRadius: radius).strokeBorder(design.isStudio ? (FinamiHomePalette.of(design, scheme)?.line ?? accent.opacity(0.16)) : accent.opacity(hero ? 0.40 : 0.16),lineWidth:1).allowsHitTesting(false) }
     }
 }
 
@@ -74,14 +76,14 @@ struct FinamiConceptJournalRow: View {
     }
     private var amountLabel: some View {
         VStack(alignment:.trailing,spacing:3) {
-            Text(amount).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(operation.kind.incoming ? Color.green : Color.primary).lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.65)
+            Text(amount).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(operation.kind.incoming && !masked && !s.operationAmountsMasked(operation) ? Color.green : Color.primary).lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.65)
             if let n = operation.originalAmount, let code = operation.originalCurrency, code != "UAH" {
                 Text(masked || s.operationAmountsMasked(operation) ? "••••" : s.visibleMoney(n,code)).font(.caption2).foregroundStyle(.secondary)
             }
         }
     }
     var body: some View {
-        if pro && !typeSize.isAccessibilitySize {
+        if pro && !typeSize.isAccessibilitySize && !design.isStudio {
             HStack(alignment:.center,spacing:6) {
                 merchant
                 VStack(alignment:.leading,spacing:4) {

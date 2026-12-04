@@ -27,7 +27,7 @@ struct FinamiCommitmentsView: View {
     // One hue and direct amounts. Dollars have no bar: the two currencies are never compared.
     @ViewBuilder private func bar(_ month: FinamiCommitmentMonth, highest: Int64) -> some View {
         let value = month.totals["UAH"] ?? 0
-        if !masked && highest > 0 && value > 0 {
+        if !masked && s.db.preferences?.noCharts == false && highest > 0 && value > 0 {
             GeometryReader { geometry in
                 Capsule().fill(Color.accentColor).frame(width: max(4, geometry.size.width * CGFloat(Double(value) / Double(highest))), height: 8)
             }.frame(height: 8).accessibilityHidden(true)

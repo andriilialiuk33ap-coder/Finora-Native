@@ -36,7 +36,9 @@ struct FinamiConceptAccountRow: View {
         [fields.contains("type") ? account.typeName : nil, account.lastFour.map { "•• " + $0 } ?? (fields.contains("currency") ? account.code : nil)].compactMap { $0 }.joined(separator: " · ")
     }
     @ViewBuilder var body: some View {
-        if compact {
+        if design.isStudio && !compact {
+            FinamiStudioAccountRow(account: account, figure: figure, subtitle: subtitle, accent: accent)
+        } else if compact {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 5) {
                     Image(systemName: account.accountType == "cash" || account.id == cash ? "banknote" : "creditcard.fill").foregroundStyle(accent)

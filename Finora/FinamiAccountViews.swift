@@ -38,12 +38,12 @@ struct Accounts: View {
         VStack(spacing: 4) {
           ForEach(ordered) { a in
             Button { conceptAccount = a } label: {
-              if design.isOriginalNext { FinamiConceptAccountRow(account: a, design: design, masked: false, mode: mode).modifier(FinamiConceptPanel(design: design)) }
+              if design.isOriginalNext || design.isStudio { FinamiConceptAccountRow(account: a, design: design, masked: false, mode: mode).modifier(FinamiConceptPanel(design: design)) }
               else { FinamiConceptAccountRow(account: a, design: design, masked: false, mode: mode) }
             }.buttonStyle(.plain)
             if a.hiddenInAccounts == true { Label("Прихований рахунок", systemImage: "eye.slash").font(.caption).foregroundStyle(.secondary) }
             if a.excludedFromTotals == true { Text("Не враховується в загальних сумах").font(.caption).foregroundStyle(.secondary) }
-            if !design.isOriginalNext && a.id != ordered.last?.id { Divider() }
+            if !design.isOriginalNext && !design.isStudio && a.id != ordered.last?.id { Divider() }
           }
         }.modifier(FinamiConceptPanel(design: design))
       } else if prefs.finamiLayout != "cards" {

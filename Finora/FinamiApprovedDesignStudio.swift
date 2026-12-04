@@ -121,7 +121,8 @@ struct FinamiDesignThumbnail: View {
     var body: some View {
         let scale = width / canvas.width
         Group {
-            if let palette = FinamiHomePalette.of(design, scheme) { FinamiHomeThumbnail(design: design, palette: palette) }
+            if design.isStudio, let palette = FinamiHomePalette.of(design, scheme) { FinamiStudioThumbnail(design: design, palette: palette) }
+            else if let palette = FinamiHomePalette.of(design, scheme) { FinamiHomeThumbnail(design: design, palette: palette) }
             else if design == .dailyLimit { dailyLimit } else if design == .walletStack { wallet } else { modular }
         }
         .frame(width: canvas.width, height: canvas.height)
@@ -155,6 +156,8 @@ struct FinamiDesignGallery: View {
     private var shown: FinamiDesign { chosen ?? current }
     // nil follows the design in use, so its check mark is not hidden in a closed section.
     @State private var othersOpen: Bool?
+    @State private var previousOpen: Bool?
+    private var showsPrevious: Bool { previousOpen ?? (!current.isStudio && current != .darkClassic) }
     private var usesOther: Bool { FinamiDesign.others.contains(current) }
     private var showsOthers: Bool { othersOpen ?? usesOther }
     private var othersDetail: String { usesOther ? "Зараз: " + current.title : "Усього: \(FinamiDesign.others.count)" }
@@ -238,14 +241,32 @@ struct FinamiDesignGallery: View {
                 }
             }
             VStack(alignment: .leading, spacing: 10) {
-                Text("1. Structured Ledger").font(.headline).accessibilityAddTraits(.isHeader)
-                Text("Чітка сітка, у центрі цифри").font(.caption).foregroundStyle(.secondary)
-                row(FinamiDesign.structured)
+                Text("1. Finami Clarity").font(.headline).accessibilityAddTraits(.isHeader)
+                Text("Тихий преміальний інтерфейс").font(.caption).foregroundStyle(.secondary)
+                row(FinamiDesign.clarity)
             }
             VStack(alignment: .leading, spacing: 10) {
-                Text("2. Expressive Flow").font(.headline).accessibilityAddTraits(.isHeader)
-                Text("Виразні картки й аналітика").font(.caption).foregroundStyle(.secondary)
-                row(FinamiDesign.expressive)
+                Text("2. Finami Finance Studio").font(.headline).accessibilityAddTraits(.isHeader)
+                Text("Прогноз, бюджет і фінансові модулі").font(.caption).foregroundStyle(.secondary)
+                row(FinamiDesign.financeStudio)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                Button { previousOpen = !showsPrevious } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Попередні дизайни").font(.headline)
+                            Text("8 варіантів B126 · збережено для сумісності").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 8)
+                        Image(systemName: showsPrevious ? "chevron.up" : "chevron.down")
+                    }.frame(minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityIdentifier("qa.design.previous").accessibilityValue(showsPrevious ? "Показано" : "Приховано")
+                if showsPrevious {
+                    Text("Structured Ledger").font(.subheadline.weight(.semibold))
+                    row(FinamiDesign.structured)
+                    Text("Expressive Flow").font(.subheadline.weight(.semibold))
+                    row(FinamiDesign.expressive)
+                }
             }
             VStack(alignment: .leading, spacing: 10) {
                 othersToggle
@@ -288,11 +309,23 @@ struct FinamiDesignApplyBar: View {
             if let previousAccent { p.selectFinamiAccent(previousAccent) }
             if ["preset", "system", "light", "dark"].contains(previousMode) { p.mode = previousMode }
             if design.isOriginalNext && previousMode == "system" { p.mode = "preset" }
+            if design.isStudio {
+                p.mode = "preset"; p.font = "preset"; p.theme = "Preset"; p.designAccent = nil
+                p.setDesignStyle("bankingSplit", for: "accounts")
+                p.setDesignStyle("bankingPro", for: "editor")
+                p.setDesignStyle("timelineProgressPro", for: "installments")
+                p.setDesignStyle("compactList", for: "subscriptions")
+                p.setDesignStyle("calendarPro", for: "calendar")
+                p.setDesignStyle("financePro", for: "reports")
+                p.setDesignChart("Donut", block: "categories")
+                p.setDesignChart("Bar Chart", block: "periods")
+            }
             if ["preset", "default", "rounded", "serif", "monospaced"].contains(previousFont) { p.font = previousFont }
+            if design.isStudio, let previousCharts = before.noCharts { p.noCharts = previousCharts }
             p.simpleHome = false
             p.designDashboard = detailed ? "analytics" : "premium"
             p.setDesignStyle(detailed ? "compactLedger" : "classicPremium", for: "operations")
-            p.setDesignStyle(detailed ? "analyticsBento" : "original", for: "reports")
+            if !design.isStudio { p.setDesignStyle(detailed ? "analyticsBento" : "original", for: "reports") }
             p.modernCompactSpacing = detailed
             if design.isOriginalNext {
                 p.setDesignStyle("bankingPro", for: "editor")
@@ -331,6 +364,7 @@ struct FinamiDesignApplyBar: View {
                 if changed {
                     Button(action: apply) {
                         Text("Застосувати «" + target.title + "»").font(.headline).foregroundStyle(Color.white)
+                            .multilineTextAlignment(.center).padding(.horizontal, 12)
                             .frame(maxWidth: .infinity, minHeight: 50).background(Color(red: 0.11, green: 0.40, blue: 0.27), in: Capsule())
                     }.buttonStyle(.plain).accessibilityIdentifier("qa.design.apply")
                 } else if let undo {

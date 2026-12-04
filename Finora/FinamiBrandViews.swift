@@ -42,14 +42,58 @@ private struct FinamiBrandImage: View {
 }
 struct FinamiBrandSettings: View {
     @AppStorage("finami.brand.enabled") private var enabled = true
+    @State private var query = ""
+    @Environment(\.finamiTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
+        Group {
+            if theme?.design.isStudio == true && !typeSize.isAccessibilitySize { studioGrid }
+            else { list }
+        }.finamiPage().navigationTitle("Brand Icons").searchable(text: $query, prompt: "Банк або сервіс")
+    }
+    private var studioGrid: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                Toggle("Автоматичні бренд-іконки", isOn: $enabled).padding(12).background { FinamiSurfaceShape(cornerRadius: 14) }
+                ForEach(FinamiBrand.Group.allCases, id: \.self) { group in
+                    let brands = FinamiBrand.allCases.filter { $0.group == group && $0.matchesSearch(query) }
+                    if !brands.isEmpty {
+                        Text(group.rawValue).font(.headline).accessibilityAddTraits(.isHeader)
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 8)], spacing: 14) {
+                            ForEach(brands) { brand in
+                                NavigationLink {
+                                    FinamiList { FinamiBrandSettingRow(brand: brand) }.finamiPage().navigationTitle(brand.name)
+                                } label: {
+                                    VStack(spacing: 6) {
+                                        FinamiBrandImage(brand: brand, side: 48)
+                                        Text(brand.name).font(.caption).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                                    }.frame(maxWidth: .infinity, minHeight: 78).contentShape(Rectangle())
+                                }.buttonStyle(.plain).accessibilityLabel(brand.name)
+                            }
+                        }
+                    }
+                }
+                if !FinamiBrand.allCases.contains(where: { $0.matchesSearch(query) }) { Text("Нічого не знайдено").foregroundStyle(.secondary) }
+                Text("Вибери бренд, щоб змінити або повернути його локальну іконку.").font(.caption).foregroundStyle(.secondary)
+            }.padding(16)
+        }
+    }
+    private var list: some View {
         FinamiList {
             Section { Toggle("Автоматичні бренд-іконки", isOn: $enabled) }
-            Section("Банки та сервіси") {
-                ForEach(FinamiBrand.allCases) { brand in FinamiBrandSettingRow(brand: brand) }
+            ForEach(FinamiBrand.Group.allCases, id: \.self) { group in
+                let brands = FinamiBrand.allCases.filter { $0.group == group && $0.matchesSearch(query) }
+                if !brands.isEmpty {
+                    Section(group.rawValue) {
+                        ForEach(brands) { brand in FinamiBrandSettingRow(brand: brand) }
+                    }
+                }
+            }
+            if !FinamiBrand.allCases.contains(where: { $0.matchesSearch(query) }) {
+                Text("Нічого не знайдено").foregroundStyle(.secondary)
             }
             Section { Text("Вбудовані графічні іконки працюють без інтернету. Можна додати власне зображення кожного бренду. Зберігається лише на цьому пристрої; фінансовий облік не змінюється.").font(.caption).foregroundStyle(.secondary) }
-        }.finamiPage().navigationTitle("Brand Icons")
+        }
     }
 }
 private struct FinamiBrandSettingRow: View {
@@ -67,15 +111,16 @@ private struct FinamiBrandSettingRow: View {
             Text(brand.name)
             Spacer()
             PhotosPicker(selection: $selection, matching: .images) { Image(systemName: "photo").frame(minWidth: 44, minHeight: 44) }.accessibilityLabel("Обрати логотип " + brand.name)
-            if !imageData.isEmpty { Button(role: .destructive) { imageData = Data() } label: { Image(systemName: "trash").frame(minWidth: 44, minHeight: 44) }.accessibilityLabel("Прибрати власний логотип") }
+            if !imageData.isEmpty { Button(role: .destructive) { selection = nil; imageData = Data() } label: { Image(systemName: "trash").frame(minWidth: 44, minHeight: 44) }.accessibilityLabel("Прибрати власний логотип") }
         }.buttonStyle(.borderless).onChange(of: selection) { item in
             guard let item else { return }
             Task { @MainActor in
                 do {
-                    guard let data = try await item.loadTransferable(type: Data.self), let jpg = finamiThumbnailJPEG(data, maxPixels: 256) else { failure = true; selection = nil; return }
+                    guard let data = try await item.loadTransferable(type: Data.self), let jpg = finamiThumbnailJPEG(data, maxPixels: 256) else { if selection == item { failure = true; selection = nil }; return }
+                    guard selection == item else { return }
                     imageData = jpg
-                } catch { failure = true }
-                selection = nil
+                } catch { if selection == item { failure = true } }
+                if selection == item { selection = nil }
             }
         }.alert("Не вдалося відкрити зображення", isPresented: $failure) { Button("OK", role: .cancel) {} }
     }

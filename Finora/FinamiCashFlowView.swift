@@ -416,7 +416,7 @@ struct FinamiPlanningView: View {
             NavigationLink("Майбутні платежі") { FinamiCommitmentsView() }
             NavigationLink("Календар платежів") { CalendarView() }
             NavigationLink("Віртуальні конверти") { FinamiEnvelopesView() }
-            NavigationLink("Кредитний центр") { FinamiCreditCenter() }
+            NavigationLink("Кредити") { FinamiCreditCenter() }
             NavigationLink("Фінансові цілі") { Obligations(kind: .goal) }
         }
     }

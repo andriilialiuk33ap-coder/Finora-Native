@@ -35,7 +35,7 @@ struct FinamiGlobalSearch: View {
                 if matches("підсумки аналітика місяць") { NavigationLink("Фінансові підсумки"){FinamiNextInsightsView()} }
                 if matches("дублікат перевірка ціна підписки") { NavigationLink("Центр перевірки операцій"){FinamiNextReviewView()} }
                 if matches("cash flow планування прогноз залишок бюджет зарплата аванс") { NavigationLink("Cash Flow"){FinamiPlanningView()} }
-                if matches("кредит борг розстрочки ліміт") { NavigationLink("Кредитний центр"){FinamiCreditCenter()} }
+                if matches("кредит борг розстрочки ліміт") { NavigationLink("Кредити"){FinamiCreditCenter()} }
                 if matches("календар платежі нагадування") { NavigationLink("Календар платежів"){CalendarView()} }
                 if matches("конверти бюджет категорії ліміти") { NavigationLink("Віртуальні конверти"){FinamiEnvelopesView()} }
                 if matches("імпорт експорт виписка банк аудит звірка") { NavigationLink("Імпорт, експорт та перевірка"){FinamiImportHub()} }
