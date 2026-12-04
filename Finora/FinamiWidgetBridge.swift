@@ -4,17 +4,14 @@ import WidgetKit
 @MainActor enum FinamiWidgetBridge {
     static func update(store: Store, enabled: Bool, locked: Bool) {
         guard let url = FinamiWidgetSnapshot.url() else { return }
-        guard enabled, !locked, !store.privateAmounts, store.storageHealthy, !store.loading else {
-            if FileManager.default.fileExists(atPath: url.path) {
-                do { try FileManager.default.removeItem(at: url) } catch {
-                    // If removal failed, atomically invalidate content when possible.
-                    try? Data().write(to: url, options: [.atomic, .completeFileProtection])
-                }
-                WidgetCenter.shared.reloadAllTimelines()
-            }
-            return
+        let availability = FinamiWidgetAvailability.evaluate(hasContainer: true, locked: locked, privateAmounts: store.privateAmounts, storageHealthy: store.storageHealthy, loading: store.loading)
+        guard enabled, availability == .ready else { invalidate(url); return }
+        var own: Int64 = 0
+        for account in store.includedAccounts where account.code == "UAH" && account.hideAmounts != true && account.hiddenInAccounts != true && account.hiddenInOverview != true {
+            let (sum, overflow) = own.addingReportingOverflow(store.ownFunds(account))
+            guard !overflow, sum >= 0 else { invalidate(url); return }
+            own = sum
         }
-        let own = store.includedAccounts.filter { $0.code == "UAH" && $0.hideAmounts != true && $0.hiddenInAccounts != true && $0.hiddenInOverview != true }.reduce(Int64(0)) { $0 + store.ownFunds($1) }
         // A hidden subscription is skipped, not shown as if there were no payments at all.
         let hiddenSubscriptions = store.db.preferences?.designHiddenSubscriptions ?? []
         let payment = store.upcomingPayments.first { item in
@@ -26,13 +23,24 @@ import WidgetKit
         do {
             try JSONEncoder().encode(snapshot).write(to: url, options: [.atomic, .completeFileProtection])
             WidgetCenter.shared.reloadAllTimelines()
-        } catch { /* Widgets are optional. Never block the ledger. */ }
+        } catch { invalidate(url) /* Widgets are optional. Never block the ledger. */ }
+    }
+    private static func invalidate(_ url: URL) {
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        do { try FileManager.default.removeItem(at: url) } catch {
+            // A failed removal must not retain a valid payload if invalidation is possible.
+            try? Data().write(to: url, options: [.atomic, .completeFileProtection])
+        }
+        WidgetCenter.shared.reloadAllTimelines()
     }
 }
 struct FinamiWidgetsSettings: View {
     @EnvironmentObject private var s: Store
     @AppStorage("finami.widgets.shareAmounts") private var share = false
     @AppStorage("lockEnabled") private var lockEnabled = false
+    private var availability: FinamiWidgetAvailability {
+        .evaluate(hasContainer: FinamiWidgetSnapshot.url() != nil, locked: lockEnabled, privateAmounts: s.privateAmounts, storageHealthy: s.storageHealthy, loading: s.loading)
+    }
     var body: some View {
         FinamiForm {
             Section("Віджети iPhone") {
@@ -42,9 +50,15 @@ struct FinamiWidgetsSettings: View {
                 Text("Затисни головний екран iPhone → Додати віджет → Finami. Доступність залежить від підпису IPA та підтримки розширень.").font(.caption)
             }
             Section("Приватність") {
-                Toggle("Дозволити суми у віджетах", isOn: $share).disabled(FinamiWidgetSnapshot.url() == nil || lockEnabled)
+                // Always allow revocation, including while a previous preference is paused.
+                Toggle("Дозволити суми у віджетах", isOn: $share)
+                    .disabled(!share && availability != .ready)
+                    .accessibilityIdentifier("qa.widgets.share")
                 LabeledContent("Спільний контейнер", value: FinamiWidgetSnapshot.url() == nil ? "Недоступний" : "Доступний")
-                Text("Без App Groups віджети відкривають відповідні розділи без показу сум. З увімкненим Face ID або приховуванням сум фінансова копія видаляється; iOS може оновити вже намальований віджет із затримкою. Не вмикай показ сум, якщо потрібна абсолютна приватність.").font(.caption)
+                LabeledContent("Показ сум", value: availability == .ready && share ? "Дозволено" : "Вимкнено")
+                Text(availability.explanation).font(.caption).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("qa.widgets.availability")
+                Text("Віджети не є захищеним екраном Finami. За зміни приватності фінансова копія видаляється; iOS може оновити вже намальований віджет із затримкою. Не вмикай показ сум, якщо потрібна абсолютна приватність.").font(.caption)
             }
         }.finamiPage().navigationTitle("Віджети").onChange(of: share) { value in FinamiWidgetBridge.update(store:s,enabled:value,locked:lockEnabled) }
     }

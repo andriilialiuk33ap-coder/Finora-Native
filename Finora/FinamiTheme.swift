@@ -24,8 +24,14 @@ extension EnvironmentValues {
 /// The background of the design behind a page, also behind its lists, forms and text fields.
 private struct FinamiPageModifier: ViewModifier {
     @Environment(\.finamiTheme) private var theme
+    @Environment(\.colorScheme) private var scheme
     @ViewBuilder func body(content: Content) -> some View {
-        if let theme {
+        if let theme, theme.design.isStudio, let palette = FinamiHomePalette.of(theme.design, scheme) {
+            content.scrollContentBackground(.hidden)
+                .background(palette.background.ignoresSafeArea())
+                .toolbarBackground(palette.surface, for: .navigationBar)
+                .toolbarBackground(.visible, for: .navigationBar)
+        } else if let theme {
             content
                 .scrollContentBackground(.hidden)
                 .background { FinamiScreenBackground(preferences: theme.preferences).ignoresSafeArea() }

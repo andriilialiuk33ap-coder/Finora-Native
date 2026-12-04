@@ -71,7 +71,7 @@ struct FinamiRecurringSuggestionsView: View {
                 }
             }
             if !(s.db.dismissedRecurringSuggestions ?? []).isEmpty { Button("Повернути пропущені пропозиції") { s.change { $0.dismissedRecurringSuggestions = [] } } }
-        }.finamiPage().navigationTitle("Регулярні платежі").alert("Додати підписку?", isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } })) {
+        }.finamiPage().navigationTitle("Виявлення платежів").alert("Додати підписку?", isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } })) {
             Button("Додати") { if let selected { _ = s.acceptRecurringSuggestion(selected) }; selected = nil }
             Button("Скасувати", role: .cancel) { selected = nil }
         } message: { Text("Буде створено лише графік. Існуючі операції залишаться без змін. Тариф і дату можна відредагувати.") }

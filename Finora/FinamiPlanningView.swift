@@ -30,6 +30,18 @@ struct FinamiCreditCenter: View {
     @State private var payment: FinamiPayment?
     @State private var editAccount: Account?
     @State private var editLoan: Obligation?
+    @Environment(\.finamiTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var studio: Bool { theme?.design.isStudio == true }
+    private func creditTitle(_ name: String, icon: String, subtitle: String? = nil) -> some View {
+        HStack(spacing: 10) {
+            if studio { FinamiBrandTile(name: name, icon: icon, tint: .accentColor, side: 38) }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(name).font(.headline).fixedSize(horizontal: false, vertical: true)
+                if let subtitle, studio { Text(subtitle).font(.caption).foregroundStyle(.secondary) }
+            }
+        }
+    }
     var body: some View {
         FinamiList {
             Section("Кредитні рахунки") {
@@ -38,11 +50,11 @@ struct FinamiCreditCenter: View {
                 LabeledContent("Невикористаний ліміт",value:s.aggregateMoney(s.totalAvailableCredit))
                 ForEach(s.includedAccounts.filter(\.isCredit)) { a in
                     VStack(alignment:.leading,spacing:6) {
-                        Text(a.name).font(.headline)
-                        LabeledContent("Ліміт",value:a.hideAmounts == true ? "••••" : s.visibleMoney(a.limit,a.code))
-                        LabeledContent("Борг за рахунком",value:a.hideAmounts == true ? "••••" : s.visibleMoney(s.debt(a),a.code))
-                        LabeledContent("Власні кошти",value:a.hideAmounts == true ? "••••" : s.visibleMoney(s.ownFunds(a),a.code))
-                        if a.limit > 0 && !s.privateAmounts && a.hideAmounts != true { ProgressView(value:min(1,Double(s.debt(a))/Double(a.limit))) }
+                        creditTitle(a.name, icon: "creditcard.fill", subtitle: a.lastFour.map { "•••• " + $0 })
+                        LabeledContent("Ліміт",value:a.hideAmounts == true || s.db.preferences?.accountsHideCredit == true ? "••••" : s.visibleMoney(a.limit,a.code))
+                        LabeledContent("Борг за рахунком",value:a.hideAmounts == true || s.db.preferences?.accountsHideCredit == true ? "••••" : s.visibleMoney(s.debt(a),a.code))
+                        LabeledContent("Власні кошти",value:a.hideAmounts == true || s.db.preferences?.accountsHideOwn == true ? "••••" : s.visibleMoney(s.ownFunds(a),a.code))
+                        if a.limit > 0 && !s.privateAmounts && a.hideAmounts != true && s.db.preferences?.accountsHideCredit != true && (!studio || s.db.preferences?.noCharts == false) { ProgressView(value:max(0,min(1,Double(s.debt(a))/Double(a.limit)))) }
                         Button("Редагувати рахунок") { editAccount=a }.buttonStyle(.borderless)
                     }
                 }
@@ -52,7 +64,7 @@ struct FinamiCreditCenter: View {
                 ForEach(loans) { loan in
                     Button { editLoan = loan } label: {
                         VStack(alignment:.leading,spacing:6) {
-                            Text(loan.name).font(.headline)
+                            creditTitle(loan.name, icon: "calendar.badge.clock", subtitle: loan.kind.title)
                             LabeledContent("Загальна сума",value:s.visibleMoney(loan.target))
                             LabeledContent("Залишок",value:s.visibleMoney(loan.remaining))
                             LabeledContent("Щомісячний платіж",value:loan.monthly > 0 ? s.visibleMoney(loan.monthly) : "Не задано")
@@ -71,6 +83,6 @@ struct FinamiCreditCenter: View {
                 }
                 NavigationLink("Повний календар") { CalendarView() }
             }
-        }.finamiPage().navigationTitle("Кредитний центр").sheet(item:$payment) { FinamiPaymentDetails(payment:$0) }.sheet(item:$editAccount) { AccountEditor(.saved($0)) }.sheet(item:$editLoan) { ObligationEditor(.saved($0)) }
+        }.finamiPage().navigationTitle("Кредити").sheet(item:$payment) { FinamiPaymentDetails(payment:$0) }.sheet(item:$editAccount) { AccountEditor(.saved($0)) }.sheet(item:$editLoan) { ObligationEditor(.saved($0)) }
     }
 }

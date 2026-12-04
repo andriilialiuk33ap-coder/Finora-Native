@@ -33,6 +33,10 @@ struct FinamiHomePalette {
     /// nil: the design has no home screen of this kind.
     static func of(_ design: FinamiDesign, _ scheme: ColorScheme) -> Self? {
         let dark = scheme == .dark
+        if let tokens = FinamiStudioTokens.resolve(design.rawValue, dark: dark) {
+            return Self([tokens.background, tokens.surface, tokens.ink, tokens.muted, tokens.line, tokens.track],
+                        [(tokens.accent, tokens.onAccent), (tokens.soft, tokens.onSoft)])
+        }
         switch design {
         case .gridPrecision:
             if dark { return Self([0x0B1220, 0x141C2E, 0xF1F5F9, 0xA3B1C6, 0x26324A, 0x26324A], [(0x60A5FA, 0x0B1220), (0x1E3A5F, 0xBFDBFE)]) }

@@ -7,11 +7,15 @@ import UniformTypeIdentifiers
 import UserNotifications
 
 struct Panel<Content: View>: View {
+  @Environment(\.finamiTheme) private var theme
   @ViewBuilder var content: Content
   var body: some View {
     VStack(alignment: .leading, spacing: 12) { content }.frame(
       maxWidth: .infinity, alignment: .leading
-    ).padding(16).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+    ).padding(16).background {
+      if theme?.design.isStudio == true { FinamiSurfaceShape(cornerRadius: 14) }
+      else { RoundedRectangle(cornerRadius: 20).fill(.regularMaterial) }
+    }
   }
 }
 struct MonthControl: View {

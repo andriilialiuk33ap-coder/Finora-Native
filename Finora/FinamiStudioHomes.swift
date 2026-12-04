@@ -1,0 +1,387 @@
+import SwiftUI
+
+// B131: independent compositions over the same ledger, payment planner and privacy rules.
+// All financial values are read from Store. No home layout mutates a financial record.
+struct FinamiStudioAccountRow: View {
+    let account: Account
+    let figure: FinamiAccountFigure?
+    let subtitle: String
+    let accent: Color
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var identity: some View {
+        HStack(spacing: 10) {
+            FinamiBrandTile(name: [account.bankName, account.name].compactMap { $0 }.joined(separator: " "), icon: account.accountType == "cash" ? "banknote" : "creditcard.fill", tint: accent, side: 36, banksOnly: true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(account.name).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                if !subtitle.isEmpty { Text(subtitle).font(.caption).foregroundStyle(.secondary) }
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+    private var amount: some View {
+        VStack(alignment: .trailing, spacing: 3) {
+            if let figure {
+                Text(figure.hidden ? "••••" : finamiShortMoney(figure.amount, account.code)).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.7)
+                Text(figure.title).font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+    }
+    var body: some View {
+        Group {
+            if typeSize.isAccessibilitySize { VStack(alignment: .leading, spacing: 8) { identity; amount } }
+            else { HStack(spacing: 8) { identity; amount.layoutPriority(1); Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary) } }
+        }.frame(maxWidth: .infinity, minHeight: 52, alignment: .leading).contentShape(Rectangle())
+    }
+}
+
+private struct FinamiStudioCard<Content: View>: View {
+    let palette: FinamiHomePalette
+    var filled = false
+    var radius: CGFloat = 14
+    @ViewBuilder var content: () -> Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9, content: content)
+            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .foregroundStyle(filled ? palette.fill(1).ink : palette.ink)
+            .background(filled ? palette.fill(1).color : palette.surface, in: RoundedRectangle(cornerRadius: radius))
+            .overlay { RoundedRectangle(cornerRadius: radius).strokeBorder(palette.line, lineWidth: 1).allowsHitTesting(false) }
+    }
+}
+
+/// Charts accept only finite, known, non-private values. The points remain in minor units until display geometry.
+private struct FinamiStudioSparkline: View {
+    let values: [Int64]
+    let color: Color
+    let track: Color
+    var body: some View {
+        GeometryReader { proxy in
+            let samples = values.map { Double($0) }
+            let low = samples.min() ?? 0, high = samples.max() ?? 0
+            let span = max(1, high - low)
+            Path { path in
+                for (index, value) in samples.enumerated() {
+                    let x = proxy.size.width * CGFloat(index) / CGFloat(max(1, samples.count - 1))
+                    let y = 3 + (proxy.size.height - 6) * CGFloat(1 - (value - low) / span)
+                    if index == 0 { path.move(to: CGPoint(x: x, y: y)) } else { path.addLine(to: CGPoint(x: x, y: y)) }
+                }
+            }.stroke(color, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+        }.frame(height: 50).background(alignment: .bottom) { Rectangle().fill(track).frame(height: 1) }.accessibilityHidden(true)
+    }
+}
+
+struct FinamiStudioHome: View {
+    @EnvironmentObject private var s: Store
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.finamiShell) private var shell
+    let design: FinamiDesign
+    let items: [DashboardItem]
+    @State private var today = Date()
+    @State private var edit: FinamiEdit<Operation>?
+    @State private var account: Account?
+    @State private var payment: FinamiPayment?
+    private var accent: Color { finamiResolvedAccent(s.db.preferences ?? .init()) }
+    private var privateTotals: Bool { s.privacyPolicy.masksAggregates }
+    private var charts: Bool { s.db.preferences?.noCharts == false }
+    private var showIncome: Bool { s.db.preferences?.showIncome == true }
+    private var showExpenses: Bool { s.db.preferences?.showExpenses != false }
+    private var collapsed: Set<String> { Set(s.db.preferences?.collapsedDashboard ?? []) }
+    private func active(_ kind: DashboardKind) -> Bool { items.contains { $0.kind == kind && $0.enabled && !collapsed.contains($0.id) } }
+    private func hidden(_ kind: DashboardKind) -> Bool { privateTotals || items.contains { $0.kind == kind && $0.hideAmounts == true } }
+    private var month: FinamiHomeMonth? { FinamiHomeMonth(today) }
+    private var actual: [Operation] { guard let month else { return [] }; return s.month(today).filter { $0.date < month.tomorrow } }
+    private var customKinds: Set<DashboardKind> { [.ownFunds, .cashflow, .forecast, .budget, .accounts, .recent, .obligations, .review] }
+    private func customizesPayment(_ item: DashboardItem) -> Bool {
+        item.kind == .obligations && (item.showPaymentNames != nil || item.showPaymentDate != nil || item.showPaymentTotal != nil || item.showPaymentImage != nil || item.showPaymentRemaining != nil || s.db.preferences?.designUpcomingFields != nil || s.db.preferences?.designUpcomingCount != nil)
+    }
+    private var otherItems: [DashboardItem] {
+        // Retain all other enabled blocks, including collapsed blocks and user-specified options.
+        items.filter { !customKinds.contains($0.kind) || collapsed.contains($0.id) || customizesPayment($0) }
+    }
+    private var positive: Color { finamiPaletteColor(scheme == .dark ? 0x8DE6AC : 0x176B40) }
+    private var columns: [GridItem] { Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: typeSize.isAccessibilitySize ? 1 : 2) }
+    private func moneyText(_ value: String, font: Font = .headline) -> some View {
+        Text(value).font(font).monospacedDigit().lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.60).layoutPriority(1)
+    }
+    private func heading(_ text: String, _ p: FinamiHomePalette) -> some View {
+        Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(p.ink).accessibilityAddTraits(.isHeader)
+    }
+    private func header(_ p: FinamiHomePalette) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: "wallet.pass.fill").foregroundStyle(accent).accessibilityHidden(true)
+            Text("Finami").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 4)
+            if design.isFinanceStudio {
+                Button { shell.selectTab(2) } label: { Image(systemName: "wallet.pass").frame(width: 44, height: 44) }.buttonStyle(.plain).accessibilityLabel("Рахунки").accessibilityIdentifier("qa.studio.accounts.open")
+            } else {
+                Button { shell.add() } label: { Image(systemName: "plus").frame(width: 44, height: 44) }.buttonStyle(.plain).accessibilityLabel("Додати операцію").accessibilityIdentifier("qa.concept.add")
+            }
+            FinamiHideAmountsButton()
+            FinamiSignatureMenu()
+        }.padding(.horizontal, 16).frame(minHeight: 48).foregroundStyle(p.ink)
+    }
+    private var capitalValue: String {
+        if hidden(.ownFunds) { return "••••" }
+        if s.currentRate == nil && s.includedAccounts.contains(where: { $0.code == "USD" }) { return "Потрібен курс USD" }
+        return finamiExactMoney(s.ownFundsToday(today))
+    }
+    @ViewBuilder private func capital(_ p: FinamiHomePalette, filled: Bool = false, centred: Bool = false) -> some View {
+        if active(.ownFunds) {
+            FinamiStudioCard(palette: p, filled: filled) {
+                VStack(alignment: centred ? .center : .leading, spacing: 6) {
+                    Text("Власні кошти").font(.subheadline)
+                    moneyText(capitalValue, font: .largeTitle.weight(.bold)).accessibilityIdentifier("qa.home.total")
+                    Text(finamiMonthName(today)).font(.caption).opacity(0.85)
+                }.frame(maxWidth: .infinity, alignment: centred ? .center : .leading)
+            }
+        }
+    }
+    private func quickTile(_ title: String, icon: String, _ p: FinamiHomePalette) -> some View {
+        VStack(spacing: 7) {
+            Image(systemName: icon).font(.title3.weight(.medium)).foregroundStyle(accent).accessibilityHidden(true)
+            Text(title).font(.caption.weight(.medium)).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+        }.frame(maxWidth: .infinity, minHeight: 70).padding(5).background(p.surface, in: RoundedRectangle(cornerRadius: 12))
+            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(p.line, lineWidth: 1).allowsHitTesting(false) }.contentShape(Rectangle())
+    }
+    private var quickColumns: [GridItem] { Array(repeating: GridItem(.flexible(), spacing: 7), count: typeSize.isAccessibilitySize ? 2 : 4) }
+    private func quickActions(_ p: FinamiHomePalette) -> some View {
+        LazyVGrid(columns: quickColumns, spacing: 7) {
+            Button { shell.add() } label: { quickTile("Додати", icon: "plus", p) }.accessibilityIdentifier("qa.studio.quick.add")
+            Button { edit = .new(Operation(kind: .transfer, category: "Без категорії", account: s.db.accounts.first?.id ?? cash)) } label: { quickTile("Переказ", icon: "arrow.left.arrow.right", p) }
+            NavigationLink { FinamiScanView(initialMode: .balance) } label: { quickTile("Звірка", icon: "viewfinder", p) }
+            Button { shell.selectTab(4) } label: { quickTile("Ще", icon: "ellipsis", p) }
+        }.buttonStyle(.plain)
+    }
+    private func financeLinks(_ p: FinamiHomePalette) -> some View {
+        LazyVGrid(columns: quickColumns, spacing: 7) {
+            Button { shell.selectTab(2) } label: { quickTile("Рахунки", icon: "wallet.pass", p) }
+            NavigationLink { FinamiCreditCenter() } label: { quickTile("Кредити", icon: "building.columns", p) }
+            NavigationLink { SubscriptionsView() } label: { quickTile("Підписки", icon: "repeat", p) }
+            NavigationLink { FinamiCommitmentsView() } label: { quickTile("Платежі", icon: "calendar", p) }
+        }.buttonStyle(.plain)
+    }
+    private func flowValue(_ title: String, _ value: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            moneyText(value).foregroundStyle(color)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+    @ViewBuilder private func monthFlow(_ p: FinamiHomePalette) -> some View {
+        if active(.cashflow), showIncome || showExpenses {
+            FinamiStudioCard(palette: p) {
+                NavigationLink { FinamiPlanningView() } label: { HStack { heading("Cash Flow · " + finamiMonthName(today), p); Spacer(minLength: 4); Image(systemName: "chevron.right").font(.caption) }.frame(minHeight: 44).contentShape(Rectangle()) }.buttonStyle(.plain)
+                if hidden(.cashflow) { moneyText("••••") }
+                else {
+                    let metrics = FinamiDashboardMetrics(operations: actual)
+                    let flow = Group {
+                        if showIncome { flowValue("Доходи", finamiShortMoney(metrics.income), color: positive) }
+                        if showExpenses { flowValue("Витрати", finamiShortMoney(metrics.expense), color: p.ink) }
+                    }
+                    if typeSize.isAccessibilitySize { VStack(alignment: .leading, spacing: 10) { flow } }
+                    else { HStack(alignment: .top, spacing: 12) { flow } }
+                    if charts && showExpenses { dayBars(p) }
+                }
+            }
+        }
+    }
+    private func dayBars(_ p: FinamiHomePalette) -> some View {
+        let calendar = Calendar.current
+        let days = (0..<7).reversed().compactMap { calendar.date(byAdding: .day, value: -$0, to: calendar.startOfDay(for: today)) }
+        let sums = days.map { s.totals(s.operations(on: $0), .expense) }
+        let largest = max(1, sums.max() ?? 0)
+        return HStack(alignment: .bottom, spacing: 7) {
+            ForEach(sums.indices, id: \.self) { index in
+                RoundedRectangle(cornerRadius: 3).fill(accent.opacity(index == sums.count - 1 ? 1 : 0.60))
+                    .frame(maxWidth: .infinity).frame(height: max(2, 42 * CGFloat(max(0, sums[index])) / CGFloat(largest)))
+            }
+        }.frame(height: 44, alignment: .bottom).accessibilityHidden(true)
+    }
+    @ViewBuilder private func forecast(_ p: FinamiHomePalette) -> some View {
+        if active(.forecast) {
+            FinamiStudioCard(palette: p) {
+                NavigationLink { FinamiPlanningView() } label: { HStack { heading("Прогноз до кінця місяця", p); Spacer(minLength: 4); Image(systemName: "chevron.right").font(.caption) }.frame(minHeight: 44).contentShape(Rectangle()) }.buttonStyle(.plain)
+                if hidden(.forecast) { moneyText("••••") }
+                else if let month {
+                    FinamiTimelineLoader(month: month) { timeline in
+                        if timeline.updating { ProgressView("Розрахунок…").font(.caption) }
+                        else if let plan = timeline.plan, plan.isComplete {
+                            moneyText(finamiExactMoney(plan.closing), font: .title2.bold())
+                            if charts { FinamiStudioSparkline(values: [plan.opening] + plan.days, color: accent, track: p.line) }
+                            Text("Звичайний сценарій · до кінця місяця").font(.caption).foregroundStyle(p.muted)
+                        } else {
+                            Text(timeline.plan?.missing ?? "Прогноз недоступний").font(.subheadline).foregroundStyle(p.muted)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    @ViewBuilder private func budget(_ p: FinamiHomePalette) -> some View {
+        if active(.budget) {
+            FinamiStudioCard(palette: p, filled: design == .studioPulse) {
+                NavigationLink { Budgets() } label: { HStack { Text("Доступно сьогодні за бюджетом").font(.subheadline.weight(.semibold)); Spacer(minLength: 4); Image(systemName: "chevron.right").font(.caption) }.frame(minHeight: 44).contentShape(Rectangle()) }.buttonStyle(.plain)
+                if hidden(.budget) { moneyText("••••", font: .title2.bold()) }
+                else if let limit = s.dailyLimit(today) {
+                    moneyText(finamiExactMoney(limit.left), font: .title2.bold())
+                    if charts { ProgressView(value: limit.spentFraction).tint(accent) }
+                    Text("Ліміт дня: " + finamiShortMoney(limit.limit)).font(.caption)
+                } else { Text("Бюджет не задано").font(.caption) }
+            }
+        }
+    }
+    private func accountLine(_ item: Account, _ p: FinamiHomePalette) -> some View {
+        Button { account = item } label: { FinamiConceptAccountRow(account: item, design: design, masked: hidden(.accounts), compact: false) }.buttonStyle(.plain)
+    }
+    private func cardTile(_ item: Account, _ p: FinamiHomePalette) -> some View {
+        Button { account = item } label: {
+            FinamiStudioCard(palette: p, filled: design == .metroGlass) {
+                FinamiBrandTile(name: item.bankName ?? item.name, icon: "creditcard", tint: accent, side: 30, banksOnly: true)
+                Text(item.name).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                if let mask = item.lastFour { Text("•••• " + mask).font(.caption).monospacedDigit() }
+                if let figure = s.accountFigure(item, masked: hidden(.accounts)) { moneyText(figure.hidden ? "••••" : finamiShortMoney(figure.amount, item.code)); Text(figure.title).font(.caption2) }
+            }.contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+    @ViewBuilder private func accounts(_ p: FinamiHomePalette, grid: Bool = false, carousel: Bool = false) -> some View {
+        if active(.accounts) {
+            let rows = Array(s.homeAccounts.prefix(4))
+            HStack { heading("Рахунки", p); Spacer(); Button("Усі") { shell.selectTab(2) }.font(.subheadline).frame(minHeight: 44) }
+            if rows.isEmpty { Text("Немає рахунків").foregroundStyle(p.muted) }
+            else if carousel && !typeSize.isAccessibilitySize {
+                ScrollView(.horizontal, showsIndicators: false) { HStack(alignment: .top, spacing: 8) { ForEach(rows) { item in cardTile(item,p).frame(width: 190) } } }
+            } else if grid && !typeSize.isAccessibilitySize {
+                LazyVGrid(columns: columns, spacing: 8) { ForEach(rows) { cardTile($0,p) } }
+            } else {
+                FinamiStudioCard(palette: p) { ForEach(rows) { item in accountLine(item,p); if item.id != rows.last?.id { Divider() } } }
+            }
+        }
+    }
+    @ViewBuilder private func recent(_ p: FinamiHomePalette) -> some View {
+        if active(.recent) {
+            let rows = FinamiDashboardMetrics(operations: actual).recent
+            FinamiStudioCard(palette: p) {
+                HStack { heading("Останні операції", p); Spacer(); Button("Усі") { shell.selectTab(1) }.font(.subheadline).frame(minHeight: 44) }
+                if rows.isEmpty { Text("Операцій ще немає").foregroundStyle(p.muted) }
+                ForEach(rows) { row in
+                    Button { edit = .saved(row) } label: { FinamiConceptJournalRow(operation: row, design: design, pro: false).environment(\.finamiMask, hidden(.recent)).frame(minHeight: 48).contentShape(Rectangle()) }.buttonStyle(.plain)
+                    if row.id != rows.last?.id { Divider() }
+                }
+            }
+        }
+    }
+    @ViewBuilder private func payments(_ p: FinamiHomePalette) -> some View {
+        if active(.obligations), !items.contains(where: customizesPayment) {
+            let rows = Array(s.upcomingPayments.prefix(3))
+            FinamiStudioCard(palette: p) {
+                NavigationLink { FinamiCommitmentsView() } label: { HStack { heading("Майбутні платежі", p); Spacer(minLength: 4); Image(systemName: "chevron.right").font(.caption) }.frame(minHeight: 44).contentShape(Rectangle()) }.buttonStyle(.plain)
+                if rows.isEmpty { Text("Немає платежів").foregroundStyle(p.muted) }
+                ForEach(rows) { row in
+                    Button { payment = row } label: {
+                        HStack(spacing: 10) {
+                            FinamiBrandTile(name: row.name, icon: "calendar", tint: accent, side: 34, paymentStyle: true)
+                            VStack(alignment: .leading, spacing: 4) { Text(row.name).font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true); Text(row.date.formatted(.dateTime.day().month(.abbreviated))).font(.caption).foregroundStyle(p.muted) }.frame(maxWidth: .infinity, alignment: .leading)
+                            moneyText(hidden(.obligations) || s.paymentMasked(row.id) ? "••••" : finamiShortMoney(row.amount, row.currency), font: .subheadline.weight(.semibold))
+                        }.frame(minHeight: 48).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    if row.id != rows.last?.id { Divider() }
+                }
+            }
+        }
+    }
+    @ViewBuilder private func quick(_ p: FinamiHomePalette) -> some View {
+        if s.db.preferences?.qualityQuickActions != false { quickActions(p) }
+    }
+    // The same real blocks, eight genuinely different compositions; no hard-coded sample values in production.
+    @ViewBuilder private func layout(_ p: FinamiHomePalette) -> some View {
+        switch design {
+        case .ivoryLedger:
+            capital(p); quick(p); monthFlow(p); financeLinks(p); accounts(p); payments(p); recent(p); budget(p); forecast(p)
+        case .nordicSlate:
+            capital(p, filled: true); accounts(p, grid: true); monthFlow(p); quick(p); forecast(p); recent(p); payments(p); budget(p)
+        case .metroGlass:
+            accounts(p, carousel: true); capital(p, filled: true); quick(p); monthFlow(p); forecast(p); payments(p); budget(p); recent(p)
+        case .inkBalance:
+            capital(p); recent(p); accounts(p); quick(p); payments(p); monthFlow(p); forecast(p); budget(p)
+        case .studioOrbit:
+            capital(p); financeLinks(p); monthFlow(p); forecast(p); budget(p); payments(p); accounts(p); recent(p); quick(p)
+        case .studioPulse:
+            budget(p); recent(p); capital(p); payments(p); monthFlow(p); quick(p); accounts(p); forecast(p)
+        case .studioAtlas:
+            capital(p); financeLinks(p)
+            if active(.budget) && active(.forecast) && !typeSize.isAccessibilitySize { HStack(alignment: .top, spacing: 8) { budget(p); forecast(p) } }
+            else { budget(p); forecast(p) }
+            accounts(p, grid: true); payments(p); monthFlow(p); recent(p); quick(p)
+        case .studioPrism:
+            capital(p, filled: true); forecast(p); payments(p); quick(p); monthFlow(p); accounts(p); budget(p); recent(p)
+        default: capital(p); quick(p); recent(p)
+        }
+    }
+    var body: some View {
+        Group {
+            if let p = FinamiHomePalette.of(design, scheme) {
+                VStack(spacing: 0) {
+                    header(p)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            layout(p)
+                            if active(.review) { FinamiAttentionLink(color: accent) }
+                            if !otherItems.isEmpty { FinamiConceptDashboard(design: design, pro: false, date: today, items: otherItems) }
+                        }.padding(.horizontal, 16).padding(.vertical, 8).padding(.bottom, 12)
+                    }.accessibilityIdentifier("qa.studio.scroll")
+                }.foregroundStyle(p.ink).background(p.background.ignoresSafeArea())
+            }
+        }.modifier(FinamiTodayModifier(today: $today))
+            .sheet(item: $edit) { OpEditor($0) }
+            .sheet(item: $payment) { FinamiPaymentDetails(payment: $0).environment(\.finamiMask, hidden(.obligations) || s.paymentMasked($0.id)) }
+            .sheet(item: $account) { item in
+                FinamiConceptAccountDetails(account: item, date: today, masked: hidden(.accounts) || s.accountMasked(item.id) || s.db.preferences?.accountsHideOwn == true || s.db.preferences?.accountsHideCredit == true)
+            }
+    }
+}
+
+/// A non-financial gallery thumbnail. Distinct geometry follows the home layout above, not a screenshot.
+struct FinamiStudioThumbnail: View {
+    let design: FinamiDesign
+    let palette: FinamiHomePalette
+    private var capital: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("Власні кошти").font(.system(size: 9))
+            Text("48 520 ₴").font(.system(size: 22, weight: .bold)).monospacedDigit().minimumScaleFactor(0.5)
+        }.padding(8).frame(maxWidth: .infinity, alignment: .leading).background(palette.surface, in: RoundedRectangle(cornerRadius: 8))
+    }
+    private var lines: some View {
+        VStack(spacing: 7) { ForEach(0..<3, id: \.self) { i in HStack(spacing: 5) { RoundedRectangle(cornerRadius: 3).fill(palette.fill(1).color).frame(width: 15, height: 15); Capsule().fill(palette.muted.opacity(0.50)).frame(width: CGFloat(32 + 4 * i), height: 4); Spacer(minLength: 0); Capsule().fill(palette.ink.opacity(0.7)).frame(width: 24, height: 4) } } }.padding(8).background(palette.surface, in: RoundedRectangle(cornerRadius: 8))
+    }
+    private var tiles: some View {
+        HStack(spacing: 4) { ForEach(0..<4, id: \.self) { i in RoundedRectangle(cornerRadius: 6).fill(palette.surface).frame(height: 33).overlay { Image(systemName: ["wallet.pass","creditcard","repeat","calendar"][i]).font(.system(size: 12)).foregroundStyle(palette.fill(0).color) } } }
+    }
+    private var cards: some View {
+        HStack(spacing: 6) { ForEach(0..<2, id: \.self) { _ in VStack(alignment: .leading, spacing: 6) { Image(systemName: "creditcard").font(.caption); Capsule().fill(palette.fill(1).ink.opacity(0.65)).frame(width: 35,height: 4) }.padding(8).frame(maxWidth: .infinity, alignment: .leading).foregroundStyle(palette.fill(1).ink).background(palette.fill(1).color, in: RoundedRectangle(cornerRadius: 9)) } }
+    }
+    private var graph: some View {
+        VStack(alignment: .leading, spacing: 5) { Text("Cash Flow").font(.system(size: 9, weight: .semibold)); FinamiStudioSparkline(values: [3,5,4,7,6,8,10], color: palette.fill(0).color, track: palette.line).frame(height: 36) }.padding(8).background(palette.surface, in: RoundedRectangle(cornerRadius: 8))
+    }
+    private var budget: some View {
+        VStack(alignment: .leading, spacing: 5) { Text("Доступно сьогодні").font(.system(size: 9)); Text("1 240 ₴").font(.system(size: 17, weight: .bold)); ProgressView(value: 0.62).tint(palette.fill(0).color) }.padding(8).frame(maxWidth: .infinity, alignment: .leading).background(palette.surface, in: RoundedRectangle(cornerRadius: 8))
+    }
+    @ViewBuilder private var sections: some View {
+        switch design {
+        case .ivoryLedger: capital; tiles; graph; lines
+        case .nordicSlate: capital; cards; graph; lines
+        case .metroGlass: cards; capital; graph; tiles
+        case .inkBalance: capital; lines; lines; tiles
+        case .studioOrbit: capital; tiles; graph; graph
+        case .studioPulse: budget; lines; capital; tiles
+        case .studioAtlas: capital; tiles; cards; graph
+        case .studioPrism: capital; graph; lines; cards
+        default: capital
+        }
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack { Image(systemName: "wallet.pass.fill").foregroundStyle(palette.fill(0).color); Text("Finami").font(.system(size: 13, weight: .bold)); Spacer(); Image(systemName: "eye").font(.caption) }
+            sections
+            Spacer(minLength: 0)
+            HStack(spacing: 0) { ForEach(0..<5, id: \.self) { i in Image(systemName: (design.isFinanceStudio ? ["house", "list.bullet", "plus.circle.fill", "chart.bar.xaxis", "ellipsis"] : ["house", "wallet.pass", "list.bullet", "chart.bar.xaxis", "ellipsis"])[i]).font(.system(size: i == 2 && design.isFinanceStudio ? 18 : 12)).foregroundStyle(i == 0 || (i == 2 && design.isFinanceStudio) ? palette.fill(0).color : palette.muted).frame(maxWidth: .infinity) } }.frame(height: 26)
+        }.padding(8).foregroundStyle(palette.ink).background(palette.background)
+    }
+}

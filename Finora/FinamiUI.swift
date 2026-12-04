@@ -24,6 +24,14 @@ enum FinamiDesign: String, CaseIterable, Identifiable {
     // Build 126: the eight designs of the owner's references. The stored names never change.
     case gridPrecision = "Grid Precision", ledgerCompact = "Ledger Compact", titaniumMono = "Titanium Mono", studioCrisp = "Studio Crisp"
     case crimsonPulse = "Crimson Pulse", auroraSurface = "Aurora Surface", bentoAnalytics = "Bento Analytics", bankClassic = "Bank Classic"
+    // B131: two new families. Keep every previous persisted name readable.
+    case ivoryLedger = "Ivory Ledger", nordicSlate = "Nordic Slate", metroGlass = "Metro Glass", inkBalance = "Ink Balance"
+    case studioOrbit = "Studio Orbit", studioPulse = "Studio Pulse", studioAtlas = "Studio Atlas", studioPrism = "Studio Prism"
+    static let clarity: [Self] = [.ivoryLedger, .nordicSlate, .metroGlass, .inkBalance]
+    static let financeStudio: [Self] = [.studioOrbit, .studioPulse, .studioAtlas, .studioPrism]
+    static let studioDesigns = clarity + financeStudio
+    var isStudio: Bool { Self.studioDesigns.contains(self) }
+    var isFinanceStudio: Bool { Self.financeStudio.contains(self) }
     // «Потік» and «Модулі». The stored names never change.
     case horizon = "Horizon", monthRoute = "Month Route", monthStack = "Month Stack", accountBars = "Account Bars"
     case mosaic = "Mosaic", heatMap = "Heat Map", levels = "Levels", nowAndLater = "Now and Later"
@@ -37,12 +45,16 @@ enum FinamiDesign: String, CaseIterable, Identifiable {
     var isExpressive: Bool { Self.expressive.contains(self) }
     var isReference: Bool { Self.structured.contains(self) || Self.expressive.contains(self) }
     // Designs with their own home screen and dock.
-    static let ownHomes: [Self] = [.dailyLimit, .walletStack, .testMain] + flow + modules + structured + expressive
+    static let ownHomes: [Self] = [.dailyLimit, .walletStack, .testMain] + flow + modules + structured + expressive + studioDesigns
     var hasOwnHome: Bool { Self.ownHomes.contains(self) }
     // Four tabs around a centred "+". Reports open from the home screen and from «Ще».
     var reportsInMenu: Bool { usesConceptLayout && (!hasOwnHome || isFlowHome || self == .testMain) }
     var title: String {
         switch self {
+        case .studioOrbit: return "Orbit"
+        case .studioPulse: return "Pulse"
+        case .studioAtlas: return "Atlas"
+        case .studioPrism: return "Prism"
         case .testMain: return "ТЕСТ ОСНОВНИЙ"
         case .gridPrecision, .ledgerCompact, .titaniumMono, .studioCrisp, .crimsonPulse, .auroraSurface, .bentoAnalytics, .bankClassic: return rawValue
         case .horizon: return "Горизонт"
@@ -74,7 +86,11 @@ enum FinamiDesign: String, CaseIterable, Identifiable {
     static let featured: [Self] = [.darkClassic,.graphiteGlass,.premiumNeon,.cleanLight]
     var id: String { rawValue }
     var tint: Color {
+        if let light = FinamiStudioTokens.resolve(rawValue, dark: false), let dark = FinamiStudioTokens.resolve(rawValue, dark: true) {
+            return finamiAdaptivePaletteColor(light: light.accent, dark: dark.accent)
+        }
         switch self {
+        case .ivoryLedger, .nordicSlate, .metroGlass, .inkBalance, .studioOrbit, .studioPulse, .studioAtlas, .studioPrism: return .accentColor
         case .neoClassic: return finamiAdaptivePaletteColor(light: 0x8D6426, dark: 0xD4AF73)
         case .graphitePro: return finamiAdaptivePaletteColor(light: 0x8D6426, dark: 0xD4AF73)
         case .softGlass: return finamiAdaptivePaletteColor(light: 0xA13F5A, dark: 0xEE9CB4)
@@ -129,9 +145,17 @@ enum FinamiDesign: String, CaseIterable, Identifiable {
         switch self { case .pure,.cleanLight,.whiteStudio: return 16; case .canvas,.rose: return 24; case .pulse,.nord,.graphite,.compactPro: return 14; case .obsidian,.darkClassic,.blackTitanium: return 18; case .graphiteGlass,.liquidGlass: return 22; case .premiumNeon,.midnightBlue: return 20; case .warmSand,.amethyst: return 24; case .carbonRed,.nordicWhite: return 14; default: return 20 }
     }
     var font: Font.Design { self == .canvas || self == .rose || self == .warmSand ? .rounded : .default }
-    var scheme: ColorScheme? { switch self { case .testMain, .gridPrecision, .ledgerCompact, .studioCrisp, .bentoAnalytics, .bankClassic: return nil; case .titaniumMono, .crimsonPulse, .auroraSurface: return .dark; case .mosaic,.heatMap,.levels,.nowAndLater,.graphitePro,.sapphireBlue,.obsidianBlack,.bentoFocus,.signature,.aurora,.obsidian,.graphite,.ocean,.darkClassic,.graphiteGlass,.premiumNeon,.blackTitanium,.digitalBank,.compactPro,.liquidGlass,.emeraldAnalytics,.midnightBlue,.amethyst,.carbonRed:return .dark; default:return .light } }
+    var scheme: ColorScheme? { switch self { case .inkBalance, .studioOrbit, .studioPulse, .studioAtlas, .studioPrism: return .dark; case .ivoryLedger, .nordicSlate, .metroGlass: return .light; case .testMain, .gridPrecision, .ledgerCompact, .studioCrisp, .bentoAnalytics, .bankClassic: return nil; case .titaniumMono, .crimsonPulse, .auroraSurface: return .dark; case .mosaic,.heatMap,.levels,.nowAndLater,.graphitePro,.sapphireBlue,.obsidianBlack,.bentoFocus,.signature,.aurora,.obsidian,.graphite,.ocean,.darkClassic,.graphiteGlass,.premiumNeon,.blackTitanium,.digitalBank,.compactPro,.liquidGlass,.emeraldAnalytics,.midnightBlue,.amethyst,.carbonRed:return .dark; default:return .light } }
     var description: String {
         switch self {
+        case .ivoryLedger: return "Теплий мінімалізм · золотий акцент"
+        case .nordicSlate: return "Холодний білий · рахунки сіткою"
+        case .metroGlass: return "Індиго · горизонтальні картки"
+        case .inkBalance: return "Чорний · редакційний список"
+        case .studioOrbit: return "Нічний синій · капітал і прогноз"
+        case .studioPulse: return "Сливовий · контроль денних витрат"
+        case .studioAtlas: return "Смарагдовий · фінансові модулі"
+        case .studioPrism: return "Графіт · сьогодні та майбутнє"
         case .neoClassic: return "Кремовий · тепле золото"
         case .graphitePro: return "Графіт · металеве золото"
         case .softGlass: return "Перламутр · рожеве скло"
@@ -186,7 +210,7 @@ enum FinamiDesign: String, CaseIterable, Identifiable {
         case .ocean:return "Океан · глибокі градієнти"
         }
     }
-    var monochrome: Bool { self == .darkClassic || self == .obsidian || self == .graphite || self == .blackTitanium || self == .compactPro || self == .whiteStudio }
+    var monochrome: Bool { self == .inkBalance || self == .darkClassic || self == .obsidian || self == .graphite || self == .blackTitanium || self == .compactPro || self == .whiteStudio }
 }
 enum FinamiCardTemplate: String, CaseIterable, Identifiable {
     case automatic = "За дизайном", gradient = "Gradient", minimal = "Minimal", glass = "Glass", soft = "Soft", bank = "Bank", neon = "Neon", stripe = "Stripe", compact = "Compact", illustrated = "Illustrated", premium = "Premium"
@@ -201,7 +225,7 @@ struct FinamiCardStyle: ViewModifier {
     func body(content: Content) -> some View {
         let design = FinamiDesign(rawValue:s.db.preferences?.design ?? "Dark Classic") ?? .darkClassic
         let style = FinamiCardTemplate(rawValue:template ?? s.db.preferences?.cardTemplate ?? "За дизайном") ?? .automatic
-        let radius: CGFloat = s.db.preferences?.designRadius.map { CGFloat(FinamiDesignPolicy.radius($0)) } ?? (style == .minimal ? 8 : style == .compact ? 12 : design.corner)
+        let radius: CGFloat = s.db.preferences?.designRadius.map { CGFloat(FinamiDesignPolicy.radius($0)) } ?? (style == .minimal ? 8 : style == .compact ? 12 : design.isStudio ? 14 : design.corner)
         let economical = s.db.preferences?.designLowEffects == true
         let accent = finamiDesignAccent(s.db.preferences?.designAccent) ?? ((design.isOriginalNext || (design.monochrome && style == .automatic)) ? design.tint : tint)
         let base = finamiDesignSurface(design, scheme: scheme)

@@ -40,6 +40,8 @@ enum FinamiQAFixtures {
           if let index = ProcessInfo.processInfo.arguments.firstIndex(of: "--finami-qa-concept"), ProcessInfo.processInfo.arguments.indices.contains(index + 1) {
             let variants = ["original": "Dark Classic", "crimson": "Finami Crimson", "aurora": "Aurora Glass", "bento": "Bento Focus", "neoClassic": "Original Neo Classic", "graphitePro": "Original Graphite Pro", "softGlass": "Original Soft Glass", "sapphireBlue": "Original Sapphire Blue", "obsidianBlack": "Original Obsidian Black", "dailyLimit": "Daily Limit", "wallet": "Wallet Stack", "testMain": "Test Main", "gridPrecision": "Grid Precision", "ledgerCompact": "Ledger Compact", "titaniumMono": "Titanium Mono", "studioCrisp": "Studio Crisp",
                             "crimsonPulse": "Crimson Pulse", "auroraSurface": "Aurora Surface", "bentoAnalytics": "Bento Analytics", "bankClassic": "Bank Classic",
+                            "ivoryLedger": "Ivory Ledger", "nordicSlate": "Nordic Slate", "metroGlass": "Metro Glass", "inkBalance": "Ink Balance",
+                            "studioOrbit": "Studio Orbit", "studioPulse": "Studio Pulse", "studioAtlas": "Studio Atlas", "studioPrism": "Studio Prism",
                             "horizon": "Horizon", "route": "Month Route", "stack": "Month Stack", "bars": "Account Bars",
                             "mosaic": "Mosaic", "heat": "Heat Map", "levels": "Levels", "split": "Now and Later"]
             let args = ProcessInfo.processInfo.arguments
@@ -49,6 +51,13 @@ enum FinamiQAFixtures {
                 p.showIncome = true; p.showExpenses = true; p.hideAmounts = false; p.noCharts = false
                 p.accountsMode = "all"; p.qualityQuickActions = false
                 loaded.preferences = p
+                if FinamiDesign(rawValue: name)?.isStudio == true {
+                    loaded.dashboard = DashboardItem.defaults.map { item in
+                        var value = item
+                        value.enabled = [.ownFunds, .accounts, .cashflow, .budget, .forecast, .categories, .obligations, .subscriptions, .recent].contains(item.kind)
+                        return value
+                    }
+                }
                 loaded.accounts = [Account(id: "qa-concept-card", name: "Демо картка", opening: 8000000, accountType: "debit", lastFour: "1234"), Account(id: "qa-concept-cash", name: "Готівка", opening: 465000, accountType: "cash")]
                 loaded.operations = [Operation(kind: .expense, amount: 17900, category: "📺 Підписки", note: "YouTube Premium", account: "qa-concept-card"), Operation(kind: .expense, amount: 13400, category: "🚕 Таксі", note: "Таксі", account: "qa-concept-card"), Operation(kind: .expense, amount: 84200, category: "🛒 Продукти", note: "Продукти", account: "qa-concept-card"), Operation(kind: .income, amount: 200000, category: "💼 Зарплата", account: "qa-concept-card")]
                 if args.contains("--finami-qa-hidden-account") { loaded.accounts[1].hiddenInOverview = true }

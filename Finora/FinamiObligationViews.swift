@@ -21,6 +21,13 @@ struct Obligations: View {
   var body: some View {
     FinamiList {
       if kind == .installment { NavigationLink { FinamiScanView(initialMode: .installment) } label: { Label("Додати зі скриншота", systemImage: "doc.viewfinder") } }
+      if kind == .recurring {
+        Section {
+          NavigationLink { SubscriptionsView() } label: { Label("Підписки", systemImage: "repeat") }
+          NavigationLink { FinamiRecurringSuggestionsView() } label: { Label("Виявлення регулярних платежів", systemImage: "sparkles") }
+            .accessibilityIdentifier("qa.recurring.suggestions")
+        }
+      }
       Section("Загальний залишок") {
         Text(visibleMoney(s.db.obligations.filter { $0.kind == kind }.reduce(0) { $0 + $1.remaining }))
           .font(.title.bold())
@@ -71,7 +78,7 @@ struct Obligations: View {
       Button("Видалити в архів", role: .destructive) { if let o = remove { moveToArchive(o) }; remove = nil }
       Button("Скасувати", role: .cancel) { remove = nil }
     } message: { Text("Банківські операції та історія сплати залишаться. Майбутні платежі й нагадування буде прибрано. Розстрочку можна відновити з архіву.") }
-    .finamiPage().navigationTitle(kind.title).toolbar {
+    .finamiPage().navigationTitle(kind == .recurring ? "Регулярні платежі" : kind.title).toolbar {
       Button {
         edit = .new(Obligation(kind: kind))
       } label: {

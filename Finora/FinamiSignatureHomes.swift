@@ -194,6 +194,8 @@ struct FinamiSignatureHome: View {
     var body: some View {
         Group {
             switch design {
+            case .ivoryLedger, .nordicSlate, .metroGlass, .inkBalance, .studioOrbit, .studioPulse, .studioAtlas, .studioPrism:
+                FinamiStudioHome(design: design, items: items)
             case .walletStack: FinamiWalletHome(items: items)
             case .dailyLimit: FinamiDailyLimitHome(items: items)
             case .testMain: FinamiClearHome(items: items)

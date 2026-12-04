@@ -8,6 +8,7 @@ import UserNotifications
 
 struct More: View {
   @EnvironmentObject var s: Store
+  @Environment(\.dynamicTypeSize) private var typeSize
   @State private var menuSettings=false
   func obligationIcon(_ kind: ObligationKind) -> String {
     switch kind { case .installment: return "creditcard.fill"; case .owe: return "arrow.up.right"; case .owed: return "arrow.down.left"; case .recurring: return "repeat"; case .goal: return "target" }
@@ -16,6 +17,11 @@ struct More: View {
     switch kind { case .installment: return .blue; case .owe: return .orange; case .owed: return .green; case .recurring: return .purple; case .goal: return .teal }
   }
   var body: some View {
+    if FinamiDesign(rawValue: s.db.preferences?.design ?? "")?.isStudio == true {
+      FinamiStudioMenu()
+    } else { legacy }
+  }
+  private var legacy: some View {
     // This is a small, fixed menu; keep navigation links mounted when returning from a destination.
     ScrollView { VStack(alignment: .leading, spacing: (s.db.preferences ?? .init()).finamiSpacing) {
       VStack(alignment: .leading, spacing: 6) {
@@ -26,15 +32,11 @@ struct More: View {
       if FinamiDesign(rawValue: s.db.preferences?.design ?? "")?.reportsInMenu == true {
         NavigationLink { if s.privateAmounts { FinamiPrivacyNotice() } else { Reports() } } label: { FinamiMenuLabel(title:"Звіти",icon:"chart.bar.xaxis",color:.indigo) }.buttonStyle(.plain).accessibilityIdentifier("qa.more.reports")
       }
-      VStack(spacing: 8) {
-        HStack(alignment:.top,spacing:8) {
-          NavigationLink { Categories() } label: { FinamiQuickMenuTile(title:"Категорії", icon:"tag.fill") }.accessibilityIdentifier("qa.quick.categories")
-          NavigationLink { AppearanceView() } label: { FinamiQuickMenuTile(title:"Finami Design", icon:"paintpalette.fill") }.accessibilityIdentifier("qa.quick.design")
-        }
-        HStack(alignment:.top,spacing:8) {
-          NavigationLink { CalendarView() } label: { FinamiQuickMenuTile(title:"Платежі", icon:"calendar") }
-          NavigationLink { FinamiBalanceView(initialMode:"anchor") } label: { FinamiQuickMenuTile(title:"Звірити баланс", icon:"checkmark.circle") }.accessibilityIdentifier("qa.quick.reconcile")
-        }
+      LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: typeSize.isAccessibilitySize ? 1 : 2), alignment: .center, spacing: 8) {
+        NavigationLink { Categories() } label: { FinamiQuickMenuTile(title:"Категорії", icon:"tag.fill") }.accessibilityIdentifier("qa.quick.categories")
+        NavigationLink { AppearanceView() } label: { FinamiQuickMenuTile(title:"Finami Design", icon:"paintpalette.fill") }.accessibilityIdentifier("qa.quick.design")
+        NavigationLink { CalendarView() } label: { FinamiQuickMenuTile(title:"Платежі", icon:"calendar") }
+        NavigationLink { FinamiBalanceView(initialMode:"anchor") } label: { FinamiQuickMenuTile(title:"Звірити баланс", icon:"checkmark.circle") }.accessibilityIdentifier("qa.quick.reconcile")
       }.buttonStyle(.plain)
       FinamiMenuGroup("Finami Next") {
         NavigationLink { FinamiHealthView() } label: { FinamiMenuLabel(title:"Health Check",icon:"heart.text.square.fill",color:.green) }.accessibilityIdentifier("qa.health.open")
@@ -46,11 +48,11 @@ struct More: View {
       FinamiMenuGroup("Планування") {
         NavigationLink { FinamiBrandSettings() } label: { FinamiMenuLabel(title: "Brand Icons", icon: "photo.on.rectangle", color: .purple) }
         NavigationLink { FinamiPlanningView() } label: { FinamiMenuLabel(title: "Cash Flow", icon: "chart.line.uptrend.xyaxis", color: .teal) }.accessibilityIdentifier("qa.planning.open")
-        NavigationLink { FinamiCreditCenter() } label: { FinamiMenuLabel(title: "Кредитний центр", icon: "creditcard.fill", color: .orange) }
+        NavigationLink { FinamiCreditCenter() } label: { FinamiMenuLabel(title: "Кредити", icon: "creditcard.fill", color: .orange) }
         NavigationLink { FinamiEnvelopesView() } label: { FinamiMenuLabel(title: "Віртуальні конверти", icon: "envelope.fill", color: .green) }
         NavigationLink { SubscriptionsView() } label: { FinamiMenuLabel(title: "Підписки", icon: "repeat", color: .purple) }
         NavigationLink { FinamiCommitmentsView() } label: { FinamiMenuLabel(title: "Майбутні платежі", icon: "calendar.badge.clock", color: .orange) }.accessibilityIdentifier("qa.commitments.open")
-        NavigationLink { FinamiRecurringSuggestionsView() } label: { FinamiMenuLabel(title: "Виявлення регулярних платежів", icon: "sparkles", color: .purple) }.accessibilityIdentifier("qa.recurring.open")
+        NavigationLink { Obligations(kind: .recurring) } label: { FinamiMenuLabel(title: "Регулярні платежі", icon: "repeat", color: .purple) }.accessibilityIdentifier("qa.recurring.open")
         NavigationLink { ReminderList() } label: { FinamiMenuLabel(title: "Нагадування", icon: "bell.badge.fill", color: .red) }.accessibilityIdentifier("qa.reminders.open")
         NavigationLink { CurrencySettings() } label: { FinamiMenuLabel(title: "Валюти та курси", icon: "dollarsign.circle.fill", color: .green) }
         NavigationLink { CurrencyCalculator() } label: { FinamiMenuLabel(title: "Конвертер валют", icon: "dollarsign.arrow.circlepath", color: .cyan) }
@@ -59,7 +61,7 @@ struct More: View {
         } label: {
           FinamiMenuLabel(title: "Бюджети", icon: "chart.pie.fill", color: .indigo)
         }
-        ForEach(ObligationKind.allCases) { k in
+        ForEach(ObligationKind.allCases.filter { $0 != .recurring }) { k in
           NavigationLink {
             Obligations(kind: k)
           } label: {
@@ -99,4 +101,90 @@ struct More: View {
       }
     }.padding() }.accessibilityIdentifier("qa.more.scroll").background(finamiScreenBackground(s.db.preferences)).finamiPage().navigationTitle("Ще").toolbar{Button{menuSettings=true} label:{Image(systemName:"slider.horizontal.3")}.accessibilityLabel("Налаштування меню")}.sheet(isPresented:$menuSettings){FinamiForm{Toggle("Компактні ілюстрації",isOn:Binding(get:{s.db.preferences?.menuCompact ?? false},set:{v in s.changeAppearance { p in p.menuCompact=v }}));NavigationLink("Студія дизайну"){AppearanceView()};NavigationLink("Блоки головної"){DashboardSettings()};NavigationLink("Рахунки"){FinamiAccountSettings()}}.finamiPage().navigationTitle("Налаштування меню").finamiInSheet{menuSettings=false}}
   }
+}
+
+// The new studio navigation keeps every legacy destination but removes duplicate entry points.
+private struct FinamiStudioMenu: View {
+    @EnvironmentObject private var s: Store
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var accent: Color { finamiResolvedAccent(s.db.preferences ?? .init()) }
+    private var columns: [GridItem] { Array(repeating: GridItem(.flexible(), spacing: 8), count: typeSize.isAccessibilitySize ? 1 : 3) }
+    private func tile(_ title: String, _ icon: String) -> some View {
+        VStack(spacing: 9) {
+            Image(systemName: icon).font(.title2.weight(.medium)).foregroundStyle(accent).accessibilityHidden(true)
+            Text(title).font(.caption.weight(.semibold)).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+        }.padding(8).frame(maxWidth: .infinity, minHeight: 86).background { FinamiSurfaceShape(cornerRadius: 14) }
+            .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(accent.opacity(0.16), lineWidth: 1).allowsHitTesting(false) }.contentShape(Rectangle())
+    }
+    private func link<Destination: View>(_ title: String, _ icon: String, @ViewBuilder destination: @escaping () -> Destination) -> some View {
+        NavigationLink { destination() } label: { FinamiMenuLabel(title: title, icon: icon, color: accent).frame(minHeight: 44) }.buttonStyle(.plain)
+    }
+    private var primary: some View {
+        LazyVGrid(columns: columns, spacing: 8) {
+            NavigationLink { FinamiCreditCenter() } label: { tile("Кредити", "building.columns.fill") }
+            NavigationLink { Obligations(kind: .recurring) } label: { tile("Регулярні платежі", "repeat") }.accessibilityIdentifier("qa.recurring.open")
+            NavigationLink { FinamiCommitmentsView() } label: { tile("Майбутні платежі", "calendar.badge.clock") }.accessibilityIdentifier("qa.commitments.open")
+            NavigationLink { FinamiReportReviewList(ids: [], account: nil, maskAmounts: s.privateAmounts, inboxOnly: true) } label: { tile("Вхідні операції", "tray.and.arrow.down") }.accessibilityIdentifier("qa.studio.inbox")
+            NavigationLink { FinamiImportHub() } label: { tile("Виписки та імпорт", "doc.text") }.accessibilityIdentifier("qa.smart.hub")
+            NavigationLink { Insights() } label: { tile("Фінансовий помічник", "sparkles") }.accessibilityIdentifier("qa.assistant.open")
+        }.buttonStyle(.plain)
+    }
+    private var planning: some View {
+        FinamiMenuGroup("Фінанси та планування") {
+            link("Рахунки", "wallet.pass") { Accounts() }
+            link("Підписки", "repeat") { SubscriptionsView() }
+            link("Cash Flow", "chart.line.uptrend.xyaxis") { FinamiPlanningView() }.accessibilityIdentifier("qa.planning.open")
+            link("Календар платежів", "calendar") { CalendarView() }.accessibilityIdentifier("qa.calendar.open")
+            link("Нагадування", "bell.badge") { ReminderList() }.accessibilityIdentifier("qa.reminders.open")
+            link("Бюджети", "chart.pie") { Budgets() }
+            link("Віртуальні конверти", "envelope") { FinamiEnvelopesView() }
+            ForEach(ObligationKind.allCases.filter { $0 != .recurring }) { kind in
+                link(kind.title, "list.bullet.rectangle") { Obligations(kind: kind) }
+            }
+        }
+    }
+    private var banks: some View {
+        FinamiMenuGroup("Банки та звірка") {
+            link("Звірити баланс", "checkmark.circle") { FinamiBalanceView(initialMode: "anchor") }.accessibilityIdentifier("qa.quick.reconcile")
+            link("Розумна звірка рахунків", "checkmark.shield") { FinamiReconciliation() }
+            link("Автоматизація · Apple Pay / SMS", "bolt") { AutomationCenter() }
+            link("Валюти та курси", "dollarsign.circle") { CurrencySettings() }
+            link("Конвертер валют", "arrow.left.arrow.right") { CurrencyCalculator() }
+            link("Журнал USDT", "arrow.left.arrow.right") { FinamiExchangeDiaryView() }.accessibilityIdentifier("qa.next.usdt")
+        }
+    }
+    private var appearance: some View {
+        FinamiMenuGroup("Оформлення та налаштування") {
+            link("Finami Design", "paintpalette") { AppearanceView() }.accessibilityIdentifier("qa.quick.design")
+            link("Brand Icons", "square.grid.2x2") { FinamiBrandSettings() }
+            link("Категорії", "tag") { Categories() }.accessibilityIdentifier("qa.quick.categories")
+            link("Віджети iPhone", "rectangle.3.group") { FinamiWidgetsSettings() }
+            link("Блоки огляду", "square.grid.2x2") { DashboardSettings() }
+            link("Налаштування рахунків", "wallet.pass") { FinamiAccountSettings() }
+            Toggle("Компактні ілюстрації", isOn: Binding(get: { s.db.preferences?.menuCompact ?? false }, set: { value in s.changeAppearance { $0.menuCompact = value } })).frame(minHeight: 44)
+            link("Захист та резервні копії", "lock.shield") { Settings() }
+        }
+    }
+    private var health: some View {
+        FinamiMenuGroup("Діагностика та допомога") {
+            link("Health Check", "heart.text.square") { FinamiHealthView() }.accessibilityIdentifier("qa.health.open")
+            link("Якість фінансових даних", "checkmark.shield") { FinamiAuditView() }.accessibilityIdentifier("qa.quality.open")
+            link("Центр перевірки операцій", "checkmark.circle") { FinamiNextReviewView() }.accessibilityIdentifier("qa.next.review")
+            link("Фінансові підсумки", "chart.bar.xaxis") { FinamiNextInsightsView() }.accessibilityIdentifier("qa.next.insights")
+            link("Діагностика Finami", "stethoscope") { FinamiDiagnostics() }.accessibilityIdentifier("qa.smart.diagnostics")
+            link("Допомога та інструкції", "book") { FinamiHelp() }
+        }
+    }
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                link("Пошук Finami", "magnifyingglass") { FinamiGlobalSearch() }.accessibilityIdentifier("qa.search.open")
+                primary; planning; banks; appearance; health
+                Text("Finami · " + FinamiBuildInfo.version).font(.footnote).foregroundStyle(.secondary)
+            }.padding(16)
+        }.accessibilityIdentifier("qa.more.scroll").finamiPage().navigationTitle("Ще")
+            .toolbar {
+                NavigationLink { Settings() } label: { Image(systemName: "gearshape") }.accessibilityLabel("Налаштування")
+            }
+    }
 }
