@@ -47,7 +47,7 @@ struct Budgets: View {
           }.buttonStyle(.plain)
         }
       }
-    }.modifier(FinamiOriginalListSurface()).finamiPage().finamiDay($today).navigationTitle("Бюджети").alert(cat.isEmpty ? "Місячний ліміт" : cat, isPresented: $editing)
+    }.modifier(FinamiOriginalListSurface()).finamiDay($today).finamiPage().navigationTitle("Бюджети").alert(cat.isEmpty ? "Місячний ліміт" : cat, isPresented: $editing)
     {
       TextField("Сума, ₴ (0 = без ліміту)", text: $amount).keyboardType(.decimalPad)
       Button("Скасувати", role: .cancel) {}

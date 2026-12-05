@@ -1,3 +1,8 @@
+# Build 137 — budget page theme CI fix (same build number)
+
+- Logs 128637940319 and 128637970218: simulator test build succeeded and 13/13 ledger XCTest passed; check-build124 failed on the modifier order in FinamiBudgetViews.swift. Keep the day observer and apply finamiPage immediately before navigationTitle. No changes to budget calculations, reminders, financial logic or test gates.
+- Both checkouts still report FinamiOperations.swift differs from the baseline; this patch does not replace it. Full Xcode and UI validation of this revision remains pending.
+
 # Build 137 — reminder compilation fix (same build number)
 
 - Both GitHub Actions logs 128635050507 and 128635026606 failed compiling FinamiReminderViews.swift:179 on commit b8a594ea514ff44cadb5342986c68b1eac6e22ed. Break the active-reminder sorting expression into explicit typed steps, retaining next-occurrence ordering, missing-date fallback and stable ID tie-breaking. No scheduling, ledger or database changes.
