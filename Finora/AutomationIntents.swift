@@ -39,7 +39,7 @@ private func finamiQueueWallet(amount: String?, merchant: String?, account: Stri
     catch { record(.storageError); throw error }
     let complete = event.amountMissing != true
     defaults.set(now, forKey: "finami.lastWalletCapture")
-    record(complete ? .queued : .queuedWithoutAmount)
+    record(.queuedStatus(event: event, amount: amount, currency: currency))
     if !complete { finamiAskForWalletAmount() }
     FinamiCaptureBackground.schedule()
     return complete
@@ -62,16 +62,18 @@ struct CaptureWalletTextIntent: AppIntent {
     @Parameter(title: "Продавець") var merchant: String?
     @Parameter(title: "Картка") var card: String?
     @Parameter(title: "Код рахунку (необов’язково)") var account: String?
+    @Parameter(title: "Валюта (необов’язково)") var currency: String?
     static var parameterSummary: some ParameterSummary {
         Summary("Записати Apple Pay: \(\.$amount), \(\.$merchant), \(\.$card)") {
             \.$account
+            \.$currency
         }
     }
     func perform() async throws -> some IntentResult {
         // An explicit account code wins; otherwise the card name is matched with its saved binding.
         let code = bankClean(account ?? "")
         let target = code.isEmpty || code.lowercased() == "auto" ? card.flatMap { finamiWalletAliasKey($0) } : code
-        _ = try finamiQueueWallet(amount: amount, merchant: merchant, account: target, currency: nil)
+        _ = try finamiQueueWallet(amount: finamiWalletTextField(amount), merchant: merchant, account: target, currency: currency)
         return .result()
     }
 }
@@ -144,7 +146,7 @@ struct CaptureBankNotificationIntent: AppIntent {
         defaults.set(now, forKey: "finami.lastNotificationAttempt")
         // Time and status only. The latest status alone hid every skipped notification before it.
         try? FinamiNotificationJournal.append(status, in: FinamiNotificationJournal.folder())
-        if status == .queued { defaults.set(now, forKey: "finami.lastBankNotification"); FinamiCaptureBackground.schedule() }
+        if status.accepted { defaults.set(now, forKey: "finami.lastBankNotification"); FinamiCaptureBackground.schedule() }
         // No dialog or thrown parse error for an unattended automation.
         return .result()
     }

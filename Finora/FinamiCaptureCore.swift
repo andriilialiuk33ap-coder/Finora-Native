@@ -26,8 +26,11 @@ func finamiCaptureReasons(_ e: CapturedPayment, state: FinamiCaptureState, autoE
     if state.duplicate { reasons.append(state.repeated ? "Повтор повідомлення" : "Можливий дублікат") }
     if e.amountMissing == true { reasons.append("Вкажи суму") }
     if e.directionUnknown == true { reasons.append("Вибери напрям") }
-    if e.account.isEmpty { reasons.append("Вибери рахунок") }
+    if e.account.isEmpty {
+        reasons.append(e.source == "Bank message" && e.cardSuffix != nil && e.bankHint == nil ? "Вкажи банк у Командах або вибери рахунок" : "Вибери рахунок")
+    }
     if e.currencyAssumed == true { reasons.append("Перевір валюту") }
+    if e.ambiguousCard == true { reasons.append("Картка неоднозначна") }
     guard reasons.isEmpty else { return reasons }
     if e.incoming { return ["Підтвердь тип надходження"] }
     if !e.clearPurchase { return ["Перевір статус і тип операції"] }
@@ -125,6 +128,25 @@ struct FinamiCaptureBatch {
         // Routing reads the message, so its result also owns the balance. An unknown account owns none.
         event.balanceAccount = event.reportedAvailable == nil || event.account.isEmpty ? nil : event.account
         return event
+    }
+    // Read-only suggestion, never auto-complete or discard a Wallet event with a missing amount.
+    // The bank transaction must already be durably recorded, on the same resolved account,
+    // in the same currency, with the same merchant and a very close timestamp.
+    static func possibleBankMatch(_ event: CapturedPayment, in database: Database) -> Operation? {
+        guard event.source == "Apple Pay", event.amountMissing == true, !event.account.isEmpty,
+              event.currencyAssumed != true, database.accounts.contains(where: { $0.id == event.account && $0.code == event.currency }) else { return nil }
+        func key(_ text: String) -> String {
+            text.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted)
+                .filter { !$0.isEmpty && !["vinnitsa", "vinnytsia", "vinnytsya", "ua", "uaua", "kyiv"].contains($0) }.joined()
+        }
+        let merchant = key(event.merchant)
+        guard merchant.count >= 4 else { return nil }
+        let matches = database.operations.filter {
+            $0.captureSource == "Bank message" && $0.kind == .expense && $0.account == event.account &&
+            $0.entryCurrency == event.currency && ($0.sourceMinor ?? 0) > 0 &&
+            abs($0.date.timeIntervalSince(event.date)) <= 120 && key($0.note) == merchant
+        }
+        return matches.count == 1 ? matches.first : nil
     }
     static func index(_ database: Database) -> FinamiCaptureIdentityIndex {
         FinamiCaptureIdentityIndex(operations: database.operations, accounts: database.accounts, paid: Set((database.paidRecords ?? []).compactMap(\.operationID)))

@@ -259,6 +259,16 @@ private func captureAmountHint(_ text: String) -> String? {
     guard labelled.count == 1, let amount = labelled.first, let minor = amount.minor, minor > 0 else { return nil }
     return captureHintText(minor, amount.currency)
 }
+// Dedicated Shortcuts amount field: allow only one exact, anchored amount label.
+// Never extract a number from arbitrary notification text or a failed-payment sentence.
+func finamiWalletTextField(_ raw: String?) -> String? {
+    guard let raw else { return nil }
+    let text = finamiCaptureReadable(bankClean(raw))
+    guard let match = captureMatches(#"(?i)^(?:сума|amount)\s*:\s*(.+)$"#, in: text).first else { return text }
+    let amount = captureGroup(match, 1, in: text)
+    return finamiWalletAmount(amount).minor != nil ? amount : text
+}
+
 // Wallet has already confirmed the payment, so nothing here may drop it. Community reports show blank
 // merchants and zero amounts; such an event waits in the inbox until its amount is entered by hand.
 func finamiWalletPayment(amount: String?, merchant: String?, account: String?, currency: String?) -> CapturedPayment {
@@ -422,7 +432,8 @@ func captureMessage(_ text: String, account: String) throws -> CapturedPayment {
 // The notification action must complete silently on missing or rejected input.
 // Only a bounded diagnostic code and timestamp are retained, never notification text.
 enum FinamiNotificationStatus: String, Codable {
-    case empty, ignored, missingPaymentType, ambiguous, invalid, queued, storageError
+    case empty, ignored, missingPaymentType, ambiguous, invalid, queued, queuedNeedsBank, storageError
+    var accepted: Bool { self == .queued || self == .queuedNeedsBank }
     var label: String {
         switch self {
         case .empty: return "Немає тексту. Ручний запуск без сповіщення?"
@@ -431,6 +442,7 @@ enum FinamiNotificationStatus: String, Codable {
         case .ambiguous: return "Неоднозначна сума, напрям або банк; не записано"
         case .invalid: return "Некоректний код рахунку або вхідні дані"
         case .queued: return "Операцію прийнято в чергу"
+        case .queuedNeedsBank: return "Прийнято, але для Auto не передано банк. Розгорни дію Команд і вкажи банк."
         case .storageError: return "Не вдалося записати локальну чергу"
         }
     }
@@ -464,14 +476,15 @@ func finamiPrepareNotification(title: String?, body: String?, account: String?, 
             // Two banks may use the same words.
             event.templateKey = event.templateKey.map { captureSHA256(Array((supplied + "|" + $0).utf8)) }
         }
-        return .init(status: .queued, event: event)
+        let needsBank = code == "auto" && event.cardSuffix != nil && event.bankHint == nil
+        return .init(status: needsBank ? .queuedNeedsBank : .queued, event: event)
     } catch { return .init(status: FinamiNotificationStatus(error: error), event: nil) }
 }
 // Inject the queue writer for regression tests. No rejected input can reach disk.
 @discardableResult func finamiHandleNotification(title: String?, body: String?, account: String?, bank: String? = nil, enqueue: (CapturedPayment) throws -> Void) -> FinamiNotificationStatus {
     let result = finamiPrepareNotification(title: title, body: body, account: account, bank: bank)
     guard let event = result.event else { return result.status }
-    do { try enqueue(event); return .queued } catch { return .storageError }
+    do { try enqueue(event); return result.status } catch { return .storageError }
 }
 // Entirely synthetic sample, never used for a real financial write.
 func finamiNotificationSelfTest() -> Bool {
@@ -723,8 +736,24 @@ func finamiReportedAvailable(_ text: String, currency: String) -> Int64? {
 // Diagnostics contain only a timestamp and a finite status code, never merchant,
 // account, amount, raw input or a replayable payment. Queue files remain separate.
 enum FinamiWalletAttemptStatus: String, Codable {
-    case queued, queuedWithoutAmount, invalidAmount, invalidCurrency, invalidAccount, invalid, storageError
-    var accepted: Bool { self == .queued || self == .queuedWithoutAmount }
+    case queued, queuedWithoutAmount, queuedEmptyAmount, queuedZeroAmount, queuedUnreadableAmount, queuedUnsupportedCurrency, invalidAmount, invalidCurrency, invalidAccount, invalid, storageError
+    var accepted: Bool {
+        switch self {
+        case .queued, .queuedWithoutAmount, .queuedEmptyAmount, .queuedZeroAmount, .queuedUnreadableAmount, .queuedUnsupportedCurrency: return true
+        default: return false
+        }
+    }
+    // The only retained diagnostic is this finite code. The raw value is never logged.
+    static func queuedStatus(event: CapturedPayment, amount: String?, currency: String?) -> Self {
+        guard event.amountMissing == true else { return .queued }
+        let text = finamiCaptureReadable(bankClean(amount ?? ""))
+        guard !text.isEmpty else { return .queuedEmptyAmount }
+        let parsed = finamiWalletAmount(text)
+        let code = parsed.currency ?? finamiCurrencyCode(currency ?? "")
+        if let code, code != "UAH", code != "USD", parsed.minor != nil { return .queuedUnsupportedCurrency }
+        if captureHas(#"(?i)^(?:UAH|USD|₴|грн\.?)?\s*0+(?:[.,]0+)?\s*(?:UAH|USD|₴|грн\.?)?$"#, in: text) { return .queuedZeroAmount }
+        return .queuedUnreadableAmount
+    }
     static func display(_ raw: String) -> String { Self(rawValue: raw)?.label ?? "Ще не було викликів" }
     init(error: Error) {
         switch error as? CaptureError {
@@ -738,6 +767,10 @@ enum FinamiWalletAttemptStatus: String, Codable {
         switch self {
         case .queued: return "Прийнято в чергу"
         case .queuedWithoutAmount: return "Прийнято без суми: вкажи її у Вхідних"
+        case .queuedEmptyAmount: return "Команди не передали суму. Перевір змінну Amount або банківське сповіщення."
+        case .queuedZeroAmount: return "Команди передали нуль. Звір фактичне списання з банком."
+        case .queuedUnreadableAmount: return "Формат суми не розпізнано. Використай дію Apple Pay · надійний запис."
+        case .queuedUnsupportedCurrency: return "Передано іншу валюту. Потрібна фактична сума списання з рахунку."
         case .invalidAmount: return "Некоректна або відсутня сума"
         case .invalidCurrency: return "Непідтримувана валюта"
         case .invalidAccount: return "Відсутній код рахунку"

@@ -72,3 +72,5 @@ bash Tests/check-build130.sh
 bash Tests/check-build131.sh
 
 bash Tests/check-build132.sh
+
+bash Tests/check-build135.sh
