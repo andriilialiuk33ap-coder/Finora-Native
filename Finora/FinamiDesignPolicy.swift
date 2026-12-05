@@ -105,6 +105,21 @@ extension AppearancePreferences {
         largeIcons = false; glow = false; colorfulDashboard = true
         selectStudioLayout(target, keepSimple: true)
     }
+    // Explicit user action only: apply the visual blueprint instead of inheriting old styling.
+    // Do not change dashboard visibility, account-specific fields, privacy, filters or chart opt-outs.
+    mutating func applyStudioBlueprint(_ name: String) {
+        guard FinamiDesignPolicy.activeDesigns.contains(name) else { return }
+        selectStudioLayout(name)
+        resetStudioAppearance()
+        modernCompactSpacing = name == "Ink Balance"
+        let layouts: [String: String] = ["Nordic Slate": "grid", "Metro Glass": "cards", "Studio Atlas": "grid"]
+        designLayout = layouts[name] ?? "list"; modernAccountGrid = designLayout == "grid"
+        let journal: [String: String] = ["Ivory Ledger": "compactLedger", "Nordic Slate": "dailyJournal", "Metro Glass": "merchantCards", "Ink Balance": "compactLedger", "Studio Orbit": "classicPremium", "Studio Pulse": "dailyJournal", "Studio Atlas": "merchantCards", "Studio Prism": "dailyJournal"]
+        setDesignStyle(journal[name], for: "operations")
+        setDesignStyle(name == "Metro Glass" ? "auroraCard" : name == "Studio Orbit" ? "creditRing" : "bankingSplit", for: "accounts")
+        setDesignStyle(name == "Studio Atlas" ? "analyticsBento" : name == "Ink Balance" ? "minimalReports" : "financePro", for: "reports")
+        setDesignStyle(name == "Studio Prism" ? "agendaTimeline" : name == "Studio Pulse" ? "heatmap" : "calendarPro", for: "calendar")
+    }
     // Only appearance. Never restore privacy, filters or account visibility from a style preset.
     var finamiStyleSnapshot: [String: String] {
         var result = ["design": design ?? "Dark Classic", "theme": theme, "mode": mode, "font": font,

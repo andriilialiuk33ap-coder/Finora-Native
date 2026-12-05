@@ -210,7 +210,7 @@ struct FinamiDesignGallery: View {
         VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Студія дизайну").font(.title3.bold())
-                Text("Торкнися дизайну, щоб побачити його. Після кнопки «Застосувати» він змінить усі сторінки Finami.").font(.caption).foregroundStyle(.secondary)
+                Text("Мініатюри — схеми, не скриншоти. «Застосувати» відновить стандартні кольори, форму та стиль обраного дизайну. Видимість блоків і фінансові дані не змінюються.").font(.caption).foregroundStyle(.secondary)
             }
             Group {
                 if typeSize.isAccessibilitySize {
@@ -252,6 +252,7 @@ struct FinamiDesignApplyBar: View {
         let saved = FinamiDesignUndo(title: current.title, style: before.finamiStyleSnapshot, simpleHome: before.simpleHome, charts: before.designReportCharts)
         let applied = s.changeAppearance { p in
             p.selectStudioLayout(design.rawValue)
+            p.applyStudioBlueprint(design.rawValue)
         }
         guard applied else { return }
         undo = FinamiDesignPolicy.activeDesigns.contains(saved.style["design"] ?? "") ? saved : nil
@@ -271,7 +272,7 @@ struct FinamiDesignApplyBar: View {
         chosen = nil
     }
     var body: some View {
-        if changed || undo != nil {
+        if changed || undo != nil || current.isStudio {
             VStack(spacing: 4) {
                 if changed {
                     Button(action: apply) {
@@ -285,6 +286,12 @@ struct FinamiDesignApplyBar: View {
                         Spacer(minLength: 8)
                         Button("Повернути «" + undo.title + "»") { restore(undo) }.font(.subheadline.weight(.semibold)).frame(minHeight: 44).accessibilityIdentifier("qa.design.undo")
                     }
+                } else if current.isStudio {
+                    Button(action: apply) {
+                        Label("Відновити вигляд за дизайном", systemImage: "paintbrush.pointed")
+                            .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
+                    }.buttonStyle(.bordered).accessibilityIdentifier("qa.design.blueprint")
+                    Text("Змінює оформлення, не дані та не видимість блоків.").font(.caption).foregroundStyle(.secondary)
                 }
             }.padding(.horizontal, 16).padding(.vertical, 8).frame(maxWidth: .infinity).background(.bar)
         }

@@ -205,7 +205,7 @@ struct AppearanceView: View {
             }
 
             Section("Інтерфейс") {
-                Button("Відновити вигляд за макетом") { s.changeAppearance { $0.resetStudioAppearance() } }
+                Button("Відновити вигляд за макетом") { s.changeAppearance { $0.applyStudioBlueprint(FinamiDesignPolicy.currentDesign($0.design)) } }
                     .accessibilityIdentifier("qa.design.resetAppearance")
                 Text("Відновлює кольори, шрифт, тему, картки й відступи. Приховування сум, блоки та фінансові дані не змінюються.").font(.caption).foregroundStyle(.secondary)
                 FinamiAppearancePicker(kind: .mode)

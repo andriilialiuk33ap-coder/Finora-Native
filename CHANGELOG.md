@@ -1,3 +1,9 @@
+# Build 133 — True Design Reconstruction, stage 1 (test candidate)
+
+- Introduce differentiated Studio home compositions, surface shapes and typography, including Ivory editorial capital, Orbit central capital and Prism today/next sections. Apply explicit Studio appearance defaults without changing financial data, privacy or account visibility. Keep retired identifiers for migration, not for the production gallery.
+- Update design-selection fixtures and source-policy checks. Existing ledger, financial schema and strict IPA gate are unchanged.
+- Local checks: B126 2, B127 12, B130 32, B131 52, B132/B133 82, design integration 85, storage recovery 55 PASS lines; 13 Linux SwiftPM ledger XCTest passed. Some extended suites timed out or did not finish. Xcode build, all simulator UI tests, migration on device and comparison with approved reference images remain unverified. The B132 intermittent installment confirmation issue and full secondary-page reconstruction are not certified resolved. Do not treat this candidate as an approved release.
+
 # Build 132 — scoped menu and OCR confirmation CI fix (same build number)
 
 - GitHub Actions log 128463280562, commit 893dfecebbd0576ddc3550771ef5fef9d3f01e33: Xcode 26.6 ARM64 build and financial regressions passed; 55/57 XCUITest passed. Previous account selection and Wallet migration failures passed. New failures: `testHiddenAccountMasksDerivedAmounts` timed out querying the full accessibility tree for `qa.assistant.open`; `testPumbZeroNextPaymentOCR` encountered an invalid accessibility activation point on `qa.scan.confirm.date` before checking its frame. IPA correctly blocked.

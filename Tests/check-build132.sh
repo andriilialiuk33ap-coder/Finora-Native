@@ -32,6 +32,21 @@ check(restoredAccountAppearance.homeAccountLayout == "physical" && restoredAccou
 check(fresh.finamiSpacing == 8, "compact spacing"); fresh.modernCompactSpacing = false; check(fresh.finamiSpacing == 14, "comfortable spacing")
 fresh.hideAmounts = true; fresh.noCharts = true; fresh.designAccent = "rose"; fresh.designRadius = 30; fresh.resetStudioAppearance()
 check(fresh.designAccent == nil && fresh.designRadius == nil && fresh.mode == "preset" && fresh.font == "preset" && fresh.finamiSpacing == 8 && fresh.noCharts == true && fresh.hideAmounts == true, "reset appearance without changing privacy")
+// B133: upgrade a previously customized installation without touching privacy or account options.
+for name in FinamiDesignPolicy.activeDesigns {
+    var p = AppearancePreferences()
+    p.selectStudioLayout(name)
+    p.designAccent = "emerald"; p.designRadius = 0; p.cardTemplate = "Minimal"; p.font = "rounded"; p.mode = "light"
+    p.hideAmounts = true; p.accountsHideOwn = true; p.accountsHideCredit = true; p.noCharts = true
+    p.collapsedDashboard = ["ownFunds"]; p.designHiddenSubscriptions = ["private"]; p.homeAccountFields = ["own"]
+    p.individualCardStyles = ["personal":"original"]; p.operationsFilter = "expense"; p.designUpcomingFields = ["date"]
+    let snapshot = p.finamiStyleSnapshot
+    p.applyStudioBlueprint(name)
+    check(p.design == name && p.theme == "Preset" && p.designAccent == nil && p.designRadius == nil && p.cardTemplate == "За дизайном" && p.font == "preset" && p.mode == "preset", "B133 standard blueprint " + name)
+    check(p.hideAmounts == true && p.accountsHideOwn == true && p.accountsHideCredit == true && p.noCharts == true && p.collapsedDashboard == ["ownFunds"] && p.designHiddenSubscriptions == ["private"] && p.homeAccountFields == ["own"] && p.individualCardStyles == ["personal":"original"] && p.operationsFilter == "expense" && p.designUpcomingFields == ["date"], "B133 privacy and personal data settings " + name)
+    p.restoreFinamiStyle(snapshot)
+    check(p.designAccent == "emerald" && p.designRadius == 0 && p.cardTemplate == "Minimal" && p.hideAmounts == true && p.noCharts == true, "B133 undo " + name)
+}
 let uk = Locale(identifier: "uk_UA")
 var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(secondsFromGMT: 0)!
 let date = cal.date(from: DateComponents(year: 2026, month: 12, day: 5, hour: 12))!

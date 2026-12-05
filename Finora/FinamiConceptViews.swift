@@ -19,7 +19,7 @@ struct FinamiConceptPanel: ViewModifier {
     private var accent: Color { previewAccent ?? finamiResolvedAccent(s.db.preferences ?? .init()) }
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    private var radius: CGFloat { s.db.preferences?.designRadius.map { CGFloat(FinamiDesignPolicy.radius($0)) } ?? (design.isStudio ? 14 : design == .bentoFocus ? 18 : design.isOriginalNext ? design.corner : 23) }
+    private var radius: CGFloat { s.db.preferences?.designRadius.map { CGFloat(FinamiDesignPolicy.radius($0)) } ?? (design.isStudio ? design.corner : design == .bentoFocus ? 18 : design.isOriginalNext ? design.corner : 23) }
     func body(content: Content) -> some View {
         content.padding(hero ? 20 : design == .bentoFocus || design == .obsidianBlack ? 11 : 14)
             .frame(maxWidth: .infinity, maxHeight: fillsRow ? .infinity : nil, alignment: fillsRow ? .topLeading : .leading)

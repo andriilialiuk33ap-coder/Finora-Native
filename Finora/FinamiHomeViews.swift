@@ -13,7 +13,7 @@ struct Panel<Content: View>: View {
     VStack(alignment: .leading, spacing: 12) { content }.frame(
       maxWidth: .infinity, alignment: .leading
     ).padding(16).background {
-      if theme?.design.isStudio == true { FinamiSurfaceShape(cornerRadius: 14) }
+      if let theme, theme.design.isStudio { FinamiSurfaceShape(cornerRadius: theme.preferences.designRadius.map { CGFloat(FinamiDesignPolicy.radius($0)) } ?? theme.design.corner) }
       else { RoundedRectangle(cornerRadius: 20).fill(.regularMaterial) }
     }
   }

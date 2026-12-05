@@ -44,19 +44,28 @@ private struct FinamiStudioCard<Content: View>: View {
     @EnvironmentObject private var s: Store
     let palette: FinamiHomePalette
     var filled = false
-    var radius: CGFloat = 14
     @ViewBuilder var content: () -> Content
     private var preferences: AppearancePreferences { s.db.preferences ?? .init() }
-    private var corner: CGFloat { preferences.designRadius.map { CGFloat(FinamiDesignPolicy.radius($0)) } ?? radius }
-    var body: some View {
+    private var design: FinamiDesign { FinamiDesign(rawValue: preferences.design ?? "Ivory Ledger") ?? .ivoryLedger }
+    private var corner: CGFloat { preferences.designRadius.map { CGFloat(FinamiDesignPolicy.radius($0)) } ?? design.corner }
+    @ViewBuilder var body: some View {
         let compact = preferences.modernCompactSpacing != false
-        VStack(alignment: .leading, spacing: compact ? 6 : 10, content: content)
+        let custom = (preferences.cardTemplate ?? "За дизайном") != "За дизайном"
+        let inner = VStack(alignment: .leading, spacing: compact ? 6 : 10, content: content)
             .padding(compact ? 10 : 14).frame(maxWidth: .infinity, alignment: .leading)
-            .foregroundStyle(filled ? palette.fill(1).ink : palette.ink)
+        if custom {
+            inner.foregroundStyle(palette.ink).modifier(FinamiCardStyle(tint: palette.fill(0).color))
+        } else {
+            inner.foregroundStyle(filled ? palette.fill(1).ink : palette.ink)
             .background {
-                if filled { RoundedRectangle(cornerRadius: corner).fill(palette.fill(1).color) }
+                let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
+                if filled { shape.fill(palette.fill(1).color) }
+                else if design == .metroGlass || design == .studioOrbit || design == .studioPulse {
+                    shape.fill(LinearGradient(colors: [palette.surface, palette.fill(1).color.opacity(0.55)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                } else { shape.fill(palette.surface) }
             }
-            .modifier(FinamiCardStyle(tint: palette.fill(0).color))
+            .overlay { RoundedRectangle(cornerRadius: corner, style: .continuous).strokeBorder(palette.line, lineWidth: 1).allowsHitTesting(false) }
+        }
     }
 }
 
@@ -131,7 +140,7 @@ struct FinamiStudioHome: View {
     private func header(_ p: FinamiHomePalette) -> some View {
         HStack(spacing: 4) {
             Image(systemName: "wallet.pass.fill").foregroundStyle(accent).accessibilityHidden(true)
-            Text("Finami").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            Text("Finami").font(design == .ivoryLedger ? .system(.title2, design: .serif).weight(.semibold) : .title2.bold()).accessibilityAddTraits(.isHeader)
             Spacer(minLength: 4)
             if design.isFinanceStudio {
                 Button { shell.selectTab(2) } label: { headerButton("wallet.pass", p) }
@@ -149,23 +158,65 @@ struct FinamiStudioHome: View {
         if s.currentRate == nil && s.includedAccounts.contains(where: { $0.code == "USD" }) { return "Потрібен курс USD" }
         return finamiExactMoney(s.ownFundsToday(today))
     }
+    private var blueprintName: String { design.title }
+    private var heroFont: Font {
+        switch design {
+        case .ivoryLedger: return .system(.largeTitle, design: .serif).weight(.regular)
+        case .inkBalance: return .system(.largeTitle, design: .monospaced).weight(.bold)
+        case .metroGlass, .studioPulse: return .system(.largeTitle, design: .rounded).weight(.bold)
+        default: return .largeTitle.weight(.bold)
+        }
+    }
+    private func heroContents(_ p: FinamiHomePalette) -> some View {
+        VStack(alignment: design == .studioOrbit ? .center : .leading, spacing: 10) {
+            Text("Власні кошти").font(.caption.weight(.semibold)).tracking(1.2).foregroundStyle(p.muted)
+            moneyText(capitalValue, font: heroFont).accessibilityIdentifier("qa.home.total")
+            Text(finamiMonthName(today)).font(.subheadline).foregroundStyle(p.muted)
+            if design == .ivoryLedger || design == .inkBalance { Rectangle().fill(accent).frame(height: 1).accessibilityHidden(true) }
+        }.frame(maxWidth: .infinity, alignment: design == .studioOrbit ? .center : .leading)
+    }
     @ViewBuilder private func capital(_ p: FinamiHomePalette, filled: Bool = false, centred: Bool = false) -> some View {
         if active(.ownFunds) {
-            FinamiStudioCard(palette: p, filled: filled) {
-                VStack(alignment: centred ? .center : .leading, spacing: 6) {
-                    Text("Власні кошти").font(.subheadline)
-                    moneyText(capitalValue, font: .largeTitle.weight(.bold)).accessibilityIdentifier("qa.home.total")
-                    Text(finamiMonthName(today)).font(.caption).opacity(0.85)
-                }.frame(maxWidth: .infinity, alignment: centred ? .center : .leading)
+            switch design {
+            case .ivoryLedger, .inkBalance:
+                heroContents(p).padding(.vertical, 18).padding(.horizontal, 6)
+            case .studioOrbit:
+                heroContents(p).padding(24).frame(minHeight: 156)
+                    .background {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 28).fill(p.surface)
+                            ForEach(0..<3, id: \.self) { i in
+                                Circle().strokeBorder(p.fill(0).color.opacity(0.13), lineWidth: 1)
+                                    .padding(CGFloat(i * 16)).accessibilityHidden(true)
+                            }
+                        }.clipped()
+                    }.clipShape(RoundedRectangle(cornerRadius: 28))
+                    .overlay { RoundedRectangle(cornerRadius: 28).strokeBorder(p.line, lineWidth: 1).allowsHitTesting(false) }
+            default:
+                FinamiStudioCard(palette: p, filled: false) { heroContents(p).padding(.vertical, 12) }
             }
         }
     }
+    // A missing/disabled block is not permission to expose its balance. Offer the existing editor instead.
+    @ViewBuilder private func introduction(_ p: FinamiHomePalette) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(blueprintName.uppercased()).font(.caption2.weight(.semibold)).tracking(2).foregroundStyle(accent).accessibilityIdentifier("qa.studio.blueprint." + design.rawValue)
+            Text(design == .studioPulse ? "Ритм витрат" : design == .studioPrism ? "Сьогодні та далі" : design == .studioOrbit ? "Фінансовий огляд" : design == .studioAtlas ? "Фінансові модулі" : "Мої фінанси")
+                .font(design == .ivoryLedger ? .system(.title, design: .serif) : .title2.weight(.semibold)).foregroundStyle(p.ink)
+            if !active(.ownFunds) || !active(.cashflow) || (design == .studioPulse && !active(.budget)) || (design == .studioOrbit && !active(.forecast)) {
+                NavigationLink { DashboardSettings() } label: {
+                    Label("Налаштувати показники", systemImage: "slider.horizontal.3").font(.subheadline).foregroundStyle(accent).frame(minHeight: 44)
+                }.buttonStyle(.plain).accessibilityIdentifier("qa.studio.configure")
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
+    }
     private func quickTile(_ title: String, icon: String, _ p: FinamiHomePalette) -> some View {
-        VStack(spacing: 7) {
+        let radius = design == .inkBalance ? CGFloat(6) : design == .studioPulse || design == .metroGlass ? CGFloat(22) : CGFloat(12)
+        return VStack(spacing: 7) {
             Image(systemName: icon).font(.title3.weight(.medium)).foregroundStyle(accent).accessibilityHidden(true)
             Text(title).font(.caption.weight(.medium)).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-        }.frame(maxWidth: .infinity, minHeight: compact ? 52 : 64).padding(5).background(p.surface, in: RoundedRectangle(cornerRadius: 12))
-            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(p.line, lineWidth: 1).allowsHitTesting(false) }.contentShape(Rectangle())
+        }.frame(maxWidth: .infinity, minHeight: compact ? 52 : 64).padding(5).background(design == .ivoryLedger || design == .inkBalance ? p.background : p.surface, in: RoundedRectangle(cornerRadius: radius))
+            .overlay { RoundedRectangle(cornerRadius: radius).strokeBorder(p.line, lineWidth: 1).allowsHitTesting(false) }.contentShape(Rectangle())
     }
     private var quickColumns: [GridItem] { Array(repeating: GridItem(.flexible(), spacing: 7), count: typeSize.isAccessibilitySize ? 2 : 4) }
     private func quickActions(_ p: FinamiHomePalette) -> some View {
@@ -263,8 +314,8 @@ struct FinamiStudioHome: View {
                 NavigationLink { Budgets() } label: { HStack { Text("Доступно сьогодні за бюджетом").font(.subheadline.weight(.semibold)); Spacer(minLength: 4); Image(systemName: "chevron.right").font(.caption) }.frame(minHeight: 44).contentShape(Rectangle()) }.buttonStyle(.plain)
                 if hidden(.budget) { moneyText("••••", font: .title2.bold()) }
                 else if let limit = s.dailyLimit(today) {
-                    moneyText(finamiExactMoney(limit.left), font: .title2.bold())
-                    if charts { ProgressView(value: limit.spentFraction).tint(accent) }
+                    moneyText(finamiExactMoney(limit.left), font: design == .studioPulse ? .system(.largeTitle, design: .rounded).weight(.bold) : .title2.bold())
+                    if charts { ProgressView(value: limit.spentFraction).tint(accent).scaleEffect(x: 1, y: design == .studioPulse ? 2 : 1).padding(.vertical, design == .studioPulse ? 6 : 0) }
                     Text("Ліміт дня: " + finamiShortMoney(limit.limit)).font(.caption)
                 } else { Text("Бюджет не задано").font(.caption) }
             }
@@ -336,7 +387,7 @@ struct FinamiStudioHome: View {
     @ViewBuilder private func layout(_ p: FinamiHomePalette) -> some View {
         switch design {
         case .ivoryLedger:
-            capital(p); quick(p); monthFlow(p); ivoryLinks(p); accounts(p); payments(p); recent(p); budget(p); forecast(p)
+            capital(p); monthFlow(p); quick(p); accounts(p); recent(p); payments(p); ivoryLinks(p); budget(p); forecast(p)
         case .nordicSlate:
             capital(p, filled: true); accounts(p, grid: true); monthFlow(p); quick(p); forecast(p); recent(p); payments(p); budget(p)
         case .metroGlass:
@@ -344,7 +395,7 @@ struct FinamiStudioHome: View {
         case .inkBalance:
             capital(p); recent(p); accounts(p); quick(p); payments(p); monthFlow(p); forecast(p); budget(p)
         case .studioOrbit:
-            capital(p); financeLinks(p); monthFlow(p); forecast(p); budget(p); payments(p); accounts(p); recent(p); quick(p)
+            capital(p); monthFlow(p); forecast(p); financeLinks(p); budget(p); payments(p); accounts(p); recent(p); quick(p)
         case .studioPulse:
             budget(p); recent(p); capital(p); payments(p); monthFlow(p); quick(p); accounts(p); forecast(p)
         case .studioAtlas:
@@ -353,7 +404,10 @@ struct FinamiStudioHome: View {
             else { budget(p); forecast(p) }
             accounts(p, grid: true); payments(p); monthFlow(p); recent(p); quick(p)
         case .studioPrism:
-            capital(p, filled: true); forecast(p); payments(p); quick(p); monthFlow(p); accounts(p); budget(p); recent(p)
+            Text("СЬОГОДНІ").font(.caption.weight(.bold)).tracking(2).foregroundStyle(accent)
+            capital(p, filled: true); quick(p); monthFlow(p); recent(p)
+            Text("ДАЛІ").font(.caption.weight(.bold)).tracking(2).foregroundStyle(accent)
+            forecast(p); payments(p); accounts(p); budget(p)
         default: capital(p); quick(p); recent(p)
         }
     }
@@ -363,7 +417,8 @@ struct FinamiStudioHome: View {
                 VStack(spacing: 0) {
                     header(p)
                     ScrollView {
-                        VStack(alignment: .leading, spacing: compact ? 8 : 12) {
+                        VStack(alignment: .leading, spacing: compact ? 8 : 16) {
+                            introduction(p)
                             layout(p)
                             if active(.review) { FinamiAttentionLink(color: accent) }
                             if !otherItems.isEmpty { FinamiConceptDashboard(design: design, pro: false, date: today, items: otherItems) }

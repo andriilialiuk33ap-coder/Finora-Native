@@ -142,9 +142,9 @@ enum FinamiDesign: String, CaseIterable, Identifiable {
         }
     }
     var corner: CGFloat {
-        switch self { case .pure,.cleanLight,.whiteStudio: return 16; case .canvas,.rose: return 24; case .pulse,.nord,.graphite,.compactPro: return 14; case .obsidian,.darkClassic,.blackTitanium: return 18; case .graphiteGlass,.liquidGlass: return 22; case .premiumNeon,.midnightBlue: return 20; case .warmSand,.amethyst: return 24; case .carbonRed,.nordicWhite: return 14; default: return 20 }
+        switch self { case .ivoryLedger: return 18; case .nordicSlate: return 12; case .metroGlass: return 26; case .inkBalance: return 6; case .studioOrbit: return 24; case .studioPulse: return 28; case .studioAtlas: return 16; case .studioPrism: return 10; case .pure,.cleanLight,.whiteStudio: return 16; case .canvas,.rose: return 24; case .pulse,.nord,.graphite,.compactPro: return 14; case .obsidian,.darkClassic,.blackTitanium: return 18; case .graphiteGlass,.liquidGlass: return 22; case .premiumNeon,.midnightBlue: return 20; case .warmSand,.amethyst: return 24; case .carbonRed,.nordicWhite: return 14; default: return 20 }
     }
-    var font: Font.Design { self == .canvas || self == .rose || self == .warmSand ? .rounded : .default }
+    var font: Font.Design { self == .ivoryLedger ? .serif : (self == .studioPulse || self == .metroGlass || self == .canvas || self == .rose || self == .warmSand ? .rounded : .default) }
     var scheme: ColorScheme? { switch self { case .inkBalance, .studioOrbit, .studioPulse, .studioAtlas, .studioPrism: return .dark; case .ivoryLedger, .nordicSlate, .metroGlass: return .light; case .testMain, .gridPrecision, .ledgerCompact, .studioCrisp, .bentoAnalytics, .bankClassic: return nil; case .titaniumMono, .crimsonPulse, .auroraSurface: return .dark; case .mosaic,.heatMap,.levels,.nowAndLater,.graphitePro,.sapphireBlue,.obsidianBlack,.bentoFocus,.signature,.aurora,.obsidian,.graphite,.ocean,.darkClassic,.graphiteGlass,.premiumNeon,.blackTitanium,.digitalBank,.compactPro,.liquidGlass,.emeraldAnalytics,.midnightBlue,.amethyst,.carbonRed:return .dark; default:return .light } }
     var description: String {
         switch self {
@@ -242,16 +242,26 @@ struct FinamiCardStyle: ViewModifier {
     func body(content: Content) -> some View {
         let design = FinamiDesign(rawValue:s.db.preferences?.design ?? "Dark Classic") ?? .darkClassic
         let style = FinamiCardTemplate(rawValue:template ?? s.db.preferences?.cardTemplate ?? "За дизайном") ?? .automatic
-        let radius: CGFloat = s.db.preferences?.designRadius.map { CGFloat(FinamiDesignPolicy.radius($0)) } ?? (style == .minimal ? 8 : style == .compact ? 12 : design.isStudio ? 14 : design.corner)
+        let radius: CGFloat = s.db.preferences?.designRadius.map { CGFloat(FinamiDesignPolicy.radius($0)) } ?? (style == .minimal ? 8 : style == .compact ? 12 : design.corner)
         let economical = s.db.preferences?.designLowEffects == true
-        let accent = finamiDesignAccent(s.db.preferences?.designAccent) ?? ((design.isOriginalNext || (design.monochrome && style == .automatic)) ? design.tint : tint)
+        let accent = finamiDesignAccent(s.db.preferences?.designAccent) ?? ((design.isStudio || design.isOriginalNext || (design.monochrome && style == .automatic)) ? design.tint : tint)
         let base = finamiDesignSurface(design, scheme: scheme)
+        let studio = design.isStudio && style == .automatic
+        let palette = FinamiHomePalette.of(design, scheme)
         let glass = style == .glass || (style == .automatic && [.aurora,.graphiteGlass,.liquidGlass,.auroraGlass].contains(design))
         let gradient = [.gradient,.premium,.bank,.illustrated].contains(style) || (style == .automatic && [.signature,.pulse,.ocean,.graphiteGlass,.digitalBank,.emeraldAnalytics,.midnightBlue,.amethyst,.bentoFocus,.finamiCrimson].contains(design))
         let neon = style == .neon || (style == .automatic && design == .premiumNeon)
         content.background {
             ZStack(alignment:.leading) {
                 RoundedRectangle(cornerRadius:radius).fill(base)
+                if studio, let palette {
+                    if design == .metroGlass || design == .studioOrbit || design == .studioPulse {
+                        RoundedRectangle(cornerRadius: radius).fill(LinearGradient(colors: [palette.fill(1).color.opacity(0.65), palette.surface], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    }
+                    if design == .studioPrism || design == .studioAtlas {
+                        Capsule().fill(accent).frame(width: 3).padding(.vertical, 14)
+                    }
+                }
                 if glass && !reduceTransparency && !economical && (style == .glass || design == .liquidGlass) { RoundedRectangle(cornerRadius:radius).fill(.regularMaterial) }
                 if economical && style != .automatic && (gradient || glass) { RoundedRectangle(cornerRadius:radius).fill(accent.opacity(style == .premium ? 0.19 : style == .glass ? 0.06 : 0.13)) }
                 if !economical && (gradient || glass) { RoundedRectangle(cornerRadius:radius).fill(LinearGradient(colors:[accent.opacity(style == .premium ? 0.29 : style == .bank ? 0.21 : style == .gradient ? 0.25 : 0.13),accent.opacity(0.015)],startPoint:.topLeading,endPoint:.bottomTrailing)) }

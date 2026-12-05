@@ -47,7 +47,7 @@ enum FinamiQAFixtures {
             let args = ProcessInfo.processInfo.arguments
             if let name = variants[args[index + 1]] {
                 var p = AppearancePreferences(); p.applyFinamiDesign(name); p.simpleHome = false
-                if FinamiDesignPolicy.activeDesigns.contains(name) { p.resetStudioAppearance() }
+                if FinamiDesignPolicy.activeDesigns.contains(name) { p.applyStudioBlueprint(name) }
                 p.designDashboard = args.contains("--finami-qa-pro") ? "analytics" : "premium"
                 p.showIncome = true; p.showExpenses = true; p.hideAmounts = false; p.noCharts = false
                 p.accountsMode = "all"; p.qualityQuickActions = false

@@ -210,6 +210,7 @@ final class FinamiUITests: XCTestCase {
             launchConcept(key)
             visible(homeElement("qa.home.design." + name))
             visible(homeElement("qa.studio.scroll"))
+            visible(homeElement("qa.studio.blueprint." + name))
             let add = app.buttons["qa.concept.add"]
             visible(add)
             XCTAssertGreaterThanOrEqual(add.frame.height, 43.5)
