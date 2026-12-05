@@ -1,3 +1,8 @@
+# Build 137 — reminder compilation fix (same build number)
+
+- Both GitHub Actions logs 128635050507 and 128635026606 failed compiling FinamiReminderViews.swift:179 on commit b8a594ea514ff44cadb5342986c68b1eac6e22ed. Break the active-reminder sorting expression into explicit typed steps, retaining next-occurrence ordering, missing-date fallback and stable ID tie-breaking. No scheduling, ledger or database changes.
+- Both logs report FinamiOperations.swift differs from their manifest. The targeted patch does not overwrite that file; the FULL is based on the supplied B137 archive, not the divergent GitHub checkout. Repeat Xcode compilation and UI tests before release.
+
 # Build 137 — archive and budget reconciliation candidate
 
 - Permanently remove archived installments, including paid contracts, by a conflict-checked command with a forced snapshot. Preserve bank operations, accounts and all paid records; undo of the removed schedule is no longer possible.

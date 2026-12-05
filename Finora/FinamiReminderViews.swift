@@ -176,8 +176,20 @@ struct ReminderList: View {
     private var records: [PersonalReminder] { s.db.reminders ?? [] }
     private var active: [PersonalReminder] {
         let now = Date()
-        return records.filter { finamiReminderNotifies($0, now: now) }.map { ($0, ReminderScheduler.nextDate($0, now: now)) }
-            .sorted { ($0.1 ?? .distantFuture) == ($1.1 ?? .distantFuture) ? $0.0.id < $1.0.id : ($0.1 ?? .distantFuture) < ($1.1 ?? .distantFuture) }.map { $0.0 }
+        let enabled: [PersonalReminder] = records.filter { finamiReminderNotifies($0, now: now) }
+        // Compute the next occurrence once per reminder, outside the sorting closure.
+        var dated: [(reminder: PersonalReminder, next: Date)] = []
+        for reminder in enabled {
+            let next: Date = ReminderScheduler.nextDate(reminder, now: now) ?? Date.distantFuture
+            dated.append((reminder: reminder, next: next))
+        }
+        dated.sort { lhs, rhs in
+            if lhs.next == rhs.next {
+                return lhs.reminder.id < rhs.reminder.id
+            }
+            return lhs.next < rhs.next
+        }
+        return dated.map { $0.reminder }
     }
     private var inactive: [PersonalReminder] {
         let now = Date()
