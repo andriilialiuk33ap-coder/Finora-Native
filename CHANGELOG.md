@@ -1,3 +1,12 @@
+# Build 132 — Studio refinement, Ukrainian UI and manual full CI
+
+- Correct the B131 screenshot discrepancies: inline navigation for Studio pages, edge-to-edge bottom dock, compact account summary and single-surface list, compact operations actions, report controls/panels, one Ivory quick-action grid, full payment name wrapping. Preserve explicit user layouts, hidden blocks, account visibility and financial actions.
+- Only eight Studio designs are selectable (Clarity and Finance Studio). Retired raw names and DEBUG-only simulator fixtures remain decodable; on successful start, old design choices migrate to a new identifier and older saved style presets resolve to a new identifier. Selection preserves independent settings; explicit reset restores visual defaults only.
+- Connect Studio account style/density, list/grid/cards, component padding, card template/radius, accent and font preferences to rendering. Respect explicit chart disabling. Localize month/day strings and visible template/style/chart names; Ukrainian app localization metadata, financial import/export formats unchanged.
+- Quick Compile runs automatically on source pushes and pull requests; full Simulator and tested IPA remain manual/reusable workflows, runner choice and strict successful-test requirement unchanged.
+- Update intentionally superseded gallery assertions, preserve historical fixture tests. Extend the Studio screenshot scenario to capture five pages for all eight layouts, and add B132 checks for migration, appearance reset/roundtrip, privacy, locale and CI routing.
+- Local verification: 267 PASS assertions across eight regression suites and 13 financial XCTest (Swift 6.2.1); syntax parse of 49 modified Swift files. No macOS/Xcode run or pixel comparison of B132; see docs/FINAMI-B132-VISUAL-CHECK.md. System-provided controls and remaining secondary layouts require device validation. Financial data model and ledger algorithms unchanged.
+
 # Build 131 — CI regression compatibility fix (same build number)
 
 - GitHub Actions log 128094447520, commit 4b28ae56593d7966edf6d2990f7376536f561abc: ARM64 Xcode 26.6 TEST BUILD SUCCEEDED; 13 financial XCTest passed; regression stopped at check-build126.sh, "appearance rows must not be tapped behind navigation". No XCUITest or IPA step ran.
