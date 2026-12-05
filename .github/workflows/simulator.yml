@@ -23,10 +23,6 @@ on:
         description: 'Build unsigned IPA after all tests pass'
         type: boolean
         default: false
-  push:
-    paths: ['Finora/**', 'FinamiWidgets/**', 'WidgetShared/**', 'Config/**', 'Tests/**', 'UITests/**', 'project.yml', 'project-widget-groups.yml', '.github/workflows/simulator.yml', '.github/workflows/build.yml', '.github/workflows/quick-compile.yml', '.github/finami-source-manifest.json', 'Package.swift']
-  pull_request:
-    paths: ['Finora/**', 'FinamiWidgets/**', 'WidgetShared/**', 'Config/**', 'Tests/**', 'UITests/**', 'project.yml', 'project-widget-groups.yml', '.github/workflows/simulator.yml', '.github/workflows/build.yml', '.github/workflows/quick-compile.yml', '.github/finami-source-manifest.json', 'Package.swift']
 permissions:
   contents: read
 concurrency:
