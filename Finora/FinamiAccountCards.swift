@@ -344,12 +344,19 @@ struct FinamiHomeAccountsSettings: View {
             Section { NavigationLink { FinamiAccountVisibilityView() } label: { Label("Які рахунки показувати", systemImage: "eye") }.accessibilityIdentifier("qa.home.accounts.visibility") }
             Section("Загальний стиль") {
                 FinamiComponentStylePicker(component: "accounts", title: "Design 3.0")
-                Picker("Шаблон", selection: Binding(get: { accountStyle(s.db.preferences?.homeAccountLayout).rawValue }, set: { v in s.changeAppearance { p in p.selectHomeAccountTemplate(v) } })) {
-                    ForEach(HomeAccountStyle.allCases) { Text($0.title).tag($0.rawValue) }
-                }.pickerStyle(.menu).accessibilityIdentifier("qa.home.accounts.template")
-                Picker("Права частина", selection: Binding(get: { s.db.preferences?.homeAccountRight ?? "" }, set: { value in s.changeAppearance { p in p.selectHomeAccountRight(value) } })) {
-                    Text("За шаблоном").tag(""); ForEach(HomeAccountRight.allCases) { Text($0.title).tag($0.rawValue) }
-                }.pickerStyle(.menu).accessibilityIdentifier("qa.home.accounts.right")
+                FinamiOperationSelection(title: "Шаблон рахунку", identifier: "qa.home.accounts.template",
+                    groups: [FinamiSelectionGroup(id: "templates", title: "", options: HomeAccountStyle.allCases.map {
+                        FinamiSelectionOption(id: $0.rawValue, title: $0.title, icon: "creditcard")
+                    })], selection: Binding(get: { accountStyle(s.db.preferences?.homeAccountLayout).rawValue }, set: { value in
+                        s.changeAppearance { $0.selectHomeAccountTemplate(value) }
+                    }), navigate: true)
+                FinamiOperationSelection(title: "Права частина", identifier: "qa.home.accounts.right",
+                    groups: [FinamiSelectionGroup(id: "right", title: "", options:
+                        [FinamiSelectionOption(id: "", title: "За шаблоном", icon: "rectangle.split.2x1")] + HomeAccountRight.allCases.map {
+                            FinamiSelectionOption(id: $0.rawValue, title: $0.title, icon: "rectangle.split.2x1")
+                        })], selection: Binding(get: { s.db.preferences?.homeAccountRight ?? "" }, set: { value in
+                        s.changeAppearance { $0.selectHomeAccountRight(value) }
+                    }), navigate: true)
                 Text("Шаблон, Design 3.0 та права частина перемикають рахунки на повні картки. У сітці й списку права частина не відображається. Індивідуальні налаштування мають пріоритет.").font(.caption).foregroundStyle(.secondary)
                 Button("Застосувати загальний вигляд до всіх") { resetOverrides = true }
             }
@@ -360,7 +367,7 @@ struct FinamiHomeAccountsSettings: View {
             Section("Закріплені") { accountRows(accounts.filter { $0.cardOptions?.pinned == true }, pinned: true) }
             Section("Інші рахунки") { accountRows(accounts.filter { $0.cardOptions?.pinned != true }, pinned: false) }
             Section { Text("Натисни «Редагувати», щоб змінити порядок у кожній групі. Персональне оформлення має пріоритет над загальними налаштуваннями. Історія й залишки не змінюються.").font(.caption) }
-        }.finamiPage().navigationTitle("Мої рахунки").toolbar { EditButton() }
+        }.accessibilityIdentifier("qa.home.accounts.settings.scroll").finamiPage().navigationTitle("Мої рахунки").toolbar { EditButton() }
         .confirmationDialog("Скинути індивідуальні шаблони та праві частини?", isPresented: $resetOverrides, titleVisibility: .visible) {
             Button("Застосувати до всіх") {
                 s.change { d in

@@ -325,9 +325,14 @@ final class FinamiUITests: XCTestCase {
         app.terminate(); app.launch()
         visible(app.staticTexts["qa.wallet.total"])
         visible(cardSelected)
-        // Without the QA exception, the same saved database must adopt Bank Classic.
+        // Explicitly enable production migration in the QA environment. B132
+        // retires Bank Classic too; a saved Wallet migrates directly to Studio Orbit.
+        app.terminate(); app.launchArguments = ["--finami-qa", "--finami-qa-adopt"]; app.launch()
+        visible(homeElement("qa.home.design.Studio Orbit"))
+        XCTAssertFalse(app.staticTexts["qa.wallet.total"].exists)
+        // Verify the migrated selection itself survives another ordinary QA launch.
         app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch()
-        visible(homeElement("qa.home.design.Bank Classic"))
+        visible(homeElement("qa.home.design.Studio Orbit"))
         XCTAssertFalse(app.staticTexts["qa.wallet.total"].exists)
     }
     func testAccountVisibilityHidesAndShowsOnHome() {
@@ -971,9 +976,22 @@ final class FinamiUITests: XCTestCase {
         for _ in 0..<8 { if settings.exists && settings.isHittable { break }; app.swipeUp() }
         visible(settings); settings.tap(); visible(app.navigationBars["Мої рахунки"])
         let template = app.descendants(matching: .any).matching(identifier: "qa.home.accounts.template").firstMatch
-        visible(template); template.tap(); let physical = app.buttons["Банківська картка"].firstMatch; visible(physical); physical.tap()
         let right = app.descendants(matching: .any).matching(identifier: "qa.home.accounts.right").firstMatch
-        visible(right); right.tap(); let count = app.buttons["Кількість операцій"].firstMatch; visible(count); count.tap()
+        func revealSetting(_ control: XCUIElement) {
+            revealControl(control, title: "Мої рахунки", scrollID: "qa.home.accounts.settings.scroll", collection: true)
+        }
+        revealSetting(template); template.tap()
+        let physical = app.buttons["qa.home.accounts.template.option.physical"]
+        revealSelectionOption(physical, title: "Шаблон рахунку", identifier: "qa.home.accounts.template"); physical.tap()
+        visible(app.navigationBars["Мої рахунки"]); revealSetting(template); awaitValue(template, "Банківська картка")
+        revealSetting(right); right.tap()
+        let count = app.buttons["qa.home.accounts.right.option.count"]
+        revealSelectionOption(count, title: "Права частина", identifier: "qa.home.accounts.right"); count.tap()
+        visible(app.navigationBars["Мої рахунки"]); revealSetting(right); awaitValue(right, "Кількість операцій")
+        // Cancellation is a real navigation operation and must preserve the chosen value.
+        right.tap(); visible(app.navigationBars["Права частина"])
+        app.buttons["qa.home.accounts.right.cancel"].tap()
+        visible(app.navigationBars["Мої рахунки"]); revealSetting(right); awaitValue(right, "Кількість операцій")
         app.navigationBars.buttons["Готово"].tap()
         let stripe = app.staticTexts["qa.account.physical.qa-home-account"]
         let metric = app.staticTexts["Операцій за місяць"].firstMatch

@@ -7,7 +7,7 @@ cat > "$tmp/main.swift" <<'SWIFT'
 import Foundation
 func check(_ c: @autoclosure () -> Bool, _ name: String) { precondition(c(), name); print("PASS: " + name) }
 check(Set(FinamiDesignPolicy.activeDesigns) == Set(FinamiStudioTokens.clarity + FinamiStudioTokens.finance), "eight selectable design keys")
-for (old, new) in [("Dark Classic","Ink Balance"),("Bank Classic","Studio Orbit"),("Bento Focus","Studio Atlas"),("Horizon","Studio Prism"),("Daily Limit","Studio Pulse"),("Original Neo Classic","Ivory Ledger"),("Grid Precision","Nordic Slate"),("Aurora Glass","Metro Glass"),("unknown","Ivory Ledger")] { check(FinamiDesignPolicy.currentDesign(old) == new, "migration " + old) }
+for (old, new) in [("Dark Classic","Ink Balance"),("Bank Classic","Studio Orbit"),("Wallet Stack","Studio Orbit"),("Bento Focus","Studio Atlas"),("Horizon","Studio Prism"),("Daily Limit","Studio Pulse"),("Original Neo Classic","Ivory Ledger"),("Grid Precision","Nordic Slate"),("Aurora Glass","Metro Glass"),("unknown","Ivory Ledger")] { check(FinamiDesignPolicy.currentDesign(old) == new, "migration " + old) }
 check(FinamiDesignPolicy.currentDesign(nil) == "Ivory Ledger", "fresh installation")
 for key in FinamiDesignPolicy.activeDesigns {
     check(FinamiDesignPolicy.currentDesign(key) == key, "idempotent " + key)
@@ -23,6 +23,12 @@ for key in FinamiDesignPolicy.activeDesigns {
 }
 var fresh = AppearancePreferences(); fresh.selectStudioLayout("Ivory Ledger")
 check(fresh.finamiLayout == "list" && fresh.modernCompactSpacing == true && fresh.noCharts == false && fresh.designChart("categories") == "Donut" && fresh.designChart("periods") == "Bar Chart", "compact defaults")
+var accountAppearance = AppearancePreferences()
+accountAppearance.hideAmounts = true
+accountAppearance.selectHomeAccountTemplate("physical")
+accountAppearance.selectHomeAccountRight("count")
+let restoredAccountAppearance = try JSONDecoder().decode(AppearancePreferences.self, from: JSONEncoder().encode(accountAppearance))
+check(restoredAccountAppearance.homeAccountLayout == "physical" && restoredAccountAppearance.homeAccountRight == "count" && restoredAccountAppearance.finamiLayout == "cards" && restoredAccountAppearance.hideAmounts == true, "account template and right survive coding without privacy change")
 check(fresh.finamiSpacing == 8, "compact spacing"); fresh.modernCompactSpacing = false; check(fresh.finamiSpacing == 14, "comfortable spacing")
 fresh.hideAmounts = true; fresh.noCharts = true; fresh.designAccent = "rose"; fresh.designRadius = 30; fresh.resetStudioAppearance()
 check(fresh.designAccent == nil && fresh.designRadius == nil && fresh.mode == "preset" && fresh.font == "preset" && fresh.finamiSpacing == 8 && fresh.noCharts == true && fresh.hideAmounts == true, "reset appearance without changing privacy")
@@ -55,4 +61,14 @@ for p in [*Path('Finora').glob('*.swift'), *Path('FinamiWidgets').glob('*.swift'
   assert '.formatted(date:' not in line, f'unlocalized date in {p}'
   if '.formatted(.dateTime' in line: assert re.search(r'\.locale\(Locale\(identifier:\s*"uk_UA"\)\)', line), f'unlocalized date in {p}'
 print('PASS: gallery, compact navigation, chart override, manual CI and localized display routes')
+settings=r('Finora/FinamiAccountCards.swift').split('struct FinamiHomeAccountsSettings:')[1].split('struct FinamiHomeAccountSettings:')[0]
+assert settings.count('navigate: true)') == 2 and 'qa.home.accounts.settings.scroll' in settings
+assert 'selectHomeAccountTemplate(value)' in settings and 'selectHomeAccountRight(value)' in settings and '.pickerStyle(.menu)' not in settings
+ui=r('UITests/FinamiUITests.swift')
+wallet=ui.split('func testWalletCardSelectionPersists()')[1].split('func testAccountVisibilityHidesAndShowsOnHome()')[0]
+assert '--finami-qa-adopt' in wallet and wallet.count('qa.home.design.Studio Orbit') == 2 and 'qa.home.design.Bank Classic' not in wallet
+assert 'visible(selected)' in wallet and 'visible(cardSelected)' in wallet
+account=ui.split('func testHomeAccountTemplateAndRightPersist()')[1].split('func testMoreReselectReturnsToRoot()')[0]
+assert 'qa.home.accounts.template.option.physical' in account and 'qa.home.accounts.right.option.count' in account and 'qa.home.accounts.right.cancel' in account and 'visible(stripe); visible(metric)' in account
+print('PASS: explicit account selection routes, cancellation, migration and persistence assertions')
 PY

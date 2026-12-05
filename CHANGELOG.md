@@ -1,3 +1,10 @@
+# Build 132 — account selection and legacy migration CI fix (same build number)
+
+- GitHub Actions log 128438277267, commit 78ea519a4842701324253593a6c09ab4747359a6: Xcode 26.6 ARM64 build succeeded, 13 financial XCTest and regression steps passed. 55/57 XCUITest passed. `testHomeAccountTemplateAndRightPersist` could not compute a hit point for the count menu option; `testWalletCardSelectionPersists` still expected retired Bank Classic and omitted the explicit QA migration flag. IPA correctly blocked. 40 new Studio screenshots exported in the simulator results artifact.
+- Replace the general account template and right-side native menus with existing pushed selection pages, stable identifiers and explicit cancellation. Keep existing preference setters and privacy unchanged. The UI test requires actual selection, live values, cancellation, and visible physical card/count before and after relaunch.
+- Explicitly enable production design migration in the DEBUG simulator test after checking both saved Wallet selections, then require Studio Orbit and verify persistence on another launch. No change to production migration policy or retired fixture coverage.
+- Local verification Swift 6.2.1: B132 55 checks, B131 52, B126 2, B127 12, design integration 85; both changed Swift files syntax parsed. Full Xcode rerun and inspection of actual exported images are still required. Financial algorithms, workflows, schema and strict IPA gate unchanged.
+
 # Build 132 — Studio refinement, Ukrainian UI and manual full CI
 
 - Correct the B131 screenshot discrepancies: inline navigation for Studio pages, edge-to-edge bottom dock, compact account summary and single-surface list, compact operations actions, report controls/panels, one Ivory quick-action grid, full payment name wrapping. Preserve explicit user layouts, hidden blocks, account visibility and financial actions.
