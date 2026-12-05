@@ -71,4 +71,21 @@ assert 'visible(selected)' in wallet and 'visible(cardSelected)' in wallet
 account=ui.split('func testHomeAccountTemplateAndRightPersist()')[1].split('func testMoreReselectReturnsToRoot()')[0]
 assert 'qa.home.accounts.template.option.physical' in account and 'qa.home.accounts.right.option.count' in account and 'qa.home.accounts.right.cancel' in account and 'visible(stripe); visible(metric)' in account
 print('PASS: explicit account selection routes, cancellation, migration and persistence assertions')
+menu=ui.split('private func openMenuItem(')[1].split('func testHiddenAccountMasksDerivedAmounts()')[0]
+assert 'app.scrollViews["qa.more.scroll"]' in menu and 'menu.buttons[identifier]' in menu and 'revealControl(item,' in menu and 'showsDock: true' in menu and 'item.tap()' in menu
+assert 'descendants(matching: .any)' not in menu and 'app.swipeUp()' not in menu
+assert r('Finora/FinamiMoreView.swift').count('accessibilityIdentifier("qa.more.scroll")') == 2
+print('PASS: menu query scoped to the named scroll view and actual button')
+scan=r('Finora/FinamiScan.swift')
+assert 'accessibilityIdentifier("qa.scan.installment.scroll")' in scan
+confirm=ui.split('private func confirmScanSwitch(')[1].split('func testPumbZeroNextPaymentOCR()')[0]
+assert 'revealScanControl(toggle, requiresHit: false' in confirm and 'bounds.contains(f)' in confirm and 'toggle.isEnabled' in confirm and 'point.tap()' in confirm
+assert 'toggle.isHittable' not in confirm and 'toggle.tap()' not in confirm and 'awaitValue(toggle, "1"' in confirm
+print('PASS: OCR confirmation uses visible geometry, enabled state, real tap and observed switch value')
+pumb=ui.split('func testPumbZeroNextPaymentOCR()')[1].split('func testHomeAccountTemplateAndRightPersist()')[0]
+assert pumb.count('["qa.scan.confirm.date", "qa.scan.confirm.all"]') == 2
+assert 'revealScanControl(save)' in pumb and 'save.tap()' in pumb and 'ocr-pumb-saved-after-relaunch' in pumb
+privacy=ui.split('func testHiddenAccountMasksDerivedAmounts()')[1].split('private func enter(')[0]
+assert 'XCTAssertEqual(amount.label, "••••")' in privacy and 'qa.insights.cashflow' in privacy and 'XCTAssertFalse' in privacy
+print('PASS: privacy masks, both OCR confirmations, save and relaunch assertions retained')
 PY

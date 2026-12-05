@@ -490,10 +490,14 @@ final class FinamiUITests: XCTestCase {
         discard.tap()
         visible(add)
     }
-    private func openMenuItem(_ identifier: String) {
-        let item = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
-        for _ in 0..<12 { if item.exists && item.isHittable { break }; app.swipeUp() }
-        visible(item); item.tap()
+    private func openMenuItem(_ identifier: String, file: StaticString = #filePath, line: UInt = #line) {
+        // Avoid a whole-application .any snapshot of the large More menu.
+        let menu = app.scrollViews["qa.more.scroll"]
+        visible(menu, file: file, line: line)
+        let item = menu.buttons[identifier].firstMatch
+        revealControl(item, title: "Ще", scrollID: "qa.more.scroll", collection: false,
+                      showsDock: true, file: file, line: line)
+        item.tap()
     }
     // The global switch is off. One hidden account must still hide everything made from several records.
     func testHiddenAccountMasksDerivedAmounts() {
@@ -603,7 +607,8 @@ final class FinamiUITests: XCTestCase {
         launchConcept("bento")
         tabButton("Ще").tap()
         openMenuItem("qa.reminders.open")
-        openMenuItem("qa.reminders.add")
+        let addReminder = app.buttons["qa.reminders.add"]
+        visible(addReminder); addReminder.tap()
         let title = app.textFields["Назва"]
         visible(title); title.tap(); title.typeText("QA")
         app.navigationBars["Нагадування"].buttons["Скасувати"].tap()
@@ -901,32 +906,26 @@ final class FinamiUITests: XCTestCase {
     func testRealVisionOCRPopulatesTwoColumnInstallmentFields() {
         assertInstallmentImage(fixtureID: "qa.scan.fixture.installment.columns", screenshot: "ocr-columns-populated")
     }
+    private func revealScanControl(_ element: XCUIElement, requiresHit: Bool = true, file: StaticString = #filePath, line: UInt = #line) {
+        revealControl(element, title: "Перевірка розстрочки", scrollID: "qa.scan.installment.scroll",
+                      collection: true, requiresHit: requiresHit, file: file, line: line)
+    }
     private func confirmScanSwitch(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
         let toggle = app.switches[id]
-        let viewport = app.windows.firstMatch
-        for _ in 0..<20 {
-            if toggle.exists && toggle.isHittable {
-                let f = toggle.frame
-                let safe = viewport.frame.insetBy(dx: 0, dy: 80)
-                if safe.contains(f) { break }
-                if f.midY < safe.midY { app.swipeDown(velocity: .slow) }
-                else { app.swipeUp(velocity: .slow) }
-            } else {
-                app.swipeUp(velocity: .slow)
-            }
-        }
-        visible(toggle, file: file, line: line)
-        XCTAssertTrue(toggle.isHittable, "Switch not reachable: \(id)", file: file, line: line)
-        // Prefer the accessibility hit point. Only retry when the actual
-        // observed value is still off; never blindly toggle a confirmed field.
-        for attempt in 0..<3 {
+        // Native SwiftUI switches may expose a valid row but no accessibility activation point.
+        // Only use a coordinate inside the visible, enabled switch, never an off-screen hit query.
+        for _ in 0..<3 {
+            revealScanControl(toggle, requiresHit: false, file: file, line: line)
             if toggle.value as? String == "1" { return }
-            guard toggle.value as? String == "0", toggle.isHittable else { break }
-            if attempt == 1 {
-                toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
-            } else {
-                toggle.tap()
-            }
+            guard toggle.value as? String == "0", toggle.isEnabled else { break }
+            let f = toggle.frame
+            let window = app.windows.firstMatch
+            let bounds = window.frame
+            guard !f.isEmpty, !f.isNull, !f.isInfinite, bounds.contains(f) else { break }
+            let x = f.maxX - min(24, f.width / 2) // switch at trailing edge in Ukrainian UI
+            let point = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+                .withOffset(CGVector(dx: x - bounds.minX, dy: f.midY - bounds.minY))
+            point.tap()
             let deadline = ProcessInfo.processInfo.systemUptime + 5
             repeat {
                 if toggle.exists && toggle.value as? String == "1" { return }
@@ -948,11 +947,13 @@ final class FinamiUITests: XCTestCase {
         // Both confirmations must still be set; a later form update must not
         // silently clear the first confirmation.
         for id in ["qa.scan.confirm.date", "qa.scan.confirm.all"] {
-            awaitValue(app.switches[id], "1")
+            let toggle = app.switches[id]
+            revealScanControl(toggle, requiresHit: false)
+            awaitValue(toggle, "1")
         }
         let save = app.buttons["qa.scan.save.installment"]
-        for _ in 0..<10 { if save.exists && save.isHittable { break }; app.swipeUp() }
-        visible(save)
+        // Inspect blockers even if save is disabled; enabled buttons must also be tappable.
+        revealScanControl(save, requiresHit: false)
         if !save.isEnabled {
             capture("ocr-pumb-save-blocked")
             let detail = app.staticTexts["qa.scan.blockers"]
@@ -960,6 +961,7 @@ final class FinamiUITests: XCTestCase {
             attachment.name = "ocr-pumb-save-blockers"; attachment.lifetime = .keepAlways; add(attachment)
             XCTFail("Save blocked: " + (detail.exists ? detail.label : "unknown reason")); return
         }
+        revealScanControl(save)
         save.tap()
         visible(app.navigationBars["Finami Scan"])
         XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.navigationBars["Перевірка розстрочки"])], timeout: 15) == .completed)

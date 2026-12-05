@@ -611,7 +611,7 @@ private struct ScanInstallmentReview: View {
                 Button(targetID.isEmpty ? "Додати розстрочку" : "Оновити договір") { save() }
                     .disabled(!valid || busy).accessibilityIdentifier("qa.scan.save.installment")
             }
-        }.finamiSaving(busy).finamiPage().navigationTitle("Перевірка розстрочки").onChange(of: targetID) { id in
+        }.accessibilityIdentifier("qa.scan.installment.scroll").finamiSaving(busy).finamiPage().navigationTitle("Перевірка розстрочки").onChange(of: targetID) { id in
             duplicateOverride = false; checked = false; dateChecked = false; useSchedule = false; replaceSchedule = false
             if let old = existing.first(where: { $0.id == id }) {
                 if name.isEmpty { name = old.name }; if total.isEmpty { total = amountText(old.target) }; if remaining.isEmpty { remaining = amountText(old.remaining) }; if monthly.isEmpty { monthly = amountText(old.monthly) }
