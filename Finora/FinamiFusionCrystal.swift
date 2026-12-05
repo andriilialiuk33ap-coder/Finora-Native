@@ -305,10 +305,9 @@ struct FinamiConceptNavigation: View {
                 studioTab(2, palette); studioTab(1, palette)
             }
             studioTab(3, palette); studioTab(4, palette)
-        }.padding(.horizontal, 8).padding(.vertical, 4)
-            .background(palette.surface, in: RoundedRectangle(cornerRadius: 18))
-            .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(palette.line, lineWidth: 1).allowsHitTesting(false) }
-            .padding(.horizontal, 10).padding(.bottom, 4).background(palette.background, ignoresSafeAreaEdges: .bottom)
+        }.padding(.horizontal, 8).padding(.vertical, 2)
+            .background(palette.surface, ignoresSafeAreaEdges: .bottom)
+            .overlay(alignment: .top) { Rectangle().fill(palette.line).frame(height: 1).allowsHitTesting(false) }
     }
     @ViewBuilder private var dock: some View {
         if let palette = FinamiHomePalette.of(design, scheme) {

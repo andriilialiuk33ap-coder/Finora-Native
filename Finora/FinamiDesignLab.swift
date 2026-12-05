@@ -202,7 +202,7 @@ struct FinamiDesignLab: View {
             Section("Попередній перегляд · демонстрація") { preview }
             Section("Компонування") {
                 Picker("Рахунки",selection:Binding(get:{p.finamiLayout},set:{v in s.changeAppearance { $0.designLayout=v;$0.modernAccountGrid=v == "grid" }})) { Text("Сітка").tag("grid");Text("Список").tag("list");Text("Картки").tag("cards") }
-                Picker("Головна",selection:binding(\.designDashboard,"compact")) { Text("Compact").tag("compact"); Text("Premium").tag("premium");Text("Analytics").tag("analytics") }
+                Picker("Головна",selection:binding(\.designDashboard,"compact")) { Text("Компактна").tag("compact"); Text("Основна").tag("premium");Text("Аналітика").tag("analytics") }
                 Toggle("Приховувати порожні блоки",isOn:binding(\.hideEmptyDashboard,false))
                 Button("Розгорнути всі блоки головної") { s.changeAppearance { $0.collapsedDashboard=[] } }
                 Button("Розгорнути всі групи меню") { s.changeAppearance { $0.collapsedMenu=[] } }
@@ -210,7 +210,7 @@ struct FinamiDesignLab: View {
                 Button("Розгорнути всі розстрочки") { s.changeAppearance { $0.collapsedInstallments=[] } }
                 Button("Розгорнути всі підписки") { s.changeAppearance { $0.collapsedSubscriptions=[] } }
             }
-            Section("Design 3.0 · Компоненти") {
+            Section("Оформлення компонентів") {
                 FinamiComponentStylePicker(component: "operations", title: "Операції")
                 FinamiComponentStylePicker(component: "accounts", title: "Картки рахунків")
                 Picker("Розмір операцій", selection: Binding(get: { p.designSize(for: "operations") }, set: { value in s.changeAppearance { $0.setDesignSize(value, for: "operations") } })) {
@@ -224,20 +224,20 @@ struct FinamiDesignLab: View {
                 ForEach(FinamiDesignPolicy.upcomingFields, id: \.self) { key in
                     Toggle(FinamiDesignPolicy.upcomingTitle(key), isOn: Binding(get: { p.designShowsUpcoming(key) }, set: { v in s.changeAppearance { $0.setDesignUpcoming(key, visible: v) } }))
                 }
-                Toggle("Finami Keyboard", isOn: binding(\.designEditorKeyboard, false))
-                Toggle("Вібровідгук Finami Keyboard", isOn: binding(\.designEditorHaptics, true))
+                Toggle("Клавіатура Finami", isOn: binding(\.designEditorKeyboard, false))
+                Toggle("Вібровідгук клавіатури Finami", isOn: binding(\.designEditorHaptics, true))
                 Toggle("Підтвердження перед збереженням", isOn: binding(\.designEditorConfirm, false))
                 Toggle("Останній рахунок для нової ручної операції", isOn: binding(\.designEditorLastAccountEnabled, false))
                 ForEach(["categories", "periods", "flow"], id: \.self) { key in
                     Picker("Діаграма · " + FinamiDesignPolicy.chartBlockTitle(key), selection: Binding(get: { p.designChart(key) }, set: { v in s.changeAppearance { $0.setDesignChart(v, block: key) } })) {
-                        ForEach(FinamiDesignPolicy.chartOptions[key] ?? [], id: \.self) { Text($0).tag($0) }
+                        ForEach(FinamiDesignPolicy.chartOptions[key] ?? [], id: \.self) { Text(FinamiDesignPolicy.chartTitle($0)).tag($0) }
                     }
                 }
-                Text("Індивідуальний стиль рахунку можна вибрати в меню його картки. Два нові стилі операцій позначено Preview.").font(.caption).foregroundStyle(.secondary)
+                Text("Індивідуальний стиль рахунку можна вибрати в меню його картки. Два нові стилі операцій позначено як пробні.").font(.caption).foregroundStyle(.secondary)
             }
             Section("Кольори та картки") {
                 FinamiAppearancePicker(kind: .template)
-                Text("Загальний шаблон діє на блоки без персонального оформлення. Aurora Balance — стиль за дизайном для верхньої картки.").font(.caption).foregroundStyle(.secondary)
+                Text("Загальний шаблон діє на блоки без персонального оформлення. Верхня картка дотримується обраного макета.").font(.caption).foregroundStyle(.secondary)
                 FinamiAccentPicker()
                 HStack { Text("Радіус карток");Spacer();Text("\(p.designRadius ?? Int(design.corner)) pt").monospacedDigit() }
                 Slider(value:Binding(get:{Double(FinamiDesignPolicy.radius(p.designRadius ?? Int(design.corner)))},set:{v in s.changeAppearance { $0.designRadius=Int(v) }}),in:0...30,step:2)
@@ -256,13 +256,17 @@ struct FinamiDesignLab: View {
                 }.disabled(presetName.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                 ForEach((p.designPresets ?? [:]).keys.sorted(),id:\.self) { name in
                     HStack {
-                        Button(name) { if let values=p.designPresets?[name] { s.changeAppearance { $0.restoreFinamiStyle(values) } } }.buttonStyle(.borderless)
+                        Button(name) { if let values=p.designPresets?[name] { s.changeAppearance { prefs in
+                            var safe = values
+                            safe["design"] = FinamiDesignPolicy.currentDesign(values["design"])
+                            prefs.restoreFinamiStyle(safe)
+                        } } }.buttonStyle(.borderless)
                         Spacer();Button(role:.destructive) { pendingDelete=name } label:{Image(systemName:"trash").frame(width:44,height:44)}.buttonStyle(.borderless).accessibilityLabel("Видалити пресет " + name)
                     }
                 }
                 Text("Пресети змінюють лише вигляд. Суми, приватність, порядок рахунків та операції не змінюються.").font(.caption).foregroundStyle(.secondary)
             }
-        }.finamiPage().navigationTitle("Design Lab 3.0")
+        }.finamiPage().navigationTitle("Розширене оформлення")
         .confirmationDialog("Видалити пресет?",isPresented:Binding(get:{pendingDelete != nil},set:{if !$0 { pendingDelete=nil }}),titleVisibility:.visible) {
             Button("Видалити",role:.destructive) { if let name=pendingDelete { s.changeAppearance { $0.designPresets?.removeValue(forKey:name) } };pendingDelete=nil }
             Button("Скасувати",role:.cancel) { pendingDelete=nil }
@@ -306,9 +310,9 @@ enum FinamiAppearanceChoiceKind: String {
                     .init(id: "light", title: "Світлий", icon: "sun.max"), .init(id: "dark", title: "Темний", icon: "moon.stars")]
         case .font:
             return [.init(id: "preset", title: "За дизайном"), .init(id: "default", title: "Системний"),
-                    .init(id: "rounded", title: "Rounded", detail: "Округлі форми"), .init(id: "serif", title: "Serif", detail: "Із засічками"), .init(id: "monospaced", title: "Monospaced", detail: "Однакова ширина символів")]
+                    .init(id: "rounded", title: "Округлений", detail: "Округлі форми"), .init(id: "serif", title: "Із засічками", detail: "Класичні форми"), .init(id: "monospaced", title: "Моноширинний", detail: "Однакова ширина символів")]
         case .template:
-            return FinamiCardTemplate.allCases.map { .init(id: $0.rawValue, title: $0.rawValue) }
+            return FinamiCardTemplate.allCases.map { .init(id: $0.rawValue, title: $0.title) }
         }
     }
     func current(_ p: AppearancePreferences) -> String {
@@ -429,7 +433,7 @@ struct FinamiAppearancePicker: View {
                     .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Color.secondary.opacity(0.35)) }
             }
         case .font:
-            Text("Aa 42").font(.system(.subheadline, design: sampleFont(choice.id)).weight(.semibold)).frame(minWidth: 54, minHeight: 36)
+            Text("Аа 42").font(.system(.subheadline, design: sampleFont(choice.id)).weight(.semibold)).frame(minWidth: 54, minHeight: 36)
         case .template:
             Image(systemName: "creditcard.fill").foregroundStyle(.primary).frame(width: 54, height: 36)
                 .modifier(FinamiCardStyle(tint: finamiResolvedAccent(p), template: choice.id))

@@ -38,7 +38,7 @@ assert 'FinamiStudioHome(' in routes and 'isStudio' in migration and 'studioDock
 print('PASS: eight real home routes and legacy migration protection')
 assert 's.privacyPolicy.masksAggregates' in core and 's.paymentMasked' in core and 'accountFigure(item, masked: hidden(.accounts))' in core and 'hidden(.recent)' in core and 'plan.isComplete' in core
 print('PASS: common privacy and completeness guards')
-assert 'noCharts == false' in core and 'showIncome' in core and 'showExpenses' in core and 'if charts' in core and 'previousCharts' in studio
+assert 'noCharts == false' in core and 'showIncome' in core and 'showExpenses' in core and 'if charts' in core and 'p.selectStudioLayout(design.rawValue)' in studio
 print('PASS: chart and income/expense preferences')
 assert 'item.enabled' not in core or 'enabled' in core
 assert '$0.enabled' in core and 'collapsed.contains' in core and 'customizesPayment' in core and 'otherItems' in core

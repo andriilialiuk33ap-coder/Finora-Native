@@ -69,7 +69,7 @@ struct FinamiCreditCenter: View {
                             LabeledContent("Залишок",value:s.visibleMoney(loan.remaining))
                             LabeledContent("Щомісячний платіж",value:loan.monthly > 0 ? s.visibleMoney(loan.monthly) : "Не задано")
                             LabeledContent("До сплати",value:s.visibleMoney(loan.nextCharge))
-                            Text(loan.due.formatted(.dateTime.day().month(.wide).year())).font(.caption).foregroundStyle(.secondary)
+                            Text(loan.due.formatted(.dateTime.day().month(.wide).year().locale(Locale(identifier: "uk_UA")))).font(.caption).foregroundStyle(.secondary)
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain)
                 }
@@ -79,7 +79,7 @@ struct FinamiCreditCenter: View {
             }
             Section("Найближчі платежі") {
                 ForEach(Array(s.upcomingPayments.prefix(12))) { p in
-                    Button { payment = p } label: { VStack(alignment:.leading) { Text(p.name); LabeledContent(p.date.formatted(.dateTime.day().month(.wide)),value:s.paymentMasked(p.id) ? "••••" : s.visibleMoney(p.amount,p.currency)).font(.caption) } }.buttonStyle(.plain)
+                    Button { payment = p } label: { VStack(alignment:.leading) { Text(p.name); LabeledContent(p.date.formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "uk_UA"))),value:s.paymentMasked(p.id) ? "••••" : s.visibleMoney(p.amount,p.currency)).font(.caption) } }.buttonStyle(.plain)
                 }
                 NavigationLink("Повний календар") { CalendarView() }
             }

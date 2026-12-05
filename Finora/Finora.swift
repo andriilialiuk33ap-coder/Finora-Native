@@ -131,6 +131,7 @@ struct Root: View {
         }
         // Build 126: an older design becomes the nearest new one, once, after a successful start.
         .onAppear { store.adoptNewDesignIfRetired() }
+        .onChange(of: store.db.preferences?.design) { _ in store.adoptNewDesignIfRetired() }
         .task(id: phase) {
           guard phase == .active else {return}
           do { try await Task.sleep(nanoseconds: 350_000_000) } catch { return }
@@ -173,7 +174,7 @@ struct Root: View {
       "Finami",
       isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })
     ) {
-      Button("OK") { store.error = nil }
+      Button("Гаразд") { store.error = nil }
     } message: {
       Text(store.error ?? "")
     }

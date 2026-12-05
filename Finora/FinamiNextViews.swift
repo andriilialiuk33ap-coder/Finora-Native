@@ -138,7 +138,7 @@ struct FinamiExchangeDiaryView:View {
                                 Label(matched ? "Звірено банківські рядки: \(links.count)" : "Потрібна повторна звірка",systemImage:matched ? "checkmark.circle" : "exclamationmark.circle").font(.caption).foregroundStyle(matched ? Color.green:Color.orange)
                             }
                         }
-                        Text(r.date.formatted(date:.abbreviated,time:.shortened)).font(.caption).foregroundStyle(.secondary)
+                        Text(r.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA")))).font(.caption).foregroundStyle(.secondary)
                     }}.buttonStyle(.plain).swipeActions {Button("Видалити",role:.destructive){deleting=r;confirmDelete=true}}
                 }
             }
@@ -213,7 +213,7 @@ private struct FinamiExchangeEditor:View {
             if receipts.isEmpty {Text("Немає доступних банківських рядків").font(.caption).foregroundStyle(.secondary)}
             ForEach(receipts) {o in
                 Toggle(isOn:Binding(get:{linked.contains(o.id)},set:{v in if v {linked.insert(o.id)}else{linked.remove(o.id)}})) {
-                    VStack(alignment:.leading){Text(s.accountName(o.kind == .transfer ? o.destination:o.account));Text(o.date.formatted(date:.abbreviated,time:.shortened)+" · "+s.visibleMoney(finamiExchangeReceipt(o,accounts:s.db.accounts,date:record.date) ?? 0)).font(.caption).foregroundStyle(.secondary)}
+                    VStack(alignment:.leading){Text(s.accountName(o.kind == .transfer ? o.destination:o.account));Text(o.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA")))+" · "+s.visibleMoney(finamiExchangeReceipt(o,accounts:s.db.accounts,date:record.date) ?? 0)).font(.caption).foregroundStyle(.secondary)}
                 }
             }
         }

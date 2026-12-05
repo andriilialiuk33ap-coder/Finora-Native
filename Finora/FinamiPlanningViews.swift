@@ -170,9 +170,9 @@ struct Insights: View {
         NavigationLink("Знайти причину") { FinamiHealthView() }
       }
       if hryvnia != nil && dollars != nil && overdue > 0 { Text("Прострочені платежі: \(overdue)").foregroundStyle(.orange) }
-      NavigationLink("Cash Flow") { FinamiPlanningView() }
+      NavigationLink("Грошовий потік") { FinamiPlanningView() }
       NavigationLink("Відкрити календар") { CalendarView().environment(\.finamiMask, masked) }
-      Text("Платежі — до кінця місяця. Прогноз Cash Flow — на \(cashSettings.days) дн., з резервом, відомими доходами та звичайними витратами, якщо для них є дані. Це оцінка, не гарантія.").font(.caption).foregroundStyle(.secondary)
+      Text("Платежі — до кінця місяця. Прогноз Грошовий потік — на \(cashSettings.days) дн., з резервом, відомими доходами та звичайними витратами, якщо для них є дані. Це оцінка, не гарантія.").font(.caption).foregroundStyle(.secondary)
     }
   }
   private var cashSettings: ForecastPreferences { s.db.forecast ?? ForecastPreferences() }
@@ -194,7 +194,7 @@ struct Insights: View {
         if let daily = plan.daily { LabeledContent(daily.title, value: s.aggregateMoney(daily.cautious)).font(.subheadline) }
       }.opacity(updating ? 0.5 : 1)
     } else if updating { Text("Рахую прогноз…").font(.caption).foregroundStyle(.secondary) }
-    else if !masked { Text("Прогноз недоступний. Перевір параметри Cash Flow.").font(.caption).foregroundStyle(.orange) }
+    else if !masked { Text("Прогноз недоступний. Перевір параметри Грошовий потік.").font(.caption).foregroundStyle(.orange) }
   }
   private func cashDay(_ date: Date) -> String { date.formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "uk_UA"))) }
   private var suggestionsPanel: some View {

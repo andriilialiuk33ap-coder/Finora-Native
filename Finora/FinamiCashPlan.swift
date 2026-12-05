@@ -161,7 +161,7 @@ struct FinamiCashAssessment: Equatable {
             let other = usual.date == cautious.date ? "" : ", за обережним прогнозом — " + day(cautious.date)
             return "Найскладніший день: " + day(usual.date) + other + incomplete
         case .possibleShortage, .possibleReserve: return "Найскладніший день: " + day(cautious.date) + incomplete
-        case .incomplete: return "Перевір примітки в Cash Flow."
+        case .incomplete: return "Перевір примітки в Грошовий потік."
         case .enough:
             let other = usual.beforeIncome == cautious.beforeIncome ? "" : ". За обережним прогнозом — " + money(cautious.beforeIncome) + ", " + day(cautious.date)
             return "Найменший залишок: " + money(usual.beforeIncome) + ", " + day(usual.date) + other

@@ -104,7 +104,7 @@ struct SubscriptionEditor: View {
                     }
                 }
                 Section("Історія оплат") {
-                    ForEach(r.payments.sorted{$0.date > $1.date}) { p in VStack(alignment:.leading){Text(masked || (s.db.preferences?.designHiddenSubscriptions ?? []).contains(r.id) ? "••••" : s.visibleMoney(p.amount,p.currency)).bold();Text("Сплачено: \(p.date.formatted(date:.abbreviated,time:.omitted)) · До: \(p.through.formatted(date:.abbreviated,time:.omitted))").font(.caption)} }
+                    ForEach(r.payments.sorted{$0.date > $1.date}) { p in VStack(alignment:.leading){Text(masked || (s.db.preferences?.designHiddenSubscriptions ?? []).contains(r.id) ? "••••" : s.visibleMoney(p.amount,p.currency)).bold();Text("Сплачено: \(p.date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA")))) · До: \(p.through.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA"))))").font(.caption)} }
                     DatePicker("Дата фактичної оплати",selection:$paidDate,displayedComponents:.date)
                     FinamiField("Фактична сума (необов’язково)", text: $payment, keyboard: .decimalPad)
                     Button("Записати оплату") { recordPayment() }.disabled(!valid || (!payment.isEmpty && (cents(payment) ?? 0)<=0))

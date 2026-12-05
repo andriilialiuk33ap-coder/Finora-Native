@@ -197,7 +197,7 @@ final class FinamiUITests: XCTestCase {
             tabButton("Операції").tap(); capture("design-" + key + "-operations")
         }
         // An older design becomes the nearest new one after the start.
-        for (key, expected) in [("horizon", "Grid Precision"), ("bento", "Bento Analytics"), ("dailyLimit", "Ledger Compact")] {
+        for (key, expected) in [("horizon", "Studio Prism"), ("bento", "Studio Atlas"), ("dailyLimit", "Studio Pulse")] {
             launchConcept(key, ["--finami-qa-adopt"])
             visible(homeElement("qa.home.design." + expected))
             capture("design-adopted-" + key)
@@ -227,7 +227,9 @@ final class FinamiUITests: XCTestCase {
                 visible(eye); eye.tap(); awaitValue(eye, "Приховано")
                 XCTAssertTrue(homeElement("qa.home.total").label.contains("••••"))
                 eye.tap(); awaitValue(eye, "Показано")
-                let accounts = key == "studioOrbit" ? app.buttons["qa.studio.accounts.open"] : tabButton("Рахунки")
+            }
+            do {
+                let accounts = key.hasPrefix("studio") ? app.buttons["qa.studio.accounts.open"] : tabButton("Рахунки")
                 visible(accounts); accounts.tap(); visible(app.navigationBars["Рахунки"]); capture("b131-" + key + "-accounts")
                 tabButton("Операції").tap(); visible(app.navigationBars["Операції"]); capture("b131-" + key + "-operations")
                 tabButton("Звіти").tap(); visible(app.navigationBars["Звіти"]); capture("b131-" + key + "-reports")
@@ -353,31 +355,18 @@ final class FinamiUITests: XCTestCase {
         visible(link); link.tap()
         visible(app.navigationBars["Finami Design"])
     }
-    func testOtherDesignsStayAvailable() {
-        let others = app.buttons["qa.design.others"]
-        let original = app.buttons["qa.design.option.Dark Classic"]
-        launchConcept("gridPrecision")
+    func testOnlyEightStudioDesignsAvailable() {
+        launchConcept("ivoryLedger")
         openDesignGallery()
-        // Build 126: the eight designs of the references. The older designs are not offered any more; Original stays.
-        for name in ["Grid Precision", "Ledger Compact", "Titanium Mono", "Studio Crisp", "Crimson Pulse", "Aurora Surface", "Bento Analytics", "Bank Classic"] {
-            visible(app.buttons["qa.design.option." + name])
+        for name in ["Ivory Ledger", "Nordic Slate", "Metro Glass", "Ink Balance", "Studio Orbit", "Studio Pulse", "Studio Atlas", "Studio Prism"] {
+            revealAppearanceControl(app.buttons["qa.design.option." + name])
         }
-        for name in ["Horizon", "Mosaic", "Test Main", "Wallet Stack", "Bento Focus", "Finami Crimson"] {
-            XCTAssertFalse(app.buttons["qa.design.option." + name].exists, name + " is not offered any more")
+        for name in ["Dark Classic", "Original Neo Classic", "Grid Precision", "Crimson Pulse", "Horizon", "Mosaic", "Test Main", "Wallet Stack", "Bento Focus", "Finami Crimson"] {
+            XCTAssertFalse(app.buttons["qa.design.option." + name].exists, name + " must not be offered")
         }
-        revealAppearanceControl(others); awaitValue(others, "Приховано")
-        XCTAssertFalse(original.exists, "Original waits in its own section")
-        capture("design-main")
-        others.tap(); awaitValue(others, "Показано")
-        visible(original)
-        capture("design-others")
-        // Original keeps working, and its section opens by itself.
-        launchConcept("original")
-        openDesignGallery()
-        revealAppearanceControl(others); awaitValue(others, "Показано")
-        visible(original); XCTAssertEqual(original.value as? String, "Використовується зараз")
-        XCTAssertFalse(app.buttons["qa.design.apply"].exists, "Opening the gallery must not offer a change")
-        capture("design-others-current")
+        XCTAssertFalse(app.buttons["qa.design.others"].exists)
+        XCTAssertFalse(app.buttons["qa.design.apply"].exists)
+        capture("b132-eight-designs")
     }
     // Amounts hidden by one account used to hide the totals for good: the eye of the totals was switched off.
     func testHiddenAmountsCanBeShownAgain() {
@@ -405,18 +394,18 @@ final class FinamiUITests: XCTestCase {
         toggle.tap(); awaitValue(toggle, "Показано")
     }
     func testDesignGalleryAppliesAndRestores() {
-        launchConcept("bento")
+        launchConcept("ivoryLedger")
         openDesignGallery()
         let apply = app.buttons["qa.design.apply"], undo = app.buttons["qa.design.undo"]
         XCTAssertFalse(apply.exists, "Opening the gallery must not offer a change")
-        let wallet = app.buttons["qa.design.option.Crimson Pulse"]
+        let wallet = app.buttons["qa.design.option.Studio Orbit"]
         revealAppearanceControl(wallet); wallet.tap()
         visible(apply); XCTAssertTrue(apply.isHittable); capture("design-gallery"); apply.tap()
         visible(undo); capture("design-gallery-applied")
         undo.tap()
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: undo)], timeout: 15), .completed)
         tabButton("Головна").tap()
-        visible(app.descendants(matching: .any).matching(identifier: "qa.home.design.Bento Focus.premium").firstMatch)
+        visible(homeElement("qa.home.design.Ivory Ledger"))
     }
     func testInboxShowsSavedOperationsThatNeedAnswers() {
         app.terminate()
@@ -532,7 +521,7 @@ final class FinamiUITests: XCTestCase {
         launchConcept("bento", ["--finami-qa-cash-fixture"])
         tabButton("Ще").tap()
         openMenuItem("qa.planning.open")
-        visible(app.navigationBars["Cash Flow"])
+        visible(app.navigationBars["Грошовий потік"])
         let status = app.descendants(matching: .any).matching(identifier: "qa.cash.status").firstMatch
         visible(status); capture("cash-flow")
         // Expected income has its own editor and is saved at once.
@@ -566,7 +555,7 @@ final class FinamiUITests: XCTestCase {
         launchConcept("bento", ["--finami-qa-cash-fixture"])
         tabButton("Ще").tap()
         openMenuItem("qa.planning.open")
-        visible(app.navigationBars["Cash Flow"])
+        visible(app.navigationBars["Грошовий потік"])
         visible(app.descendants(matching: .any).matching(identifier: "qa.cash.status").firstMatch)
         for identifier in ["qa.cash.daily.cautious", "qa.cash.daily.usual"] {
             revealCashControl(app.descendants(matching: .any).matching(identifier: identifier).firstMatch)
@@ -583,14 +572,14 @@ final class FinamiUITests: XCTestCase {
         launchConcept("bento", ["--finami-qa-health-fixture"])
         tabButton("Ще").tap()
         openMenuItem("qa.health.open")
-        visible(app.navigationBars["Health Check"])
+        visible(app.navigationBars["Перевірка стану"])
         // The name of the payment, its status and a direct way to its editor. Nothing is fixed automatically.
         let broken = app.buttons["qa.health.item.schedule-qa-health-old-dates"]
         visible(broken)
         XCTAssertTrue(broken.label.contains("QA old date") && broken.label.contains("Помилка"), broken.label)
         visible(app.descendants(matching: .any).matching(identifier: "qa.health.status").firstMatch)
         capture("health-check")
-        revealControl(broken, title: "Health Check", scrollID: "qa.health.scroll", collection: true, showsDock: true); broken.tap()
+        revealControl(broken, title: "Перевірка стану", scrollID: "qa.health.scroll", collection: true, showsDock: true); broken.tap()
         visible(app.navigationBars["Підписка"])
         app.navigationBars["Підписка"].buttons["Скасувати"].tap()
         visible(broken)
@@ -719,7 +708,7 @@ final class FinamiUITests: XCTestCase {
         revealControl(element, title: "Операція", scrollID: "qa.editor.scroll", collection: true, file: file, line: line)
     }
     private func revealCashControl(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        revealControl(element, title: "Cash Flow", scrollID: "qa.cash.scroll", collection: true, showsDock: true, file: file, line: line)
+        revealControl(element, title: "Грошовий потік", scrollID: "qa.cash.scroll", collection: true, showsDock: true, file: file, line: line)
     }
     private func revealSelectionOption(_ element: XCUIElement, title: String, identifier: String, file: StaticString = #filePath, line: UInt = #line) {
         revealControl(element, title: title, scrollID: identifier + ".scroll", collection: false, file: file, line: line)
@@ -765,6 +754,7 @@ final class FinamiUITests: XCTestCase {
         XCTFail("Control not fully visible in " + title + ": " + element.identifier, file: file, line: line)
     }
     func testAppearanceSheetsSelectionAndPersistence() {
+        launchConcept("ivoryLedger")
         func openDesign() {
             tabButton("Ще").tap()
             let link = app.descendants(matching: .any).matching(identifier: "qa.quick.design").firstMatch
@@ -800,11 +790,11 @@ final class FinamiUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.navigationBars["Акцент"])], timeout: 15), .completed)
         revealAppearanceControl(accent); awaitValue(accent, "Синій")
         select("mode", title: "Режим", key: "light", value: "Світлий")
-        select("font", title: "Шрифт", key: "rounded", value: "Rounded")
-        select("template", title: "Шаблон карток", key: "Minimal", value: "Minimal")
+        select("font", title: "Шрифт", key: "rounded", value: "Округлений")
+        select("template", title: "Шаблон карток", key: "Minimal", value: "Мінімальний")
         app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch()
         openDesign()
-        for (kind, value) in [("accent", "Синій"), ("mode", "Світлий"), ("font", "Rounded"), ("template", "Minimal")] {
+        for (kind, value) in [("accent", "Синій"), ("mode", "Світлий"), ("font", "Округлений"), ("template", "Мінімальний")] {
             let button = control(kind)
             revealAppearanceControl(button); awaitValue(button, value)
         }

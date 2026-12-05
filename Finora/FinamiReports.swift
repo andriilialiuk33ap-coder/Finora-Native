@@ -10,6 +10,7 @@ struct Reports: View {
     private var annual: Bool { prefs.reportsPeriod != "month" }
     private var selectedAccount: String { s.db.accounts.contains(where: { $0.id == prefs.reportsAccount }) ? (prefs.reportsAccount ?? "all") : "all" }
     private var showIncome: Bool { prefs.reportsShowIncome != false }
+    private var studio: Bool { FinamiDesign(rawValue: prefs.design ?? "")?.isStudio == true }
     private var reportStyle: String { prefs.designReportStyle("flow") }
     private var chartsAllowed: Bool { !s.privacyPolicy.masksAggregates && prefs.noCharts == false }
     private func binding<T>(_ key: WritableKeyPath<AppearancePreferences, T?>, _ fallback: T) -> Binding<T> {
@@ -22,7 +23,7 @@ struct Reports: View {
         })
     }
     private func panelTitle(_ date: Date) -> String {
-        annual ? date.formatted(.dateTime.year().locale(Locale(identifier: "uk_UA"))) : date.formatted(.dateTime.month(.wide).year().locale(Locale(identifier: "uk_UA"))).capitalized
+        annual ? "\(Calendar.current.component(.year, from: date)) р." : finamiMonthName(date) + " \(Calendar.current.component(.year, from: date)) р."
     }
     private func shift(_ value: Int) {
         if let next = Calendar.current.date(byAdding: annual ? .year : .month, value: value, to: date) { date = next }
@@ -69,11 +70,11 @@ struct Reports: View {
         }
     }
     private var controls: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: studio ? 5 : 12) {
             Picker("Період", selection: binding(\.reportsPeriod, "year")) { Text("Місяць").tag("month"); Text("Рік").tag("year") }.pickerStyle(.segmented)
             HStack {
                 Button { shift(-1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }.accessibilityLabel("Попередній період")
-                Spacer(minLength: 2); Text(panelTitle(date)).font(.title2.bold()).multilineTextAlignment(.center); Spacer(minLength: 2)
+                Spacer(minLength: 2); Text(panelTitle(date)).font(studio ? .headline : .title2.bold()).multilineTextAlignment(.center); Spacer(minLength: 2)
                 Button { shift(1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }.accessibilityLabel("Наступний період")
             }.buttonStyle(.plain)
             HStack {
@@ -85,7 +86,7 @@ struct Reports: View {
                 Button("Поточний період") { date = Date() }.font(.caption.weight(.medium))
             }
             Text("Суми в гривні за курсом, збереженим в операції. Перекази й основна сума кредиту не є доходами чи витратами.").font(.caption).foregroundStyle(.secondary)
-        }.padding(14).modifier(FinamiCardStyle(tint: .teal))
+        }.padding(studio ? 9 : 14).modifier(FinamiCardStyle(tint: .teal))
     }
     private func flow(_ x: FinamiReportSnapshot) -> some View {
         FinamiReportPanel(title: "Підсумок", icon: "wallet.pass.fill", tint: .teal, hidden: hidden("flow")) {
@@ -103,9 +104,9 @@ struct Reports: View {
     }
     private func metric(_ title: String, _ value: Int64, _ tint: Color, _ icon: String) -> some View {
         HStack(alignment: .center, spacing: 10) {
-            if reportStyle != "minimalReports" { FinamiIconTile(icon: icon, tint: tint, side: reportStyle == "bankingPremium" ? 44 : 34) }
+            if !studio && reportStyle != "minimalReports" { FinamiIconTile(icon: icon, tint: tint, side: reportStyle == "bankingPremium" ? 44 : 34) }
             FinamiMetric(title: title, value: s.visibleMoney(value), tint: tint)
-        }.padding(reportStyle == "minimalReports" ? 4 : 10).background(tint.opacity(reportStyle == "bankingPremium" ? 0.13 : reportStyle == "minimalReports" ? 0 : 0.07), in: RoundedRectangle(cornerRadius: 14))
+        }.padding(studio || reportStyle == "minimalReports" ? 4 : 10).background(tint.opacity(reportStyle == "bankingPremium" ? 0.13 : reportStyle == "minimalReports" ? 0 : 0.07), in: RoundedRectangle(cornerRadius: 14))
     }
     private func comparison(_ x: FinamiReportSnapshot) -> some View {
         let elapsed = prefs.reportsCompareElapsed != false
@@ -162,7 +163,7 @@ struct Reports: View {
             let limit = max(1, min(prefs.reportsCategoryLimit ?? 10, 100))
             if rows.isEmpty { Text("Немає витрат за період").font(.subheadline).foregroundStyle(.secondary) }
             if chartsAllowed && prefs.designChart("categories") != "None" { FinamiDesignCategoryChart(values: x.categories, style: prefs.designChart("categories")) }
-            if prefs.designReportStyle("categories") == "financePro", chartsAllowed, prefs.designChart("categories") == "None" { FinamiDesignCategoryChart(values: x.categories, style: "Donut") }
+            if !studio, prefs.designReportStyle("categories") == "financePro", chartsAllowed, prefs.designChart("categories") == "None" { FinamiDesignCategoryChart(values: x.categories, style: "Donut") }
             if prefs.designReportStyle("categories") == "smartInsights", chartsAllowed, let first = rows.first, first.value > 0 { Text("Найбільша категорія: " + first.key).font(.subheadline.weight(.medium)).foregroundStyle(.secondary) }
             if prefs.designReportStyle("categories") == "analyticsBento" {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 135))]) {
@@ -434,7 +435,7 @@ struct FinamiReportReviewList: View {
             FinamiIconTile(icon: e.source == "Apple Pay" ? "wallet.pass.fill" : "message.fill", tint: .orange, side: 36)
             VStack(alignment: .leading, spacing: 4) {
                 Text(e.merchant.isEmpty ? (e.source == "Bank message" ? "Повідомлення банку" : e.source) : e.merchant).font(.subheadline.weight(.semibold))
-                Text((e.account.isEmpty ? "Рахунок не визначено" : s.accountName(e.account)) + " · " + e.date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+                Text((e.account.isEmpty ? "Рахунок не визначено" : s.accountName(e.account)) + " · " + e.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA")))).font(.caption).foregroundStyle(.secondary)
                 ForEach(finamiCaptureReasons(e, state: states[e.id] ?? .init(), autoEnabled: e.source == "Apple Pay" ? (s.db.capturePreferences?.walletAuto ?? false) : (s.db.capturePreferences?.messageAuto ?? false)), id: \.self) { reasonLabel($0) }
             }.frame(maxWidth: .infinity, alignment: .leading)
             Text(inboxAmount(e)).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)

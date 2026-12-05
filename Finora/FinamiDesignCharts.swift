@@ -22,7 +22,7 @@ struct FinamiDesignCategoryChart: View {
                             let start = data.prefix(i).reduce(0) { $0 + $1.value } / total
                             Circle().trim(from: CGFloat(start), to: CGFloat(start + row.value/total)).stroke(row.color, lineWidth: selected == row.id ? 24 : 18).rotationEffect(.degrees(-90)).opacity(selected == nil || selected == row.id ? 1 : 0.35)
                         }
-                        VStack { Text(data.first(where: { $0.id == selected })?.id ?? "Усього").font(.caption).lineLimit(1); Text((data.first(where: { $0.id == selected })?.value ?? total).formatted(.currency(code: "UAH"))).font(.caption.bold()).minimumScaleFactor(0.6) }.padding(28)
+                        VStack { Text(data.first(where: { $0.id == selected })?.id ?? "Усього").font(.caption).lineLimit(1); Text((data.first(where: { $0.id == selected })?.value ?? total).formatted(.currency(code: "UAH").locale(Locale(identifier: "uk_UA")))).font(.caption.bold()).minimumScaleFactor(0.6) }.padding(28)
                     }.frame(width: 155,height: 155).frame(maxWidth: .infinity)
                 } else if style == "Treemap" && validParts {
                     GeometryReader { geo in
@@ -40,7 +40,7 @@ struct FinamiDesignCategoryChart: View {
                 }
                 ForEach(data) { row in
                     Button { selected = selected == row.id ? nil : row.id } label: {
-                        HStack { Circle().fill(row.color).frame(width: 9,height: 9); Text(row.id).font(.caption); Spacer(); Text(row.value.formatted(.currency(code: "UAH"))).font(.caption.monospacedDigit()); if selected == row.id { Image(systemName: "checkmark") } }.frame(minHeight: 44)
+                        HStack { Circle().fill(row.color).frame(width: 9,height: 9); Text(row.id).font(.caption); Spacer(); Text(row.value.formatted(.currency(code: "UAH").locale(Locale(identifier: "uk_UA")))).font(.caption.monospacedDigit()); if selected == row.id { Image(systemName: "checkmark") } }.frame(minHeight: 44)
                     }.buttonStyle(.plain)
                 }
             }
@@ -65,7 +65,7 @@ struct FinamiDesignPeriodChart: View {
             let maxValue = max(1,expenses.map { abs($0.value) }.max() ?? 1)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible()),count: 7)) {
                 ForEach(expenses) { row in
-                    VStack { Text(row.date.formatted(.dateTime.day().month(.abbreviated))).font(.caption2); Text(row.value.formatted(.number.precision(.fractionLength(0)))).font(.caption2).minimumScaleFactor(0.5) }.frame(maxWidth: .infinity,minHeight: 42).background((row.value < 0 ? Color.blue : Color.orange).opacity(max(0.06,abs(row.value)/maxValue*0.65)), in: RoundedRectangle(cornerRadius: 6))
+                    VStack { Text(row.date.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA")))).font(.caption2); Text(row.value.formatted(.number.precision(.fractionLength(0)))).font(.caption2).minimumScaleFactor(0.5) }.frame(maxWidth: .infinity,minHeight: 42).background((row.value < 0 ? Color.blue : Color.orange).opacity(max(0.06,abs(row.value)/maxValue*0.65)), in: RoundedRectangle(cornerRadius: 6))
                 }
             }
         } else {

@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+{ echo 'import Foundation'; sed -n '/^struct AppearancePreferences:/,/^struct IzanamiTheme:/p' Finora/IzanamiFeatures.swift | sed '$d'; } > "$tmp/Preferences.swift"
+cat > "$tmp/main.swift" <<'SWIFT'
+import Foundation
+func check(_ c: @autoclosure () -> Bool, _ name: String) { precondition(c(), name); print("PASS: " + name) }
+check(Set(FinamiDesignPolicy.activeDesigns) == Set(FinamiStudioTokens.clarity + FinamiStudioTokens.finance), "eight selectable design keys")
+for (old, new) in [("Dark Classic","Ink Balance"),("Bank Classic","Studio Orbit"),("Bento Focus","Studio Atlas"),("Horizon","Studio Prism"),("Daily Limit","Studio Pulse"),("Original Neo Classic","Ivory Ledger"),("Grid Precision","Nordic Slate"),("Aurora Glass","Metro Glass"),("unknown","Ivory Ledger")] { check(FinamiDesignPolicy.currentDesign(old) == new, "migration " + old) }
+check(FinamiDesignPolicy.currentDesign(nil) == "Ivory Ledger", "fresh installation")
+for key in FinamiDesignPolicy.activeDesigns {
+    check(FinamiDesignPolicy.currentDesign(key) == key, "idempotent " + key)
+    var p = AppearancePreferences()
+    p.hideAmounts = true; p.accountsHideOwn = true; p.accountsHideCredit = true; p.designHiddenSubscriptions = ["secret"]; p.operationsFilter = "expense"; p.designUpcomingFields = ["date"]
+    p.designAccent = "rose"; p.font = "rounded"; p.mode = "dark"; p.cardTemplate = "Minimal"; p.designRadius = 22; p.designLayout = "grid"; p.modernCompactSpacing = false; p.noCharts = true; p.simpleHome = true
+    p.setDesignStyle("dailyJournal", for: "operations"); p.setDesignChart("None", block: "categories")
+    p.selectStudioLayout(key, keepSimple: true)
+    let d = try JSONDecoder().decode(AppearancePreferences.self, from: JSONEncoder().encode(p))
+    check(d.design == key && d.hideAmounts == true && d.accountsHideOwn == true && d.accountsHideCredit == true && d.designHiddenSubscriptions == ["secret"] && d.operationsFilter == "expense" && d.designUpcomingFields == ["date"], "private settings retained " + key)
+    check(d.designAccent == "rose" && d.font == "rounded" && d.mode == "dark" && d.cardTemplate == "Minimal" && d.designRadius == 22 && d.finamiLayout == "grid" && d.modernCompactSpacing == false && d.noCharts == true && d.designChart("categories") == "None" && d.designStyle(for: "operations") == "dailyJournal" && d.simpleHome == true, "appearance settings survive coding " + key)
+    p.selectStudioLayout("Dark Classic"); check(p.design == key, "reject retired selection " + key)
+}
+var fresh = AppearancePreferences(); fresh.selectStudioLayout("Ivory Ledger")
+check(fresh.finamiLayout == "list" && fresh.modernCompactSpacing == true && fresh.noCharts == false && fresh.designChart("categories") == "Donut" && fresh.designChart("periods") == "Bar Chart", "compact defaults")
+check(fresh.finamiSpacing == 8, "compact spacing"); fresh.modernCompactSpacing = false; check(fresh.finamiSpacing == 14, "comfortable spacing")
+fresh.hideAmounts = true; fresh.noCharts = true; fresh.designAccent = "rose"; fresh.designRadius = 30; fresh.resetStudioAppearance()
+check(fresh.designAccent == nil && fresh.designRadius == nil && fresh.mode == "preset" && fresh.font == "preset" && fresh.finamiSpacing == 8 && fresh.noCharts == true && fresh.hideAmounts == true, "reset appearance without changing privacy")
+let uk = Locale(identifier: "uk_UA")
+var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(secondsFromGMT: 0)!
+let date = cal.date(from: DateComponents(year: 2026, month: 12, day: 5, hour: 12))!
+check(date.formatted(.dateTime.day().month(.abbreviated).locale(uk)).contains("груд"), "Ukrainian abbreviated month")
+check(date.formatted(.dateTime.weekday(.wide).locale(uk)).lowercased().contains("субот"), "Ukrainian weekday")
+check(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: uk)).contains("груд"), "Ukrainian standalone date")
+check(FinamiDesignPolicy.chartTitle("None") == "Без діаграми" && FinamiDesignPolicy.styleTitle("compactLedger") == "Компактний журнал", "localized labels preserve keys")
+SWIFT
+swiftc -warnings-as-errors WidgetShared/FinamiStudioTokens.swift Finora/FinamiDesignPolicy.swift "$tmp/Preferences.swift" "$tmp/main.swift" -o "$tmp/test"
+"$tmp/test"
+python3 - <<'PY'
+from pathlib import Path
+import re
+r=lambda p: Path(p).read_text()
+g=r('Finora/FinamiApprovedDesignStudio.swift'); gallery=g.split('struct FinamiDesignGallery:')[1].split('struct FinamiDesignApplyBar:')[0]
+assert set(re.findall(r'row\(FinamiDesign\.(\w+)\)', gallery)) == {'clarity','financeStudio'}
+assert 'guard design.isStudio else' in g and 'p.selectStudioLayout(design.rawValue)' in g
+assert 'p.selectStudioLayout(target, keepSimple: true)' in r('Finora/FinamiDesignSystem.swift')
+assert '.navigationBarTitleDisplayMode(.inline)' in r('Finora/FinamiTheme.swift')
+assert 'qa.design.accountLayout' in r('Finora/IzanamiFeatures.swift')
+assert 'testOnlyEightStudioDesignsAvailable' in r('UITests/FinamiUITests.swift')
+assert 'if !studio, prefs.designReportStyle' in r('Finora/FinamiReports.swift')
+assert '  push:' in r('.github/workflows/quick-compile.yml') and '  pull_request:' in r('.github/workflows/quick-compile.yml')
+assert '  push:' not in r('.github/workflows/simulator.yml') and '  workflow_call:' in r('.github/workflows/simulator.yml')
+for p in [*Path('Finora').glob('*.swift'), *Path('FinamiWidgets').glob('*.swift')]:
+ for line in p.read_text().splitlines():
+  assert '.formatted(date:' not in line, f'unlocalized date in {p}'
+  if '.formatted(.dateTime' in line: assert re.search(r'\.locale\(Locale\(identifier:\s*"uk_UA"\)\)', line), f'unlocalized date in {p}'
+print('PASS: gallery, compact navigation, chart override, manual CI and localized display routes')
+PY

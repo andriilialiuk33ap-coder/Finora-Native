@@ -7,7 +7,7 @@ struct OperationRow: View {
   var o: Operation
   private var amountsMasked:Bool { masked || s.operationAmountsMasked(o) }
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-  private var style: String { s.db.preferences?.designStyle(for: "operations") ?? "classicPremium" }
+  private var style: String { s.db.preferences?.designStyle(for: "operations") ?? (FinamiDesignPolicy.activeDesigns.contains(s.db.preferences?.design ?? "") ? "compactLedger" : "classicPremium") }
   private var size: String { s.db.preferences?.designSize(for: "operations") ?? "M" }
   private var tint: Color { (o.kind == .income || o.kind == .receipt) ? .green : o.kind == .expense ? .orange : .blue }
   private var details: some View {
@@ -41,7 +41,7 @@ struct OperationRow: View {
   }
   @ViewBuilder var body: some View {
     Group {
-      if let design = FinamiDesign(rawValue: s.db.preferences?.design ?? ""), design.usesConceptLayout {
+      if let design = FinamiDesign(rawValue: s.db.preferences?.design ?? ""), design.usesConceptLayout && !design.isStudio {
         FinamiConceptJournalRow(operation:o,design:design,pro:s.db.preferences?.designDashboard == "analytics")
       } else {
       switch style {
@@ -54,7 +54,7 @@ struct OperationRow: View {
       case "dailyJournal":
         HStack(alignment: .top, spacing: 8) {
           VStack(spacing: 4) {
-            Text(o.date.formatted(.dateTime.day())).font(.headline.monospacedDigit())
+            Text(o.date.formatted(.dateTime.day().locale(Locale(identifier: "uk_UA")))).font(.headline.monospacedDigit())
             Text(o.date.formatted(.dateTime.month(.abbreviated).locale(Locale(identifier: "uk_UA")))).font(.caption2)
           }.foregroundStyle(.secondary).frame(minWidth: 32)
           Rectangle().fill(tint.opacity(0.5)).frame(width: 2).accessibilityHidden(true)
@@ -115,7 +115,7 @@ struct Operations: View {
     }.buttonStyle(.plain)
   }
   func operationList(_ values: [Operation]) -> some View {
-    let style = s.db.preferences?.designStyle(for: "operations")
+    let style = s.db.preferences?.designStyle(for: "operations") ?? (FinamiDesignPolicy.activeDesigns.contains(s.db.preferences?.design ?? "") ? "compactLedger" : "classicPremium")
     return LazyVStack(spacing: style == "merchantCards" ? 6 : 0) {
       ForEach(values) { o in
         Button { edit = .saved(o) } label: { OperationRow(o: o).padding(.vertical, style == "compactLedger" ? 4 : s.db.preferences?.modernCompactSpacing == true ? 7 : 12).padding(.horizontal, 12).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityIdentifier("qa.operations.record." + o.id)
@@ -166,6 +166,19 @@ struct Operations: View {
     let days = grouped.keys.sorted { sort == .oldest ? $0 < $1 : $0 > $1 }
     ScrollView {
       LazyVStack(alignment: .leading, spacing: (s.db.preferences ?? .init()).finamiSpacing) {
+        if FinamiDesign(rawValue: s.db.preferences?.design ?? "")?.isStudio == true {
+          HStack(spacing: 8) {
+            Text(searchPending ? "Пошук…" : "Записів: \(values.count)").font(.caption).foregroundStyle(.secondary)
+            Spacer(minLength: 4)
+            Menu {
+              Button { edit = .new(Operation(kind: .expense, account: s.db.accounts.first?.id ?? cash)) } label: { Label("Витрата", systemImage: "minus") }
+              Button { edit = .new(Operation(kind: .income, account: s.db.accounts.first?.id ?? cash)) } label: { Label("Дохід", systemImage: "plus") }
+              Button { edit = .new(Operation(kind: .transfer, account: s.db.accounts.first?.id ?? cash)) } label: { Label("Переказ", systemImage: "arrow.left.arrow.right") }
+              Button { voice = true } label: { Label("Голос", systemImage: "mic.fill") }
+              Button { scan = true } label: { Label("Скриншот", systemImage: "doc.viewfinder") }
+            } label: { Label("Додати", systemImage: "plus.circle").font(.subheadline.weight(.medium)).frame(minHeight: 44) }
+          }
+        } else {
         VStack(alignment: .leading, spacing: 12) {
           FinamiSectionTitle(title: "Журнал операцій", subtitle: searchPending ? "Пошук…" : "\(values.count) записів за вибраними фільтрами", icon: "list.bullet.rectangle.portrait", tint: .teal)
           HStack { action(.expense,"Витрата","minus",.orange); action(.income,"Дохід","plus",.green); action(.transfer,"Переказ","arrow.left.arrow.right",.blue) }
@@ -174,6 +187,7 @@ struct Operations: View {
             Button { scan = true } label: { Label("Скриншот", systemImage: "doc.viewfinder").frame(maxWidth: .infinity).padding(.vertical, 5) }.buttonStyle(.bordered)
           }
         }.padding(16).modifier(FinamiCardStyle(tint: .teal))
+        }
         HStack {
           Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
           TextField("Магазин, категорія, сума", text: $search).accessibilityIdentifier("qa.operations.search")
@@ -535,7 +549,7 @@ struct OpEditor: View {
     })
   }
   private func compensationTitle(_ original: Operation) -> String {
-    let dateText = original.date.formatted(date: .abbreviated, time: .omitted)
+    let dateText = original.date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA")))
     let amountText = s.operationAmountsMasked(original) ? "••••" : s.visibleMoney(original.amount)
     return [dateText, original.category, amountText].joined(separator: " · ")
   }
@@ -566,11 +580,11 @@ struct OpEditor: View {
   }
   @ViewBuilder private var editorPaymentFields: some View {
     if let parts=o.groupedBankParts {
-      Section("Звірені надходження") {Text("\(parts.count) банківських рядків. Для зміни суми або рахунку спочатку скасуй групову звірку.").font(.caption);ForEach(Array(parts.enumerated()),id:\.offset){_,part in LabeledContent(part.date.formatted(date:.abbreviated,time:.shortened),value:s.operationAmountsMasked(o) ? "••••" : s.visibleMoney(part.amount))}}
+      Section("Звірені надходження") {Text("\(parts.count) банківських рядків. Для зміни суми або рахунку спочатку скасуй групову звірку.").font(.caption);ForEach(Array(parts.enumerated()),id:\.offset){_,part in LabeledContent(part.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA"))),value:s.operationAmountsMasked(o) ? "••••" : s.visibleMoney(part.amount))}}
     } else if let record = linkedRecord {
       Section("Пов’язаний платіж") {
         LabeledContent("Оплачено", value: s.db.obligations.first(where: { $0.id == record.paymentID })?.name ?? s.db.subscriptions?.first(where: { $0.id == record.paymentID })?.name ?? "Платіж з історії").accessibilityIdentifier("qa.operation.linked")
-        LabeledContent("Дата оплати",value:record.paidDate.formatted(date:.abbreviated,time:.omitted))
+        LabeledContent("Дата оплати",value:record.paidDate.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA"))))
         if o.kind == .expense, s.db.subscriptions?.contains(where:{$0.id == record.paymentID}) == true,
            o.category != "📺 Підписки", categories.contains("📺 Підписки") {
           Button("Встановити категорію «Підписки»") { o.category = "📺 Підписки"; selectedLearningCategory = nil }
@@ -603,7 +617,7 @@ struct OpEditor: View {
     if !(o.tags ?? []).isEmpty {Text((o.tags ?? []).map{"#"+$0}.joined(separator:"  ")).font(.caption).foregroundStyle(.secondary)}
     if let bank = o.sourceBank { LabeledContent("Джерело", value: bank) }
     if let suffix=o.creditContractSuffix {LabeledContent("Договір",value:"••"+suffix)}
-    if o.bankPostingKnown == true {LabeledContent("Дата постінгу",value:o.bankPostingDate?.formatted(date:.abbreviated,time:.omitted) ?? "Невідомо — звірити з банком")}
+    if o.bankPostingKnown == true {LabeledContent("Дата постінгу",value:o.bankPostingDate?.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA"))) ?? "Невідомо — звірити з банком")}
     if let description = o.destinationBankNote { LabeledContent("Опис другої сторони",value:description) }
     LabeledContent("Джерело запису", value: o.sourceLabel)
   }

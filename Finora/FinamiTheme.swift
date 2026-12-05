@@ -29,7 +29,8 @@ private struct FinamiPageModifier: ViewModifier {
         if let theme, theme.design.isStudio, let palette = FinamiHomePalette.of(theme.design, scheme) {
             content.scrollContentBackground(.hidden)
                 .background(palette.background.ignoresSafeArea())
-                .toolbarBackground(palette.surface, for: .navigationBar)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbarBackground(palette.background, for: .navigationBar)
                 .toolbarBackground(.visible, for: .navigationBar)
         } else if let theme {
             content

@@ -41,13 +41,13 @@ struct FinamiInlineAccountHistory: View {
                 if rows.isEmpty { Text("Немає операцій").foregroundStyle(.secondary) }
                 let visible = Array(rows.prefix(pageSize))
                 ForEach(groups, id: \.self) { day in
-                    Text(day.formatted(date: .abbreviated, time: .omitted)).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Text(day.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA")))).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     ForEach(visible.filter { calendar.isDate($0.date, inSameDayAs: day) }) { o in
                         Button { edit = .saved(o) } label: {
                             HStack {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(o.note.isEmpty ? o.category : o.note).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
-                                    Text(o.displayKindTitle + " · " + o.date.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+                                    Text(o.displayKindTitle + " · " + o.date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: Locale(identifier: "uk_UA")))).font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer(minLength: 6)
                                 Text(blockMasked || s.operationAmountsMasked(o) || a.hideAmounts == true ? "••••" : currencyMoney(signed(o), a.code)).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(.primary)

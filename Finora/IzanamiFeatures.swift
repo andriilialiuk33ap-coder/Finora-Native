@@ -108,7 +108,13 @@ struct IzanamiShell: View {
     var scheme: ColorScheme? { p.mode == "dark" ? .dark : p.mode == "light" ? .light : p.mode == "preset" ? preset.scheme : nil }
     var design: Font.Design { p.font == "rounded" ? .rounded : p.font == "serif" ? .serif : p.font == "monospaced" ? .monospaced : p.font == "preset" ? preset.font : .default }
     var body: some View {
-        Root(navigationAccent: accent).tint(accent).environment(\.finamiTheme, FinamiTheme.of(p)).preferredColorScheme(scheme).environment(\.font, .system(.body, design: design)).environment(\.locale, Locale(identifier:"uk_UA"))
+        Root(navigationAccent: accent).tint(accent).environment(\.finamiTheme, FinamiTheme.of(p)).preferredColorScheme(scheme).environment(\.font, .system(.body, design: design)).modifier(FinamiFontChoice(design: design)).environment(\.locale, Locale(identifier:"uk_UA"))
+    }
+}
+private struct FinamiFontChoice: ViewModifier {
+    let design: Font.Design
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 16.4, *) { content.fontDesign(design) } else { content }
     }
 }
 // A single visual vocabulary for menus and overview cards.
@@ -199,6 +205,9 @@ struct AppearanceView: View {
             }
 
             Section("Інтерфейс") {
+                Button("Відновити вигляд за макетом") { s.changeAppearance { $0.resetStudioAppearance() } }
+                    .accessibilityIdentifier("qa.design.resetAppearance")
+                Text("Відновлює кольори, шрифт, тему, картки й відступи. Приховування сум, блоки та фінансові дані не змінюються.").font(.caption).foregroundStyle(.secondary)
                 FinamiAppearancePicker(kind: .mode)
                 FinamiAppearancePicker(kind: .font)
                 Toggle("Великі іконки", isOn: binding(\.largeIcons))
@@ -210,7 +219,9 @@ struct AppearanceView: View {
                 NavigationLink("Розширені параметри та мої пресети") { FinamiDesignLab() }
             }
             Section("Щільність та платежі") {
-                Toggle("Компактна сітка рахунків",isOn:Binding(get:{(s.db.preferences ?? .init()).finamiLayout == "grid"},set:{v in s.changeAppearance { $0.designLayout = v ? "grid" : "cards"; $0.modernAccountGrid = v }}))
+                Picker("Вигляд рахунків",selection:Binding(get:{(s.db.preferences ?? .init()).finamiLayout},set:{v in s.changeAppearance { $0.designLayout = v; $0.modernAccountGrid = v == "grid" }})) {
+                    Text("Сітка").tag("grid"); Text("Список").tag("list"); Text("Картки").tag("cards")
+                }.accessibilityIdentifier("qa.design.accountLayout")
                 Toggle("Щільніші відступи",isOn:Binding(get:{s.db.preferences?.modernCompactSpacing ?? true},set:{binding(\.modernCompactSpacing).wrappedValue=$0}))
                 Picker("Іконки платежів",selection:Binding(get:{s.db.preferences?.modernPaymentIcons ?? "black"},set:{binding(\.modernPaymentIcons).wrappedValue=$0})) {
                     Text("Чорні · золото").tag("black")
@@ -416,7 +427,7 @@ struct SnapshotView: View {
         FinamiList {
             Text("Зберігаються до 12 останніх, щоденні за 14 днів, щотижневі за 4 календарні тижні та до 8 захищених точок перед важливими змінами. Частина копій збігається. Оформлення зберігається окремо до наступного запису бази. Вони не захищають від видалення застосунку. Для цього експортуй JSON у «Файли».").font(.caption)
             ForEach(s.snapshotURLs(), id: \.self) { u in
-                Button { selected = u; confirm = true } label: { Text((u.resourceValuesDate ?? Date.distantPast).formatted(date:.abbreviated,time:.standard)) }
+                Button { selected = u; confirm = true } label: { Text((u.resourceValuesDate ?? Date.distantPast).formatted(Date.FormatStyle(date: .abbreviated, time: .standard, locale: Locale(identifier: "uk_UA")))) }
             }
         }.finamiPage().navigationTitle("Локальні копії").confirmationDialog("Замінити поточні дані попередньою копією?",isPresented:$confirm){Button("Відновити",role:.destructive){if let selected { s.restoreSnapshot(selected) } };Button("Скасувати",role:.cancel){} }
     }

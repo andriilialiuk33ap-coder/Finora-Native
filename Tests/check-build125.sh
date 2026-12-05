@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# «ТЕСТ ОСНОВНИЙ» is a test of the main design. It is in the gallery, but it is never the default.
+# Historical fixture is retained for compatibility; never offered by the B132 gallery.
 grep -q 'case testMain = "Test Main"' Finora/FinamiUI.swift || { echo "FAIL: the test of the main design is missing"; exit 1; }
 grep -q 'var design: String? = nil' Finora/IzanamiFeatures.swift || { echo "FAIL: nobody gets a design chosen for them"; exit 1; }
 grep -q 'preferences.design ?? "Dark Classic"' Finora/FinamiTheme.swift || { echo "FAIL: without a choice the app keeps Original"; exit 1; }
@@ -19,4 +19,4 @@ done
 # Its totals are hidden together with every other total, and a bar never shows a hidden amount.
 grep -q 'private var masked: Bool { s.privacyPolicy.masksAggregates }' Finora/FinamiClearHome.swift || { echo "FAIL: the test design shows hidden totals"; exit 1; }
 grep -q 'if !masked {' Finora/FinamiClearHome.swift || { echo "FAIL: the bar of the test design shows a hidden amount"; exit 1; }
-echo "PASS: the test of the main design is in the gallery and is never the default"
+echo "PASS: historical test design decodes, is never selectable and preserves privacy"

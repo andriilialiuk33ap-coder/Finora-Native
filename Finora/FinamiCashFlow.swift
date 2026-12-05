@@ -66,7 +66,7 @@ import Foundation
     /// original: the scenario as it was when the screen was opened. The incomes stay as they are now.
     func saveScenario(_ scenario: ForecastPreferences, original: ForecastPreferences) -> Bool {
         guard savedScenario == original else {
-            error = "Сценарій змінився. Вийди з Cash Flow і відкрий його знову."
+            error = "Сценарій змінився. Вийди з Грошовий потік і відкрий його знову."
             return false
         }
         return change { $0.forecast = finamiCashScenario(scenario, incomesOf: $0.forecast) }
@@ -74,7 +74,7 @@ import Foundation
     /// Clearing also removes the incomes, so they must be the same as on the screen too.
     func clearScenario(original: ForecastPreferences, incomes: [FinamiExpectedIncome]) -> Bool {
         guard finamiCanClearScenario(db.forecast, original: original, incomes: incomes) else {
-            error = "Сценарій або доходи змінилися, тому нічого не видалено. Вийди з Cash Flow і відкрий його знову."
+            error = "Сценарій або доходи змінилися, тому нічого не видалено. Вийди з Грошовий потік і відкрий його знову."
             return false
         }
         return change { $0.forecast = nil }

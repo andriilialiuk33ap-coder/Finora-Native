@@ -310,7 +310,7 @@ struct FinamiHomeAccountCard: View {
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.buttonStyle(.plain)
             }
-            if fields.contains("updated") { Text("Останній запис: " + last.date.formatted(date: .abbreviated, time: .shortened)).font(.caption2).foregroundStyle(.secondary) }
+            if fields.contains("updated") { Text("Останній запис: " + last.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA")))).font(.caption2).foregroundStyle(.secondary) }
         } 
     }
     private func action(_ kind: Kind, _ label: String, _ icon: String, _ a: Account) -> some View {

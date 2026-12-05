@@ -196,7 +196,7 @@ struct AutomationCenter: View {
         guard let url = URL(string: "shortcuts://") else { return }
         openURL(url) { accepted in if !accepted { openFailed = true } }
     }
-    private func stamp(_ value: Double) -> String { value > 0 ? Date(timeIntervalSince1970: value).formatted(date: .abbreviated, time: .shortened) : "Ще не зафіксовано" }
+    private func stamp(_ value: Double) -> String { value > 0 ? Date(timeIntervalSince1970: value).formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA"))) : "Ще не зафіксовано" }
     private var chosen: Account? {s.db.accounts.first{$0.id==account}}
     private func setting(_ key: WritableKeyPath<CapturePreferences,Bool>) -> Binding<Bool> {
         Binding(get:{(s.db.capturePreferences ?? .init())[keyPath:key]},set:{v in
@@ -214,7 +214,7 @@ struct AutomationCenter: View {
             testSection
         }.finamiPage().navigationTitle("Автоматизація")
             .onAppear {if account.isEmpty {account=s.db.accounts.first(where:{$0.id != cash})?.id ?? s.db.accounts.first?.id ?? ""};s.refreshCaptures()}
-            .alert("Не вдалося відкрити Команди", isPresented: $openFailed) { Button("OK", role: .cancel) {} } message: { Text("Відкрий системний застосунок Команди вручну.") }
+            .alert("Не вдалося відкрити Команди", isPresented: $openFailed) { Button("Гаразд", role: .cancel) {} } message: { Text("Відкрий системний застосунок Команди вручну.") }
     }
     private var walletBindingSection: some View {
         Section("Apple Pay · універсальна команда") {
@@ -515,7 +515,7 @@ struct CaptureReview: View {
                 if accountID.isEmpty { Text("Рахунок не визначено однозначно. Вибери його вручну.").foregroundStyle(.orange) }
                 amountRow
                 directionRow
-                LabeledContent("Дата",value:event.date.formatted(date:.abbreviated,time:.shortened))
+                LabeledContent("Дата",value:event.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA"))))
                 if let available = event.reportedAvailable { LabeledContent("Доступно за даними банку", value: captureMoney(available, event.currency)); Text(event.balanceAccount == accountID ? "Це довідкова сума, а не витрата." : "Це довідкова сума іншого або невизначеного рахунку. Для вибраного рахунку її не буде збережено.").font(.caption).foregroundStyle(event.balanceAccount == accountID ? Color.primary : Color.orange) }
                 if !event.merchant.isEmpty {LabeledContent("Продавець",value:event.merchant)}
                 if event.incoming && event.incomeHint == true { Text("Явний тип доходу розпізнано. Підтвердьте, що це не переказ власних коштів.").font(.caption).foregroundStyle(.secondary) }
@@ -526,7 +526,7 @@ struct CaptureReview: View {
                         ForEach(reviewCandidates) { candidate in
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(candidate.note.isEmpty ? candidate.category : candidate.note).font(.subheadline.weight(.medium))
-                                Text(candidate.date.formatted(date: .abbreviated, time: .shortened) + " · " + candidate.sourceLabel).font(.caption).foregroundStyle(.secondary)
+                                Text(candidate.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA"))) + " · " + candidate.sourceLabel).font(.caption).foregroundStyle(.secondary)
                             }
                         }
                     }
@@ -586,7 +586,7 @@ struct FinamiLearnedAnswersView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title(row.value)).font(.subheadline.weight(.semibold))
                     Text(detail(row.key, row.value)).font(.caption).foregroundStyle(.secondary)
-                    Text(row.value.updated.formatted(date: .abbreviated, time: .shortened)).font(.caption2).foregroundStyle(.secondary)
+                    Text(row.value.updated.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA")))).font(.caption2).foregroundStyle(.secondary)
                 }.accessibilityElement(children: .combine)
             }.onDelete { offsets in forget(offsets.map { rows[$0].key }) }
             if !rows.isEmpty { Button("Забути всі відповіді", role: .destructive) { forgetAll = true } }
@@ -685,7 +685,7 @@ private struct FinamiAttemptJournalView: View {
             ForEach(rows) { row in
                 VStack(alignment: .leading, spacing: 4) {
                     Label(row.label, systemImage: row.accepted ? "checkmark.circle" : "exclamationmark.circle")
-                    Text(row.date.formatted(date: .abbreviated, time: .standard)).font(.caption).foregroundStyle(.secondary)
+                    Text(row.date.formatted(Date.FormatStyle(date: .abbreviated, time: .standard, locale: Locale(identifier: "uk_UA")))).font(.caption).foregroundStyle(.secondary)
                 }
             }
         }.finamiPage().navigationTitle(title).onAppear(perform: reload).refreshable { reload() }

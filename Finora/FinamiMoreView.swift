@@ -39,7 +39,7 @@ struct More: View {
         NavigationLink { FinamiBalanceView(initialMode:"anchor") } label: { FinamiQuickMenuTile(title:"Звірити баланс", icon:"checkmark.circle") }.accessibilityIdentifier("qa.quick.reconcile")
       }.buttonStyle(.plain)
       FinamiMenuGroup("Finami Next") {
-        NavigationLink { FinamiHealthView() } label: { FinamiMenuLabel(title:"Health Check",icon:"heart.text.square.fill",color:.green) }.accessibilityIdentifier("qa.health.open")
+        NavigationLink { FinamiHealthView() } label: { FinamiMenuLabel(title:"Перевірка стану",icon:"heart.text.square.fill",color:.green) }.accessibilityIdentifier("qa.health.open")
         NavigationLink { FinamiAuditView() } label: { FinamiMenuLabel(title:"Якість фінансових даних",icon:"checkmark.shield.fill",color:.teal) }.accessibilityIdentifier("qa.quality.open")
         NavigationLink { FinamiNextReviewView() } label: { FinamiMenuLabel(title:"Центр перевірки операцій",icon:"checkmark.shield",color:.orange) }.accessibilityIdentifier("qa.next.review")
         NavigationLink { FinamiNextInsightsView() } label: { FinamiMenuLabel(title:"Фінансові підсумки",icon:"chart.bar.xaxis",color:.teal) }.accessibilityIdentifier("qa.next.insights")
@@ -47,7 +47,7 @@ struct More: View {
         }
       FinamiMenuGroup("Планування") {
         NavigationLink { FinamiBrandSettings() } label: { FinamiMenuLabel(title: "Brand Icons", icon: "photo.on.rectangle", color: .purple) }
-        NavigationLink { FinamiPlanningView() } label: { FinamiMenuLabel(title: "Cash Flow", icon: "chart.line.uptrend.xyaxis", color: .teal) }.accessibilityIdentifier("qa.planning.open")
+        NavigationLink { FinamiPlanningView() } label: { FinamiMenuLabel(title: "Грошовий потік", icon: "chart.line.uptrend.xyaxis", color: .teal) }.accessibilityIdentifier("qa.planning.open")
         NavigationLink { FinamiCreditCenter() } label: { FinamiMenuLabel(title: "Кредити", icon: "creditcard.fill", color: .orange) }
         NavigationLink { FinamiEnvelopesView() } label: { FinamiMenuLabel(title: "Віртуальні конверти", icon: "envelope.fill", color: .green) }
         NavigationLink { SubscriptionsView() } label: { FinamiMenuLabel(title: "Підписки", icon: "repeat", color: .purple) }
@@ -133,7 +133,7 @@ private struct FinamiStudioMenu: View {
         FinamiMenuGroup("Фінанси та планування") {
             link("Рахунки", "wallet.pass") { Accounts() }
             link("Підписки", "repeat") { SubscriptionsView() }
-            link("Cash Flow", "chart.line.uptrend.xyaxis") { FinamiPlanningView() }.accessibilityIdentifier("qa.planning.open")
+            link("Грошовий потік", "chart.line.uptrend.xyaxis") { FinamiPlanningView() }.accessibilityIdentifier("qa.planning.open")
             link("Календар платежів", "calendar") { CalendarView() }.accessibilityIdentifier("qa.calendar.open")
             link("Нагадування", "bell.badge") { ReminderList() }.accessibilityIdentifier("qa.reminders.open")
             link("Бюджети", "chart.pie") { Budgets() }
@@ -167,7 +167,7 @@ private struct FinamiStudioMenu: View {
     }
     private var health: some View {
         FinamiMenuGroup("Діагностика та допомога") {
-            link("Health Check", "heart.text.square") { FinamiHealthView() }.accessibilityIdentifier("qa.health.open")
+            link("Перевірка стану", "heart.text.square") { FinamiHealthView() }.accessibilityIdentifier("qa.health.open")
             link("Якість фінансових даних", "checkmark.shield") { FinamiAuditView() }.accessibilityIdentifier("qa.quality.open")
             link("Центр перевірки операцій", "checkmark.circle") { FinamiNextReviewView() }.accessibilityIdentifier("qa.next.review")
             link("Фінансові підсумки", "chart.bar.xaxis") { FinamiNextInsightsView() }.accessibilityIdentifier("qa.next.insights")

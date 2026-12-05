@@ -189,7 +189,7 @@ struct FinamiHealthView: View {
                 } icon: {
                     Image(systemName: current.report.status.icon).foregroundStyle(current.report.status.color)
                 }.font(.headline)
-                Text("Перевірено " + current.date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+                Text("Перевірено " + current.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA")))).font(.caption).foregroundStyle(.secondary)
             }.accessibilityElement(children: .combine).accessibilityIdentifier("qa.health.status")
         } else {
             ProgressView("Перевірка…").accessibilityIdentifier("qa.health.progress")
@@ -261,7 +261,7 @@ struct FinamiHealthView: View {
         }
         .modifier(FinamiOriginalListSurface())
         .accessibilityIdentifier("qa.health.scroll")
-        .finamiPage().navigationTitle("Health Check")
+        .finamiPage().navigationTitle("Перевірка стану")
         .task(id: current) { await check(current) }
         // A permission may have changed in iPhone settings.
         .onChange(of: phase) { value in

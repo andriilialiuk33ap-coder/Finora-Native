@@ -34,7 +34,7 @@ struct FinamiGlobalSearch: View {
                 if matches("usdt біржа зарплата комісія") { NavigationLink("Журнал USDT"){FinamiExchangeDiaryView()} }
                 if matches("підсумки аналітика місяць") { NavigationLink("Фінансові підсумки"){FinamiNextInsightsView()} }
                 if matches("дублікат перевірка ціна підписки") { NavigationLink("Центр перевірки операцій"){FinamiNextReviewView()} }
-                if matches("cash flow планування прогноз залишок бюджет зарплата аванс") { NavigationLink("Cash Flow"){FinamiPlanningView()} }
+                if matches("cash flow планування прогноз залишок бюджет зарплата аванс") { NavigationLink("Грошовий потік"){FinamiPlanningView()} }
                 if matches("кредит борг розстрочки ліміт") { NavigationLink("Кредити"){FinamiCreditCenter()} }
                 if matches("календар платежі нагадування") { NavigationLink("Календар платежів"){CalendarView()} }
                 if matches("конверти бюджет категорії ліміти") { NavigationLink("Віртуальні конверти"){FinamiEnvelopesView()} }
@@ -42,7 +42,7 @@ struct FinamiGlobalSearch: View {
                 if matches("підписки регулярні платежі") { NavigationLink("Підписки"){SubscriptionsView()} }
                 if matches("дизайн стилі тема іконки") { NavigationLink("Finami Design"){AppearanceView()} }
                 if matches("захист резервна копія face id налаштування") { NavigationLink("Захист та резервні копії"){Settings()} }
-                if matches("health check стан перевірка помилки графіки копії") { NavigationLink("Health Check"){FinamiHealthView()} }
+                if matches("health check стан перевірка помилки графіки копії") { NavigationLink("Перевірка стану"){FinamiHealthView()} }
                 if matches("діагностика версія збірка") { NavigationLink("Діагностика Finami"){FinamiDiagnostics()} }
             }
             if !term.isEmpty {
@@ -53,7 +53,7 @@ struct FinamiGlobalSearch: View {
                 }
                 Section("Найближчі платежі") {
                     ForEach(s.upcomingPayments.filter{matches($0.name) || matches($0.kind)}) { p in
-                        Button {payment=p} label:{VStack(alignment:.leading){Text(p.name);Text(p.date.formatted(.dateTime.day().month(.wide))).font(.caption).foregroundStyle(.secondary)}}.buttonStyle(.plain).accessibilityIdentifier("qa.search.payment." + p.id)
+                        Button {payment=p} label:{VStack(alignment:.leading){Text(p.name);Text(p.date.formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "uk_UA")))).font(.caption).foregroundStyle(.secondary)}}.buttonStyle(.plain).accessibilityIdentifier("qa.search.payment." + p.id)
                     }
                 }
                 Section("Операції") {

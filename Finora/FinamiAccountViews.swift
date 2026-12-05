@@ -18,32 +18,67 @@ struct Accounts: View {
   var mode: String { prefs.accountsMode ?? "own" }
   func update(_ action:(inout AppearancePreferences)->Void) { s.changeAppearance { p in action(&p) } }
   var shown:[Account] { s.db.accounts.filter { (prefs.accountsShowHidden == true || $0.hiddenInAccounts != true) && (mode == "all" || (mode == "credit" ? $0.isCredit : (!$0.isCredit || s.ownFunds($0)>0))) } }
+  private func studioAccount(_ a: Account, design: FinamiDesign, compact: Bool) -> some View {
+    VStack(alignment: .leading, spacing: 3) {
+      Button { conceptAccount = a } label: {
+        FinamiConceptAccountRow(account: a, design: design, masked: false, mode: mode, compact: compact)
+          .frame(minHeight: 44).contentShape(Rectangle())
+      }.buttonStyle(.plain).accessibilityIdentifier("qa.studio.account." + a.id)
+      if a.hiddenInAccounts == true { Label("Прихований рахунок", systemImage: "eye.slash").font(.caption).foregroundStyle(.secondary) }
+      if a.excludedFromTotals == true { Text("Не враховується в загальних сумах").font(.caption).foregroundStyle(.secondary) }
+    }
+  }
+  @ViewBuilder private func studioAccounts(_ accounts: [Account], design: FinamiDesign) -> some View {
+    if prefs.finamiLayout == "grid" && !dynamicTypeSize.isAccessibilitySize {
+      LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+        ForEach(accounts) { a in studioAccount(a, design: design, compact: true).padding(10).modifier(FinamiCardStyle(tint: design.tint)) }
+      }
+    } else if prefs.finamiLayout == "cards" {
+      ForEach(accounts) { a in studioAccount(a, design: design, compact: false).padding(10).modifier(FinamiCardStyle(tint: design.tint)) }
+    } else {
+      VStack(spacing: 0) {
+        ForEach(accounts) { a in
+          studioAccount(a, design: design, compact: false).padding(.vertical, 3)
+          if a.id != accounts.last?.id { Divider() }
+        }
+      }.padding(.horizontal, 12).modifier(FinamiCardStyle(tint: design.tint))
+    }
+  }
   var body: some View {
     let ordered = finamiOrderedAccounts(shown)
     ScrollView { LazyVStack(spacing: prefs.finamiSpacing) {
       FinamiAccountsBalance()
+      if FinamiDesign(rawValue: prefs.design ?? "")?.isStudio == true && !dynamicTypeSize.isAccessibilitySize {
+          HStack(spacing: 8) {
+            Button { visibility = true } label: { Label("Видимість", systemImage: "eye").frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle()) }.accessibilityIdentifier("qa.accounts.visibility")
+            Button { reorder = true } label: { Label("Порядок", systemImage: "arrow.up.arrow.down").frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle()) }
+          }.font(.subheadline).buttonStyle(.bordered)
+      } else {
       VStack(spacing: 8) {
         Button { visibility = true } label: { Label("Які рахунки показувати", systemImage: "eye").font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal, 12).contentShape(Rectangle()) }.accessibilityIdentifier("qa.accounts.visibility")
           .background { FinamiSurfaceShape(cornerRadius: 14) }
         Button { reorder = true } label: { Label("Змінити порядок рахунків", systemImage: "arrow.up.arrow.down").font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal, 12).contentShape(Rectangle()) }
           .background { FinamiSurfaceShape(cornerRadius: 14) }
       }.buttonStyle(.plain)
+      }
       Picker("Розділ",selection:Binding(get:{mode},set:{v in update{$0.accountsMode=v}})){Text("Власні").tag("own");Text("Кредитні").tag("credit");Text("Усі").tag("all")}.pickerStyle(.segmented)
       if mode != "own" { FinamiCreditSummary(showLimit:prefs.accountsShowLimit ?? true,showUsed:prefs.accountsShowUsed ?? true,showAvailable:prefs.accountsShowAvailable ?? true).environment(\.finamiMask, prefs.accountsHideCredit == true) }
-      if FinamiDesign(rawValue: prefs.design ?? "")?.usesConceptLayout != true {
+      if FinamiDesign(rawValue: prefs.design ?? "")?.usesConceptLayout != true || FinamiDesign(rawValue: prefs.design ?? "")?.isStudio == true {
       Picker("Вигляд рахунків",selection:Binding(get:{prefs.finamiLayout},set:{v in update{$0.designLayout=v;$0.modernAccountGrid=v == "grid"}})) { Text("Сітка").tag("grid");Text("Список").tag("list");Text("Картки").tag("cards") }.pickerStyle(.segmented).accessibilityIdentifier("qa.account.layout")
       }
       if shown.isEmpty { FinamiEmptyCard(title: "Немає рахунків", detail: "Додай рахунок або зміни режим відображення.", icon: "wallet.pass") }
-      if let design = FinamiDesign(rawValue: prefs.design ?? ""), design.usesConceptLayout {
+      if let design = FinamiDesign(rawValue: prefs.design ?? ""), design.isStudio {
+        if !ordered.isEmpty { studioAccounts(ordered, design: design) }
+      } else if let design = FinamiDesign(rawValue: prefs.design ?? ""), design.usesConceptLayout {
         VStack(spacing: 4) {
           ForEach(ordered) { a in
             Button { conceptAccount = a } label: {
-              if design.isOriginalNext || design.isStudio { FinamiConceptAccountRow(account: a, design: design, masked: false, mode: mode).modifier(FinamiConceptPanel(design: design)) }
+              if design.isOriginalNext { FinamiConceptAccountRow(account: a, design: design, masked: false, mode: mode).modifier(FinamiConceptPanel(design: design)) }
               else { FinamiConceptAccountRow(account: a, design: design, masked: false, mode: mode) }
             }.buttonStyle(.plain)
             if a.hiddenInAccounts == true { Label("Прихований рахунок", systemImage: "eye.slash").font(.caption).foregroundStyle(.secondary) }
             if a.excludedFromTotals == true { Text("Не враховується в загальних сумах").font(.caption).foregroundStyle(.secondary) }
-            if !design.isOriginalNext && !design.isStudio && a.id != ordered.last?.id { Divider() }
+            if !design.isOriginalNext && a.id != ordered.last?.id { Divider() }
           }
         }.modifier(FinamiConceptPanel(design: design))
       } else if prefs.finamiLayout != "cards" {
@@ -203,7 +238,7 @@ struct AccountEditor: View {
           Toggle("Не враховувати в загальних сумах", isOn: Binding(get:{a.excludedFromTotals ?? false},set:{a.excludedFromTotals=$0}))
           Text("Видимість не видаляє операції та не змінює історію.").font(.caption)
         }
-        if let date=a.reconciliationDate {Text((a.reconciliationEstimated == true ? "Оціночний контрольний баланс на ":"Контрольний баланс на ")+date.formatted(date:.abbreviated,time:.shortened)+". Зміна початкової суми скине прив’язку; нова звірка встановить контрольну дату.").font(.caption)}
+        if let date=a.reconciliationDate {Text((a.reconciliationEstimated == true ? "Оціночний контрольний баланс на ":"Контрольний баланс на ")+date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA")))+". Зміна початкової суми скине прив’язку; нова звірка встановить контрольну дату.").font(.caption)}
         Toggle("Звірити з поточним балансом банку",isOn:$correctBalance)
         if correctBalance {
           if a.isCredit {Picker("Яку суму показує банк",selection:$actualMode){Text("Чистий баланс (+ власні / − борг)").tag("net");Text("Доступно разом з кредитом").tag("available");Text("Власні кошти та використаний кредит").tag("components")}}

@@ -159,7 +159,7 @@ struct ReminderList: View {
     var body: some View {
         FinamiList {
             ForEach((s.db.reminders ?? []).sorted{$0.date < $1.date}) { r in
-                NavigationLink { ReminderEditor(.saved(r)) } label: { VStack(alignment: .leading) { IzanamiLabel(title: r.title, icon: r.enabled ? "bell.fill" : "bell.slash", color: .red); Text(r.date.formatted(date:.abbreviated,time:.shortened) + " · " + r.recurrence.rawValue).font(.caption).foregroundStyle(.secondary) } }
+                NavigationLink { ReminderEditor(.saved(r)) } label: { VStack(alignment: .leading) { IzanamiLabel(title: r.title, icon: r.enabled ? "bell.fill" : "bell.slash", color: .red); Text(r.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA"))) + " · " + r.recurrence.rawValue).font(.caption).foregroundStyle(.secondary) } }
             }.onDelete { offsets in let sorted = (s.db.reminders ?? []).sorted{$0.date < $1.date}; s.perform(.removeReminders(offsets.map{sorted[$0]})) }
             NavigationLink { ReminderEditor(.new(PersonalReminder(date: Date().addingTimeInterval(3600)))) } label: { Label("Нове нагадування", systemImage: "plus.circle.fill") }.accessibilityIdentifier("qa.reminders.add")
             if (s.db.reminders ?? []).contains(where: { finamiReminderNotifies($0, now: Date()) }) {

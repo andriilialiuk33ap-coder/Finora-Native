@@ -9,6 +9,22 @@ enum FinamiDesignPolicy {
     static let navigationTileHeight: CGFloat = 60
     static let navigationAccessibleHeight: CGFloat = 82
     static let paymentGlyphCorner: CGFloat = 12
+    // B132: the only selectable designs. The raw keys of earlier releases remain decodable.
+    static let activeDesigns = ["Ivory Ledger", "Nordic Slate", "Metro Glass", "Ink Balance", "Studio Orbit", "Studio Pulse", "Studio Atlas", "Studio Prism"]
+    static func currentDesign(_ name: String?) -> String {
+        guard let name else { return "Ivory Ledger" }
+        if activeDesigns.contains(name) { return name }
+        switch name {
+        case "Dark Classic", "Original Graphite Pro", "Original Obsidian Black", "Black Titanium", "Titanium Mono", "Obsidian", "Graphite", "Graphite Glass": return "Ink Balance"
+        case "Wallet Stack", "Digital Bank", "Original Sapphire Blue", "Bank Classic", "Midnight Blue", "Ocean", "Aurora Surface": return "Studio Orbit"
+        case "Bento Focus", "Bento Analytics", "Emerald Analytics", "Mosaic", "Levels", "Heat Map": return "Studio Atlas"
+        case "Finami Crimson", "Crimson Pulse", "Carbon Red", "Rose", "Pulse", "Original Soft Glass", "Daily Limit", "Test Main": return "Studio Pulse"
+        case "Aurora Glass", "Aurora", "Liquid Glass", "Amethyst", "Premium Neon": return "Metro Glass"
+        case "Grid Precision", "Ledger Compact", "Nordic White", "Nord", "Compact Pro": return "Nordic Slate"
+        case "Horizon", "Month Route", "Now and Later", "Month Stack", "Account Bars": return "Studio Prism"
+        default: return "Ivory Ledger"
+        }
+    }
     static let layouts = ["grid", "list", "cards"]
     static let dashboards = ["compact", "premium", "analytics"]
     static let accents = ["gold", "blue", "emerald", "rose", "violet", "silver", "red", "cyan"]
@@ -51,7 +67,7 @@ enum FinamiDesignPolicy {
 
 extension AppearancePreferences {
     var finamiLayout: String { FinamiDesignPolicy.layout(designLayout, legacyGrid: modernAccountGrid) }
-    var finamiSpacing: CGFloat { designDashboard == "premium" ? 16 : modernCompactSpacing == false ? 16 : 10 }
+    var finamiSpacing: CGFloat { FinamiDesignPolicy.activeDesigns.contains(design ?? "") ? (modernCompactSpacing == false ? 14 : 8) : (designDashboard == "premium" ? 16 : modernCompactSpacing == false ? 16 : 10) }
     mutating func applyFinamiDesign(_ name: String) {
         design = name; theme = "Preset"; mode = "preset"; font = "preset"
         designAccent = nil; designRadius = nil
@@ -62,6 +78,32 @@ extension AppearancePreferences {
             noCharts = !profile.charts
             if name == "Digital Bank" { homeAccountLayout = "physical" }
         }
+    }
+    // Only the new layouts are selectable. Preserve independent user settings when changing composition.
+    mutating func selectStudioLayout(_ name: String, keepSimple: Bool = false) {
+        guard FinamiDesignPolicy.activeDesigns.contains(name) else { return }
+        design = name
+        theme = "Preset"
+        if designLayout == nil { designLayout = "list"; modernAccountGrid = false }
+        if designDashboard == nil { designDashboard = "premium" }
+        if designLowEffects == nil { designLowEffects = true }
+        if modernCompactSpacing == nil { modernCompactSpacing = true }
+        if cardTemplate == nil { cardTemplate = "За дизайном" }
+        if noCharts == nil { noCharts = false }
+        if !keepSimple { simpleHome = false }
+        for (key, style) in [("accounts","bankingSplit"), ("editor","bankingPro"), ("installments","timelineProgressPro"), ("subscriptions","compactList"), ("calendar","calendarPro"), ("reports","financePro"), ("operations","compactLedger")] where designStyle(for: key) == nil {
+            setDesignStyle(style, for: key)
+        }
+        if designReportCharts?["categories"] == nil { setDesignChart("Donut", block: "categories") }
+        if designReportCharts?["periods"] == nil { setDesignChart("Bar Chart", block: "periods") }
+    }
+    mutating func resetStudioAppearance() {
+        let target = FinamiDesignPolicy.currentDesign(design)
+        designAccent = nil; designRadius = nil; mode = "preset"; font = "preset"
+        cardTemplate = "За дизайном"; designLayout = "list"; modernAccountGrid = false
+        designDashboard = "premium"; modernCompactSpacing = true; designLowEffects = true
+        largeIcons = false; glow = false; colorfulDashboard = true
+        selectStudioLayout(target, keepSimple: true)
     }
     // Only appearance. Never restore privacy, filters or account visibility from a style preset.
     var finamiStyleSnapshot: [String: String] {
@@ -133,33 +175,35 @@ extension FinamiDesignPolicy {
     ]
     static func styleTitle(_ key: String) -> String {
         switch key {
-        case "classicPremium": return "Classic Premium"
-        case "compactLedger": return "Compact Ledger"
-        case "merchantCards": return "Merchant Cards · Preview"
-        case "dailyJournal": return "Daily Journal · Preview"
-        case "original": return "Original"
-        case "bankingSplit": return "Banking Split"
-        case "creditRing": return "Credit Ring"
-        case "auroraCard": return "Aurora Card"
-        case "paymentTimeline": return "Payment Timeline"
-        case "timelineProgressPro": return "Timeline Progress Pro"
-        case "paymentFocus": return "Payment Focus"
-        case "bankingPro": return "Banking Pro"
-        case "compactList": return "Compact List"
-        case "premiumCards": return "Premium Cards"
-        case "billingCycle": return "Billing Cycle"
-        case "subscriptionPro": return "Subscription Pro"
-        case "calendarPro": return "Calendar Pro"
-        case "agendaTimeline": return "Agenda Timeline"
-        case "cashFlow": return "Cash Flow"
-        case "quickEntry": return "Quick Entry"
-        case "smartEntry": return "Smart Entry"
-        case "financePro": return "Finance Pro"
-        case "analyticsBento": return "Analytics Bento"
-        case "minimalReports": return "Minimal Reports"
-        case "smartInsights": return "Smart Insights"
-        case "bankingPremium": return "Banking Premium"
-        default: return key.capitalized
+        case "classicPremium": return "Класичний"
+        case "compactLedger": return "Компактний журнал"
+        case "merchantCards": return "Картки продавців · пробний"
+        case "dailyJournal": return "Щоденний журнал · пробний"
+        case "original": return "Стандартний"
+        case "bankingSplit": return "Банківський список"
+        case "creditRing": return "Кредитний індикатор"
+        case "auroraCard": return "Картка з акцентом"
+        case "paymentTimeline": return "Графік платежів"
+        case "timelineProgressPro": return "Графік із прогресом"
+        case "paymentFocus": return "Акцент на оплаті"
+        case "bankingPro": return "Банківський"
+        case "compactList": return "Компактний список"
+        case "premiumCards": return "Преміальні картки"
+        case "billingCycle": return "Цикл оплати"
+        case "subscriptionPro": return "Розширені підписки"
+        case "calendarPro": return "Розширений календар"
+        case "agendaTimeline": return "Порядок денний"
+        case "cashFlow": return "Грошовий потік"
+        case "quickEntry": return "Швидке введення"
+        case "smartEntry": return "Розумне введення"
+        case "financePro": return "Фінансова аналітика"
+        case "analyticsBento": return "Модульна аналітика"
+        case "minimalReports": return "Мінімальні звіти"
+        case "smartInsights": return "Розумні підказки"
+        case "bankingPremium": return "Банківська аналітика"
+        case "minimal": return "Мінімальний"
+        case "heatmap": return "Теплова карта"
+        default: return "За дизайном"
         }
     }
     // A masked or unavailable metric has no graphical representation either.
@@ -213,6 +257,7 @@ extension FinamiDesignPolicy {
         ["installments":"Розстрочки", "upcoming":"Найближчі платежі", "subscriptions":"Підписки", "calendar":"Календар", "editor":"Редактор операцій", "reports":"Звіти"][key] ?? key
     }
     static let chartOptions = ["categories": ["None", "Donut", "Horizontal Bars", "Treemap"], "periods": ["None", "Bar Chart", "Area Chart", "Heatmap", "Income vs Expense"], "flow": ["None", "Cash Flow Waterfall"]]
+    static func chartTitle(_ key: String) -> String { ["None":"Без діаграми", "Donut":"Кільцева", "Horizontal Bars":"Горизонтальні смуги", "Treemap":"Мозаїка", "Bar Chart":"Стовпчикова", "Area Chart":"З областю", "Heatmap":"Теплова карта", "Income vs Expense":"Доходи й витрати", "Cash Flow Waterfall":"Каскадна"][key] ?? "За дизайном" }
     static func chartBlockTitle(_ key: String) -> String { ["categories":"Категорії", "periods":"Періоди", "flow":"Потік"][key] ?? key }
     static func safeMinor(_ value: Double) -> Int64 { guard value.isFinite else { return 0 }; return Int64(min(Double(Int64.max).nextDown, max(Double(Int64.min), value.rounded()))) }
     static func annualFactor(_ period: String) -> Double { period == "Тиждень" ? 52 : period == "Рік" ? 1 : 12 }
@@ -235,7 +280,7 @@ extension FinamiDesignPolicy {
     static func fraction(_ paid: Int64, _ total: Int64, masked: Bool) -> Double? { guard !masked, total > 0 else { return nil }; return max(0, min(1, Double(paid)/Double(total))) }
 }
 extension AppearancePreferences {
-    func designChart(_ block: String) -> String { let value = designReportCharts?[block] ?? "None"; return FinamiDesignPolicy.chartOptions[block]?.contains(value) == true ? value : "None" }
+    func designChart(_ block: String) -> String { let value = designReportCharts?[block] ?? (FinamiDesignPolicy.activeDesigns.contains(design ?? "") ? (["categories":"Donut", "periods":"Bar Chart"][block] ?? "None") : "None"); return FinamiDesignPolicy.chartOptions[block]?.contains(value) == true ? value : "None" }
     mutating func setDesignChart(_ value: String, block: String) { guard FinamiDesignPolicy.chartOptions[block]?.contains(value) == true else { return }; var charts = designReportCharts ?? [:]; charts[block] = value; designReportCharts = charts }
 }
 
@@ -270,7 +315,8 @@ extension FinamiDesignPolicy {
 }
 extension AppearancePreferences {
     var designOrderedReportBlocks: [String] {
-        var seen = Set<String>(); return ((designReportOrder ?? []) + FinamiDesignPolicy.reportBlocks).filter { FinamiDesignPolicy.reportBlocks.contains($0) && seen.insert($0).inserted }
+        let standard = FinamiDesignPolicy.activeDesigns.contains(design ?? "") ? ["categories", "chart", "flow", "comparison", "accounts", "months", "review"] : FinamiDesignPolicy.reportBlocks
+        var seen = Set<String>(); return ((designReportOrder ?? []) + standard).filter { FinamiDesignPolicy.reportBlocks.contains($0) && seen.insert($0).inserted }
     }
     func designReportStyle(_ block: String) -> String { FinamiDesignPolicy.validatedStyle(designReportBlockStyles?[block], component: "reports") ?? designStyle(for: "reports") ?? "original" }
     mutating func setDesignReportStyle(_ style: String?, block: String) {

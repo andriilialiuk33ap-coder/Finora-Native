@@ -119,17 +119,17 @@ struct FinamiBalanceView: View {
         .confirmationDialog("Підтвердити зміни фінансової бази?",isPresented:$confirm){Button("Застосувати"){apply()}}
     }
     private var groupSection:some View {Section("Валютний переказ") {
-        Picker("Переказ USD → UAH",selection:$transferID){Text("Обрати").tag("");ForEach(transfers){o in Text(o.date.formatted(date:.abbreviated,time:.shortened)+" · "+(s.operationAmountsMasked(o) ? "••••" : s.visibleMoney(o.sourceMinor ?? 0,"USD"))).tag(o.id)}}
+        Picker("Переказ USD → UAH",selection:$transferID){Text("Обрати").tag("");ForEach(transfers){o in Text(o.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA")))+" · "+(s.operationAmountsMasked(o) ? "••••" : s.visibleMoney(o.sourceMinor ?? 0,"USD"))).tag(o.id)}}
         if let t=transfer {Text("Призначення: "+s.accountName(t.destination));Text("Вибери лише банківські зарахування, які дійсно є частинами цього обміну, навіть якщо вони помилково на іншому рахунку. Усі ключі залишаться у переказі. Окремі комісії не видаляються автоматично.").font(.caption)}
     }}
     private var destinationSection:some View {Section("Рахунок") {Picker("Рахунок",selection:$destination){Text("Обрати").tag("");ForEach(banks){a in Text(a.name).tag(a.id)}}.accessibilityIdentifier("qa.reconcile.account")}}
     private var batchSection:some View {Section("Пакет імпорту") {Picker("Виписка",selection:$batch){Text("Обрати").tag("");ForEach(batches,id:\.self){id in Text(batchLabel(id)).tag(id)}};Text("Вибирай тільки рядки, належність яких підтверджена випискою. Пов’язані з платежами операції захищені.").font(.caption)}}
-    private func batchLabel(_ id:String)->String {let rows=s.db.operations.filter{$0.importBatch==id};return (rows.map(\.date).min()?.formatted(date:.abbreviated,time:.omitted) ?? "Виписка")+" · \(rows.count) оп. · "+String(id.prefix(4))}
+    private func batchLabel(_ id:String)->String {let rows=s.db.operations.filter{$0.importBatch==id};return (rows.map(\.date).min()?.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA"))) ?? "Виписка")+" · \(rows.count) оп. · "+String(id.prefix(4))}
     private var selectionSection:some View {Section("Операції · \(selected.count)") {
         if mode=="move" {Button("Вибрати всі з пакета"){selected=Set(candidates.map(\.id))}}
         if mode=="group",!groupSuggestion.isEmpty {Button("Запропонована група · \(groupSuggestion.count) рядків"){selected=Set(groupSuggestion.map(\.id))};Text("Суми близькі до ручного переказу. Перевір усі зарахування перед підтвердженням.").font(.caption)}
         Button("Очистити вибір"){selected=[]}
-        ForEach(candidates){o in Toggle(isOn:Binding(get:{selected.contains(o.id)},set:{if $0 {selected.insert(o.id)}else{selected.remove(o.id)}})){VStack(alignment:.leading){Text(o.note.isEmpty ? o.kind.title:finamiMerchantDisplay(o.note));Text(s.accountName(o.account)+" · "+o.date.formatted(date:.abbreviated,time:.shortened)+" · "+(s.operationAmountsMasked(o) ? "••••" : s.visibleMoney(o.signedNative))).font(.caption)}}}
+        ForEach(candidates){o in Toggle(isOn:Binding(get:{selected.contains(o.id)},set:{if $0 {selected.insert(o.id)}else{selected.remove(o.id)}})){VStack(alignment:.leading){Text(o.note.isEmpty ? o.kind.title:finamiMerchantDisplay(o.note));Text(s.accountName(o.account)+" · "+o.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA")))+" · "+(s.operationAmountsMasked(o) ? "••••" : s.visibleMoney(o.signedNative))).font(.caption)}}}
     }}
     @ViewBuilder private var previewSection:some View {if let p=proposal {Section("Баланси до → після") {
         if let new = FinamiLedgerIndex(checking: p, accounts: s.db.accounts) {
@@ -161,7 +161,7 @@ struct FinamiBalanceView: View {
             }
             // Read the persisted anchor, not the current editor draft.
             if let date = a.reconciliationDate, let net = a.reconciliationNet {
-                LabeledContent("Остання звірка", value: date.formatted(date: .abbreviated, time: .shortened))
+                LabeledContent("Остання звірка", value: date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA"))))
                 balanceReadout(a.reconciliationEstimated == true ? "Збережена оцінка" : "Збережений контрольний баланс", amount: net, account: a, identifier: "qa.reconcile.persistedNet")
             }
             Picker("Тип банківських даних",selection:$anchorKind) {

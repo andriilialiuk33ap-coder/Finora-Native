@@ -375,7 +375,7 @@ struct DashboardTile: View {
                     FinamiCashLoader(settings: f, masked: masked) { plan, updating in forecastContent(f, plan: plan, updating: updating) }
                 }
             } else { detail("За бажанням") }
-            NavigationLink("Cash Flow") { FinamiPlanningView() }
+            NavigationLink("Грошовий потік") { FinamiPlanningView() }
         case .uncategorized: value(String(ops.filter{$0.category == "Без категорії"}.count)); detail("Операцій без категорії")
         case .goals: obligationSummary([.goal])
         case .debt: metric("Мені винні", s.db.obligations.filter{$0.kind == .owed}.reduce(0){$0+$1.remaining}, .green); metric("Я винен", s.db.obligations.filter{$0.kind == .owe}.reduce(0){$0+$1.remaining}, .orange)

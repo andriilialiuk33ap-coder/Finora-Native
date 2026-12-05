@@ -122,6 +122,6 @@ private struct FinamiBrandSettingRow: View {
                 } catch { if selection == item { failure = true } }
                 if selection == item { selection = nil }
             }
-        }.alert("Не вдалося відкрити зображення", isPresented: $failure) { Button("OK", role: .cancel) {} }
+        }.alert("Не вдалося відкрити зображення", isPresented: $failure) { Button("Гаразд", role: .cancel) {} }
     }
 }

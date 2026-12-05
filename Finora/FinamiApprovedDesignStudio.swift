@@ -153,14 +153,7 @@ struct FinamiDesignGallery: View {
     @Binding var chosen: FinamiDesign?
     @Binding var pro: Bool
     private var current: FinamiDesign { FinamiDesign(rawValue: s.db.preferences?.design ?? "Dark Classic") ?? .darkClassic }
-    private var shown: FinamiDesign { chosen ?? current }
-    // nil follows the design in use, so its check mark is not hidden in a closed section.
-    @State private var othersOpen: Bool?
-    @State private var previousOpen: Bool?
-    private var showsPrevious: Bool { previousOpen ?? (!current.isStudio && current != .darkClassic) }
-    private var usesOther: Bool { FinamiDesign.others.contains(current) }
-    private var showsOthers: Bool { othersOpen ?? usesOther }
-    private var othersDetail: String { usesOther ? "Зараз: " + current.title : "Усього: \(FinamiDesign.others.count)" }
+    private var shown: FinamiDesign { chosen ?? (current.isStudio ? current : (current.replacement ?? .ivoryLedger)) }
     private func caption(_ design: FinamiDesign) -> String {
         switch design {
         case .gridPrecision, .ledgerCompact, .titaniumMono, .studioCrisp: return "1. Structured Ledger: чітка сітка, у центрі цифри. " + design.description + ". Дизайн змінює всі сторінки."
@@ -200,32 +193,18 @@ struct FinamiDesignGallery: View {
                         if current == design { Image(systemName: "checkmark.circle.fill").font(.title3).symbolRenderingMode(.palette).foregroundStyle(Color.white, Color.accentColor).padding(6) }
                     }
                     .padding(4)
-                    .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(selected ? Color.accentColor : Color.clear, lineWidth: 2.5) }
+                    .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(selected ? Color.accentColor : Color.clear, lineWidth: 2.5).allowsHitTesting(false) }
                 Text(design.title).font(.caption.weight(selected ? .semibold : .regular)).foregroundStyle(.primary)
-                    .multilineTextAlignment(.center).lineLimit(2, reservesSpace: true).frame(width: 104)
-            }.contentShape(Rectangle())
+                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity)
+            }.frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
         }.buttonStyle(.plain)
             .accessibilityLabel(design.title).accessibilityValue(current == design ? "Використовується зараз" : "")
             .accessibilityAddTraits(selected ? .isSelected : []).accessibilityIdentifier("qa.design.option." + design.rawValue)
     }
     private func row(_ designs: [FinamiDesign]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(alignment: .top, spacing: 10) { ForEach(designs) { option($0) } }
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 12) {
+            ForEach(designs) { option($0) }
         }
-    }
-    private var othersToggle: some View {
-        Button { othersOpen = !showsOthers } label: {
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Інші дизайни").font(.headline)
-                    Text(othersDetail).font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 8)
-                Image(systemName: showsOthers ? "chevron.up" : "chevron.down").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-            }.frame(minHeight: 44).contentShape(Rectangle())
-        }.buttonStyle(.plain)
-            .accessibilityLabel("Інші дизайни. " + othersDetail).accessibilityValue(showsOthers ? "Показано" : "Приховано")
-            .accessibilityIdentifier("qa.design.others")
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -250,37 +229,7 @@ struct FinamiDesignGallery: View {
                 Text("Прогноз, бюджет і фінансові модулі").font(.caption).foregroundStyle(.secondary)
                 row(FinamiDesign.financeStudio)
             }
-            VStack(alignment: .leading, spacing: 10) {
-                Button { previousOpen = !showsPrevious } label: {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Попередні дизайни").font(.headline)
-                            Text("8 варіантів B126 · збережено для сумісності").font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 8)
-                        Image(systemName: showsPrevious ? "chevron.up" : "chevron.down")
-                    }.frame(minHeight: 44).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityIdentifier("qa.design.previous").accessibilityValue(showsPrevious ? "Показано" : "Приховано")
-                if showsPrevious {
-                    Text("Structured Ledger").font(.subheadline.weight(.semibold))
-                    row(FinamiDesign.structured)
-                    Text("Expressive Flow").font(.subheadline.weight(.semibold))
-                    row(FinamiDesign.expressive)
-                }
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                othersToggle
-                if showsOthers { row(FinamiDesign.others) }
-            }
-            if !shown.hasOwnHome {
-                VStack(alignment: .leading, spacing: 6) {
-                    Picker("Вміст головної", selection: $pro) {
-                        Text("Основне").tag(false)
-                        Text("Більше аналітики").tag(true)
-                    }.pickerStyle(.segmented).accessibilityIdentifier("qa.design.detail")
-                    Text(pro ? "Більше показників, таблиць і лімітів" : "Прості блоки без зайвих показників").font(.caption).foregroundStyle(.secondary)
-                }
-            }
+
         }.padding(.vertical, 6)
     }
 }
@@ -294,62 +243,25 @@ struct FinamiDesignApplyBar: View {
     @Binding var undo: FinamiDesignUndo?
     private var current: FinamiDesign { FinamiDesign(rawValue: s.db.preferences?.design ?? "Dark Classic") ?? .darkClassic }
     private var target: FinamiDesign { chosen ?? current }
-    private var changesDetail: Bool { !target.hasOwnHome && FinamiDesign.approved.contains(target) && pro != (s.db.preferences?.designDashboard == "analytics") }
-    private var changed: Bool { target != current || changesDetail }
+    private var changed: Bool { target.isStudio && target != current }
 
     private func apply() {
-        let design = target, detailed = design.hasOwnHome ? false : pro
+        let design = target
+        guard design.isStudio else { return }
         let before = s.db.preferences ?? .init()
         let saved = FinamiDesignUndo(title: current.title, style: before.finamiStyleSnapshot, simpleHome: before.simpleHome, charts: before.designReportCharts)
         let applied = s.changeAppearance { p in
-            let previousAccent = p.designAccent
-            let previousMode = p.mode
-            let previousFont = p.font
-            p.applyFinamiDesign(design.rawValue)
-            if let previousAccent { p.selectFinamiAccent(previousAccent) }
-            if ["preset", "system", "light", "dark"].contains(previousMode) { p.mode = previousMode }
-            if design.isOriginalNext && previousMode == "system" { p.mode = "preset" }
-            if design.isStudio {
-                p.mode = "preset"; p.font = "preset"; p.theme = "Preset"; p.designAccent = nil
-                p.setDesignStyle("bankingSplit", for: "accounts")
-                p.setDesignStyle("bankingPro", for: "editor")
-                p.setDesignStyle("timelineProgressPro", for: "installments")
-                p.setDesignStyle("compactList", for: "subscriptions")
-                p.setDesignStyle("calendarPro", for: "calendar")
-                p.setDesignStyle("financePro", for: "reports")
-                p.setDesignChart("Donut", block: "categories")
-                p.setDesignChart("Bar Chart", block: "periods")
-            }
-            if ["preset", "default", "rounded", "serif", "monospaced"].contains(previousFont) { p.font = previousFont }
-            if design.isStudio, let previousCharts = before.noCharts { p.noCharts = previousCharts }
-            p.simpleHome = false
-            p.designDashboard = detailed ? "analytics" : "premium"
-            p.setDesignStyle(detailed ? "compactLedger" : "classicPremium", for: "operations")
-            if !design.isStudio { p.setDesignStyle(detailed ? "analyticsBento" : "original", for: "reports") }
-            p.modernCompactSpacing = detailed
-            if design.isOriginalNext {
-                p.setDesignStyle("bankingPro", for: "editor")
-                p.setDesignStyle("timelineProgressPro", for: "installments")
-                p.setDesignStyle("premiumCards", for: "subscriptions")
-                p.setDesignStyle(detailed ? "analyticsBento" : "financePro", for: "reports")
-                p.setDesignStyle("calendarPro", for: "calendar")
-                p.setDesignChart("Donut", block: "categories")
-                p.setDesignChart("Bar Chart", block: "periods")
-            }
-            if design == .darkClassic {
-                p.cardTemplate = "За дизайном"
-                p.designLowEffects = true
-                p.designLayout = "cards"
-                p.modernAccountGrid = false
-            }
+            p.selectStudioLayout(design.rawValue)
         }
         guard applied else { return }
-        undo = saved
+        undo = FinamiDesignPolicy.activeDesigns.contains(saved.style["design"] ?? "") ? saved : nil
         chosen = nil
     }
     private func restore(_ value: FinamiDesignUndo) {
         let restored = s.changeAppearance { p in
-            p.restoreFinamiStyle(value.style)
+            var safe = value.style
+            safe["design"] = FinamiDesignPolicy.currentDesign(safe["design"])
+            p.restoreFinamiStyle(safe)
             p.simpleHome = value.simpleHome
             p.designReportCharts = value.charts
         }

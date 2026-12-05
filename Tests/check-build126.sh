@@ -8,22 +8,14 @@ for name in "Grid Precision" "Ledger Compact" "Titanium Mono" "Studio Crisp" "Cr
     grep -q "\"$name\"" "$file" || { echo "FAIL: $name is missing in $file"; exit 1; }
   done
 done
-grep -q 'row(FinamiDesign.structured)' Finora/FinamiApprovedDesignStudio.swift && grep -q 'row(FinamiDesign.expressive)' Finora/FinamiApprovedDesignStudio.swift \
-  || { echo "FAIL: the gallery offers the two variants first"; exit 1; }
-if grep -nE 'row\((FinamiDesign\.(flow|modules)|\[\.testMain\])\)' Finora/FinamiApprovedDesignStudio.swift; then
-  echo "FAIL: the older designs are not offered any more"; exit 1
-fi
-grep -q 'static let others: \[Self\] = \[\.darkClassic\]' Finora/FinamiUI.swift || { echo "FAIL: only Original stays in its own section"; exit 1; }
+grep -q 'row(FinamiDesign.clarity)' Finora/FinamiApprovedDesignStudio.swift && grep -q 'row(FinamiDesign.financeStudio)' Finora/FinamiApprovedDesignStudio.swift || { echo "FAIL: only new Studio series"; exit 1; }
+if grep -nE 'row\(FinamiDesign\.(structured|expressive|flow|modules|others|primary)\)' Finora/FinamiApprovedDesignStudio.swift; then exit 1; fi
 grep -q 'FinamiReferenceHome(design: design, items: items)' Finora/FinamiSignatureHomes.swift || { echo "FAIL: the new designs have their home"; exit 1; }
 grep -q 'if design.isReference { referenceDock(palette) }' Finora/FinamiFusionCrystal.swift || { echo "FAIL: the new designs have their tab bar"; exit 1; }
 
-# Nobody gets a design chosen for them, and Original is never replaced.
-grep -q 'var design: String? = nil' Finora/IzanamiFeatures.swift || { echo "FAIL: a new person keeps Original"; exit 1; }
-grep -q 'preferences.design ?? "Dark Classic"' Finora/FinamiTheme.swift || { echo "FAIL: without a choice the app keeps Original"; exit 1; }
-grep -q 'if self == .darkClassic || isReference { return nil }' Finora/FinamiDesignSystem.swift || { echo "FAIL: Original and the new designs are never replaced"; exit 1; }
-grep -q 'store.adoptNewDesignIfRetired()' Finora/Finora.swift || { echo "FAIL: older designs are replaced after a successful start"; exit 1; }
-grep -q 'arguments.contains("--finami-qa-concept") || arguments.contains("--finami-qa-keep-retired-design")' Finora/FinamiDesignSystem.swift \
-  || { echo "FAIL: a QA launch that names a design keeps it"; exit 1; }
+# B132 explicitly retires all earlier user-selectable designs. Legacy QA is DEBUG-only.
+grep -q 'if isStudio { return nil }' Finora/FinamiDesignSystem.swift || exit 1
+grep -q 'store.adoptNewDesignIfRetired()' Finora/Finora.swift || exit 1
 grep -qF 'arguments.contains("--finami-qa") && !arguments.contains("--finami-qa-adopt")' Finora/FinamiDesignSystem.swift || { echo "FAIL: only QA can retain retired designs"; exit 1; }
 grep -qF '#if DEBUG && targetEnvironment(simulator)' Finora/FinamiDesignSystem.swift || { echo "FAIL: QA exception must not ship"; exit 1; }
 grep -qF 'app.launchArguments = ["--finami-qa", "--finami-qa-keep-retired-design"]' UITests/FinamiUITests.swift || { echo "FAIL: wallet relaunch must retain the old layout without resetting the fixture"; exit 1; }
@@ -45,9 +37,7 @@ assert 'showsDock: root' in appearance, 'appearance root must exclude the dock'
 assert re.search(r'if\s+!row\.isNull\s*&&\s*!row\.isInfinite\s*&&\s*!row\.isEmpty\s*&&\s*row\.minY\s*>=\s*top\s*&&\s*row\.maxY\s*<=\s*bottom[^{}]*\{\s*if\s+!requiresHit\s*\|\|\s*element\.isHittable\s*\{\s*return\s*\}\s*\}', viewport), 'appearance rows must be fully visible before hit check'
 print('PASS: appearance geometry precedes mandatory hit check, outside navigation, dock and keyboard')
 PYTHON
-for kept in 'p.selectFinamiAccent(previousAccent)' 'p.mode = previousMode' 'p.font = previousFont'; do
-  grep -qF "$kept" Finora/FinamiDesignSystem.swift || { echo "FAIL: the replacement keeps $kept"; exit 1; }
-done
+grep -qF 'p.selectStudioLayout(target, keepSimple: true)' Finora/FinamiDesignSystem.swift || exit 1
 
 # A design is only presentation: totals are hidden with every other total, bars and shares only for shown amounts.
 file=Finora/FinamiReferenceHomes.swift
@@ -59,4 +49,4 @@ if grep -nE '\.change(Appearance)?\(|db\.operations\.(append|remove)|\.save\(' "
 fi
 # Bank Classic shows only the last four digits that Finami stores.
 if grep -nE 'cardNumber|fullNumber|pan\b' "$file"; then echo "FAIL: a card shows only its last four digits"; exit 1; fi
-echo "PASS: eight designs of the references, Original kept, older designs replaced once, privacy unchanged"
+echo "PASS: eight designs of the references, legacy fixtures preserved, old gallery retired, privacy unchanged"

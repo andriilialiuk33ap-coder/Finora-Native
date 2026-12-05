@@ -64,7 +64,7 @@ struct FinamiAuditView: View {
             Text("Збіг суми або маски договору не доводить оплату. Якщо вона вже врахована в залишку, додай тільки до історії. Якщо ще не врахована, відкрий операцію та зв’яжи її з поточним платежем.").font(.caption)
             ForEach(candidates.prefix(20)) { o in
                 VStack(alignment:.leading,spacing:6) {
-                    Text(s.accountName(o.account)+" · "+o.date.formatted(date:.abbreviated,time:.omitted));Text(auditAmount(o)).font(.caption)
+                    Text(s.accountName(o.account)+" · "+o.date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA"))));Text(auditAmount(o)).font(.caption)
                     Button("Вже враховано в залишку"){oldPayment=finamiHistoricalPaymentRecord(obligation:obligation,operation:o,accounts:s.db.accounts,records:s.db.paidRecords ?? [])}.buttonStyle(.borderless)
                     Button("Відкрити операцію"){operation=o}.buttonStyle(.borderless)
                 }

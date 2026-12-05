@@ -98,7 +98,7 @@ func finamiScheduleHealth(_ schedules: [FinamiHealthSchedule], now: Date, calend
 func finamiIncomeHealth(_ incomes: [FinamiExpectedIncome]) -> [FinamiHealthItem] {
     incomes.filter { !FinamiRecurrence.valid($0.date) }.map {
         .init(id: "income-" + $0.id, area: .schedules, status: .problem, title: $0.name.isEmpty ? "Очікуваний дохід" : $0.name,
-              detail: "Некоректна дата доходу. Поки її не виправлено, Cash Flow не показує прогноз.", target: .cashFlow)
+              detail: "Некоректна дата доходу. Поки її не виправлено, Грошовий потік не показує прогноз.", target: .cashFlow)
     }
 }
 

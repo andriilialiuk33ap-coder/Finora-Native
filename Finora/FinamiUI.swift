@@ -75,12 +75,12 @@ enum FinamiDesign: String, CaseIterable, Identifiable {
     static let originalNext: [Self] = [.neoClassic, .graphitePro, .softGlass, .sapphireBlue, .obsidianBlack]
     static let branded: [Self] = [.finamiCrimson, .auroraGlass, .bentoFocus]
     var usesConceptLayout: Bool { isOriginalNext || hasOwnHome || Self.branded.contains(self) }
-    static let approved: [Self] = [.darkClassic] + originalNext + branded + ownHomes
+    static let approved: [Self] = studioDesigns
     // The owner's choice for the first row of the gallery. Every other approved design stays available below it.
-    static let primary: [Self] = [.dailyLimit, .walletStack, .darkClassic, .bentoFocus, .finamiCrimson]
+    static let primary: [Self] = studioDesigns
     // Build 126: the designs start over. The gallery offers the two variants and, in its own section, Original only.
     // Every other older design is replaced by the nearest new one (FinamiDesign.replacement).
-    static let others: [Self] = [.darkClassic]
+    static let others: [Self] = []
     static let simplicity: [Self] = [.midnightBlue,.amethyst,.warmSand,.carbonRed,.nordicWhite]
     static let revolution: [Self] = [.blackTitanium,.digitalBank,.compactPro,.liquidGlass,.emeraldAnalytics,.whiteStudio]
     static let featured: [Self] = [.darkClassic,.graphiteGlass,.premiumNeon,.cleanLight]
@@ -216,6 +216,23 @@ enum FinamiCardTemplate: String, CaseIterable, Identifiable {
     case automatic = "За дизайном", gradient = "Gradient", minimal = "Minimal", glass = "Glass", soft = "Soft", bank = "Bank", neon = "Neon", stripe = "Stripe", compact = "Compact", illustrated = "Illustrated", premium = "Premium"
     var id:String { rawValue }
 }
+extension FinamiCardTemplate {
+    var title: String {
+        switch self {
+        case .automatic: return "За дизайном"
+        case .gradient: return "Градієнт"
+        case .minimal: return "Мінімальний"
+        case .glass: return "Скло"
+        case .soft: return "М’який"
+        case .bank: return "Банківський"
+        case .neon: return "Неоновий"
+        case .stripe: return "Смуга"
+        case .compact: return "Компактний"
+        case .illustrated: return "Ілюстрований"
+        case .premium: return "Преміальний"
+        }
+    }
+}
 struct FinamiCardStyle: ViewModifier {
     @EnvironmentObject var s: Store
     @Environment(\.colorScheme) private var scheme
@@ -244,7 +261,7 @@ struct FinamiCardStyle: ViewModifier {
                 if style == .stripe { Capsule().fill(accent).frame(width:3).padding(.vertical,10) }
             }
         }.clipShape(RoundedRectangle(cornerRadius:radius))
-         .overlay { RoundedRectangle(cornerRadius:radius).strokeBorder(neon ? accent.opacity(0.72) : style == .premium ? accent.opacity(0.42) : style == .compact ? accent.opacity(0.22) : style == .minimal ? Color.primary.opacity(0.035) : (design.monochrome ? accent.opacity(0.16) : Color.primary.opacity(0.07)),lineWidth:1) }
+         .overlay { RoundedRectangle(cornerRadius:radius).strokeBorder(neon ? accent.opacity(0.72) : style == .premium ? accent.opacity(0.42) : style == .compact ? accent.opacity(0.22) : style == .minimal ? Color.primary.opacity(0.035) : (design.monochrome ? accent.opacity(0.16) : Color.primary.opacity(0.07)),lineWidth:1).allowsHitTesting(false) }
     }
 }
 // Original local vector illustrations, not remote images. No network required.
@@ -370,7 +387,7 @@ struct FinamiBlockSettings:View {
         if let item=item {
             Picker("Розмір блоку", selection: Binding(get: { self.item?.size ?? .medium }, set: { v in edit { $0.size = v } })) { ForEach(DashboardSize.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented)
             Toggle("Приховувати суми",isOn:Binding(get:{self.item?.hideAmounts ?? false},set:{v in edit{$0.hideAmounts=v}}))
-            Picker("Шаблон",selection:Binding(get:{self.item?.template ?? ""},set:{v in edit{$0.template=v.isEmpty ? nil : v}})){Text("Загальний стиль").tag("");ForEach(FinamiCardTemplate.allCases){Text($0.rawValue).tag($0.rawValue)}}
+            Picker("Шаблон",selection:Binding(get:{self.item?.template ?? ""},set:{v in edit{$0.template=v.isEmpty ? nil : v}})){Text("Загальний стиль").tag("");ForEach(FinamiCardTemplate.allCases){Text($0.title).tag($0.rawValue)}}
             Picker("Колір блоку",selection:Binding(get:{self.item?.accentName ?? ""},set:{v in edit{$0.accentName=v.isEmpty ? nil : v}})) { Text("За дизайном").tag(""); ForEach(IzanamiTheme.all) { theme in Text(theme.name).tag(theme.name) } }
             if item.kind == .accounts { NavigationLink("Оформлення та порядок рахунків") { FinamiHomeAccountsSettings() } }
             if item.kind == .creditPortfolio {

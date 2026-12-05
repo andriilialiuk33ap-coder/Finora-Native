@@ -147,7 +147,7 @@ struct FinamiPlanningView: View {
             linksSection
         }
         .accessibilityIdentifier("qa.cash.scroll")
-        .finamiPage().navigationTitle("Cash Flow")
+        .finamiPage().navigationTitle("Грошовий потік")
         // The number pad has no key of its own to close it.
         .scrollDismissesKeyboard(.immediately)
         .onAppear(perform: load)

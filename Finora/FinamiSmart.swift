@@ -70,10 +70,10 @@ struct FinamiDiagnostics: View {
     @AppStorage("finami.lastNotificationStatus") private var lastNotificationStatus = ""
     @AppStorage("finami.notificationShortcutLink") private var bankLink = ""
     @AppStorage("finami.walletShortcutLink") private var walletLink = ""
-    private func stamp(_ t: Double) -> String { t > 0 ? Date(timeIntervalSince1970: t).formatted(date: .abbreviated, time: .shortened) : "Ще не отримано" }
+    private func stamp(_ t: Double) -> String { t > 0 ? Date(timeIntervalSince1970: t).formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA"))) : "Ще не отримано" }
     var body: some View {
         FinamiList {
-            Section { NavigationLink("Health Check") { FinamiHealthView() } }
+            Section { NavigationLink("Перевірка стану") { FinamiHealthView() } }
             Section("Версія застосунку") {
                 LabeledContent("Версія / Build",value:FinamiBuildInfo.version)
                 LabeledContent("Оформлення",value:FinamiBuildInfo.edition)
@@ -204,7 +204,7 @@ struct FinamiReconciliation: View {
                     if let observation = s.db.balanceObservations?[account.id], observation.currency == account.code {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(account.name).font(.headline)
-                            Text(observation.date.formatted(date: .abbreviated, time: .shortened)).font(.caption)
+                            Text(observation.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA")))).font(.caption)
                             LabeledContent("Доступно за даними банку", value: account.hideAmounts == true ? "••••" : s.visibleMoney(observation.available, account.code))
                             let result = finamiReconcile(account: account, operations: s.historyForAccount(account.id), observedAt: observation.date, reported: observation.available)
                             LabeledContent("Finami на час сповіщення", value: account.hideAmounts == true ? "••••" : s.visibleMoney(result.computedAtObservation, account.code))

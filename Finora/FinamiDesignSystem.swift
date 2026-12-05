@@ -1,23 +1,11 @@
 import SwiftUI
 
-// Build 126: the designs start over with the owner's references. «1. Structured Ledger»: Grid Precision, Ledger Compact,
-// Titanium Mono and Studio Crisp. «2. Expressive Flow»: Crimson Pulse, Aurora Surface, Bento Analytics and Bank Classic.
-// A design is only presentation: every amount still comes from the Store and follows the privacy policy.
-// Original stays the default and stays unchanged. Every other older design becomes the nearest new one, once, and the
-// person's accent, mode and font stay as they were.
-
+// B132: old identifiers remain readable; only eight Studio designs are selectable.
 extension FinamiDesign {
-    /// The new design for an older one. nil: Original and the new designs stay as they are.
+    /// Only the eight B131/B132 layouts are available to users.
     var replacement: FinamiDesign? {
         if isStudio { return nil }
-        if self == .darkClassic || isReference { return nil }
-        if [.finamiCrimson, .carbonRed, .rose, .softGlass, .heatMap].contains(self) { return .crimsonPulse }
-        if [.walletStack, .digitalBank, .sapphireBlue, .cleanLight].contains(self) { return .bankClassic }
-        if [.bentoFocus, .emeraldAnalytics, .compactPro].contains(self) { return .bentoAnalytics }
-        if isModuleHome { return scheme == .dark ? .auroraSurface : .bentoAnalytics }
-        if [.dailyLimit, .testMain, .monthStack, .accountBars].contains(self) { return .ledgerCompact }
-        if [.canvas, .warmSand, .neoClassic, .whiteStudio, .nordicWhite, .pure].contains(self) { return .studioCrisp }
-        return scheme == .dark ? .titaniumMono : .gridPrecision
+        return FinamiDesign(rawValue: FinamiDesignPolicy.currentDesign(rawValue)) ?? .ivoryLedger
     }
 }
 
@@ -27,19 +15,15 @@ extension FinamiDesign {
         #if DEBUG && targetEnvironment(simulator)
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("--finami-qa") && !arguments.contains("--finami-qa-adopt") {
-            // Keep a retired screen on a genuine relaunch without recreating its fixture.
-            if arguments.contains("--finami-qa-concept") || arguments.contains("--finami-qa-keep-retired-design") { return false }
+            // Legacy fixtures remain runnable; never expose them in the release gallery.
+            return false
         }
         #endif
-        guard let name = db.preferences?.design, let old = FinamiDesign(rawValue: name), let new = old.replacement else { return false }
+        let old = db.preferences?.design
+        let target = FinamiDesignPolicy.currentDesign(old)
+        guard old != target else { return false }
         return changeAppearance { p in
-            let previousAccent = p.designAccent
-            let previousMode = p.mode
-            let previousFont = p.font
-            p.applyFinamiDesign(new.rawValue)
-            if let previousAccent { p.selectFinamiAccent(previousAccent) }
-            if ["preset", "system", "light", "dark"].contains(previousMode) { p.mode = previousMode }
-            if ["preset", "default", "rounded", "serif", "monospaced"].contains(previousFont) { p.font = previousFont }
+            p.selectStudioLayout(target, keepSimple: true)
         }
     }
 }
@@ -55,7 +39,7 @@ func finamiThousands(_ minor: Int64, signed: Bool = false) -> String {
     let sign = signed ? (value > 0 ? "+" : value < 0 ? "−" : "") : (value < 0 ? "−" : "")
     let text: String
     if abs(value) >= 1000 {
-        text = (abs(value) / 1000).formatted(.number.precision(.fractionLength(0...1)).locale(Locale(identifier: "en_US"))) + "k"
+        text = (abs(value) / 1000).formatted(.number.precision(.fractionLength(0...1)).locale(Locale(identifier: "uk_UA"))) + " тис."
     } else {
         text = abs(value).formatted(.number.precision(.fractionLength(0)).locale(Locale(identifier: "uk_UA")))
     }

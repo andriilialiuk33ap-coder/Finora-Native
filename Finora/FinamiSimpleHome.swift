@@ -44,7 +44,7 @@ struct FinamiSimpleHome: View {
             HStack(spacing:10) {
                 FinamiPaymentGlyph(icon:"calendar",side:42)
                 VStack(alignment:.leading,spacing:4) {
-                    Text(item.date.formatted(.dateTime.day().month(.abbreviated))).font(.caption).foregroundStyle(.secondary)
+                    Text(item.date.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA")))).font(.caption).foregroundStyle(.secondary)
                     Text(item.name).font(.subheadline.weight(.semibold))
                     if let loan=s.db.obligations.first(where:{$0.id==item.id}),p.modernPaymentTotal != false { Text("Всього: "+amount(loan.target,item.currency)).font(.caption).foregroundStyle(.secondary) }
                 }
