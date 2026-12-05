@@ -14,6 +14,7 @@ struct Obligations: View {
   @State private var edit: FinamiEdit<Obligation>?
   @State private var remove: Obligation?
   @State private var archiveExpanded = false
+  @State private var purge: Obligation?
   private func visibleMoney(_ amount: Int64) -> String { masked ? "••••" : s.visibleMoney(amount) }
   private func moveToArchive(_ o: Obligation) {
     s.perform(.removeObligation(o.id, FinamiEditConflictGuard(saved: o)))
@@ -68,7 +69,15 @@ struct Obligations: View {
         Section {
           DisclosureGroup("Архів розстрочок · \(archived.count)", isExpanded: $archiveExpanded) {
             ForEach(archived) { o in
-              HStack { VStack(alignment: .leading) { Text(o.name); Text(visibleMoney(o.remaining)).font(.caption).foregroundStyle(.secondary) }; Spacer(); Button("Відновити") { s.perform(.restoreInstallment(o)) }.buttonStyle(.borderless) }
+              VStack(alignment: .leading, spacing: 6) {
+                Text(o.name).font(.headline); Text(visibleMoney(o.remaining)).font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Button("Відновити") { s.perform(.restoreInstallment(o)) }.buttonStyle(.borderless)
+                    Spacer()
+                    Button("Видалити назавжди", role: .destructive) { purge = o }.buttonStyle(.borderless)
+                }
+                Text("Проведені операції та історія оплат залишаться.").font(.caption).foregroundStyle(.secondary)
+              }
             }
             Text("Відновлення повертає графік. Нагадування та прив’язку до партнерської групи налаштуй повторно.").font(.caption).foregroundStyle(.secondary)
           }
@@ -78,6 +87,13 @@ struct Obligations: View {
       Button("Видалити в архів", role: .destructive) { if let o = remove { moveToArchive(o) }; remove = nil }
       Button("Скасувати", role: .cancel) { remove = nil }
     } message: { Text("Банківські операції та історія сплати залишаться. Майбутні платежі й нагадування буде прибрано. Розстрочку можна відновити з архіву.") }
+    .alert("Видалити запис з архіву назавжди?", isPresented: Binding(get: { purge != nil }, set: { if !$0 { purge = nil } })) {
+        Button("Видалити назавжди", role: .destructive) {
+            if let record = purge { s.perform(.purgeInstallment(record), forceSnapshot: true) }
+            purge = nil
+        }
+        Button("Скасувати", role: .cancel) { purge = nil }
+    } message: { Text("Буде видалено архівний договір і можливість його відновлення. Проведені операції, історія оплат та баланси не змінюються. Скасувати оплату через видалений графік більше не можна.") }
     .finamiPage().navigationTitle(kind == .recurring ? "Регулярні платежі" : kind.title).toolbar {
       Button {
         edit = .new(Obligation(kind: kind))

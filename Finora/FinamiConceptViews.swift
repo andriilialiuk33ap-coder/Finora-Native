@@ -275,11 +275,11 @@ struct FinamiConceptDashboard: View {
                             FinamiBrandTile(name: payment.name, icon: payment.subscription ? "repeat" : "creditcard", tint: accent, side: compact ? 24 : 32, merchantsOnly: true)
                         }
                         VStack(alignment: .leading, spacing: 5) {
-                            if item.showPaymentNames != false && (item.kind != .obligations || prefs.designShowsUpcoming("name")) { Text(payment.name).font(.subheadline.weight(.semibold)).lineLimit(2) }
+                            if item.showPaymentNames != false && (item.kind != .obligations || prefs.designShowsUpcoming("name")) { Text(payment.name).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true) }
                             if item.kind != .obligations || prefs.designShowsUpcoming("kind") { Text(payment.kind).font(.caption2).foregroundStyle(.secondary) }
                             if item.showPaymentDate != false && (item.kind != .obligations || prefs.designShowsUpcoming("date")) { Text(payment.date.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA")))).font(.caption).foregroundStyle(payment.overdue ? Color.orange : Color.secondary) }
                             if item.showPaymentTotal != false && (item.kind != .obligations || prefs.designShowsUpcoming("amount")) { Text(hide ? "••••" : s.visibleMoney(payment.amount, payment.currency)).font(.headline).monospacedDigit() }
-                            if item.kind == .installments, item.showPaymentRemaining != false, let remaining = payment.remaining { Text("Залишок: " + (hide ? "••••" : s.visibleMoney(remaining, payment.currency))).font(.caption2).foregroundStyle(.secondary) }
+                            if item.kind == .installments, item.showPaymentRemaining != false, let remaining = payment.remaining { Text("Залишок: " + (hide ? "••••" : s.visibleMoney(remaining, payment.currency))).font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                         }
                         Spacer(minLength: 0)
                         if !hide, item.showPaymentRemaining != false, prefs.noCharts == false, let loan, loan.target > 0, loan.kind == .installment, item.kind != .obligations || prefs.designShowsUpcoming("amount") {
@@ -420,7 +420,7 @@ struct FinamiConceptDashboard: View {
         }
         .finamiHiddenAmounts($privacy)
         .sheet(item: $selectedAccount) { account in
-            FinamiConceptAccountDetails(account: account, date: date, masked: aggregateMasked || items.first(where: { $0.kind == .accounts })?.hideAmounts == true || s.db.preferences?.accountsHideOwn == true || s.db.preferences?.accountsHideCredit == true)
+            FinamiConceptAccountDetails(account: account, date: date, masked: items.first(where: { $0.kind == .accounts })?.hideAmounts == true)
         }
         .sheet(item: $selectedPayment) { payment in
             FinamiPaymentDetails(payment: payment).environment(\.finamiMask, aggregateMasked || items.contains { [.obligations,.subscriptions,.installments,.recurring].contains($0.kind) && $0.hideAmounts == true })

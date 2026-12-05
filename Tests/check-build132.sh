@@ -47,6 +47,10 @@ for name in FinamiDesignPolicy.activeDesigns {
     p.restoreFinamiStyle(snapshot)
     check(p.designAccent == "emerald" && p.designRadius == 0 && p.cardTemplate == "Minimal" && p.hideAmounts == true && p.noCharts == true, "B133 undo " + name)
 }
+check(!FinamiDesignPolicy.masksAccountType(credit: false, hideOwn: false, hideCredit: true), "B136 credit switch does not hide debit")
+check(FinamiDesignPolicy.masksAccountType(credit: true, hideOwn: false, hideCredit: true), "B136 credit switch hides credit")
+check(!FinamiDesignPolicy.masksAccountType(credit: true, hideOwn: true, hideCredit: false), "B136 own switch does not hide credit")
+check(FinamiDesignPolicy.masksAccountType(credit: false, hideOwn: true, hideCredit: false), "B136 own switch hides debit")
 let uk = Locale(identifier: "uk_UA")
 var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(secondsFromGMT: 0)!
 let date = cal.date(from: DateComponents(year: 2026, month: 12, day: 5, hour: 12))!
@@ -66,7 +70,7 @@ assert set(re.findall(r'row\(FinamiDesign\.(\w+)\)', gallery)) == {'clarity','fi
 assert 'guard design.isStudio else' in g and 'p.selectStudioLayout(design.rawValue)' in g
 assert 'p.selectStudioLayout(target, keepSimple: true)' in r('Finora/FinamiDesignSystem.swift')
 assert '.navigationBarTitleDisplayMode(.inline)' in r('Finora/FinamiTheme.swift')
-assert 'qa.design.accountLayout' in r('Finora/IzanamiFeatures.swift')
+assert 'qa.design.accountLayout' in r('Finora/FinamiAccountViews.swift')
 assert 'testOnlyEightStudioDesignsAvailable' in r('UITests/FinamiUITests.swift')
 assert 'if !studio, prefs.designReportStyle' in r('Finora/FinamiReports.swift')
 assert '  push:' in r('.github/workflows/quick-compile.yml') and '  pull_request:' in r('.github/workflows/quick-compile.yml')
@@ -104,3 +108,24 @@ privacy=ui.split('func testHiddenAccountMasksDerivedAmounts()')[1].split('privat
 assert 'XCTAssertEqual(amount.label, "••••")' in privacy and 'qa.insights.cashflow' in privacy and 'XCTAssertFalse' in privacy
 print('PASS: privacy masks, both OCR confirmations, save and relaunch assertions retained')
 PY
+
+python3 - <<'PYTEST'
+from pathlib import Path
+def read(p): return Path(p).read_text()
+r = read('Finora/FinamiReminderViews.swift')
+d = read('Finora/FinamiCustomDashboardViews.swift')
+assert 'qa.reminders.add' in r and 'qa.dashboard.reminders.add' in d and 'qa.dashboard.reminders.open' in d
+print('PASS: B134 reminder entry from list and dashboard')
+assert 'finamiReminderNotifies($0, now: now)' in r and 'finamiReminderNotifies($0, now: now)' in d and 'static func nextDate(' in r
+print('PASS: B134 recurring reminder status and next system trigger')
+assert 's.perform(.saveReminder(draft, opened))' in r and 's.perform(.removeReminders([reminderToDelete]))' in r and 'ReminderScheduler.check(draft)' in r
+print('PASS: B134 checked reminder save and deletion routes retained')
+assert 'authorization == .denied' in r and 'pendingNotificationRequests()' in r and 'UIApplication.openSettingsURLString' in r
+print('PASS: B134 notification status and permission route')
+h = read('Finora/FinamiStudioHomes.swift')
+assert 'equalHeight: true' in h and 'fixedSize(horizontal: false, vertical: true)' in h and 'ViewThatFits(in: .horizontal)' in h
+print('PASS: B134 aligned grid and adaptive account rows')
+chart = read('Finora/FinamiDesignCharts.swift'); reports = read('Finora/FinamiReports.swift')
+assert 'annual ? .month : .day' in chart and 'AxisMarks(values: .stride' in chart and 'showsLegend: false' in reports and 'categoryColor(at:' in reports
+print('PASS: B134 calendar axis and a single category list with matching colors')
+PYTEST

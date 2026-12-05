@@ -11,7 +11,9 @@ struct Budgets: View {
   @State private var cat = ""
   @State private var amount = ""
   @State private var editing = false
+  @State private var today = Calendar.current.startOfDay(for: Date())
   var body: some View {
+    let month = s.month(today)
     FinamiList {
       Section("Загальний бюджет") {
         Button {
@@ -25,23 +27,27 @@ struct Budgets: View {
             Text(s.privacyPolicy.masksAggregates ? "••••" : s.visibleMoney(s.db.budget))
           }
         }
-        BudgetRow(
-          name: "Усі витрати", used: s.totals(s.month(Date()), .expense), limit: s.db.budget)
+        BudgetRow(name: "Витрачено", usage: FinamiBudgetUsage.calculate(month, now: today), limit: s.db.budget)
+        Text("Враховано чисті витрати до кінця сьогоднішнього дня. Майбутні записані операції показано окремо; платежі лише у графіку дивись у прогнозі.")
+          .font(.caption).foregroundStyle(.secondary)
       }
       Section("Категорії") {
-        ForEach(s.db.expenseCategories, id: \.self) { c in
+        ForEach(s.db.expenseCategories.sorted { a, b in
+          let aLimited = (s.db.limits[a] ?? 0) > 0, bLimited = (s.db.limits[b] ?? 0) > 0
+          return aLimited == bLimited ? a.localizedStandardCompare(b) == .orderedAscending : aLimited
+        }, id: \.self) { c in
           Button {
             cat = c
             amount = amountText(s.db.limits[c] ?? 0)
             editing = true
           } label: {
             BudgetRow(
-              name: c, used: s.totals(s.month(Date()).filter { $0.expenseGroup == c }, .expense),
+              name: c, usage: FinamiBudgetUsage.calculate(month, now: today, category: c),
               limit: s.db.limits[c] ?? 0)
           }.buttonStyle(.plain)
         }
       }
-    }.modifier(FinamiOriginalListSurface()).finamiPage().navigationTitle("Бюджети").alert(cat.isEmpty ? "Місячний ліміт" : cat, isPresented: $editing)
+    }.modifier(FinamiOriginalListSurface()).finamiPage().finamiDay($today).navigationTitle("Бюджети").alert(cat.isEmpty ? "Місячний ліміт" : cat, isPresented: $editing)
     {
       TextField("Сума, ₴ (0 = без ліміту)", text: $amount).keyboardType(.decimalPad)
       Button("Скасувати", role: .cancel) {}
@@ -58,8 +64,9 @@ struct Budgets: View {
 struct BudgetRow: View {
   @EnvironmentObject var s: Store
   var name: String
-  var used: Int64
+  var usage: FinamiBudgetUsage
   var limit: Int64
+  private var used: Int64 { usage.actual }
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
       HStack {
@@ -69,9 +76,20 @@ struct BudgetRow: View {
       }
       if limit > 0 {
         if !s.privacyPolicy.masksAggregates { ProgressView(value: max(0,min(1, Double(used) / Double(limit)))).tint(used > limit ? .red : finoraAccent) }
-        Text("Ліміт: " + (s.privacyPolicy.masksAggregates ? "••••" : s.visibleMoney(limit))).font(.caption).foregroundStyle(.secondary)
+        HStack {
+            Text("Ліміт: " + (s.privacyPolicy.masksAggregates ? "••••" : s.visibleMoney(limit)))
+            Spacer(minLength: 6)
+            Text(s.privacyPolicy.masksAggregates ? "Залишок: ••••" : (used > limit ? "Перевищено: " + s.visibleMoney(used - limit) : "Залишок: " + s.visibleMoney(limit - used)))
+        }.font(.caption).foregroundStyle(.secondary)
       } else {
         Text("Без ліміту").font(.caption).foregroundStyle(.secondary)
+      }
+      if !s.privacyPolicy.masksAggregates && usage.planned != 0 {
+        LabeledContent("Записано на майбутні дати", value: s.visibleMoney(usage.planned)).font(.caption)
+        if limit > 0 {
+          let remaining = usage.remainingAfterPlanned(limit: limit)
+          LabeledContent(remaining < 0 ? "Не вистачить з планом" : "Залишок з планом", value: s.visibleMoney(abs(remaining))).font(.caption).foregroundStyle(remaining < 0 ? Color.orange : Color.secondary)
+        }
       }
     }.padding(.vertical, 4)
   }

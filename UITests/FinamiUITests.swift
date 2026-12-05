@@ -815,13 +815,13 @@ final class FinamiUITests: XCTestCase {
         XCTAssertFalse(summary.exists)
         func selectLayout(_ title: String) {
             tabButton("Ще").tap()
-            let design = app.descendants(matching:.any).matching(identifier:"qa.quick.design").firstMatch
-            for _ in 0..<8 { if design.exists && design.isHittable { break }; app.swipeDown() }
+            let design = app.descendants(matching:.any).matching(identifier:"qa.more.dashboard.settings").firstMatch
+            for _ in 0..<12 { if design.exists && design.isHittable { break }; app.swipeUp() }
             visible(design); design.tap()
             let picker = app.segmentedControls["qa.home.layout"]
-            revealAppearanceControl(picker)
+            visible(picker)
             let choice = picker.buttons[title]
-            revealAppearanceControl(choice)
+            visible(choice)
             choice.tap()
             let selected = NSPredicate { object, _ in (object as? XCUIElement)?.isSelected == true }
             if XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selected, object: choice)], timeout: 5) != .completed {
@@ -829,12 +829,12 @@ final class FinamiUITests: XCTestCase {
                 XCTAssertFalse(app.alerts.firstMatch.exists, app.debugDescription)
                 capture("home-layout-unacknowledged-" + title)
                 print("FINAMI-HOME-LAYOUT-UNACKNOWLEDGED " + title + "\n" + app.debugDescription)
-                revealAppearanceControl(choice)
+                visible(choice)
                 choice.tap()
             }
             XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selected, object: choice)], timeout: 15), .completed, app.debugDescription)
             XCTAssertFalse(app.alerts.firstMatch.exists)
-            app.navigationBars["Finami Design"].buttons.firstMatch.tap()
+            app.navigationBars["Блоки головної"].buttons.firstMatch.tap()
             tabButton("Головна").tap()
         }
         selectLayout("Спрощена")
@@ -1318,7 +1318,8 @@ final class FinamiUITests: XCTestCase {
             tabButton("Ще").tap()
             let quick = app.descendants(matching: .any).matching(identifier: "qa.quick.reconcile").firstMatch
             for _ in 0..<8 { if quick.exists && quick.isHittable { break }; app.swipeDown() }
-            visible(quick); quick.tap(); visible(app.navigationBars["Звірити баланс"])
+            visible(quick); quick.tap(); visible(app.navigationBars["Звірка залишків"])
+            let manual = app.buttons["qa.reconcile.manual"]; visible(manual); manual.tap(); visible(app.navigationBars["Звірити баланс"])
             let picker = app.descendants(matching: .any).matching(identifier: "qa.reconcile.account").firstMatch
             visible(picker); picker.tap()
             let card = app.buttons["QA Credit Card"]; visible(card); card.tap()

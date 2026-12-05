@@ -1,7 +1,7 @@
 import Foundation
 
 enum FinamiBuildInfo {
-    static let edition = "Кандидат · Імпорт Apple Pay та банківських сповіщень · Build 135"
+    static let edition = "Кандидат · Архів, бюджет і прогноз · Build 137"
     static var version: String {
         let b = Bundle.main
         let version = b.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"

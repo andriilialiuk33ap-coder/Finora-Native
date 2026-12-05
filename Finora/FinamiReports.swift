@@ -5,6 +5,8 @@ struct Reports: View {
     @State private var date = Date()
     @State private var settings = false
     @State private var groupedCategories = false
+    @State private var comparisonDate: Date?
+    @State private var chooseComparison = false
     @State private var accountSettings: FinamiAccountReportSelection?
     private var prefs: AppearancePreferences { s.db.preferences ?? .init() }
     private var annual: Bool { prefs.reportsPeriod != "month" }
@@ -59,13 +61,12 @@ struct Reports: View {
             if prefs.reportsShowChart != false && chartsAllowed && (prefs.designChart("periods") != "None" || annual) {
                 FinamiReportPanel(title: annual ? "Динаміка року" : "Динаміка місяця", icon: "chart.bar.xaxis", tint: .blue, hidden: hidden("chart")) {
                     if prefs.designChart("periods") == "None" { AnnualCashFlowChart(points: chartPoints(snapshot)) }
-                    else { FinamiDesignPeriodChart(snapshot: snapshot, style: prefs.designChart("periods"), showIncome: showIncome) }
+                    else { FinamiDesignPeriodChart(snapshot: snapshot, style: prefs.designChart("periods"), showIncome: showIncome, annual: annual) }
                 }
             }
         case "categories": if prefs.reportsShowCategories != false { categories(snapshot) }
         case "accounts": if prefs.reportsShowAccounts != false { accounts(snapshot) }
-        case "months": if prefs.reportsShowMonths != false { timeline(snapshot) }
-        case "review": if prefs.reportsShowReview != false { review(snapshot) }
+        case "months", "review": EmptyView()
         default: EmptyView()
         }
     }
@@ -89,10 +90,10 @@ struct Reports: View {
         }.padding(studio ? 9 : 14).modifier(FinamiCardStyle(tint: .teal))
     }
     private func flow(_ x: FinamiReportSnapshot) -> some View {
-        FinamiReportPanel(title: "Підсумок", icon: "wallet.pass.fill", tint: .teal, hidden: hidden("flow")) {
+        FinamiReportPanel(title: "Доходи та витрати", icon: "wallet.pass.fill", tint: .teal, hidden: hidden("flow")) {
             if showIncome && chartsAllowed && prefs.designChart("flow") == "Cash Flow Waterfall" { FinamiDesignWaterfall(totals: x.totals) }
-            if showIncome { FinamiMetric(title: "Чистий потік", value: s.visibleMoney(x.totals.net), tint: x.totals.net >= 0 ? .green : .orange) }
-            if showIncome { metric("Доходи", x.totals.income, .green, "arrow.down.left") }
+            if showIncome { FinamiMetric(title: "Різниця доходів і витрат", value: s.visibleMoney(x.totals.net), tint: x.totals.net >= 0 ? .green : .orange) }
+            if showIncome { metric("Доходи", x.totals.income, .green, "arrow.down.left"); Text("Різниця = доходи мінус чисті витрати. Це не залишок на рахунках.").font(.caption).foregroundStyle(.secondary) }
             if prefs.reportsShowIncoming == false { Button("Показати надходження") { s.changeAppearance { $0.reportsShowIncoming = true } }.font(.caption) }
             if !showIncome { Button("Показати доходи") { s.changeAppearance { $0.reportsShowIncome = true } }.font(.caption) }
             if prefs.reportsShowIncoming != false { metric("Усі надходження", x.totals.incoming, .blue, "arrow.down.circle"); Text("Включно з поповненнями, переказами, поверненнями та кредитними надходженнями. Не є чистим доходом.").font(.caption).foregroundStyle(.secondary) }
@@ -110,14 +111,28 @@ struct Reports: View {
     }
     private func comparison(_ x: FinamiReportSnapshot) -> some View {
         let elapsed = prefs.reportsCompareElapsed != false
-        let comparable = s.reportComparison(current: x.interval, previous: x.previousInterval, account: selectedAccount == "all" ? nil : selectedAccount, elapsed: elapsed)
+        let chosenInterval = comparisonDate.flatMap { Calendar.current.dateInterval(of: annual ? .year : .month, for: $0) } ?? x.previousInterval
+        let comparable = s.reportComparison(current: x.interval, previous: chosenInterval, account: selectedAccount == "all" ? nil : selectedAccount, elapsed: elapsed)
         return FinamiReportPanel(title: "Порівняння періодів", icon: "arrow.left.arrow.right", tint: .indigo, hidden: hidden("comparison")) {
             Picker("Порівнювати", selection: binding(\.reportsCompareElapsed, true)) { Text("Однакові дні").tag(true); Text("Цілі періоди").tag(false) }.pickerStyle(.segmented)
-            Text("Зіставлення з періодом: " + panelTitle(x.previousInterval.start)).font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Button { chooseComparison = true } label: { Label(panelTitle(chosenInterval.start), systemImage: "calendar") }.frame(minHeight: 44)
+                Spacer()
+                Button("Попередній") { comparisonDate = nil }.font(.caption).frame(minHeight: 44)
+            }
+            Text("Поточний: " + panelTitle(x.interval.start)).font(.caption).foregroundStyle(.secondary)
             comparisonLine("Витрати", current: comparable.current.expense, previous: comparable.previous.expense)
-            if showIncome { comparisonLine("Доходи", current: comparable.current.income, previous: comparable.previous.income); comparisonLine("Чистий потік", current: comparable.current.net, previous: comparable.previous.net) }
+            if showIncome { comparisonLine("Доходи", current: comparable.current.income, previous: comparable.previous.income); comparisonLine("Різниця доходів і витрат", current: comparable.current.net, previous: comparable.previous.net) }
             if prefs.reportsShowIncoming != false { comparisonLine("Усі надходження", current: comparable.current.incoming, previous: comparable.previous.incoming) }
-            Text(elapsed ? "Для незавершеного періоду зіставляється однакова кількість календарних днів (не довше попереднього періоду)." : "Порівнюються цілі календарні періоди.").font(.caption).foregroundStyle(.secondary)
+            Text(elapsed ? "Для незавершеного періоду зіставляється однакова кількість календарних днів (не довше обраного періоду)." : "Порівнюються цілі календарні періоди.").font(.caption).foregroundStyle(.secondary)
+        }.sheet(isPresented: $chooseComparison) {
+            NavigationStack {
+                FinamiForm {
+                    DatePicker("Дата у періоді", selection: Binding(get: { comparisonDate ?? chosenInterval.start }, set: { comparisonDate = $0 }), displayedComponents: .date).datePickerStyle(.graphical).environment(\.locale, Locale(identifier: "uk_UA"))
+                    Text(annual ? "Буде порівняно весь обраний рік." : "Буде порівняно обраний календарний місяць.").font(.caption).foregroundStyle(.secondary)
+                    Button("Готово") { chooseComparison = false }
+                }.finamiPage().navigationTitle("Період порівняння")
+            }
         }
     }
     private func comparisonLine(_ title: String, current: Int64, previous: Int64) -> some View {
@@ -162,8 +177,8 @@ struct Reports: View {
             let rows = x.sortedCategories
             let limit = max(1, min(prefs.reportsCategoryLimit ?? 10, 100))
             if rows.isEmpty { Text("Немає витрат за період").font(.subheadline).foregroundStyle(.secondary) }
-            if chartsAllowed && prefs.designChart("categories") != "None" { FinamiDesignCategoryChart(values: x.categories, style: prefs.designChart("categories")) }
-            if !studio, prefs.designReportStyle("categories") == "financePro", chartsAllowed, prefs.designChart("categories") == "None" { FinamiDesignCategoryChart(values: x.categories, style: "Donut") }
+            if chartsAllowed && prefs.designChart("categories") != "None" { FinamiDesignCategoryChart(values: x.categories, style: prefs.designChart("categories"), showsLegend: false) }
+            if !studio, prefs.designReportStyle("categories") == "financePro", chartsAllowed, prefs.designChart("categories") == "None" { FinamiDesignCategoryChart(values: x.categories, style: "Donut", showsLegend: false) }
             if prefs.designReportStyle("categories") == "smartInsights", chartsAllowed, let first = rows.first, first.value > 0 { Text("Найбільша категорія: " + first.key).font(.subheadline.weight(.medium)).foregroundStyle(.secondary) }
             if prefs.designReportStyle("categories") == "analyticsBento" {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 135))]) {
@@ -182,7 +197,19 @@ struct Reports: View {
     private func categoryLink(_ category: String, amount: Int64, snapshot: FinamiReportSnapshot) -> some View {
         NavigationLink {
             FinamiReportCategoryOperations(category: category, interval: snapshot.interval, account: selectedAccount == "all" ? nil : selectedAccount)
-        } label: { reportRow(category, amount: amount, icon: finamiCategoryDisplayIcon(category, kind: .expense), tint: .orange) }.buttonStyle(.plain)
+        } label: {
+            let chartStyle = prefs.designChart("categories")
+            let chartVisible = !groupedCategories && chartsAllowed && (chartStyle != "None" || (!studio && prefs.designReportStyle("categories") == "financePro"))
+            let index = snapshot.sortedCategories.firstIndex(where: { $0.key == category })
+            let tint = chartVisible ? index.map { FinamiDesignCategoryChart.categoryColor(at: $0) } ?? .orange : .orange
+            HStack(alignment: .firstTextBaseline, spacing: 9) {
+                Circle().fill(tint).frame(width: 10, height: 10).accessibilityHidden(true)
+                Text(category).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Text(s.visibleMoney(amount)).font(.subheadline.weight(.semibold)).monospacedDigit().fixedSize(horizontal: true, vertical: false)
+                Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
+            }.frame(minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
     private func movementLine(_ title: String, _ amount: Int64, tint: Color = .secondary, masked: Bool = false) -> some View {
         HStack(alignment: .firstTextBaseline) {
@@ -264,7 +291,7 @@ struct Reports: View {
                         Text("Чисті витрати: " + s.visibleMoney(t.expense)).font(.subheadline)
                         if showIncome { Text("Доходи: " + s.visibleMoney(t.income)).font(.subheadline).foregroundStyle(.green) }
                         movementLines(t)
-                        if showIncome { movementLine("Чистий потік", t.net, tint: t.net >= 0 ? .green : .orange) }
+                        if showIncome { movementLine("Різниця доходів і витрат", t.net, tint: t.net >= 0 ? .green : .orange) }
                         Text("\(t.count) операцій").font(.caption).foregroundStyle(.secondary)
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(10).background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12))
                 }
@@ -285,7 +312,7 @@ struct Reports: View {
     private func reportRow(_ title: String, amount: Int64, icon: String, tint: Color) -> some View {
         HStack(alignment: .center, spacing: 10) {
             FinamiIconTile(icon: icon, tint: tint, side: 36)
-            VStack(alignment: .leading, spacing: 3) { Text(title).font(.subheadline.weight(.medium)); Text(s.visibleMoney(amount)).font(.headline).monospacedDigit() }.frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 3) { Text(title).font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true); Text(s.visibleMoney(amount)).font(.headline).monospacedDigit().fixedSize(horizontal: false, vertical: true) }.frame(maxWidth: .infinity, alignment: .leading)
         }.padding(.vertical, 4)
     }
     private func chartPoints(_ x: FinamiReportSnapshot) -> [CashFlowPoint] {
@@ -313,13 +340,11 @@ struct Reports: View {
                 EditButton()
             }
             Section("Показники") {
-                Toggle("Доходи та чистий потік", isOn: binding(\.reportsShowIncome, true))
+                Toggle("Доходи та різниця", isOn: binding(\.reportsShowIncome, true))
                 Toggle("Усі надходження", isOn: binding(\.reportsShowIncoming, true))
                 Toggle("Порівняння періодів", isOn: binding(\.reportsShowComparison, true))
                 Toggle("Категорії витрат", isOn: binding(\.reportsShowCategories, true))
                 Toggle("За рахунками", isOn: binding(\.reportsShowAccounts, true))
-                Toggle("За місяцями / днями", isOn: binding(\.reportsShowMonths, true))
-                Toggle("Якість обліку", isOn: binding(\.reportsShowReview, true))
                 Toggle("Річна діаграма", isOn: binding(\.reportsShowChart, true))
                 Text("Діаграма доступна лише коли глобальний режим без діаграм вимкнений.").font(.caption)
             }

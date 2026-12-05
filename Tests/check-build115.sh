@@ -182,6 +182,30 @@ check(simulated(sure, .init(payment: "payment-p", movedTo: day(12, 20)))?.level 
 check(simulated(sure, .init(payment: "payment-gone", movedTo: day(12, 7)))?.level == .incomplete && finamiCashTrial(sure, .init(payment: "payment-gone"), calendar: cal)?.paymentMissing == true, "a payment that is gone was not moved")
 check(finamiCashTrial(forecast(90_000, due: 80_000, matched: true), .init(payment: "payment-p", movedTo: day(12, 7)), calendar: cal)?.paymentMissing == true, "a confirmed payment cannot be moved")
 
+// B137: actual spending and a later transaction are different budget numbers.
+let budgetDate = day(12, 5)
+let budgetOps = [Operation(id: "budget-spent", kind: .expense, amount: 373389, date: day(12, 4), category: "Food", account: "card"),
+                 Operation(id: "budget-future", kind: .expense, amount: 15150, date: day(12, 7), category: "Food", account: "card"),
+                 Operation(id: "budget-income", kind: .income, amount: 500000, date: day(12, 4), category: "Salary", account: "card"),
+                 Operation(id: "budget-old", kind: .expense, amount: 999, date: day(11, 30), category: "Food", account: "card")]
+let usage = FinamiBudgetUsage.calculate(budgetOps, now: budgetDate, calendar: cal)
+check(usage.actual == 373389 && usage.planned == 15150, "B137 actual and future spending separated")
+check(usage.remaining(limit: 500000) == 126611 && usage.remainingAfterPlanned(limit: 500000) == 111461, "B137 budget balances use exact minor units")
+check(FinamiBudgetUsage.calculate(budgetOps, now: budgetDate, category: "Food", calendar: cal) == usage, "B137 category and aggregate agree")
+check(FinamiBudgetUsage.calculate(budgetOps, now: budgetDate, category: "Other", calendar: cal).actual == 0, "B137 unrelated category excluded")
+let reversed = budgetOps + [Operation(id: "budget-refund", kind: .refund, amount: 1000, date: day(12, 5), category: "Food", account: "card")]
+check(FinamiBudgetUsage.calculate(reversed, now: budgetDate, calendar: cal).actual == 372389, "B137 refund reduces actual expenses")
+// With only the visible own balance and visible upcoming payments, no ordinary spending or income.
+let demoOpening = Account(id: "own", name: "Own", opening: 918276)
+let demoCredit = Account(id: "credit", name: "Credit", opening: -10000, creditLimit: 8232494)
+let demoAccounts = [demoOpening, demoCredit]
+let demoSource = FinamiCashSource(accounts: demoAccounts, operations: [], ledger: FinamiLedgerIndex(operations: [], accounts: demoAccounts), linked: [], regular: [], rate: nil, schedule: true, now: budgetDate)
+let demoAmounts: [(Int64, Date)] = [(15150, day(12, 7)), (37180, day(12, 8)), (244900, day(12, 24)), (45300, day(12, 25))]
+let demoDue = demoAmounts.enumerated().map { index, value in FinamiCashDue(record: .init(id: "demo-" + String(index), date: value.1, amount: value.0, currency: "UAH"), title: "Demo", value: value.0) }
+let demoPlan = FinamiCashWork(start: .source(demoSource), due: demoDue, settings: settings(27)).run(calendar: cal)!.plan
+check(demoPlan.snapshot.opening == 918276 && demoPlan.snapshot.payments == 342530, "B137 credit availability excluded from own funds")
+check(closing(demoPlan) == [575746, 575746], "B137 known December payment-only scenario")
+
 struct Seeded: RandomNumberGenerator {
     var state: UInt64
     mutating func next() -> UInt64 { state ^= state << 13; state ^= state >> 7; state ^= state << 17; return state }

@@ -32,7 +32,11 @@ struct Categories: View {
     FinamiList {
       Picker("Тип", selection: $income) { Text("Витрати").tag(false); Text("Доходи").tag(true) }.pickerStyle(.segmented)
       NavigationLink("Категорії зарахувань") { FinamiReceiptCategoriesView() }
-      if !income { Button("Додати стандартні категорії") { s.change { d in for c in expenseDefaults where !d.expenseCategories.contains(c) { d.expenseCategories.append(c) } } } }
+      Button("Додати стандартні категорії") { s.change { d in
+          if income { for c in incomeDefaults where !d.incomeCategories.contains(c) { d.incomeCategories.append(c) } }
+          else { for c in expenseDefaults where !d.expenseCategories.contains(c) { d.expenseCategories.append(c) } }
+      } }
+      if cats.isEmpty { Text("Немає категорій. Додай власну або віднови стандартні.").font(.caption).foregroundStyle(.secondary) }
       if income {
         ForEach(cats, id: \.self) { c in categoryRow(c) }
           .onMove { from, to in s.change { $0.incomeCategories.move(fromOffsets: from, toOffset: to) } }
@@ -139,16 +143,18 @@ struct Insights: View {
     Text(estimate.explanation + ". Платежі, які є лише в графіках, сюди не входять. Це оцінка, не гарантія.").font(.caption)
   }
   private var cashFlowPanel: some View {
-    let ops = masked ? [] : s.month(Date())
+    let now = Date()
+    let ops = masked ? [] : s.month(now).filter { $0.date <= now || Calendar.current.isDate($0.date, inSameDayAs: now) }
     let income = s.totals(ops, .income), expense = s.totals(ops, .expense)
     return Panel {
-      Text("Грошовий потік").font(.headline)
+      Text("Доходи мінус витрати · місяць").font(.headline)
       total(income - expense, "qa.insights.cashflow")
       if masked { hiddenNote }
       else {
         if income > 0 {
           Text("Частка невитраченого доходу: \((Double(income - expense) / Double(income) * 100).formatted(.number.precision(.fractionLength(1))))%")
         }
+        Text("Це результат обліку, а не баланс рахунків чи прогноз власних коштів.").font(.caption).foregroundStyle(.secondary)
         Text("Витрати минулого місяця: \(s.visibleMoney(s.totals(s.month(shift(Date(), -1)), .expense)))")
         if s.db.budget > 0, let estimate = s.spendingForecast() { Text(budgetText(estimate)) }
       }

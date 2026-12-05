@@ -101,7 +101,7 @@ struct Accounts: View {
         Button {configure=true} label:{Image(systemName:"slider.horizontal.3")}.accessibilityLabel("Налаштування рахунків")
         Button {edit=Account(name:"",accountType:"debit")} label:{Image(systemName:"plus.circle.fill")}.accessibilityLabel("Додати рахунок")
       }
-    }.sheet(item: $conceptAccount) { a in FinamiConceptAccountDetails(account: a, date: Date(), masked: prefs.accountsHideOwn == true || prefs.accountsHideCredit == true || a.hideAmounts == true, mode: mode) }.sheet(item:$edit){AccountEditor(.new($0))}.sheet(isPresented:$configure){NavigationStack{FinamiAccountSettings()}}.sheet(isPresented:$reorder){NavigationStack{FinamiOrderEditor(target: .accounts)}}
+    }.sheet(item: $conceptAccount) { a in FinamiConceptAccountDetails(account: a, date: Date(), masked: false, mode: mode) }.sheet(item:$edit){AccountEditor(.new($0))}.sheet(isPresented:$configure){NavigationStack{FinamiAccountSettings()}}.sheet(isPresented:$reorder){NavigationStack{FinamiOrderEditor(target: .accounts)}}
       .sheet(isPresented: $visibility) { FinamiAccountVisibilityView().finamiInSheet { visibility = false } }
   }
 }
@@ -110,7 +110,9 @@ struct FinamiAccountSettings:View {
   @Environment(\.dismiss) var dismiss
   func binding<T>(_ key:WritableKeyPath<AppearancePreferences,T?>,_ fallback:T)->Binding<T>{Binding(get:{(s.db.preferences ?? .init())[keyPath:key] ?? fallback},set:{v in s.changeAppearance { p in p[keyPath:key]=v }})}
   var body:some View {FinamiForm {
-    Section("Відображення") {Picker("Картки",selection:binding(\.accountsLayout,"split")){Text("Дві половини").tag("split");Text("Один спільний блок").tag("full")};Toggle("Показати приховані рахунки",isOn:binding(\.accountsShowHidden,false));Toggle("Приховати власний баланс",isOn:binding(\.accountsHideOwn,false));Toggle("Приховати кредитний баланс",isOn:binding(\.accountsHideCredit,false));Toggle("Приховати всі суми",isOn:binding(\.hideAmounts,false))}
+    Section("Відображення") {Picker("Вигляд рахунків",selection:Binding(get:{(s.db.preferences ?? .init()).finamiLayout},set:{v in s.changeAppearance { $0.designLayout = v; $0.modernAccountGrid = v == "grid" }})) {
+      Text("Сітка").tag("grid"); Text("Список").tag("list"); Text("Картки").tag("cards")
+    }.accessibilityIdentifier("qa.design.accountLayout"); Picker("Картки",selection:binding(\.accountsLayout,"split")){Text("Дві половини").tag("split");Text("Один спільний блок").tag("full")};Toggle("Показати приховані рахунки",isOn:binding(\.accountsShowHidden,false));Toggle("Приховати власний баланс",isOn:binding(\.accountsHideOwn,false));Toggle("Приховати кредитний баланс",isOn:binding(\.accountsHideCredit,false));Toggle("Приховати всі суми",isOn:binding(\.hideAmounts,false))}
     Section("Кредитні показники") {Toggle("Загальний ліміт",isOn:binding(\.accountsShowLimit,true));Toggle("Використано",isOn:binding(\.accountsShowUsed,true));Toggle("Доступно",isOn:binding(\.accountsShowAvailable,true))}
     Section("Спільне оформлення рахунків") { NavigationLink("Змінити порядок рахунків") { FinamiOrderEditor(target: .accounts, closeButton: false) }; NavigationLink("Вигляд, показники та порядок") { FinamiHomeAccountsSettings() } }
     Section("Рахунки") { NavigationLink { FinamiAccountVisibilityView() } label: { Label("Які рахунки показувати", systemImage: "eye") } }

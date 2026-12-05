@@ -24,7 +24,7 @@ struct CustomDashboard: View {
             case .budget: return s.db.budget > 0
             case .forecast: return s.db.forecast != nil
             case .goals: return s.db.obligations.contains { $0.kind == .goal && $0.remaining > 0 }
-            case .reminders: return (s.db.reminders ?? []).contains { $0.enabled && $0.date > Date() }
+            case .reminders: return true // The empty state must still let the user add a reminder.
             default: return true // never hide debts or ambiguous financial data
             }
         }
@@ -206,6 +206,8 @@ struct DashboardTile: View {
         if item.kind == .review {
             NavigationLink { reviewDestination } label: { titleLabel }
                 .buttonStyle(.plain).accessibilityIdentifier("qa.dashboard.review.title")
+        } else if item.kind == .reminders {
+            NavigationLink { ReminderList() } label: { titleLabel }.buttonStyle(.plain)
         } else {
             Button { toggleCollapsed() } label: { titleLabel }
                 .buttonStyle(.plain).accessibilityLabel("Згорнути " + item.kind.title)
@@ -359,13 +361,23 @@ struct DashboardTile: View {
         case .accounts: accounts
         case .budget:
             if s.db.budget > 0 {
-                amount(max(0,s.db.budget-exp)); detail("Залишок бюджету · з \(visible(s.db.budget))")
+                amount(abs(s.db.budget-exp)); detail(masked ? "Бюджет · суми приховано" : (exp > s.db.budget ? "Перевищення бюджету" : "Залишок бюджету · з \(visible(s.db.budget))"))
                 if showCharts { ProgressView(value: max(0,min(1, Double(exp)/Double(s.db.budget)))).tint(color) }
             } else { detail("Не задано") }
         case .obligations:
             FinamiUpcomingDesign(item: item, open: { paymentDetails = $0 })
         case .subscriptions: paymentSummary(s.upcomingPayments.filter(\.subscription), showRemaining: false)
-        case .reminders: value(String((s.db.reminders ?? []).filter{$0.enabled && $0.date > Date()}.count)); detail("Майбутніх нагадувань")
+        case .reminders:
+            let now = Date()
+            let reminders = (s.db.reminders ?? []).filter { finamiReminderNotifies($0, now: now) }
+            value(String(reminders.count)); detail("Майбутніх нагадувань")
+            if reminders.isEmpty { detail("Немає активних нагадувань") }
+            NavigationLink { ReminderList() } label: {
+                Label("Відкрити всі", systemImage: "chevron.right").font(.subheadline.weight(.medium)).frame(minHeight: 44)
+            }.buttonStyle(.plain).accessibilityIdentifier("qa.dashboard.reminders.open")
+            NavigationLink { ReminderEditor(.new(PersonalReminder(date: now.addingTimeInterval(3600)))) } label: {
+                Label("Додати", systemImage: "plus.circle.fill").font(.subheadline.weight(.medium)).frame(minHeight: 44)
+            }.buttonStyle(.plain).accessibilityIdentifier("qa.dashboard.reminders.add")
         case .forecast:
             if let f=s.db.forecast {
                 if masked {

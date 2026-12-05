@@ -84,7 +84,7 @@ struct FinamiConceptAccountDetails: View {
             ScrollView {
                 VStack(spacing: 16) {
                     FinamiHomeAccountCard(accountID: account.id, date: date, fallbackTint: .teal, mode: mode, onAccountsScreen: true)
-                    FinamiInlineAccountHistory(accountID: account.id, blockMasked: masked)
+                    FinamiInlineAccountHistory(accountID: account.id, blockMasked: masked || (FinamiDesignPolicy.masksAccountType(credit: account.isCredit, hideOwn: s.db.preferences?.accountsHideOwn, hideCredit: s.db.preferences?.accountsHideCredit)))
                 }.environment(\.finamiMask, masked).padding()
             }.finamiPage().navigationTitle("Деталі рахунку").toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
         }

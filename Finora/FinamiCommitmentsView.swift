@@ -66,6 +66,8 @@ struct FinamiCommitmentsView: View {
         let suggestions = s.recurringSuggestions.count
         FinamiList {
             Section {
+                NavigationLink { CalendarView() } label: { Label("Переглянути в календарі", systemImage: "calendar") }
+                NavigationLink("Список усіх платежів") { FinamiAllUpcomingPayments() }
                 Picker("Період", selection: $months) { ForEach([3, 6, 12], id: \.self) { Text("\($0) міс.").tag($0) } }
                     .pickerStyle(.segmented).accessibilityIdentifier("qa.commitments.period")
                 Text("Розстрочки, борги, регулярні платежі та підписки за графіками. Звичайні щоденні витрати сюди не входять. Гривня й долар рахуються окремо.").font(.caption).foregroundStyle(.secondary)

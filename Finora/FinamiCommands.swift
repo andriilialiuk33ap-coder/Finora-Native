@@ -36,6 +36,8 @@ enum FinamiCommand {
     case answerCapture(FinamiCaptureAnswer)
     /// From the archive, exactly as it was shown there.
     case restoreInstallment(Obligation)
+    /// Delete only the archived contract, keeping recorded debits and paid history.
+    case purgeInstallment(Obligation)
     /// available: what the bank showed as available. It is only kept for information.
     case reconcileAccount(Account, FinamiBankBalance, available: Int64?)
     /// The current balance from a screenshot. limit: nil keeps the credit limit.
@@ -113,6 +115,11 @@ enum FinamiCommand {
         case .restoreInstallment(let contract):
             try FinamiEditConflictGuard(saved: contract).place(of: contract.id, in: d.removedInstallments ?? [])
             guard finamiRestoreInstallment(contract.id, into: &d) else { throw FinamiEditConflict.changed }
+        case .purgeInstallment(let contract):
+            var archive = d.removedInstallments ?? []
+            guard contract.kind == .installment, !d.obligations.contains(where: { $0.id == contract.id }) else { throw FinamiEditConflict.changed }
+            try FinamiEditConflictGuard(saved: contract).remove(contract.id, from: &archive)
+            d.removedInstallments = archive
         case .reconcileAccount(let account, let balance, let available):
             let updated = try Self.anchored(account, balance, in: d)
             try FinamiEditConflictGuard(saved: account).save(updated, in: &d.accounts)

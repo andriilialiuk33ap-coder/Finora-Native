@@ -22,7 +22,7 @@ struct FinamiEnvelopesView: View {
                 if !s.db.limits.values.contains(where:{$0 > 0}) { Text("Налаштуй ліміти категорій у бюджетах.").foregroundStyle(.secondary) }
                 NavigationLink("Змінити ліміти") { Budgets() }
             }
-        }.finamiPage().navigationTitle("Віртуальні конверти")
+        }.finamiPage().navigationTitle("Ліміти категорій")
     }
 }
 struct FinamiCreditCenter: View {

@@ -249,6 +249,8 @@ struct FinamiHealthView: View {
         let shown = finished.flatMap { $0.run == current ? $0 : nil }
         FinamiList {
             Section {
+                Text("Що перевіряється").font(.headline)
+                Text("Графіки платежів, операції й оплати, залишки, вхідні події, резервні копії та налаштування.").font(.subheadline)
                 summary(shown)
                 Button("Перевірити ще раз") { attempt += 1 }.disabled(shown == nil).accessibilityIdentifier("qa.health.run")
                 Text("Перевірка лише читає дані на цьому iPhone. Вона нічого не виправляє, не видаляє й не надсилає. «Добре» стосується лише перелічених правил.").font(.caption).foregroundStyle(.secondary)

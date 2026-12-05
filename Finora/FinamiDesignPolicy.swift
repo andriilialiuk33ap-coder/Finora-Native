@@ -25,6 +25,10 @@ enum FinamiDesignPolicy {
         default: return "Ivory Ledger"
         }
     }
+    // Account-level summaries are independent; global/individual privacy is checked separately.
+    static func masksAccountType(credit: Bool, hideOwn: Bool?, hideCredit: Bool?) -> Bool {
+        credit ? hideCredit == true : hideOwn == true
+    }
     static let layouts = ["grid", "list", "cards"]
     static let dashboards = ["compact", "premium", "analytics"]
     static let accents = ["gold", "blue", "emerald", "rose", "violet", "silver", "red", "cyan"]
@@ -325,12 +329,12 @@ extension FinamiDesignPolicy {
         guard rounded > 0 else { return nil }
         return NSDecimalNumber(decimal: rounded).stringValue.replacingOccurrences(of: ".", with: ",")
     }
-    static let reportBlocks = ["flow", "comparison", "chart", "categories", "accounts", "months", "review"]
-    static func reportBlockTitle(_ key: String) -> String { ["flow":"Підсумок", "comparison":"Порівняння", "chart":"Динаміка", "categories":"Категорії", "accounts":"Рахунки", "months":"Періоди", "review":"Якість обліку"][key] ?? key }
+    static let reportBlocks = ["flow", "comparison", "chart", "categories", "accounts"]
+    static func reportBlockTitle(_ key: String) -> String { ["flow":"Доходи та витрати", "comparison":"Порівняння", "chart":"Динаміка", "categories":"Категорії", "accounts":"Рахунки", "months":"Періоди", "review":"Якість обліку"][key] ?? key }
 }
 extension AppearancePreferences {
     var designOrderedReportBlocks: [String] {
-        let standard = FinamiDesignPolicy.activeDesigns.contains(design ?? "") ? ["categories", "chart", "flow", "comparison", "accounts", "months", "review"] : FinamiDesignPolicy.reportBlocks
+        let standard = FinamiDesignPolicy.activeDesigns.contains(design ?? "") ? ["categories", "chart", "flow", "comparison", "accounts"] : FinamiDesignPolicy.reportBlocks
         var seen = Set<String>(); return ((designReportOrder ?? []) + standard).filter { FinamiDesignPolicy.reportBlocks.contains($0) && seen.insert($0).inserted }
     }
     func designReportStyle(_ block: String) -> String { FinamiDesignPolicy.validatedStyle(designReportBlockStyles?[block], component: "reports") ?? designStyle(for: "reports") ?? "original" }

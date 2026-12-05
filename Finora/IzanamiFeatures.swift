@@ -171,43 +171,19 @@ struct AppearanceView: View {
             Section {
                 FinamiDesignGallery(chosen: $studioChosen, pro: $studioPro)
             }
-            Section { NavigationLink { FinamiAccountVisibilityView() } label: { Label("Які рахунки показувати", systemImage: "eye") }.accessibilityIdentifier("qa.design.accounts") }
-
-            Section {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Додаткові стилі").font(.headline).accessibilityAddTraits(.isHeader)
-                    Text("Тонке налаштування поверх обраного дизайну: головна, картки, акцент, режим, шрифт і щільність. Можна нічого не змінювати.").font(.caption).foregroundStyle(.secondary)
-                }.accessibilityElement(children: .combine).accessibilityIdentifier("qa.design.styles")
-            }
-            Section("Головний екран") {
-                Picker("Головна",selection:Binding(get:{s.db.preferences?.simpleHome == true},set:{v in s.changeAppearance{$0.simpleHome=v}})) {
-                    Text("Поточна").tag(false)
-                    Text("Спрощена").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("qa.home.layout")
-                Text(ownHome ? "«Спрощена» замінює головну цього дизайну. Його кольори й док залишаються." : "Перемикач змінює тільки структуру головної. Фінансові дані, приватність і блоки не перезаписуються.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                NavigationLink("Налаштувати поточні блоки") { DashboardSettings() }
-            }
-
-            Section("Картки та приватність") {
-                FinamiAppearancePicker(kind: .template)
-                Toggle("Приховувати суми",isOn:Binding(get:{s.privateAmounts},set:{binding(\.hideAmounts).wrappedValue=$0}))
-                Toggle("Показувати доходи",isOn:Binding(get:{s.db.preferences?.showIncome ?? false},set:{binding(\.showIncome).wrappedValue=$0}))
-                Toggle("Показувати витрати",isOn:Binding(get:{s.db.preferences?.showExpenses ?? true},set:{binding(\.showExpenses).wrappedValue=$0}))
-                Toggle("Без діаграм на огляді",isOn:Binding(get:{s.db.preferences?.noCharts ?? true},set:{binding(\.noCharts).wrappedValue=$0}))
-            }
-
-            Section("Акцент") {
+            Section("Кольорові стилі") {
                 FinamiAccentPicker()
+            }
+            Section("Додатково") {
+                NavigationLink("Розширені параметри та мої пресети") { FinamiDesignLab() }
+                NavigationLink("Приватність сум") { FinamiHiddenAmountsView() }
             }
 
             Section("Інтерфейс") {
                 Button("Відновити вигляд за макетом") { s.changeAppearance { $0.applyStudioBlueprint(FinamiDesignPolicy.currentDesign($0.design)) } }
                     .accessibilityIdentifier("qa.design.resetAppearance")
                 Text("Відновлює кольори, шрифт, тему, картки й відступи. Приховування сум, блоки та фінансові дані не змінюються.").font(.caption).foregroundStyle(.secondary)
+                FinamiAppearancePicker(kind: .template)
                 FinamiAppearancePicker(kind: .mode)
                 FinamiAppearancePicker(kind: .font)
                 Toggle("Великі іконки", isOn: binding(\.largeIcons))
@@ -215,22 +191,7 @@ struct AppearanceView: View {
                 Toggle("Кольорові акценти", isOn: Binding(get:{s.db.preferences?.colorfulDashboard ?? true},set:{binding(\.colorfulDashboard).wrappedValue=$0}))
             }
 
-            Section("Додатково") {
-                NavigationLink("Розширені параметри та мої пресети") { FinamiDesignLab() }
-            }
-            Section("Щільність та платежі") {
-                Picker("Вигляд рахунків",selection:Binding(get:{(s.db.preferences ?? .init()).finamiLayout},set:{v in s.changeAppearance { $0.designLayout = v; $0.modernAccountGrid = v == "grid" }})) {
-                    Text("Сітка").tag("grid"); Text("Список").tag("list"); Text("Картки").tag("cards")
-                }.accessibilityIdentifier("qa.design.accountLayout")
-                Toggle("Щільніші відступи",isOn:Binding(get:{s.db.preferences?.modernCompactSpacing ?? true},set:{binding(\.modernCompactSpacing).wrappedValue=$0}))
-                Picker("Іконки платежів",selection:Binding(get:{s.db.preferences?.modernPaymentIcons ?? "black"},set:{binding(\.modernPaymentIcons).wrappedValue=$0})) {
-                    Text("Чорні · золото").tag("black")
-                    Text("Кольорові").tag("color")
-                }
-                Toggle("Загальна сума кредиту",isOn:Binding(get:{s.db.preferences?.modernPaymentTotal ?? true},set:{binding(\.modernPaymentTotal).wrappedValue=$0}))
-                Toggle("Щомісячний платіж",isOn:Binding(get:{s.db.preferences?.modernPaymentMonthly ?? true},set:{binding(\.modernPaymentMonthly).wrappedValue=$0}))
-                Toggle("Залишок боргу в платежах",isOn:Binding(get:{s.db.preferences?.modernPaymentRemaining ?? false},set:{binding(\.modernPaymentRemaining).wrappedValue=$0}))
-            }
+
         }
         .accessibilityIdentifier("qa.design.settings")
         .scrollContentBackground(.hidden)
@@ -381,6 +342,9 @@ struct DashboardSettings: View {
     func modify(_ id: String, _ action: (inout DashboardItem)->Void) { s.change { d in var all = DashboardItem.merged(d.dashboard); if let i = all.firstIndex(where: { $0.id == id }) { action(&all[i]) }; d.dashboard = all } }
     var body: some View {
         FinamiList {
+            Picker("Вигляд головної", selection: Binding(get: { s.db.preferences?.simpleHome == true }, set: { v in s.changeAppearance { $0.simpleHome = v } })) {
+                Text("Поточна").tag(false); Text("Спрощена").tag(true)
+            }.pickerStyle(.segmented).accessibilityIdentifier("qa.home.layout")
             NavigationLink("Мої конфігурації головної") { FinamiDashboardPresetsView() }
             NavigationLink("Змінити порядок видимих блоків") { FinamiOrderEditor(target: .dashboard, closeButton: false) }
             Toggle("Швидкі дії на головній", isOn: Binding(get: { s.db.preferences?.qualityQuickActions != false }, set: { value in s.changeAppearance { $0.qualityQuickActions = value } }))

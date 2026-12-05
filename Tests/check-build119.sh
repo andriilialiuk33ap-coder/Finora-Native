@@ -211,6 +211,25 @@ var changedArchive = archived
 changedArchive.removedInstallments![0].paid = 5
 check(reason(restore, changedArchive) == .changed, "and only as it was shown")
 
+// B137: permanent deletion of an archived installment preserves every financial record.
+var paidArchive = done
+check(finamiRemoveInstallment("loan", from: &paidArchive), "B137 archive a contract with a real payment")
+let archivedContract = paidArchive.removedInstallments![0]
+let purge = FinamiCommand.purgeInstallment(archivedContract)
+let purged = result(purge, paidArchive)!
+let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+check(purged.removedInstallments!.isEmpty && purged.obligations == paidArchive.obligations, "B137 removes only archived contract")
+check(purged.operations == paidArchive.operations && purged.accounts == paidArchive.accounts, "B137 keeps operations and accounts unchanged")
+let retainedHistory = try encoder.encode(purged.paidRecords) == encoder.encode(paidArchive.paidRecords)
+check(retainedHistory, "B137 preserves paid records byte for byte")
+check(finamiPaymentIntegrityIssues(operations: purged.operations, accounts: purged.accounts, records: purged.paidRecords ?? []).isEmpty, "B137 preserves payment link integrity")
+check(result(purge, purged) == nil && result(purge, done) == nil, "B137 cannot delete twice or delete an active contract")
+var stale = paidArchive; stale.removedInstallments![0].name += " changed"
+check(reason(purge, stale) == .changed, "B137 rejects stale confirmation")
+var fullyPaidArchive = paidArchive; fullyPaidArchive.removedInstallments![0].paid = archivedContract.target
+check(result(.purgeInstallment(fullyPaidArchive.removedInstallments![0]), fullyPaidArchive)?.removedInstallments?.isEmpty == true, "B137 allows fully paid archive deletion")
+check(finamiUndoablePayment(pay.id, in: purged) == nil, "B137 no undo of a permanently deleted schedule")
+
 // Balances. Operations that were saved before the command belong to the calculation.
 var spent = base
 spent.operations.append(Operation(id: "spent", kind: .expense, amount: 7_000, date: paid, account: "card"))

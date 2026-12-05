@@ -178,7 +178,8 @@ struct FinamiDesignGallery: View {
     }
     @ViewBuilder private var information: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(shown.title).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
+            Text("Активний стиль: " + current.title).font(.headline).fixedSize(horizontal: false, vertical: true)
+            if shown != current { Text("Обрано: " + shown.title).font(.subheadline.weight(.semibold)) }
             Label(shown == current ? "Використовується зараз" : shown.scheme == .dark ? "Темний" : "Світлий", systemImage: shown == current ? "checkmark.circle.fill" : shown.scheme == .dark ? "moon.stars" : "sun.max")
                 .font(.caption.weight(.medium)).foregroundStyle(.secondary)
             Text(caption(shown)).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -210,15 +211,9 @@ struct FinamiDesignGallery: View {
         VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Студія дизайну").font(.title3.bold())
-                Text("Мініатюри — схеми, не скриншоти. «Застосувати» відновить стандартні кольори, форму та стиль обраного дизайну. Видимість блоків і фінансові дані не змінюються.").font(.caption).foregroundStyle(.secondary)
+                Text("Мініатюри — схеми стандартних макетів, не скриншоти з твоїми даними. «Застосувати» відновить стандартні кольори, форму та стиль обраного дизайну. Видимість блоків і фінансові дані не змінюються.").font(.caption).foregroundStyle(.secondary)
             }
-            Group {
-                if typeSize.isAccessibilitySize {
-                    VStack(alignment: .leading, spacing: 16) { FinamiDesignThumbnail(design: shown, width: 150).frame(maxWidth: .infinity); information }
-                } else {
-                    HStack(alignment: .center, spacing: 18) { FinamiDesignThumbnail(design: shown, width: 150); information }
-                }
-            }
+            information
             VStack(alignment: .leading, spacing: 10) {
                 Text("1. Finami Clarity").font(.headline).accessibilityAddTraits(.isHeader)
                 Text("Тихий преміальний інтерфейс").font(.caption).foregroundStyle(.secondary)

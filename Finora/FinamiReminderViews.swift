@@ -1,5 +1,6 @@
 import SwiftUI
 import UserNotifications
+import UIKit
 
 @MainActor enum ReminderScheduler {
     private static func requestIDs(_ request: String) -> [String] {
@@ -80,6 +81,15 @@ import UserNotifications
         // A calendar recurrence starts at its next matching occurrence, not necessarily at the selected future date.
         return UNCalendarNotificationTrigger(dateMatching: Calendar.current.dateComponents(fields, from: r.date), repeats: r.recurrence != .once)
     }
+    /// The same calendar triggers as the actual scheduler, including short months.
+    static func nextDate(_ reminder: PersonalReminder, now: Date = Date()) -> Date? {
+        guard finamiReminderNotifies(reminder, now: now) else { return nil }
+        let main = trigger(reminder).nextTriggerDate()
+        let extra = shortMonths(reminder, now: now).compactMap {
+            UNCalendarNotificationTrigger(dateMatching: $0.date, repeats: $0.repeats).nextTriggerDate()
+        }
+        return ([main].compactMap { $0 } + extra).filter { $0 > now }.min()
+    }
     private static func allow(asking: Bool) async throws {
         let center = UNUserNotificationCenter.current()
         if asking {
@@ -156,17 +166,95 @@ import UserNotifications
 }
 struct ReminderList: View {
     @EnvironmentObject var s: Store
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var authorization: UNAuthorizationStatus?
+    @State private var scheduled: Set<String> = []
+    @State private var reminderToDelete: PersonalReminder?
+    @State private var confirmDelete = false
+    @State private var calendarMode = false
+    @State private var calendarDay = Date()
+    private var records: [PersonalReminder] { s.db.reminders ?? [] }
+    private var active: [PersonalReminder] {
+        let now = Date()
+        return records.filter { finamiReminderNotifies($0, now: now) }.map { ($0, ReminderScheduler.nextDate($0, now: now)) }
+            .sorted { ($0.1 ?? .distantFuture) == ($1.1 ?? .distantFuture) ? $0.0.id < $1.0.id : ($0.1 ?? .distantFuture) < ($1.1 ?? .distantFuture) }.map { $0.0 }
+    }
+    private var inactive: [PersonalReminder] {
+        let now = Date()
+        return records.filter { !finamiReminderNotifies($0, now: now) }.sorted { $0.date > $1.date }
+    }
+    private func refreshStatus() async {
+        let center = UNUserNotificationCenter.current()
+        authorization = await center.notificationSettings().authorizationStatus
+        scheduled = Set(await center.pendingNotificationRequests().compactMap { finamiReminderID(request: $0.identifier) })
+    }
+    private func reminderRow(_ r: PersonalReminder) -> some View {
+        NavigationLink { ReminderEditor(.saved(r)) } label: {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: r.enabled ? "bell.fill" : "bell.slash").foregroundStyle(r.enabled ? Color.accentColor : Color.secondary).frame(width: 28, height: 32)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(r.title).font(.headline).fixedSize(horizontal: false, vertical: true)
+                    Text((ReminderScheduler.nextDate(r) ?? r.date).formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA"))))
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    Text(r.recurrence.rawValue + (r.hideDetails ? " · Деталі приховано у сповіщенні" : "")).font(.caption).foregroundStyle(.secondary)
+                    if !r.enabled { Text("Вимкнено").font(.caption).foregroundStyle(.secondary) }
+                    else if !finamiReminderNotifies(r, now: Date()) { Text("Дата минула").font(.caption).foregroundStyle(.secondary) }
+                    else if authorization != nil && !scheduled.contains(r.id) { Text("Не знайдено у сповіщеннях під час останньої перевірки").font(.caption).foregroundStyle(.orange) }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }.frame(minHeight: 44, alignment: .leading)
+        }.swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button(role: .destructive) { reminderToDelete = r; confirmDelete = true } label: { Label("Видалити", systemImage: "trash") }
+        }
+    }
     var body: some View {
         FinamiList {
-            ForEach((s.db.reminders ?? []).sorted{$0.date < $1.date}) { r in
-                NavigationLink { ReminderEditor(.saved(r)) } label: { VStack(alignment: .leading) { IzanamiLabel(title: r.title, icon: r.enabled ? "bell.fill" : "bell.slash", color: .red); Text(r.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA"))) + " · " + r.recurrence.rawValue).font(.caption).foregroundStyle(.secondary) } }
-            }.onDelete { offsets in let sorted = (s.db.reminders ?? []).sorted{$0.date < $1.date}; s.perform(.removeReminders(offsets.map{sorted[$0]})) }
-            NavigationLink { ReminderEditor(.new(PersonalReminder(date: Date().addingTimeInterval(3600)))) } label: { Label("Нове нагадування", systemImage: "plus.circle.fill") }.accessibilityIdentifier("qa.reminders.add")
-            if (s.db.reminders ?? []).contains(where: { finamiReminderNotifies($0, now: Date()) }) {
-                Button { s.activateReminders() } label: { Label("Встановити сповіщення на цьому iPhone", systemImage: "bell.badge") }.accessibilityIdentifier("qa.reminders.activate")
+            Section {
+                NavigationLink { ReminderEditor(.new(PersonalReminder(date: Date().addingTimeInterval(3600)))) } label: {
+                    Label("Нове нагадування", systemImage: "plus.circle.fill").font(.headline).frame(minHeight: 44)
+                }.accessibilityIdentifier("qa.reminders.add")
+                if records.isEmpty { Text("Додай нагадування про оплату, підписку або іншу важливу подію.").font(.subheadline).foregroundStyle(.secondary) }
             }
-            Text("Нагадування локальні. Після відновлення бази на іншому iPhone натисни кнопку вище або збережи потрібні нагадування повторно. Якщо сповіщення працюють і на старому пристрої, вони надходитимуть на обидва.").font(.caption)
+            Section {
+                Picker("Вигляд", selection: $calendarMode) { Text("Список").tag(false); Text("Календар").tag(true) }.pickerStyle(.segmented)
+                if calendarMode {
+                    DatePicker("Дата", selection: $calendarDay, displayedComponents: .date).datePickerStyle(.graphical).environment(\.locale, Locale(identifier: "uk_UA"))
+                    NavigationLink { ReminderEditor(.new(PersonalReminder(date: max(calendarDay, Date().addingTimeInterval(3600))))) } label: { Label("Додати нагадування на дату", systemImage: "plus.circle") }
+                    Text("Календар показує найближче сповіщення кожного активного нагадування.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if calendarMode {
+                let matches = active.filter { r in ReminderScheduler.nextDate(r).map { Calendar.current.isDate($0, inSameDayAs: calendarDay) } ?? false }
+                Section("На обрану дату") {
+                    if matches.isEmpty { Text("Немає найближчих сповіщень на цю дату").foregroundStyle(.secondary) }
+                    ForEach(matches) { reminderRow($0) }
+                }
+            } else if !active.isEmpty {
+                Section("Майбутні · \(active.count)") { ForEach(active) { reminderRow($0) } }
+            }
+            if !calendarMode && !inactive.isEmpty {
+                Section("Вимкнені та минулі · \(inactive.count)") { ForEach(inactive) { reminderRow($0) } }
+            }
+            Section("Сповіщення iPhone") {
+                if authorization == .denied {
+                    Text("Сповіщення заборонено. Дозволь їх у налаштуваннях iPhone.").foregroundStyle(.orange)
+                    Button("Відкрити налаштування") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    }
+                } else if authorization == .notDetermined { Text("Дозвіл буде запитано під час збереження активного нагадування.").font(.caption) }
+                if !active.isEmpty {
+                    Button { s.activateReminders() } label: { Label("Встановити сповіщення на цьому iPhone", systemImage: "bell.badge") }.accessibilityIdentifier("qa.reminders.activate")
+                }
+                Button("Оновити стан сповіщень") { Task { await refreshStatus() } }
+                Text("Нагадування локальні. Після відновлення бази на іншому iPhone встанови сповіщення на ньому. Якщо вони активні й на старому пристрої, надходитимуть на обидва.").font(.caption).foregroundStyle(.secondary)
+            }
         }.finamiPage().navigationTitle("Нагадування")
+            .task(id: records) { await refreshStatus() }
+            .onChange(of: scenePhase) { phase in if phase == .active { Task { await refreshStatus() } } }
+            .refreshable { await refreshStatus() }
+            .confirmationDialog("Видалити нагадування?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("Видалити", role: .destructive) { if let reminderToDelete { s.perform(.removeReminders([reminderToDelete])) }; reminderToDelete = nil }
+                Button("Скасувати", role: .cancel) { reminderToDelete = nil }
+            }
     }
 }
 struct ReminderEditor: View {
@@ -203,13 +291,23 @@ struct ReminderEditor: View {
     }
     var body: some View {
         FinamiForm {
-            TextField("Назва", text: $r.title)
-            Toggle("Увімкнено", isOn: $r.enabled)
-            DatePicker("Дата та час", selection: $r.date, displayedComponents: [.date,.hourAndMinute])
-            Picker("Повторення", selection: $r.recurrence) { ForEach(ReminderRepeat.allCases, id: \.self){Text($0.rawValue).tag($0)} }
-            if r.recurrence != .once { Text("Повторення починається з найближчого відповідного дня й часу; для конкретної майбутньої дати обери «Один раз».").font(.caption) }
-            Toggle("Приховувати деталі", isOn: $r.hideDetails)
-            Button("Зберегти нагадування", action: save).disabled(r.title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+            Section("Нагадування") {
+                TextField("Назва", text: $r.title)
+                Toggle("Увімкнено", isOn: $r.enabled).accessibilityIdentifier("qa.reminders.enabled")
+            }
+            Section("Розклад") {
+                DatePicker("Дата та час", selection: $r.date, displayedComponents: [.date,.hourAndMinute])
+                Picker("Повторення", selection: $r.recurrence) { ForEach(ReminderRepeat.allCases, id: \.self){Text($0.rawValue).tag($0)} }
+                if r.enabled && !finamiReminderNotifies(r, now: Date()) { Text("Вибери майбутню дату й час або вимкни нагадування.").font(.caption).foregroundStyle(.orange) }
+                if r.recurrence != .once { Text("Повторення починається з найближчого відповідного дня й часу; для конкретної майбутньої дати обери «Один раз».").font(.caption) }
+            }
+            Section("Приватність") {
+                Toggle("Приховувати деталі", isOn: $r.hideDetails)
+                Text("На заблокованому екрані не буде назви нагадування.").font(.caption).foregroundStyle(.secondary)
+            }
+            Button("Зберегти нагадування", action: save)
+                .accessibilityIdentifier("qa.reminders.save")
+                .disabled(r.title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || (r.enabled && !finamiReminderNotifies(r, now: Date())))
         }.disabled(busy).finamiPage().navigationTitle("Нагадування")
             .finamiEditor(r, saving: busy, pushed: true) { dismiss() }
     }

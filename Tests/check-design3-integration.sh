@@ -17,7 +17,7 @@ check(!p.designShowsUpcoming("amount") && p.designShowsUpcoming("date") && !p.de
 p.setDesignChart("Donut",block:"categories");p.setDesignChart("Heatmap",block:"periods");p.setDesignChart("Donut",block:"flow")
 check(p.designChart("categories")=="Donut" && p.designChart("periods")=="Heatmap" && p.designChart("flow")=="None","chart compatibility")
 p.designReportOrder=["review","review","invalid","flow"]
-check(p.designOrderedReportBlocks.first=="review" && Set(p.designOrderedReportBlocks)==Set(FinamiDesignPolicy.reportBlocks) && p.designOrderedReportBlocks.count==7,"report block order normalized")
+check(p.designOrderedReportBlocks.first=="flow" && Set(p.designOrderedReportBlocks)==Set(FinamiDesignPolicy.reportBlocks) && p.designOrderedReportBlocks.count==5,"report block order normalized")
 p.setDesignReportStyle("financePro",block:"categories");p.setDesignReportStyle("invalid",block:"categories")
 check(p.designReportStyle("categories")=="financePro" && p.designReportStyle("flow")==p.designStyle(for:"reports"),"report style override independent")
 p.setDesignSize("L",for:"report.categories");p.designHiddenSubscriptions=["s1"];p.designCalendarListCollapsed=true;p.designEditorKeyboard=true;p.designEditorConfirm=true

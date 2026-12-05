@@ -1,3 +1,18 @@
+# Build 137 — archive and budget reconciliation candidate
+
+- Permanently remove archived installments, including paid contracts, by a conflict-checked command with a forced snapshot. Preserve bank operations, accounts and all paid records; undo of the removed schedule is no longer possible.
+- Split actual net spending from future-dated journal entries for overall and category budgets; keep scheduled-only payments in the cash-flow forecast. Clarify actual net income vs forecast of own funds.
+- Add archive/payment-history safety regressions and exact minor-unit budget and forecast examples. Builds on all B136 changes. Xcode and visual verification are still required.
+
+# Build 136 — privacy, reporting and navigation candidate
+
+- Keep own/credit display switches independent for account details and history; retain global and individual privacy rules. Existing ledger values unchanged.
+- Reports: rename net to income minus net expense, choose another month/year, compare identical periods correctly, remove timeline and quality sections, one category list, Ukrainian total label. Keep previous-period and elapsed-day semantics.
+- Studio gallery: compact active/selected status, eight existing designs in two groups; relocate home and account layout controls, simplify appearance settings, keep presets. Add explicit enable-standard-indicators action preserving hidden amount settings. Home card grid reserves consistent text rows.
+- Reminders: direct add/list/next occurrences on Studio home, calendar filter for next actual scheduled occurrence, retain native scheduler and save commands.
+- Menu: top build/version and Design entry, consolidated reconciliation, category limits, health explanation and help links. Payment calendar access; default income categories can be restored without overwriting custom ones. Budget progress/remainder presentation. Permanent removal allowed only for archived installments without payment records, with confirmation and snapshot.
+- Candidate; not compiled with Xcode or visually verified on iOS. Full redesign and cash forecast verification against the user's live data remain open. B135 capture files unchanged.
+
 # Build 135 — Apple Pay and bank capture recovery (test candidate)
 
 - Preserve the existing numeric App Intents and all parameter identifiers. The reliable text action accepts an optional declared currency, including bare numbers when the currency is supplied, and a strictly anchored amount label. Currency embedded in the amount takes precedence; ambiguous, zero, missing and foreign amounts still require review. No guessing the debited amount or relaxing the general bank parser.

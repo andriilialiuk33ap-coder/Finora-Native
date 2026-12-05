@@ -32,6 +32,25 @@ struct FinamiDailyLimit: Equatable {
     var elapsedFraction: Double { min(1, max(0, Double(day) / Double(days))) }
 }
 
+/// Current month budget: signed net expenses already incurred, and separately recorded future expenses.
+/// Categories use the same expenseGroup (including fees and linked refunds) as financial reports.
+struct FinamiBudgetUsage: Equatable {
+    let actual: Int64
+    let planned: Int64
+    var reserved: Int64 { max(0, planned) }
+    func remaining(limit: Int64) -> Int64 { limit - actual }
+    func remainingAfterPlanned(limit: Int64) -> Int64 { limit - actual - reserved }
+    static func calculate(_ operations: [Operation], now: Date, category: String? = nil, calendar: Calendar = .current) -> Self {
+        guard let month = calendar.dateInterval(of: .month, for: now),
+              let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) else { return .init(actual: 0, planned: 0) }
+        var actual: Int64 = 0, planned: Int64 = 0
+        for row in operations where row.date >= month.start && row.date < month.end && (category == nil || row.expenseGroup == category) {
+            if row.date < tomorrow { actual += row.expenseValue } else { planned += row.expenseValue }
+        }
+        return .init(actual: actual, planned: planned)
+    }
+}
+
 /// Money already spent, operations with a later date and ordinary future spending are kept apart.
 struct FinamiSpendingForecast: Equatable {
     enum Basis: Equatable { case weekdays, days, month }

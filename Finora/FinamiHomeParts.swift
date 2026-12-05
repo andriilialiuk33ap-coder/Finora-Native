@@ -573,8 +573,7 @@ struct FinamiNewHome: View {
         .sheet(item: $edit) { OpEditor($0) }
         .sheet(item: $payment) { FinamiPaymentDetails(payment: $0).environment(\.finamiMask, s.paymentMasked($0.id)) }
         .sheet(item: $account) { account in
-            let hidden = s.accountMasked(account.id) || s.db.preferences?.accountsHideOwn == true || s.db.preferences?.accountsHideCredit == true
-            FinamiConceptAccountDetails(account: account, date: today, masked: hidden)
+            FinamiConceptAccountDetails(account: account, date: today, masked: false)
         }
     }
 }

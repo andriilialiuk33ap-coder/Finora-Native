@@ -145,7 +145,7 @@ struct FinamiHomeAccountCard: View {
         guard onAccountsScreen else { return false }
         if field == "own" { return s.db.preferences?.accountsHideOwn == true }
         if field == "credit" { return s.db.preferences?.accountsHideCredit == true }
-        return s.db.preferences?.accountsHideOwn == true || s.db.preferences?.accountsHideCredit == true
+        return FinamiDesignPolicy.masksAccountType(credit: a.isCredit, hideOwn: s.db.preferences?.accountsHideOwn, hideCredit: s.db.preferences?.accountsHideCredit)
     }
     private func amount(_ n: Int64, _ a: Account, field: String? = nil) -> String { isMasked(a, field: field) ? "****" : currencyMoney(n, a.code) }
     private func start(_ kind: Kind, _ a: Account) { route = .operation(Operation(kind: kind, category: "Без категорії", account: a.id, entryCurrency: a.code)) }
@@ -620,7 +620,7 @@ struct FinamiCompactAccountsGrid: View {
                 ScrollView {
                     VStack(spacing: 16) {
                         FinamiHomeAccountCard(accountID:a.id,date:date,fallbackTint:.teal,mode:mode,onAccountsScreen:onAccountsScreen,template:template)
-                        FinamiInlineAccountHistory(accountID: a.id, blockMasked: masked || (onAccountsScreen && (s.db.preferences?.accountsHideOwn == true || s.db.preferences?.accountsHideCredit == true)))
+                        FinamiInlineAccountHistory(accountID: a.id, blockMasked: masked || (onAccountsScreen && (FinamiDesignPolicy.masksAccountType(credit: a.isCredit, hideOwn: s.db.preferences?.accountsHideOwn, hideCredit: s.db.preferences?.accountsHideCredit))))
                     }.environment(\.finamiMask,masked).padding()
                 }.finamiPage().navigationTitle("Деталі рахунку").toolbar { ToolbarItem(placement:.confirmationAction) { Button("Готово") { selected=nil } } }
             }

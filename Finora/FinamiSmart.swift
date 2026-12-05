@@ -192,7 +192,7 @@ struct FinamiReconciliation: View {
     var body: some View {
         FinamiList {
             Section {
-                NavigationLink("Ввести контрольний баланс банку") { FinamiBalanceView(initialMode:"anchor") }
+                NavigationLink("Ввести контрольний баланс банку") { FinamiBalanceView(initialMode:"anchor") }.accessibilityIdentifier("qa.reconcile.manual")
                 NavigationLink("Перенести записи або об’єднати обмін") { FinamiBalanceView() }
                 NavigationLink("Перевірити схожі операції") { FinamiNextReviewView() }
                 NavigationLink("Вхідні банківські події (\(s.capturePending.count))") { FinamiReportReviewList(ids: [], account: nil, maskAmounts: s.privateAmounts, inboxOnly: true) }

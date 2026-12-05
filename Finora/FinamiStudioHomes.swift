@@ -22,15 +22,20 @@ struct FinamiStudioAccountRow: View {
     private var amount: some View {
         VStack(alignment: .trailing, spacing: 3) {
             if let figure {
-                Text(figure.hidden ? "••••" : finamiShortMoney(figure.amount, account.code)).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.7)
-                Text(figure.title).font(.caption2).foregroundStyle(.secondary)
+                Text(figure.hidden ? "••••" : finamiShortMoney(figure.amount, account.code)).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.85)
+                Text(figure.title).font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             if typeSize.isAccessibilitySize || variant == "auroraCard" { VStack(alignment: .leading, spacing: 6) { identity; amount } }
-            else { HStack(spacing: 8) { identity; amount.layoutPriority(1); Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary) } }
+            else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { identity; amount.layoutPriority(2); Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary) }
+                    VStack(alignment: .leading, spacing: 6) { identity; amount.frame(maxWidth: .infinity, alignment: .leading) }
+                }
+            }
             if variant == "creditRing", s.db.preferences?.noCharts == false, let figure, !figure.hidden, account.isCredit,
                s.db.preferences?.accountsHideCredit != true, !s.aggregatesMasked,
                let fraction = FinamiDesignPolicy.creditFraction(used: s.debt(account), limit: account.limit, masked: false) {
@@ -44,6 +49,7 @@ private struct FinamiStudioCard<Content: View>: View {
     @EnvironmentObject private var s: Store
     let palette: FinamiHomePalette
     var filled = false
+    var equalHeight = false
     @ViewBuilder var content: () -> Content
     private var preferences: AppearancePreferences { s.db.preferences ?? .init() }
     private var design: FinamiDesign { FinamiDesign(rawValue: preferences.design ?? "Ivory Ledger") ?? .ivoryLedger }
@@ -52,7 +58,7 @@ private struct FinamiStudioCard<Content: View>: View {
         let compact = preferences.modernCompactSpacing != false
         let custom = (preferences.cardTemplate ?? "За дизайном") != "За дизайном"
         let inner = VStack(alignment: .leading, spacing: compact ? 6 : 10, content: content)
-            .padding(compact ? 10 : 14).frame(maxWidth: .infinity, alignment: .leading)
+            .padding(compact ? 10 : 14).frame(maxWidth: .infinity, maxHeight: equalHeight ? .infinity : nil, alignment: .topLeading)
         if custom {
             inner.foregroundStyle(palette.ink).modifier(FinamiCardStyle(tint: palette.fill(0).color))
         } else {
@@ -112,7 +118,7 @@ struct FinamiStudioHome: View {
     private func hidden(_ kind: DashboardKind) -> Bool { privateTotals || items.contains { $0.kind == kind && $0.hideAmounts == true } }
     private var month: FinamiHomeMonth? { FinamiHomeMonth(today) }
     private var actual: [Operation] { guard let month else { return [] }; return s.month(today).filter { $0.date < month.tomorrow } }
-    private var customKinds: Set<DashboardKind> { [.ownFunds, .cashflow, .forecast, .budget, .accounts, .recent, .obligations, .review] }
+    private var customKinds: Set<DashboardKind> { [.ownFunds, .cashflow, .forecast, .budget, .accounts, .recent, .obligations, .review, .reminders] }
     private func customizesPayment(_ item: DashboardItem) -> Bool {
         item.kind == .obligations && (item.showPaymentNames != nil || item.showPaymentDate != nil || item.showPaymentTotal != nil || item.showPaymentImage != nil || item.showPaymentRemaining != nil || s.db.preferences?.designUpcomingFields != nil || s.db.preferences?.designUpcomingCount != nil)
     }
@@ -197,6 +203,18 @@ struct FinamiStudioHome: View {
             }
         }
     }
+    private func enableStudioIndicators() {
+        let kinds: Set<DashboardKind> = [.ownFunds, .cashflow, .budget, .forecast, .accounts, .obligations, .recent, .reminders]
+        s.change { d in
+            var blocks = DashboardItem.merged(d.dashboard)
+            for index in blocks.indices where kinds.contains(blocks[index].kind) { blocks[index].enabled = true }
+            d.dashboard = blocks
+            var preferences = d.preferences ?? .init()
+            let ids = Set(blocks.filter { kinds.contains($0.kind) }.map(\.id))
+            preferences.collapsedDashboard = (preferences.collapsedDashboard ?? []).filter { !ids.contains($0) }
+            d.preferences = preferences
+        }
+    }
     // A missing/disabled block is not permission to expose its balance. Offer the existing editor instead.
     @ViewBuilder private func introduction(_ p: FinamiHomePalette) -> some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -207,6 +225,8 @@ struct FinamiStudioHome: View {
                 NavigationLink { DashboardSettings() } label: {
                     Label("Налаштувати показники", systemImage: "slider.horizontal.3").font(.subheadline).foregroundStyle(accent).frame(minHeight: 44)
                 }.buttonStyle(.plain).accessibilityIdentifier("qa.studio.configure")
+                Button("Увімкнути основні показники") { enableStudioIndicators() }.font(.subheadline.weight(.medium)).frame(minHeight: 44).accessibilityIdentifier("qa.studio.enableIndicators")
+                Text("Вмикає блоки без зміни прихованих сум або фінансових даних.").font(.caption).foregroundStyle(p.muted)
             }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
     }
@@ -324,13 +344,14 @@ struct FinamiStudioHome: View {
     private func accountLine(_ item: Account, _ p: FinamiHomePalette) -> some View {
         Button { account = item } label: { FinamiConceptAccountRow(account: item, design: design, masked: hidden(.accounts), compact: false) }.buttonStyle(.plain)
     }
-    private func cardTile(_ item: Account, _ p: FinamiHomePalette) -> some View {
+    private func cardTile(_ item: Account, _ p: FinamiHomePalette, equalHeight: Bool = false) -> some View {
         Button { account = item } label: {
-            FinamiStudioCard(palette: p, filled: design == .metroGlass) {
+            FinamiStudioCard(palette: p, filled: design == .metroGlass, equalHeight: equalHeight) {
                 FinamiBrandTile(name: item.bankName ?? item.name, icon: "creditcard", tint: accent, side: 30, banksOnly: true)
-                Text(item.name).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                Text(item.name).font(.subheadline.weight(.semibold)).lineLimit(2, reservesSpace: true)
                 if let mask = item.lastFour { Text("•••• " + mask).font(.caption).monospacedDigit() }
-                if let figure = s.accountFigure(item, masked: hidden(.accounts)) { moneyText(figure.hidden ? "••••" : finamiShortMoney(figure.amount, item.code)); Text(figure.title).font(.caption2) }
+                else { Text(" ").font(.caption).accessibilityHidden(true) }
+                if let figure = s.accountFigure(item, masked: hidden(.accounts)) { moneyText(figure.hidden ? "••••" : finamiShortMoney(figure.amount, item.code)); Text(figure.title).font(.caption2).lineLimit(2, reservesSpace: true) }
             }.contentShape(Rectangle())
         }.buttonStyle(.plain)
     }
@@ -342,7 +363,15 @@ struct FinamiStudioHome: View {
             else if carousel && !typeSize.isAccessibilitySize {
                 ScrollView(.horizontal, showsIndicators: false) { HStack(alignment: .top, spacing: 8) { ForEach(rows) { item in cardTile(item,p).frame(width: 190) } } }
             } else if grid && !typeSize.isAccessibilitySize {
-                LazyVGrid(columns: columns, spacing: 8) { ForEach(rows) { cardTile($0,p) } }
+                VStack(spacing: 8) {
+                    ForEach(Array(stride(from: 0, to: rows.count, by: 2)), id: \.self) { i in
+                        HStack(alignment: .top, spacing: 8) {
+                            cardTile(rows[i], p, equalHeight: true).frame(maxWidth: .infinity)
+                            if i + 1 < rows.count { cardTile(rows[i + 1], p, equalHeight: true).frame(maxWidth: .infinity) }
+                            else { Color.clear.frame(maxWidth: .infinity).accessibilityHidden(true) }
+                        }.fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             } else {
                 FinamiStudioCard(palette: p) { ForEach(rows) { item in accountLine(item,p); if item.id != rows.last?.id { Divider() } } }
             }
@@ -372,7 +401,7 @@ struct FinamiStudioHome: View {
                         HStack(spacing: 10) {
                             FinamiBrandTile(name: row.name, icon: "calendar", tint: accent, side: 34, paymentStyle: true)
                             VStack(alignment: .leading, spacing: 4) { Text(row.name).font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true); Text(row.date.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA")))).font(.caption).foregroundStyle(p.muted) }.frame(maxWidth: .infinity, alignment: .leading)
-                            moneyText(hidden(.obligations) || s.paymentMasked(row.id) ? "••••" : finamiShortMoney(row.amount, row.currency), font: .subheadline.weight(.semibold))
+                            moneyText(hidden(.obligations) || s.paymentMasked(row.id) ? "••••" : finamiShortMoney(row.amount, row.currency), font: .subheadline.weight(.semibold)).layoutPriority(2)
                         }.frame(minHeight: 48).contentShape(Rectangle())
                     }.buttonStyle(.plain)
                     if row.id != rows.last?.id { Divider() }
@@ -411,6 +440,29 @@ struct FinamiStudioHome: View {
         default: capital(p); quick(p); recent(p)
         }
     }
+    private func reminderAccess(_ p: FinamiHomePalette) -> some View {
+        let upcoming = (s.db.reminders ?? []).compactMap { reminder -> (PersonalReminder, Date)? in
+            guard let date = ReminderScheduler.nextDate(reminder) else { return nil }
+            return (reminder, date)
+        }.sorted { $0.1 < $1.1 }
+        return FinamiStudioCard(palette: p) {
+            HStack {
+                NavigationLink { ReminderList() } label: { Label("Нагадування", systemImage: "bell").font(.headline) }.frame(minHeight: 44).accessibilityIdentifier("qa.studio.reminders.open")
+                Spacer()
+                NavigationLink { ReminderEditor(.new(PersonalReminder(date: Date().addingTimeInterval(3600)))) } label: { Image(systemName: "plus.circle.fill").font(.title2).frame(width: 44, height: 44) }.accessibilityLabel("Додати нагадування").accessibilityIdentifier("qa.studio.reminders.add")
+            }.buttonStyle(.plain)
+            if active(.reminders) && upcoming.isEmpty { Text("Немає майбутніх нагадувань").font(.caption).foregroundStyle(p.muted) }
+            ForEach(active(.reminders) ? Array(upcoming.prefix(3).map { $0.0 }) : []) { reminder in
+                NavigationLink { ReminderEditor(.saved(reminder)) } label: {
+                    HStack { VStack(alignment: .leading, spacing: 4) {
+                        Text(reminder.hideDetails || s.privateAmounts ? "Нагадування" : reminder.title).font(.subheadline.weight(.medium))
+                        Text((ReminderScheduler.nextDate(reminder) ?? reminder.date).formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA")))).font(.caption).foregroundStyle(p.muted)
+                    }; Spacer(); Image(systemName: "chevron.right").font(.caption) }.frame(minHeight: 44)
+                }.buttonStyle(.plain)
+            }
+            NavigationLink("Усі нагадування") { ReminderList() }.frame(minHeight: 44)
+        }
+    }
     var body: some View {
         Group {
             if let p = FinamiHomePalette.of(design, scheme) {
@@ -421,7 +473,8 @@ struct FinamiStudioHome: View {
                             introduction(p)
                             layout(p)
                             if active(.review) { FinamiAttentionLink(color: accent) }
-                            if !otherItems.isEmpty { FinamiConceptDashboard(design: design, pro: false, date: today, items: otherItems) }
+                            if !otherItems.isEmpty { FinamiConceptDashboard(design: design, pro: false, date: today, items: otherItems.filter { $0.kind != .reminders }) }
+                            reminderAccess(p)
                         }.padding(.horizontal, 14).padding(.vertical, 8).padding(.bottom, 8)
                     }.accessibilityIdentifier("qa.studio.scroll")
                 }.foregroundStyle(p.ink).background(p.background.ignoresSafeArea())
@@ -430,7 +483,7 @@ struct FinamiStudioHome: View {
             .sheet(item: $edit) { OpEditor($0) }
             .sheet(item: $payment) { FinamiPaymentDetails(payment: $0).environment(\.finamiMask, hidden(.obligations) || s.paymentMasked($0.id)) }
             .sheet(item: $account) { item in
-                FinamiConceptAccountDetails(account: item, date: today, masked: hidden(.accounts) || s.accountMasked(item.id) || s.db.preferences?.accountsHideOwn == true || s.db.preferences?.accountsHideCredit == true)
+                FinamiConceptAccountDetails(account: item, date: today, masked: items.contains { $0.kind == .accounts && $0.hideAmounts == true })
             }
     }
 }

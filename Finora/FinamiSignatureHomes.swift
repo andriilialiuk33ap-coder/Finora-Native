@@ -568,7 +568,7 @@ struct FinamiWalletHome: View {
         .background(palette.background.ignoresSafeArea(edges: .top))
         .modifier(FinamiTodayModifier(today: $today))
         .sheet(item: $edit) { OpEditor($0) }
-        .sheet(item: $details) { FinamiConceptAccountDetails(account: $0, date: today, masked: s.privateAmounts || $0.hideAmounts == true || s.db.preferences?.accountsHideOwn == true || s.db.preferences?.accountsHideCredit == true) }
+        .sheet(item: $details) { FinamiConceptAccountDetails(account: $0, date: today, masked: false) }
         .sheet(isPresented: $visibility) {
             FinamiAccountVisibilityView().finamiInSheet { visibility = false }
         }

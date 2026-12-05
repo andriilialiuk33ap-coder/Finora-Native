@@ -187,7 +187,8 @@ struct FinamiPlanningView: View {
                             Text(state.detail({ cash($0) }, { day($0) })).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         }
                     }.accessibilityElement(children: .combine).accessibilityIdentifier("qa.cash.status")
-                    LabeledContent("Власні кошти з операціями за сьогодні", value: cash(snapshot.opening))
+                    LabeledContent("Власні кошти на кінець сьогодні", value: cash(snapshot.opening))
+                    Text("Доступний кредит не входить у прогноз. Витрати й очікувані доходи після сьогодні враховуються за датами. Резерв — поріг безпеки, а не списання.").font(.caption).foregroundStyle(.secondary)
                     LabeledContent("Найменший залишок", value: lowest(flow))
                     LabeledContent("Залишок наприкінці періоду", value: closing(flow)).accessibilityIdentifier("qa.cash.closing")
                     chart(flow, reserve: plan.reserve)
@@ -415,7 +416,7 @@ struct FinamiPlanningView: View {
         Section {
             NavigationLink("Майбутні платежі") { FinamiCommitmentsView() }
             NavigationLink("Календар платежів") { CalendarView() }
-            NavigationLink("Віртуальні конверти") { FinamiEnvelopesView() }
+            NavigationLink("Ліміти категорій") { FinamiEnvelopesView() }
             NavigationLink("Кредити") { FinamiCreditCenter() }
             NavigationLink("Фінансові цілі") { Obligations(kind: .goal) }
         }

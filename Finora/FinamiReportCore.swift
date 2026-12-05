@@ -63,7 +63,7 @@ enum FinamiAccountReportField: String, CaseIterable, Identifiable {
         case .creditRepayment: return "Погашення кредиту"
         case .unclassifiedIn: return "Неуточнені надходження"
         case .unclassifiedOut: return "Неуточнені списання"
-        case .net: return "Чистий потік"
+        case .net: return "Різниця доходів і витрат"
         case .review: return "Уточнити операції"
         }
     }
@@ -197,7 +197,7 @@ func finamiComparableTotals(operations: [Operation], current: DateInterval, prev
     }
     for o in operations {
         if o.date >= current.start && o.date < currentEnd { a.add(o, account: account) }
-        else if o.date >= previous.start && o.date < previousEnd { b.add(o, account: account) }
+        if o.date >= previous.start && o.date < previousEnd { b.add(o, account: account) }
     }
     return (a,b)
 }
