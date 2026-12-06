@@ -1,3 +1,9 @@
+# Build 137 — Studio configuration CI fix (same build number)
+
+- GitHub Actions logs 128646002657 and 128645978020: checked-out commit 478e330e621eb81e1ea159b1f661429eee265a51 compiled for iOS and passed all 13 financial XCTest tests. Regression B131 failed at its direct-write guard for FinamiStudioHome. UI tests and IPA generation were not reached. Both logs report a checkout modification in Finora/FinamiOperations.swift; that file is unchanged in this patch.
+- Route the explicit “Увімкнути основні показники” action through Store.enableStudioIndicators(). Keep the same validated persistence path and configuration-only update, preserve privacy and ledger data. No change to the displayed UI or financial logic.
+- Retain the original read-only rendering guard and add source assertions for the button-only route and restricted update scope. Local scripts B131 (53 PASS), B132 (92 PASS), B135 (39 PASS) succeeded, and the two changed Swift files parsed. Full regression and iOS CI remain to be run.
+
 # Build 137 — budget page theme CI fix (same build number)
 
 - Logs 128637940319 and 128637970218: simulator test build succeeded and 13/13 ledger XCTest passed; check-build124 failed on the modifier order in FinamiBudgetViews.swift. Keep the day observer and apply finamiPage immediately before navigationTitle. No changes to budget calculations, reminders, financial logic or test gates.

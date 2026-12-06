@@ -203,18 +203,6 @@ struct FinamiStudioHome: View {
             }
         }
     }
-    private func enableStudioIndicators() {
-        let kinds: Set<DashboardKind> = [.ownFunds, .cashflow, .budget, .forecast, .accounts, .obligations, .recent, .reminders]
-        s.change { d in
-            var blocks = DashboardItem.merged(d.dashboard)
-            for index in blocks.indices where kinds.contains(blocks[index].kind) { blocks[index].enabled = true }
-            d.dashboard = blocks
-            var preferences = d.preferences ?? .init()
-            let ids = Set(blocks.filter { kinds.contains($0.kind) }.map(\.id))
-            preferences.collapsedDashboard = (preferences.collapsedDashboard ?? []).filter { !ids.contains($0) }
-            d.preferences = preferences
-        }
-    }
     // A missing/disabled block is not permission to expose its balance. Offer the existing editor instead.
     @ViewBuilder private func introduction(_ p: FinamiHomePalette) -> some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -225,7 +213,7 @@ struct FinamiStudioHome: View {
                 NavigationLink { DashboardSettings() } label: {
                     Label("Налаштувати показники", systemImage: "slider.horizontal.3").font(.subheadline).foregroundStyle(accent).frame(minHeight: 44)
                 }.buttonStyle(.plain).accessibilityIdentifier("qa.studio.configure")
-                Button("Увімкнути основні показники") { enableStudioIndicators() }.font(.subheadline.weight(.medium)).frame(minHeight: 44).accessibilityIdentifier("qa.studio.enableIndicators")
+                Button("Увімкнути основні показники") { s.enableStudioIndicators() }.font(.subheadline.weight(.medium)).frame(minHeight: 44).accessibilityIdentifier("qa.studio.enableIndicators")
                 Text("Вмикає блоки без зміни прихованих сум або фінансових даних.").font(.caption).foregroundStyle(p.muted)
             }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)

@@ -288,6 +288,19 @@ import UserNotifications
     if saved && newlyCaptured > 0 { FinamiSavedNotification.post(count: newlyCaptured) }
     return saved
   }
+  /// Explicit dashboard configuration action; rendering never writes the database.
+  func enableStudioIndicators() {
+      let kinds: Set<DashboardKind> = [.ownFunds, .cashflow, .budget, .forecast, .accounts, .obligations, .recent, .reminders]
+      change { d in
+          var blocks = DashboardItem.merged(d.dashboard)
+          for index in blocks.indices where kinds.contains(blocks[index].kind) { blocks[index].enabled = true }
+          d.dashboard = blocks
+          var preferences = d.preferences ?? .init()
+          let ids = Set(blocks.filter { kinds.contains($0.kind) }.map(\.id))
+          preferences.collapsedDashboard = (preferences.collapsedDashboard ?? []).filter { !ids.contains($0) }
+          d.preferences = preferences
+      }
+  }
   // BEGIN_BACKGROUND_SAVING
   // Saving outside the main thread. Data is never shown as saved before it is on the disk. The end of the process can stop
   // a save at any moment. Then the file has the complete old or the complete new data, and the next launch says what is

@@ -45,6 +45,12 @@ assert '$0.enabled' in core and 'collapsed.contains' in core and 'customizesPaym
 print('PASS: enabled, collapsed and customized blocks retained')
 assert 's.change' not in core and '48 520' not in core and '1 240' not in core
 print('PASS: live home is read-only and sample data is thumbnail-only')
+assert core.count('s.enableStudioIndicators()') == 1 and 'Button("Увімкнути основні показники") { s.enableStudioIndicators() }' in core
+assert 'enableStudioIndicators()' not in core.split('var body: some View {')[-1]
+store=read('Finora/FinamiStore.swift').split('func enableStudioIndicators()')[1].split('// BEGIN_BACKGROUND_SAVING')[0]
+assert 'change { d in' in store and 'd.dashboard = blocks' in store and 'preferences.collapsedDashboard =' in store
+assert 'd.preferences = preferences' in store and 'hideAmounts' not in store and 'd.operations' not in store and 'd.accounts' not in store
+print('PASS: explicit studio configuration command preserves financial records and privacy settings')
 assert 'testB131StudioHomes' in read('UITests/FinamiUITests.swift') and 'FinamiStudioTokens' in read('FinamiWidgets/FinamiWidgets.swift')
 print('PASS: UI scenario and shared widget tokens')
 ui_tests=read('UITests/FinamiUITests.swift')
