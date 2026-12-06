@@ -205,6 +205,7 @@ struct AutomationCenter: View {
     }
     var body: some View {
         FinamiList {
+        FinamiScreenIntro(title: "Автоматичний облік", detail: "Прив’яжи картку, перевір формати повідомлень і налаштуй Команди.", icon: "bolt")
             templateSection
             setupSection
             walletBindingSection

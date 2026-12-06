@@ -12,9 +12,9 @@ struct OperationRow: View {
   private var tint: Color { (o.kind == .income || o.kind == .receipt) ? .green : o.kind == .expense ? .orange : .blue }
   private var details: some View {
     VStack(alignment:.leading,spacing:3) {
-      Text(o.note.isEmpty ? (o.kind == .transfer ? "Переказ" : o.category) : finamiMerchantDisplay(o.note)).font(.subheadline.weight(.semibold)).lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+      Text(o.note.isEmpty ? (o.kind == .transfer ? "Переказ" : o.category) : finamiMerchantDisplay(o.note)).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
       Text("\(o.displayKindTitle) · \(s.accountName(o.account)) · \(o.date.formatted(.dateTime.day().month(.abbreviated).year().locale(Locale(identifier: "uk_UA"))))")
-        .font(.caption).foregroundStyle(.secondary)
+        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       if style != "compactLedger" && size != "S" { Text(o.sourceLabel).font(.caption2).foregroundStyle(.secondary) }
     }.frame(maxWidth:.infinity,alignment:.leading)
   }
@@ -22,7 +22,7 @@ struct OperationRow: View {
     VStack(alignment:.trailing,spacing:2) {
       Text(amountsMasked ? "••••" : (o.kind == .transfer ? "" : o.kind.incoming ? "+" : "−") + money(o.amount))
         .font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle((o.kind == .income || o.kind == .receipt) ? Color.green : Color.primary)
-        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2).minimumScaleFactor(0.7)
+        .lineLimit(dynamicTypeSize >= .xxLarge ? nil : 1).minimumScaleFactor(0.85)
       if let n=o.originalAmount, let code=o.originalCurrency, code != "UAH" { Text(amountsMasked ? "••••" : s.visibleMoney(n,code)).font(.caption).foregroundStyle(.secondary) }
     }
   }
@@ -32,11 +32,16 @@ struct OperationRow: View {
     return s.db.preferences?.modernCompactSpacing == true ? 36 : 42
   }
   private var standard: some View {
-    HStack(alignment: .top, spacing: style == "compactLedger" ? 7 : 10) {
+    HStack(alignment: .center, spacing: style == "compactLedger" ? 7 : 10) {
       FinamiBrandTile(name: o.note, icon: finamiOperationIcon(o), tint: tint, side: tileSize, merchantsOnly: true)
-      if dynamicTypeSize.isAccessibilitySize {
+      if dynamicTypeSize >= .xxLarge {
         VStack(alignment: .leading, spacing: 8) { details; amounts.frame(maxWidth: .infinity, alignment: .leading) }
-      } else { details; amounts.layoutPriority(1) }
+      } else {
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 8) { details; amounts.layoutPriority(1).fixedSize(horizontal: true, vertical: false) }
+          VStack(alignment: .leading, spacing: 6) { details; amounts.frame(maxWidth: .infinity, alignment: .leading) }
+        }
+      }
     }
   }
   @ViewBuilder var body: some View {
@@ -52,12 +57,8 @@ struct OperationRow: View {
           amounts.frame(maxWidth: .infinity, alignment: .trailing)
         }.padding(10).background(tint.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
       case "dailyJournal":
-        HStack(alignment: .top, spacing: 8) {
-          VStack(spacing: 4) {
-            Text(o.date.formatted(.dateTime.day().locale(Locale(identifier: "uk_UA")))).font(.headline.monospacedDigit())
-            Text(o.date.formatted(.dateTime.month(.abbreviated).locale(Locale(identifier: "uk_UA")))).font(.caption2)
-          }.foregroundStyle(.secondary).frame(minWidth: 32)
-          Rectangle().fill(tint.opacity(0.5)).frame(width: 2).accessibilityHidden(true)
+        HStack(alignment: .center, spacing: 8) {
+          Capsule().fill(tint.opacity(0.5)).frame(width: 2).accessibilityHidden(true)
           standard
         }.fixedSize(horizontal: false, vertical: true)
       default: standard
@@ -165,10 +166,11 @@ struct Operations: View {
     let grouped = Dictionary(grouping: displayedValues) { Calendar.current.startOfDay(for: $0.date) }
     let days = grouped.keys.sorted { sort == .oldest ? $0 < $1 : $0 > $1 }
     ScrollView {
-      LazyVStack(alignment: .leading, spacing: (s.db.preferences ?? .init()).finamiSpacing) {
+      LazyVStack(alignment: .leading, spacing: (s.db.preferences ?? .init()).finamiInterfaceSpacing) {
         if FinamiDesign(rawValue: s.db.preferences?.design ?? "")?.isStudio == true {
+          FinamiScreenIntro(title: "Журнал", detail: searchPending ? "Пошук…" : "Записів за фільтрами: \(values.count)", icon: "list.bullet.rectangle")
           HStack(spacing: 8) {
-            Text(searchPending ? "Пошук…" : "Записів: \(values.count)").font(.caption).foregroundStyle(.secondary)
+            Text("Нова операція").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
             Spacer(minLength: 4)
             Menu {
               Button { edit = .new(Operation(kind: .expense, account: s.db.accounts.first?.id ?? cash)) } label: { Label("Витрата", systemImage: "minus") }
@@ -178,6 +180,10 @@ struct Operations: View {
               Button { scan = true } label: { Label("Скриншот", systemImage: "doc.viewfinder") }
             } label: { Label("Додати", systemImage: "plus.circle").font(.subheadline.weight(.medium)).frame(minHeight: 44) }
           }
+          ViewThatFits(in: .horizontal) {
+            HStack { action(.expense,"Витрата","minus",.orange); action(.income,"Дохід","plus",.green); action(.transfer,"Переказ","arrow.left.arrow.right",.blue) }
+            VStack { action(.expense,"Витрата","minus",.orange); action(.income,"Дохід","plus",.green); action(.transfer,"Переказ","arrow.left.arrow.right",.blue) }
+          }.padding(8).modifier(FinamiCardStyle(tint: .teal))
         } else {
         VStack(alignment: .leading, spacing: 12) {
           FinamiSectionTitle(title: "Журнал операцій", subtitle: searchPending ? "Пошук…" : "\(values.count) записів за вибраними фільтрами", icon: "list.bullet.rectangle.portrait", tint: .teal)

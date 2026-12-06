@@ -60,7 +60,7 @@ struct FinamiModernPaymentRow: View {
     var body: some View {
         HStack(alignment:.top,spacing:10) {
             if showImage { FinamiBrandTile(name: name, icon: glyph, tint: .indigo, side: 42, paymentStyle: true) }
-            if dynamicTypeSize.isAccessibilitySize {
+            if dynamicTypeSize >= .xxLarge {
                 VStack(alignment:.leading,spacing:8) { labels; amounts.frame(maxWidth:.infinity,alignment:.trailing) }
             } else {
                 ViewThatFits(in:.horizontal) {
@@ -69,5 +69,38 @@ struct FinamiModernPaymentRow: View {
                 }
             }
         }.padding(.vertical,6).frame(minHeight:44).contentShape(Rectangle())
+    }
+}
+
+/// Readable labels and monetary values, with a vertical fallback at large text sizes.
+/// The caller must supply a value already masked by its own privacy policy.
+struct FinamiAdaptiveAmountLine: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let title: String
+    let amount: String
+    var prominent = false
+    private var heading: some View {
+        Text(title).font(prominent ? .headline : .subheadline).fixedSize(horizontal: false, vertical: true)
+    }
+    private var value: some View {
+        Text(amount).font(prominent ? .headline : .subheadline.weight(.medium)).monospacedDigit()
+            .fixedSize(horizontal: false, vertical: true)
+    }
+    private var stacked: some View {
+        VStack(alignment: .leading, spacing: 4) { heading; value }
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    var body: some View {
+        Group {
+            if typeSize >= .xxLarge { stacked }
+            else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        heading; Spacer(minLength: 8); value.fixedSize(horizontal: true, vertical: false)
+                    }
+                    stacked
+                }
+            }
+        }.accessibilityElement(children: .combine)
     }
 }

@@ -44,6 +44,7 @@ struct FinamiCreditCenter: View {
     }
     var body: some View {
         FinamiList {
+        FinamiScreenIntro(title: "Кредитний центр", detail: "Ліміти, використані кошти та графіки погашення.", icon: "creditcard")
             Section("Кредитні рахунки") {
                 LabeledContent("Загальний ліміт",value:s.aggregateMoney(s.totalCreditLimit))
                 LabeledContent("Використано",value:s.aggregateMoney(s.totalCreditUsed))

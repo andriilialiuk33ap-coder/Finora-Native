@@ -197,3 +197,8 @@ func finamiApplyInstallment(_ o: inout Obligation, scheduled: Date, amount: Int6
 func finamiReminderFingerprint(_ values: [PersonalReminder]) -> Data? {
     let encoder=JSONEncoder();encoder.outputFormatting=[.sortedKeys];return try? encoder.encode(values.sorted{$0.id<$1.id})
 }
+
+func finamiSafeProgressFraction(paid: Int64, target: Int64, masked: Bool) -> Double {
+    guard !masked, paid > 0, target > 0 else { return 0 }
+    return min(1, Double(paid) / Double(target))
+}

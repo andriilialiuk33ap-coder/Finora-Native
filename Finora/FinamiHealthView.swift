@@ -248,6 +248,7 @@ struct FinamiHealthView: View {
         let current = run
         let shown = finished.flatMap { $0.run == current ? $0 : nil }
         FinamiList {
+        FinamiScreenIntro(title: "Стан даних", detail: "Перевірка локальної бази та резервних копій без змін у даних.", icon: "heart.text.square")
             Section {
                 Text("Що перевіряється").font(.headline)
                 Text("Графіки платежів, операції й оплати, залишки, вхідні події, резервні копії та налаштування.").font(.subheadline)

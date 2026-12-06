@@ -11,6 +11,7 @@ struct CalendarView: View {
   @Environment(\.finamiMask) private var maskAmounts
   var body: some View {
     ScrollView { VStack(alignment: .leading, spacing: 16) {
+        FinamiScreenIntro(title: "Календар", detail: "Переглянь заплановані платежі за днями.", icon: "calendar")
         FinamiCalendarGrid(masked: maskAmounts).padding(14).modifier(FinamiCardStyle(tint: .teal))
         FinamiMonthPayments()
     }.padding() }.background(finamiScreenBackground(s.db.preferences)).finamiPage().navigationTitle("Календар платежів")
@@ -30,6 +31,7 @@ struct Categories: View {
   var hidden: [String] { income ? s.db.hiddenIncomeCategories ?? [] : s.db.hiddenExpenseCategories ?? [] }
   var body: some View {
     FinamiList {
+      FinamiScreenIntro(title: income ? "Категорії доходів" : "Категорії витрат", detail: "Керуй назвами, іконками й порядком. Видалення переносить операції, а не стирає їх.", icon: "tag")
       Picker("Тип", selection: $income) { Text("Витрати").tag(false); Text("Доходи").tag(true) }.pickerStyle(.segmented)
       NavigationLink("Категорії зарахувань") { FinamiReceiptCategoriesView() }
       Button("Додати стандартні категорії") { s.change { d in

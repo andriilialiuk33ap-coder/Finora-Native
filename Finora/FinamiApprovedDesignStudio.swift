@@ -179,7 +179,7 @@ struct FinamiDesignGallery: View {
     @ViewBuilder private var information: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Активний стиль: " + current.title).font(.headline).fixedSize(horizontal: false, vertical: true)
-            if shown != current { Text("Обрано: " + shown.title).font(.subheadline.weight(.semibold)) }
+            if shown != current { Text("Обрано: " + shown.title + " · ще не застосовано").font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true) }
             Label(shown == current ? "Використовується зараз" : shown.scheme == .dark ? "Темний" : "Світлий", systemImage: shown == current ? "checkmark.circle.fill" : shown.scheme == .dark ? "moon.stars" : "sun.max")
                 .font(.caption.weight(.medium)).foregroundStyle(.secondary)
             Text(caption(shown)).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -203,25 +203,25 @@ struct FinamiDesignGallery: View {
             .accessibilityAddTraits(selected ? .isSelected : []).accessibilityIdentifier("qa.design.option." + design.rawValue)
     }
     private func row(_ designs: [FinamiDesign]) -> some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 12) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: typeSize >= .xxLarge ? 1 : 2), spacing: 12) {
             ForEach(designs) { option($0) }
         }
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Студія дизайну").font(.title3.bold())
+                FinamiScreenIntro(title: "Обери свій стиль", detail: "Вісім дизайнів у двох напрямах. Зміна оформлення не змінює фінансові записи.", icon: "paintpalette")
                 Text("Мініатюри — схеми стандартних макетів, не скриншоти з твоїми даними. «Застосувати» відновить стандартні кольори, форму та стиль обраного дизайну. Видимість блоків і фінансові дані не змінюються.").font(.caption).foregroundStyle(.secondary)
             }
             information
             VStack(alignment: .leading, spacing: 10) {
-                Text("1. Finami Clarity").font(.headline).accessibilityAddTraits(.isHeader)
-                Text("Тихий преміальний інтерфейс").font(.caption).foregroundStyle(.secondary)
+                Text("1. Finami Clarity · Bento").font(.headline).accessibilityAddTraits(.isHeader)
+                Text("Спокійна типографіка, чіткі картки та журнал").font(.caption).foregroundStyle(.secondary)
                 row(FinamiDesign.clarity)
             }
             VStack(alignment: .leading, spacing: 10) {
                 Text("2. Finami Finance Studio").font(.headline).accessibilityAddTraits(.isHeader)
-                Text("Прогноз, бюджет і фінансові модулі").font(.caption).foregroundStyle(.secondary)
+                Text("Аналітика, прогноз, бюджет та фінансові дії").font(.caption).foregroundStyle(.secondary)
                 row(FinamiDesign.financeStudio)
             }
 

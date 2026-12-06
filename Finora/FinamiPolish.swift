@@ -82,8 +82,8 @@ struct FinamiSectionTitle: View {
         HStack(spacing: 12) {
             FinamiIconTile(icon: icon, tint: tint)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.headline)
-                if !subtitle.isEmpty { Text(subtitle).font(.caption).foregroundStyle(.secondary) }
+                Text(title).font(.headline).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                if !subtitle.isEmpty { Text(subtitle).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
     }

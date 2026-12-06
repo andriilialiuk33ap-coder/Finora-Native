@@ -286,7 +286,16 @@ struct FinamiConceptNavigation: View {
                 Image(systemName: tabs[index].1).font(.system(size: 19, weight: selected ? .semibold : .regular))
                 if !typeSize.isAccessibilitySize { Text(tabs[index].0).font(.caption2).lineLimit(1).minimumScaleFactor(0.65) }
             }.foregroundStyle(selected ? accent : palette.muted)
-                .frame(minWidth: 44, maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
+                .frame(minWidth: 44, maxWidth: .infinity, minHeight: 48)
+                .background {
+                    if selected {
+                        if design == .inkBalance || design == .ivoryLedger {
+                            VStack { Spacer(minLength: 0); Capsule().fill(accent).frame(width: 26, height: 3) }.padding(.bottom, 2)
+                        } else {
+                            RoundedRectangle(cornerRadius: design.corner / 2).fill(accent.opacity(0.12)).padding(2)
+                        }
+                    }
+                }.contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel(tabs[index].0).accessibilityAddTraits(selected ? .isSelected : []).accessibilityIdentifier("qa.tab.\(index)")
     }
     private func studioDock(_ palette: FinamiHomePalette) -> some View {

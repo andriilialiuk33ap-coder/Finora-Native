@@ -29,9 +29,16 @@ struct Accounts: View {
     }
   }
   @ViewBuilder private func studioAccounts(_ accounts: [Account], design: FinamiDesign) -> some View {
-    if prefs.finamiLayout == "grid" && !dynamicTypeSize.isAccessibilitySize {
-      LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-        ForEach(accounts) { a in studioAccount(a, design: design, compact: true).padding(10).modifier(FinamiCardStyle(tint: design.tint)) }
+    if prefs.finamiLayout == "grid" && dynamicTypeSize < .xxLarge {
+      VStack(spacing: prefs.finamiInterfaceSpacing) {
+        ForEach(Array(stride(from: 0, to: accounts.count, by: 2)), id: \.self) { i in
+          HStack(alignment: .top, spacing: 8) {
+            studioAccount(accounts[i], design: design, compact: true).padding(10).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).modifier(FinamiCardStyle(tint: design.tint))
+            if i + 1 < accounts.count {
+              studioAccount(accounts[i + 1], design: design, compact: true).padding(10).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).modifier(FinamiCardStyle(tint: design.tint))
+            } else { Color.clear.frame(maxWidth: .infinity).accessibilityHidden(true) }
+          }.fixedSize(horizontal: false, vertical: true)
+        }
       }
     } else if prefs.finamiLayout == "cards" {
       ForEach(accounts) { a in studioAccount(a, design: design, compact: false).padding(10).modifier(FinamiCardStyle(tint: design.tint)) }
@@ -46,9 +53,10 @@ struct Accounts: View {
   }
   var body: some View {
     let ordered = finamiOrderedAccounts(shown)
-    ScrollView { LazyVStack(spacing: prefs.finamiSpacing) {
+    ScrollView { LazyVStack(spacing: prefs.finamiInterfaceSpacing) {
+      FinamiScreenIntro(title: "Мої рахунки", detail: "Власні кошти та кредитні ліміти окремо. Керуй видимістю й порядком рахунків.", icon: "wallet.pass")
       FinamiAccountsBalance()
-      if FinamiDesign(rawValue: prefs.design ?? "")?.isStudio == true && !dynamicTypeSize.isAccessibilitySize {
+      if FinamiDesign(rawValue: prefs.design ?? "")?.isStudio == true && dynamicTypeSize < .xxLarge {
           HStack(spacing: 8) {
             Button { visibility = true } label: { Label("Видимість", systemImage: "eye").frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle()) }.accessibilityIdentifier("qa.accounts.visibility")
             Button { reorder = true } label: { Label("Порядок", systemImage: "arrow.up.arrow.down").frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle()) }

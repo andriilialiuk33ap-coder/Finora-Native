@@ -21,6 +21,7 @@ struct Obligations: View {
   }
   var body: some View {
     FinamiList {
+      FinamiScreenIntro(title: kind == .recurring ? "Регулярні платежі" : kind.title, detail: "Графіки, залишки й історія оплат. Натисни запис, щоб переглянути деталі.", icon: "creditcard")
       if kind == .installment { NavigationLink { FinamiScanView(initialMode: .installment) } label: { Label("Додати зі скриншота", systemImage: "doc.viewfinder") } }
       if kind == .recurring {
         Section {
@@ -49,7 +50,7 @@ struct Obligations: View {
             }
             if !collapsed {
               if kind == .installment { FinamiInstallmentDesign(obligation: o) }
-              else if !s.privateAmounts && !masked { ProgressView(value: o.target > 0 ? min(1, Double(o.paid) / Double(o.target)) : 0) }
+              else if !s.privateAmounts && !masked { ProgressView(value: finamiSafeProgressFraction(paid: o.paid, target: o.target, masked: false)) }
               Text(
                 "\(visibleMoney(o.paid)) із \(visibleMoney(o.target)) · \(o.due.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA"))))"
               ).font(.caption).foregroundStyle(.secondary)

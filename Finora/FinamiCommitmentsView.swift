@@ -35,16 +35,11 @@ struct FinamiCommitmentsView: View {
     }
     private func row(_ month: FinamiCommitmentMonth, highest: Int64) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(title(month)).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
-                Text(amounts(month.totals)).font(.headline).monospacedDigit().multilineTextAlignment(.trailing)
-            }
+            FinamiAdaptiveAmountLine(title: title(month), amount: amounts(month.totals), prominent: true)
             bar(month, highest: highest)
             ForEach(month.groups.keys.sorted(), id: \.self) { group in
-                HStack(alignment: .firstTextBaseline) {
-                    Text(group).frame(maxWidth: .infinity, alignment: .leading)
-                    Text(amounts(month.groups[group] ?? [:])).monospacedDigit()
-                }.font(.caption).foregroundStyle(.secondary)
+                FinamiAdaptiveAmountLine(title: group, amount: amounts(month.groups[group] ?? [:]))
+                    .foregroundStyle(.secondary)
             }
             if month.count == 0 { Text("Немає запланованих платежів").font(.caption).foregroundStyle(.secondary) }
         }.padding(.vertical, 4).accessibilityElement(children: .combine)
@@ -65,8 +60,9 @@ struct FinamiCommitmentsView: View {
     var body: some View {
         let suggestions = s.recurringSuggestions.count
         FinamiList {
+            FinamiScreenIntro(title: "Майбутні платежі", detail: "Відомі зобов’язання за графіками, окремо від звичайних щоденних витрат.", icon: "calendar.badge.clock")
             Section {
-                NavigationLink { CalendarView() } label: { Label("Переглянути в календарі", systemImage: "calendar") }
+                NavigationLink { CalendarView().environment(\.finamiMask, masked) } label: { Label("Переглянути в календарі", systemImage: "calendar") }
                 NavigationLink("Список усіх платежів") { FinamiAllUpcomingPayments() }
                 Picker("Період", selection: $months) { ForEach([3, 6, 12], id: \.self) { Text("\($0) міс.").tag($0) } }
                     .pickerStyle(.segmented).accessibilityIdentifier("qa.commitments.period")
@@ -85,7 +81,6 @@ struct FinamiCommitmentsView: View {
                     Text("Їх не враховано, доки ти не додаси їх до графіка.").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            Section { NavigationLink("Календар платежів") { CalendarView().environment(\.finamiMask, masked) } }
         }.finamiPage().navigationTitle("Майбутні платежі").modifier(FinamiOriginalListSurface())
     }
 }

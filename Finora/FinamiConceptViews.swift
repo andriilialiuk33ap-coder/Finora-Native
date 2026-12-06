@@ -21,12 +21,18 @@ struct FinamiConceptPanel: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     private var radius: CGFloat { s.db.preferences?.designRadius.map { CGFloat(FinamiDesignPolicy.radius($0)) } ?? (design.isStudio ? design.corner : design == .bentoFocus ? 18 : design.isOriginalNext ? design.corner : 23) }
     func body(content: Content) -> some View {
-        content.padding(hero ? 20 : design == .bentoFocus || design == .obsidianBlack ? 11 : 14)
+        content.padding(hero ? 20 : design.isStudio ? FinamiDesignPolicy.interfaceProfile(design.rawValue).panelPadding : design == .bentoFocus || design == .obsidianBlack ? 11 : 14)
             .frame(maxWidth: .infinity, maxHeight: fillsRow ? .infinity : nil, alignment: fillsRow ? .topLeading : .leading)
             .background {
                 let shape = RoundedRectangle(cornerRadius: radius)
                 if design.isStudio, let palette = FinamiHomePalette.of(design, scheme) {
-                    shape.fill(palette.surface)
+                    shape.fill(palette.surface).overlay(alignment: .leading) {
+                        if FinamiDesignPolicy.interfaceProfile(design.rawValue).rail {
+                            Capsule().fill(accent).frame(width: 3).padding(.vertical, 12).accessibilityHidden(true).allowsHitTesting(false)
+                        } else if !reduceTransparency && s.db.preferences?.designLowEffects != true && (design == .metroGlass || design == .studioOrbit || design == .studioPulse) {
+                            shape.fill(LinearGradient(colors: [accent.opacity(0.10), .clear], startPoint: .topLeading, endPoint: .bottomTrailing)).allowsHitTesting(false)
+                        }
+                    }
                 } else if design.isOriginalNext {
                     shape.fill(finamiDesignSurface(design, scheme: scheme))
                         .overlay {
@@ -283,7 +289,7 @@ struct FinamiConceptDashboard: View {
                         }
                         Spacer(minLength: 0)
                         if !hide, item.showPaymentRemaining != false, prefs.noCharts == false, let loan, loan.target > 0, loan.kind == .installment, item.kind != .obligations || prefs.designShowsUpcoming("amount") {
-                            let fraction = min(1, max(0, Double(loan.paid) / Double(loan.target)))
+                            let fraction = finamiSafeProgressFraction(paid: loan.paid, target: loan.target, masked: false)
                             ZStack {
                                 Circle().stroke(accent.opacity(0.15), lineWidth: 4)
                                 Circle().trim(from: 0, to: CGFloat(fraction)).stroke(accent, style: StrokeStyle(lineWidth: 4, lineCap: .round)).rotationEffect(.degrees(-90))

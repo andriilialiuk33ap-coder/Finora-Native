@@ -25,6 +25,45 @@ enum FinamiDesignPolicy {
         default: return "Ivory Ledger"
         }
     }
+    enum DesignParadigm: String, CaseIterable, Sendable {
+        case clarityBento
+        case studioProTelemetry
+
+        var title: String {
+            switch self {
+            case .clarityBento: return "Finami Clarity"
+            case .studioProTelemetry: return "Finami Finance Studio"
+            }
+        }
+    }
+
+    static func paradigm(for designName: String?) -> DesignParadigm {
+        switch currentDesign(designName) {
+        case "Studio Orbit", "Studio Pulse", "Studio Atlas", "Studio Prism":
+            return .studioProTelemetry
+        default:
+            return .clarityBento
+        }
+    }
+    struct InterfaceProfile: Equatable {
+        let panelPadding: CGFloat
+        let rowSpacing: CGFloat
+        let metricSerif: Bool
+        let rail: Bool
+        let menuColumns: Int
+    }
+    static func interfaceProfile(_ name: String?) -> InterfaceProfile {
+        switch currentDesign(name) {
+        case "Ivory Ledger": return .init(panelPadding: 18, rowSpacing: 12, metricSerif: true, rail: false, menuColumns: 2)
+        case "Nordic Slate": return .init(panelPadding: 14, rowSpacing: 10, metricSerif: false, rail: false, menuColumns: 2)
+        case "Metro Glass": return .init(panelPadding: 16, rowSpacing: 11, metricSerif: false, rail: false, menuColumns: 2)
+        case "Ink Balance": return .init(panelPadding: 12, rowSpacing: 8, metricSerif: true, rail: false, menuColumns: 1)
+        case "Studio Orbit": return .init(panelPadding: 16, rowSpacing: 9, metricSerif: false, rail: false, menuColumns: 2)
+        case "Studio Pulse": return .init(panelPadding: 17, rowSpacing: 12, metricSerif: false, rail: false, menuColumns: 2)
+        case "Studio Atlas": return .init(panelPadding: 12, rowSpacing: 8, metricSerif: false, rail: true, menuColumns: 3)
+        default: return .init(panelPadding: 15, rowSpacing: 10, metricSerif: false, rail: true, menuColumns: 2)
+        }
+    }
     // Account-level summaries are independent; global/individual privacy is checked separately.
     static func masksAccountType(credit: Bool, hideOwn: Bool?, hideCredit: Bool?) -> Bool {
         credit ? hideCredit == true : hideOwn == true
@@ -72,6 +111,11 @@ enum FinamiDesignPolicy {
 extension AppearancePreferences {
     var finamiLayout: String { FinamiDesignPolicy.layout(designLayout, legacyGrid: modernAccountGrid) }
     var finamiSpacing: CGFloat { FinamiDesignPolicy.activeDesigns.contains(design ?? "") ? (modernCompactSpacing == false ? 14 : 8) : (designDashboard == "premium" ? 16 : modernCompactSpacing == false ? 16 : 10) }
+    var finamiInterfaceSpacing: CGFloat {
+        guard FinamiDesignPolicy.activeDesigns.contains(design ?? "") else { return finamiSpacing }
+        let base = FinamiDesignPolicy.interfaceProfile(design).rowSpacing
+        return modernCompactSpacing == false ? base + 4 : base
+    }
     mutating func applyFinamiDesign(_ name: String) {
         design = name; theme = "Preset"; mode = "preset"; font = "preset"
         designAccent = nil; designRadius = nil
@@ -123,6 +167,13 @@ extension AppearancePreferences {
         setDesignStyle(name == "Metro Glass" ? "auroraCard" : name == "Studio Orbit" ? "creditRing" : "bankingSplit", for: "accounts")
         setDesignStyle(name == "Studio Atlas" ? "analyticsBento" : name == "Ink Balance" ? "minimalReports" : "financePro", for: "reports")
         setDesignStyle(name == "Studio Prism" ? "agendaTimeline" : name == "Studio Pulse" ? "heatmap" : "calendarPro", for: "calendar")
+        let editor: [String: String] = ["Ivory Ledger": "minimal", "Nordic Slate": "quickEntry", "Metro Glass": "bankingPro", "Ink Balance": "minimal", "Studio Orbit": "smartEntry", "Studio Pulse": "quickEntry", "Studio Atlas": "smartEntry", "Studio Prism": "bankingPro"]
+        let subscription: [String: String] = ["Ivory Ledger": "compactList", "Nordic Slate": "billingCycle", "Metro Glass": "premiumCards", "Ink Balance": "compactList", "Studio Orbit": "subscriptionPro", "Studio Pulse": "billingCycle", "Studio Atlas": "subscriptionPro", "Studio Prism": "premiumCards"]
+        let upcoming: [String: String] = ["Ivory Ledger": "paymentTimeline", "Nordic Slate": "paymentFocus", "Metro Glass": "bankingPro", "Ink Balance": "paymentTimeline", "Studio Orbit": "bankingPro", "Studio Pulse": "paymentFocus", "Studio Atlas": "paymentFocus", "Studio Prism": "paymentTimeline"]
+        setDesignStyle(editor[name], for: "editor")
+        setDesignStyle(subscription[name], for: "subscriptions")
+        setDesignStyle(upcoming[name], for: "upcoming")
+        setDesignStyle("timelineProgressPro", for: "installments")
     }
     // Only appearance. Never restore privacy, filters or account visibility from a style preset.
     var finamiStyleSnapshot: [String: String] {
@@ -296,7 +347,7 @@ extension FinamiDesignPolicy {
         return NSDecimalNumber(decimal: rounded).int64Value
     }
 
-    static func fraction(_ paid: Int64, _ total: Int64, masked: Bool) -> Double? { guard !masked, total > 0 else { return nil }; return max(0, min(1, Double(paid)/Double(total))) }
+    static func fraction(_ paid: Int64, _ total: Int64, masked: Bool) -> Double? { guard !masked, total > 0 else { return nil }; return FinamiAntiBug.safeFraction(Double(paid), over: Double(total)) }
 }
 extension AppearancePreferences {
     func designChart(_ block: String) -> String { let value = designReportCharts?[block] ?? (FinamiDesignPolicy.activeDesigns.contains(design ?? "") ? (["categories":"Donut", "periods":"Bar Chart"][block] ?? "None") : "None"); return FinamiDesignPolicy.chartOptions[block]?.contains(value) == true ? value : "None" }
@@ -364,4 +415,15 @@ extension AppearancePreferences {
         guard value == "preset" || FinamiDesignPolicy.accents.contains(value) else { return }
         theme = "Preset"; designAccent = value == "preset" ? nil : value
     }
+}
+
+// Presentation-only safe division. Domain modules use their own typed results.
+enum FinamiAntiBug {
+    static func safeFraction(_ numerator: Double, over denominator: Double) -> Double {
+        guard numerator.isFinite, denominator.isFinite, denominator > 0 else { return 0 }
+        let value = numerator / denominator
+        guard value.isFinite else { return 0 }
+        return min(1, max(0, value))
+    }
+
 }

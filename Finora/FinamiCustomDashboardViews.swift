@@ -73,7 +73,7 @@ struct CustomDashboard: View {
     private var standard: some View {
         VStack(spacing: 0) {
         ScrollView {
-            LazyVStack(spacing: (s.db.preferences ?? .init()).finamiSpacing) {
+            LazyVStack(spacing: (s.db.preferences ?? .init()).finamiInterfaceSpacing) {
                 MonthControl(date: $date, dashboardStyle: true)
                 if !items.contains(where: { $0.kind == .review }) {
                     NavigationLink { FinamiReportReviewList(ids: [], account: nil, maskAmounts: true, includeInbox: true) } label: {

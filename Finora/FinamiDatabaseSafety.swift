@@ -72,8 +72,10 @@ enum FinamiDatabaseSafety {
             } catch { throw OperationFailure(index: index, id: o.id, underlying: error) }
         }
         // Validate links only after all ledger amounts are bounded, before any sign arithmetic.
-        var linkedRows = db.operations
-        guard finamiSynchronizeRefundLinks(&linkedRows, accountCodes: accountCodes, validateOnly: true) else { throw Failure.refundLink }
+        if db.operations.contains(where: { $0.refundOriginalID != nil || ($0.kind == .receipt && $0.receiptTreatment == .reimbursement) }) {
+            var linkedRows = db.operations
+            guard finamiSynchronizeRefundLinks(&linkedRows, accountCodes: accountCodes, validateOnly: true) else { throw Failure.refundLink }
+        }
         for o in db.obligations + (db.removedInstallments ?? []) {
             try add(o.target); try add(o.paid); try add(o.monthly); try add(o.currentDuePaid ?? 0); try date(o.due)
             guard o.paid <= o.target, (o.currentDuePaid ?? 0) <= o.paid else { throw Failure.amount }

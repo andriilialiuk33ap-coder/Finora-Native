@@ -137,6 +137,7 @@ struct FinamiPlanningView: View {
         let updating = current.settings != nil && result?.request != current
         let snapshot = result?.plan.snapshot
         FinamiForm {
+            FinamiScreenIntro(title: "Прогноз залишку", detail: "Власні кошти, майбутні надходження та витрати. Доступний кредит не є доходом.", icon: "chart.line.uptrend.xyaxis")
             resultSection(result?.plan, updating: updating)
             periodSection
             incomeSection

@@ -107,13 +107,38 @@ private struct FinamiStudioMenu: View {
     @EnvironmentObject private var s: Store
     @Environment(\.dynamicTypeSize) private var typeSize
     private var accent: Color { finamiResolvedAccent(s.db.preferences ?? .init()) }
-    private var columns: [GridItem] { Array(repeating: GridItem(.flexible(), spacing: 8), count: typeSize.isAccessibilitySize ? 1 : 3) }
+    private var columns: [GridItem] { Array(repeating: GridItem(.flexible(), spacing: 8), count: typeSize.isAccessibilitySize || typeSize >= .xxLarge ? 1 : min(2, FinamiDesignPolicy.interfaceProfile(s.db.preferences?.design).menuColumns)) }
+    private var design: FinamiDesign { FinamiDesign(rawValue: s.db.preferences?.design ?? "") ?? .ivoryLedger }
     private func tile(_ title: String, _ icon: String) -> some View {
-        VStack(spacing: 9) {
-            Image(systemName: icon).font(.title2.weight(.medium)).foregroundStyle(accent).accessibilityHidden(true)
-            Text(title).font(.caption.weight(.semibold)).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-        }.padding(8).frame(maxWidth: .infinity, minHeight: 86).background { FinamiSurfaceShape(cornerRadius: 14) }
-            .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(accent.opacity(0.16), lineWidth: 1).allowsHitTesting(false) }.contentShape(Rectangle())
+        Group {
+            if design == .inkBalance || typeSize.isAccessibilitySize {
+                HStack(spacing: 12) {
+                    Image(systemName: icon).font(.title3.weight(.medium)).foregroundStyle(accent).frame(width: 30).accessibilityHidden(true)
+                    Text(title).font(.body.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+                }.frame(minHeight: 52)
+            } else if design.isFinanceStudio {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Image(systemName: icon).font(.title3.weight(.medium)).foregroundStyle(accent).accessibilityHidden(true)
+                        Spacer(minLength: 0)
+                        Image(systemName: "arrow.up.right").font(.caption2).foregroundStyle(.secondary).accessibilityHidden(true)
+                    }
+                    Text(title).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }.frame(maxWidth: .infinity, minHeight: 88, alignment: .topLeading)
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    Image(systemName: icon).font(.title2.weight(.medium)).foregroundStyle(accent).accessibilityHidden(true)
+                    Text(title).font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }.frame(maxWidth: .infinity, minHeight: 88, alignment: .topLeading)
+            }
+        }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
+            .background { FinamiSurfaceShape(cornerRadius: design.corner) }
+            .overlay { RoundedRectangle(cornerRadius: design.corner).strokeBorder(accent.opacity(0.18), lineWidth: 1).allowsHitTesting(false) }
+            .contentShape(Rectangle())
     }
     private func link<Destination: View>(_ title: String, _ icon: String, @ViewBuilder destination: @escaping () -> Destination) -> some View {
         NavigationLink { destination() } label: { FinamiMenuLabel(title: title, icon: icon, color: accent).frame(minHeight: 44) }.buttonStyle(.plain)
@@ -126,6 +151,8 @@ private struct FinamiStudioMenu: View {
             NavigationLink { FinamiReportReviewList(ids: [], account: nil, maskAmounts: s.privateAmounts, inboxOnly: true) } label: { tile("Вхідні операції", "tray.and.arrow.down") }.accessibilityIdentifier("qa.studio.inbox")
             NavigationLink { FinamiImportHub() } label: { tile("Виписки та імпорт", "doc.text") }.accessibilityIdentifier("qa.smart.hub")
             NavigationLink { Insights() } label: { tile("Фінансовий помічник", "sparkles") }.accessibilityIdentifier("qa.assistant.open")
+            NavigationLink { ReminderList() } label: { tile("Нагадування", "bell.badge") }.accessibilityIdentifier("qa.reminders.open")
+            NavigationLink { Budgets() } label: { tile("Бюджети", "chart.pie") }
         }.buttonStyle(.plain)
     }
     private var planning: some View {
@@ -134,8 +161,6 @@ private struct FinamiStudioMenu: View {
             link("Підписки", "repeat") { SubscriptionsView() }
             link("Грошовий потік · прогноз", "chart.line.uptrend.xyaxis") { FinamiPlanningView() }.accessibilityIdentifier("qa.planning.open")
             link("Календар платежів", "calendar") { CalendarView() }.accessibilityIdentifier("qa.calendar.open")
-            link("Нагадування", "bell.badge") { ReminderList() }.accessibilityIdentifier("qa.reminders.open")
-            link("Бюджети", "chart.pie") { Budgets() }
             link("Ліміти категорій", "envelope") { FinamiEnvelopesView() }
             ForEach(ObligationKind.allCases.filter { $0 != .recurring }) { kind in
                 link(kind.title, "list.bullet.rectangle") { Obligations(kind: kind) }
@@ -175,16 +200,14 @@ private struct FinamiStudioMenu: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                HStack(spacing: 12) {
-                    FinamiIconTile(icon: "wallet.pass.fill", tint: accent, side: 44)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Finami").font(.title2.bold())
-                        Text("Фінансовий центр · " + FinamiBuildInfo.version).font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
+                FinamiScreenIntro(title: "Фінансовий центр", detail: "Finami · " + FinamiBuildInfo.version, icon: "square.grid.2x2")
+                VStack(spacing: 8) {
+                    link("Пошук Finami", "magnifyingglass") { FinamiGlobalSearch() }.accessibilityIdentifier("qa.search.open")
+                    Divider()
+                    link("Finami Design", "paintpalette") { AppearanceView() }.accessibilityIdentifier("qa.quick.design")
+                    Text("Обраний дизайн: " + design.title).font(.subheadline.weight(.medium)).foregroundStyle(.primary).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                    Text("Дизайни, шаблони й кольорові стилі").font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                 }.padding(12).modifier(FinamiCardStyle(tint: accent))
-                link("Пошук Finami", "magnifyingglass") { FinamiGlobalSearch() }.accessibilityIdentifier("qa.search.open")
-                link("Finami Design", "paintpalette") { AppearanceView() }.accessibilityIdentifier("qa.quick.design")
                 Text("Швидкий доступ").font(.headline)
                 primary; planning; banks; appearance; health
                 Text("Finami · " + FinamiBuildInfo.version).font(.footnote).foregroundStyle(.secondary)

@@ -479,8 +479,12 @@ struct BankReview: View {
                 LabeledContent("Рух у Finami після імпорту", value: statementMoney(r.movementAfter))
                 LabeledContent("Розбіжність руху", value: statementMoney(r.movementDifference))
                 if !periodConfirmed { Text("Попередній результат — підтвердь дати.").font(.caption).foregroundStyle(.orange) }
-                else if r.matchesBalances { Label("Залишки та рух за періодом збігаються", systemImage: "checkmark.circle").foregroundStyle(.green) }
-                else { Label("Звірку не завершено", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+                else {
+                    switch r.diagnosticStatus {
+                    case .ready: Label("Залишки та рух за періодом збігаються", systemImage: "checkmark.circle").foregroundStyle(.green)
+                    case .warning(let message), .error(let message): Label("Звірку не завершено", systemImage: "exclamationmark.triangle").foregroundStyle(.orange); Text(message).font(.caption).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
                 if r.incomplete { Text("Виписка або відповідність рядків неповна: перевір підсумки, дати постінгу, ключі та пропущені рядки.").font(.caption) }
                 if r.unresolved > 0 { Text("Не звірено рядків: \(r.unresolved). Перевір можливі дублікати або пропущені операції.").font(.caption) }
             } else {
