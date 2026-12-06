@@ -289,7 +289,14 @@ struct FinamiArt: View {
 }
 struct FinamiMetric: View {
     var title:String; var value:String; var tint:Color = .primary
-    var body:some View { VStack(alignment:.leading,spacing:6) { Text(title).font(.subheadline).foregroundStyle(.secondary); Text(value).font(.title2.weight(.semibold)).monospacedDigit().foregroundStyle(tint).fixedSize(horizontal:false,vertical:true) }.frame(maxWidth:.infinity,alignment:.leading) }
+    @Environment(\.finamiTheme) private var theme
+    private var serif: Bool { theme.map { $0.design.isStudio && FinamiDesignPolicy.interfaceProfile($0.design.rawValue).metricSerif } ?? false }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(value).font(.system(.title2, design: serif ? .serif : .default).weight(.semibold)).monospacedDigit().foregroundStyle(tint).fixedSize(horizontal: false, vertical: true)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
 }
 struct FinamiMoneyCard: View {
     var title:String; var amount:String; var icon:String; var tint:Color; var subtitle:String
@@ -347,6 +354,7 @@ struct FinamiDesignPreview: View {
 
 struct FinamiHelp:View {
     var body:some View { FinamiList {
+        FinamiScreenIntro(title: "Як користуватися Finami", detail: "Короткі інструкції та переходи до потрібних налаштувань.", icon: "book")
         Section("Перші кроки") { Label("1. Створи рахунки та введи власні кошти або кредитний борг.",systemImage:"wallet.pass");Label("2. Додай операцію вручну або імпортуй виписку.",systemImage:"plus.circle");Label("3. Налаштуй блоки огляду, видимість сум і дизайн.",systemImage:"slider.horizontal.3");Label("4. Відкрий календар, обери платіж і додай нагадування в деталях.",systemImage:"calendar") }
         Section("Автоматизація — покроково") {NavigationLink {AutomationCenter()} label:{Label("Центр автоматизації та інструкції",systemImage:"bolt.fill")};NavigationLink {BankCenter()} label:{Label("Імпорт виписок і банки",systemImage:"building.columns")}}
         Section("Finami Scan") { NavigationLink { FinamiScanView() } label: { Label("Імпорт зі скриншотів", systemImage: "doc.viewfinder") }; Text("1. Зроби скриншот операції або розстрочки в банку. 2. Обери тип та фото. 3. Перевір суми, дати, рахунок і дублікати. 4. Підтвердь імпорт. Для оновлення розстрочки обери існуючий договір.") }

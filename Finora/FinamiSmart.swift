@@ -191,6 +191,7 @@ struct FinamiReconciliation: View {
     @EnvironmentObject private var s: Store
     var body: some View {
         FinamiList {
+        FinamiScreenIntro(title: "Звірка рахунків", detail: "Зіставляй баланс Finami з випискою. Коригування потребує підтвердження.", icon: "checkmark.shield")
             Section {
                 NavigationLink("Ввести контрольний баланс банку") { FinamiBalanceView(initialMode:"anchor") }.accessibilityIdentifier("qa.reconcile.manual")
                 NavigationLink("Перенести записи або об’єднати обмін") { FinamiBalanceView() }

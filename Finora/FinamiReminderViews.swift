@@ -173,6 +173,7 @@ struct ReminderList: View {
     @State private var confirmDelete = false
     @State private var calendarMode = false
     @State private var calendarDay = Date()
+    @State private var showInactive = false
     private var records: [PersonalReminder] { s.db.reminders ?? [] }
     private var active: [PersonalReminder] {
         let now = Date()
@@ -220,6 +221,7 @@ struct ReminderList: View {
     }
     var body: some View {
         FinamiList {
+            FinamiScreenIntro(title: "Нагадування", detail: "Активних: \(active.count). Обери день у календарі або додай нове сповіщення.", icon: "bell.badge")
             Section {
                 NavigationLink { ReminderEditor(.new(PersonalReminder(date: Date().addingTimeInterval(3600)))) } label: {
                     Label("Нове нагадування", systemImage: "plus.circle.fill").font(.headline).frame(minHeight: 44)
@@ -244,9 +246,16 @@ struct ReminderList: View {
                 Section("Майбутні · \(active.count)") { ForEach(active) { reminderRow($0) } }
             }
             if !calendarMode && !inactive.isEmpty {
-                Section("Вимкнені та минулі · \(inactive.count)") { ForEach(inactive) { reminderRow($0) } }
+                Section {
+                    DisclosureGroup("Вимкнені та минулі · \(inactive.count)", isExpanded: $showInactive) {
+                        ForEach(inactive) { reminderRow($0) }
+                    }.accessibilityIdentifier("qa.reminders.inactive")
+                }
             }
             Section("Сповіщення iPhone") {
+                if authorization == .authorized || authorization == .provisional || authorization == .ephemeral {
+                    Label("Дозвіл на сповіщення є", systemImage: "checkmark.circle").foregroundStyle(.secondary)
+                }
                 if authorization == .denied {
                     Text("Сповіщення заборонено. Дозволь їх у налаштуваннях iPhone.").foregroundStyle(.orange)
                     Button("Відкрити налаштування") {
@@ -308,7 +317,7 @@ struct ReminderEditor: View {
                 Toggle("Увімкнено", isOn: $r.enabled).accessibilityIdentifier("qa.reminders.enabled")
             }
             Section("Розклад") {
-                DatePicker("Дата та час", selection: $r.date, displayedComponents: [.date,.hourAndMinute])
+                DatePicker("Дата та час", selection: $r.date, displayedComponents: [.date,.hourAndMinute]).environment(\.locale, Locale(identifier: "uk_UA"))
                 Picker("Повторення", selection: $r.recurrence) { ForEach(ReminderRepeat.allCases, id: \.self){Text($0.rawValue).tag($0)} }
                 if r.enabled && !finamiReminderNotifies(r, now: Date()) { Text("Вибери майбутню дату й час або вимкни нагадування.").font(.caption).foregroundStyle(.orange) }
                 if r.recurrence != .once { Text("Повторення починається з найближчого відповідного дня й часу; для конкретної майбутньої дати обери «Один раз».").font(.caption) }

@@ -38,6 +38,18 @@ struct FinamiStatementReconciliation {
     var matchesBalances: Bool {
         !incomplete && unresolved == 0 && bankOpening == afterOpening && bankClosing == after && bankOpening != nil && bankClosing != nil && movementDifference == 0
     }
+    enum DiagnosticStatus: Equatable {
+        case ready
+        case warning(String)
+        case error(String)
+    }
+    var diagnosticStatus: DiagnosticStatus {
+        if incomplete { return .error("Неповне зіставлення виписки з рухами рахунку") }
+        if unresolved > 0 { return .warning("Невирішених рядків: \(unresolved)") }
+        if !matchesBalances { return .warning("Є розбіжності між випискою та балансом") }
+        return .ready
+    }
+
     static func compare(batch: BankBatch, account: Account, before: [Operation], proposed: [Operation], period: FinamiStatementPeriod, unresolved: Int) -> Self? {
         guard account.code == "UAH", !batch.rows.isEmpty,
               let old = FinamiLedgerIndex(checking: before, accounts: [account]),

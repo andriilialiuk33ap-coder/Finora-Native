@@ -9,6 +9,8 @@ struct FinamiAllUpcomingPayments: View {
     @State private var selected: FinamiPayment?
     @State private var removing: FinamiPayment?
     @State private var search = ""
+    @State private var selectedDay = Date()
+    @State private var calendarMode = false
 
     init(filter: String = "all", maskAmounts: Bool = false) {
         self.filter = filter
@@ -27,10 +29,16 @@ struct FinamiAllUpcomingPayments: View {
     var body: some View {
         let all = payments
         let term = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        let visible = term.isEmpty ? all : all.filter { $0.name.localizedCaseInsensitiveContains(term) || $0.kind.localizedCaseInsensitiveContains(term) }
+        let searched = term.isEmpty ? all : all.filter { $0.name.localizedCaseInsensitiveContains(term) || $0.kind.localizedCaseInsensitiveContains(term) }
+        let visible = calendarMode ? searched.filter { Calendar.current.isDate($0.date, inSameDayAs: selectedDay) } : searched
         FinamiList {
-            Section(term.isEmpty ? "Усього: \(all.count)" : "Знайдено: \(visible.count) з \(all.count)") {
-                if visible.isEmpty { Text(term.isEmpty ? "Немає запланованих платежів" : "Нічого не знайдено").foregroundStyle(.secondary) }
+            FinamiScreenIntro(title: "План оплат", detail: "Переглядай найближчі платежі списком або за датою.", icon: "calendar.badge.clock")
+            Section {
+                Picker("Вигляд", selection: $calendarMode) { Text("Список").tag(false); Text("За датою").tag(true) }.pickerStyle(.segmented)
+                if calendarMode { DatePicker("Дата", selection: $selectedDay, displayedComponents: .date).datePickerStyle(.graphical).environment(\.locale, Locale(identifier: "uk_UA")) }
+            }
+            Section(calendarMode ? "На обрану дату: \(visible.count)" : term.isEmpty ? "Всього: \(all.count)" : "Знайдено: \(visible.count) з \(all.count)") {
+                if visible.isEmpty { Text(calendarMode ? "На обрану дату немає платежів у цьому списку" : term.isEmpty ? "Немає запланованих платежів" : "Нічого не знайдено").foregroundStyle(.secondary) }
                 ForEach(visible) { p in
                     Button { selected = p } label: {
                         HStack {

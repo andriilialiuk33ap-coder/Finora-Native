@@ -12,6 +12,7 @@ struct SubscriptionsView: View {
     }
     var body: some View {
         FinamiList {
+            FinamiScreenIntro(title: "Підписки", detail: "Активних: \(list.filter { $0.active }.count). Перевір регулярні витрати й дати наступних списань.", icon: "repeat")
             Section { NavigationLink("Виявити підписки за операціями") { FinamiRecurringSuggestionsView() } }
             Section("Активні") {
                 ForEach(["UAH", "USD"], id: \.self) { currency in

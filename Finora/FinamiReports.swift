@@ -2,6 +2,7 @@ import SwiftUI
 
 struct Reports: View {
     @EnvironmentObject var s: Store
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var date = Date()
     @State private var settings = false
     @State private var groupedCategories = false
@@ -33,8 +34,9 @@ struct Reports: View {
     var body: some View {
         let snapshot = s.reportSnapshot(date: date, annual: annual, account: selectedAccount == "all" ? nil : selectedAccount)
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: (s.db.preferences ?? .init()).finamiSpacing) {
+            LazyVStack(alignment: .leading, spacing: (s.db.preferences ?? .init()).finamiInterfaceSpacing) {
                 if snapshot.hasValidPeriod {
+                    FinamiScreenIntro(title: "Огляд фінансів", detail: "Обери період і рахунок, щоб зіставити доходи, витрати та категорії.", icon: "chart.bar.xaxis")
                     controls
                     ForEach(prefs.designOrderedReportBlocks, id: \.self) { key in
                         reportBlock(key, snapshot)
@@ -78,26 +80,46 @@ struct Reports: View {
                 Spacer(minLength: 2); Text(panelTitle(date)).font(studio ? .headline : .title2.bold()).multilineTextAlignment(.center); Spacer(minLength: 2)
                 Button { shift(1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }.accessibilityLabel("Наступний період")
             }.buttonStyle(.plain)
-            HStack {
-                Picker("Рахунок", selection: Binding(get: { selectedAccount }, set: { binding(\.reportsAccount, "all").wrappedValue = $0 })) {
-                    Text("Усі рахунки").tag("all")
-                    ForEach(finamiOrderedAccounts(s.db.accounts)) { Text($0.name).tag($0.id) }
-                }.pickerStyle(.menu)
-                Spacer(minLength: 4)
-                Button("Поточний період") { date = Date() }.font(.caption.weight(.medium))
+            if typeSize >= .xxLarge {
+                VStack(alignment: .leading, spacing: 6) {
+                    accountFilter
+                    currentPeriodButton
+                }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { accountFilter; Spacer(minLength: 4); currentPeriodButton.fixedSize(horizontal: true, vertical: false) }
+                    VStack(alignment: .leading, spacing: 6) { accountFilter; currentPeriodButton }
+                }
             }
             Text("Суми в гривні за курсом, збереженим в операції. Перекази й основна сума кредиту не є доходами чи витратами.").font(.caption).foregroundStyle(.secondary)
-        }.padding(studio ? 9 : 14).modifier(FinamiCardStyle(tint: .teal))
+        }.padding(studio ? FinamiDesignPolicy.interfaceProfile(prefs.design).panelPadding : 14).modifier(FinamiCardStyle(tint: .teal))
+    }
+    private var accountFilter: some View {
+        Picker("Рахунок", selection: Binding(get: { selectedAccount }, set: { binding(\.reportsAccount, "all").wrappedValue = $0 })) {
+            Text("Усі рахунки").tag("all")
+            ForEach(finamiOrderedAccounts(s.db.accounts)) { Text($0.name).tag($0.id) }
+        }.pickerStyle(.menu).frame(minHeight: 44, alignment: .leading)
+    }
+    private var currentPeriodButton: some View {
+        Button("Поточний період") { date = Date() }.font(.subheadline.weight(.medium)).frame(minHeight: 44, alignment: .leading)
     }
     private func flow(_ x: FinamiReportSnapshot) -> some View {
         FinamiReportPanel(title: "Доходи та витрати", icon: "wallet.pass.fill", tint: .teal, hidden: hidden("flow")) {
             if showIncome && chartsAllowed && prefs.designChart("flow") == "Cash Flow Waterfall" { FinamiDesignWaterfall(totals: x.totals) }
             if showIncome { FinamiMetric(title: "Різниця доходів і витрат", value: s.visibleMoney(x.totals.net), tint: x.totals.net >= 0 ? .green : .orange) }
-            if showIncome { metric("Доходи", x.totals.income, .green, "arrow.down.left"); Text("Різниця = доходи мінус чисті витрати. Це не залишок на рахунках.").font(.caption).foregroundStyle(.secondary) }
+            if showIncome {
+                if studio && !typeSize.isAccessibilitySize {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .top, spacing: 8) { metric("Доходи", x.totals.income, .green, "arrow.down.left"); metric("Чисті витрати", x.totals.expense, .orange, "arrow.up.right") }
+                        VStack(spacing: 8) { metric("Доходи", x.totals.income, .green, "arrow.down.left"); metric("Чисті витрати", x.totals.expense, .orange, "arrow.up.right") }
+                    }
+                } else { metric("Доходи", x.totals.income, .green, "arrow.down.left") }
+                Text("Різниця = доходи мінус чисті витрати. Це не залишок на рахунках.").font(.caption).foregroundStyle(.secondary)
+            }
             if prefs.reportsShowIncoming == false { Button("Показати надходження") { s.changeAppearance { $0.reportsShowIncoming = true } }.font(.caption) }
             if !showIncome { Button("Показати доходи") { s.changeAppearance { $0.reportsShowIncome = true } }.font(.caption) }
             if prefs.reportsShowIncoming != false { metric("Усі надходження", x.totals.incoming, .blue, "arrow.down.circle"); Text("Включно з поповненнями, переказами, поверненнями та кредитними надходженнями. Не є чистим доходом.").font(.caption).foregroundStyle(.secondary) }
-            metric("Чисті витрати", x.totals.expense, .orange, "arrow.up.right")
+            if !studio || !showIncome || typeSize.isAccessibilitySize { metric("Чисті витрати", x.totals.expense, .orange, "arrow.up.right") }
             if x.totals.refunds != 0 { metric("Повернення покупок", x.totals.refunds, .blue, "arrow.uturn.backward") }
             movementLines(x.totals)
             Text("Операцій за період: \(x.totals.count)").font(.caption).foregroundStyle(.secondary)

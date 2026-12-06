@@ -1,7 +1,7 @@
 import SwiftUI
 
 // The chosen design on every page and in every sheet: the background, list rows and cards, the accent and the light or
-// dark mode. Layouts do not change. Original and the older designs keep the look of the system.
+// dark mode. Active designs also choose page and section geometry. Legacy identifiers remain readable.
 
 struct FinamiTheme {
     let design: FinamiDesign
@@ -52,7 +52,15 @@ private struct FinamiRows<Content: View>: View {
     let content: Content
     var body: some View {
         if let theme {
-            Group { content }.listRowBackground(finamiDesignSurface(theme.design, scheme: scheme))
+            if theme.design.isStudio, let palette = FinamiHomePalette.of(theme.design, scheme) {
+                let profile = FinamiDesignPolicy.interfaceProfile(theme.design.rawValue)
+                Group { content }
+                    .listRowBackground(palette.surface)
+                    .listRowSeparatorTint(palette.line)
+                    .listRowInsets(EdgeInsets(top: profile.rowSpacing, leading: profile.panelPadding, bottom: profile.rowSpacing, trailing: profile.panelPadding))
+            } else {
+                Group { content }.listRowBackground(finamiDesignSurface(theme.design, scheme: scheme))
+            }
         } else {
             content
         }
@@ -79,9 +87,83 @@ struct FinamiForm<Content: View>: View {
 }
 /// List in the colours of the design.
 struct FinamiList<Content: View>: View {
+    @Environment(\.finamiTheme) private var theme
     private let content: Content
     init(@ViewBuilder content: () -> Content) { self.content = content() }
     var body: some View {
-        List { FinamiRows(content: content) }.finamiPage()
+        if let theme, theme.design.isStudio, theme.design == .inkBalance || theme.design == .studioAtlas {
+            List { FinamiRows(content: content) }.listStyle(.plain).finamiPage()
+        } else if let theme, theme.design.isStudio {
+            List { FinamiRows(content: content) }.listStyle(.insetGrouped).finamiPage()
+        } else {
+            List { FinamiRows(content: content) }.finamiPage()
+        }
+    }
+}
+
+
+/// Screen introduction, using the same palette and geometry as the active dashboard.
+/// The value is supplied by the screen after applying its own privacy policy.
+struct FinamiScreenIntro: View {
+    @Environment(\.finamiTheme) private var theme
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let title: String
+    let detail: String
+    let icon: String
+    var value: String? = nil
+
+    private func text(_ design: FinamiDesign, _ palette: FinamiHomePalette) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.system(.title2, design: design.font).weight(.semibold)).foregroundStyle(palette.ink).accessibilityAddTraits(.isHeader)
+            if let value {
+                Text(value).font(.system(.title, design: design.font).weight(.semibold)).monospacedDigit().foregroundStyle(palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text(detail).font(.subheadline).foregroundStyle(palette.muted).fixedSize(horizontal: false, vertical: true)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+    private func symbol(_ p: FinamiHomePalette, size: CGFloat, rounded: CGFloat) -> some View {
+        Image(systemName: icon).font(.system(size: size, weight: .medium)).foregroundStyle(p.fill(0).ink)
+            .frame(width: 48, height: 48).background(p.fill(0).color, in: RoundedRectangle(cornerRadius: rounded)).accessibilityHidden(true)
+    }
+    @ViewBuilder private func composition(_ d: FinamiDesign, _ p: FinamiHomePalette) -> some View {
+        switch d {
+        case .ivoryLedger:
+            VStack(alignment: .leading, spacing: 12) {
+                Capsule().fill(p.fill(0).color).frame(width: 38, height: 3).accessibilityHidden(true)
+                text(d, p)
+            }
+        case .nordicSlate:
+            HStack(alignment: .top, spacing: 12) { symbol(p, size: 22, rounded: 8); text(d, p) }
+        case .metroGlass:
+            VStack(alignment: .leading, spacing: 12) { symbol(p, size: 24, rounded: 22); text(d, p) }
+        case .inkBalance:
+            VStack(alignment: .leading, spacing: 12) { text(d, p); Rectangle().fill(p.line).frame(height: 1).accessibilityHidden(true) }
+        case .studioOrbit:
+            VStack(alignment: .leading, spacing: 12) { text(d, p); HStack { symbol(p, size: 24, rounded: 24); Spacer(minLength: 0); Capsule().fill(p.fill(0).color.opacity(0.65)).frame(width: 42, height: 4).accessibilityHidden(true) } }
+        case .studioPulse:
+            VStack(alignment: .leading, spacing: 12) { symbol(p, size: 22, rounded: 24); text(d, p) }
+        case .studioAtlas:
+            HStack(alignment: .top, spacing: 12) { symbol(p, size: 22, rounded: 12); text(d, p) }
+        case .studioPrism:
+            VStack(alignment: .leading, spacing: 10) { text(d, p); HStack(spacing: 4) { Rectangle().fill(p.fill(0).color).frame(height: 3); Rectangle().fill(p.line).frame(height: 3) }.accessibilityHidden(true) }
+        default: text(d, p)
+        }
+    }
+    @ViewBuilder var body: some View {
+        if let theme, theme.design.isStudio, let p = FinamiHomePalette.of(theme.design, scheme) {
+            let d = theme.design
+            let profile = FinamiDesignPolicy.interfaceProfile(d.rawValue)
+            Group {
+                if typeSize.isAccessibilitySize { text(d, p) }
+                else { composition(d, p) }
+            }.padding(profile.panelPadding).frame(maxWidth: .infinity, alignment: .leading)
+                .background(d == .inkBalance ? p.background : p.surface, in: RoundedRectangle(cornerRadius: d.corner))
+                .overlay { RoundedRectangle(cornerRadius: d.corner).strokeBorder(p.line, lineWidth: 1).allowsHitTesting(false) }
+                .listRowInsets(EdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8))
+                .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                .accessibilityIdentifier("qa.b139.intro." + icon)
+        }
     }
 }

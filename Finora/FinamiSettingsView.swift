@@ -22,6 +22,7 @@ struct Settings: View {
   @State private var restoreSummary = ""
   var body: some View {
     FinamiList {
+        FinamiScreenIntro(title: "Захист і копії", detail: "Керуй доступом та резервними копіями.", icon: "lock.shield")
       Section("Безпека") {
         Toggle("Face ID / код-пароль", isOn: $lock)
         Toggle("Приховувати огляд у перемикачі застосунків",isOn:$hideAppSwitcher)

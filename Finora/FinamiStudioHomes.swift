@@ -174,7 +174,7 @@ struct FinamiStudioHome: View {
         }
     }
     private func heroContents(_ p: FinamiHomePalette) -> some View {
-        VStack(alignment: design == .studioOrbit ? .center : .leading, spacing: 10) {
+        VStack(alignment: design == .studioOrbit ? .center : .leading, spacing: 12) {
             Text("Власні кошти").font(.caption.weight(.semibold)).tracking(1.2).foregroundStyle(p.muted)
             moneyText(capitalValue, font: heroFont).accessibilityIdentifier("qa.home.total")
             Text(finamiMonthName(today)).font(.subheadline).foregroundStyle(p.muted)
@@ -199,7 +199,16 @@ struct FinamiStudioHome: View {
                     }.clipShape(RoundedRectangle(cornerRadius: 28))
                     .overlay { RoundedRectangle(cornerRadius: 28).strokeBorder(p.line, lineWidth: 1).allowsHitTesting(false) }
             default:
-                FinamiStudioCard(palette: p, filled: false) { heroContents(p).padding(.vertical, 12) }
+                heroContents(p).padding(24)
+                    .background {
+                        RoundedRectangle(cornerRadius: 28, style: .continuous)
+                            .fill(p.surface)
+                            .shadow(color: Color.black.opacity(0.05), radius: 8, y: 2)
+                    }
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 28, style: .continuous)
+                            .strokeBorder(p.line, lineWidth: 1)
+                    }
             }
         }
     }
@@ -365,14 +374,43 @@ struct FinamiStudioHome: View {
             }
         }
     }
+    private var activeParadigm: FinamiDesignPolicy.DesignParadigm {
+        FinamiDesignPolicy.paradigm(for: design.rawValue)
+    }
+    private struct SyncTelemetrySummary {
+        let pendingCaptureCount: Int
+        let upcomingPaymentsCount: Int
+        let activeRemindersCount: Int
+    }
+    private var syncTelemetry: SyncTelemetrySummary {
+        let now = Date()
+        let activeReminders = (s.db.reminders ?? []).filter { reminder in
+            guard let next = ReminderScheduler.nextDate(reminder, now: now) else { return false }
+            return next >= now
+        }.count
+        return SyncTelemetrySummary(
+            pendingCaptureCount: s.attentionCount,
+            upcomingPaymentsCount: s.upcomingPayments.count,
+            activeRemindersCount: activeReminders
+        )
+    }
     @ViewBuilder private func recent(_ p: FinamiHomePalette) -> some View {
         if active(.recent) {
             let rows = FinamiDashboardMetrics(operations: actual).recent
+            let telemetryRows = s.db.preferences?.designDashboard == "analytics"
             FinamiStudioCard(palette: p) {
                 HStack { heading("Останні операції", p); Spacer(); Button("Усі") { shell.selectTab(1) }.font(.subheadline).frame(minHeight: 44) }
                 if rows.isEmpty { Text("Операцій ще немає").foregroundStyle(p.muted) }
                 ForEach(rows) { row in
-                    Button { edit = .saved(row) } label: { FinamiConceptJournalRow(operation: row, design: design, pro: false).environment(\.finamiMask, hidden(.recent)).frame(minHeight: 48).contentShape(Rectangle()) }.buttonStyle(.plain)
+                    Button { edit = .saved(row) } label: {
+                        VStack(alignment: .leading, spacing: telemetryRows ? 2 : 0) {
+                            FinamiConceptJournalRow(operation: row, design: design, pro: false).environment(\.finamiMask, hidden(.recent)).frame(minHeight: 48).contentShape(Rectangle())
+                            if telemetryRows && !hidden(.recent) && !s.operationAmountsMasked(row) {
+                                Text("\(s.accountName(row.account)) · \(row.date.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA"))))")
+                                    .font(.caption2).foregroundStyle(p.muted).fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }.buttonStyle(.plain)
                     if row.id != rows.last?.id { Divider() }
                 }
             }
@@ -381,6 +419,7 @@ struct FinamiStudioHome: View {
     @ViewBuilder private func payments(_ p: FinamiHomePalette) -> some View {
         if active(.obligations), !items.contains(where: customizesPayment) {
             let rows = Array(s.upcomingPayments.prefix(s.db.preferences?.designDashboard == "analytics" ? 5 : 3))
+            let telemetryRows = s.db.preferences?.designDashboard == "analytics"
             FinamiStudioCard(palette: p) {
                 NavigationLink { FinamiCommitmentsView() } label: { HStack { heading("Майбутні платежі", p); Spacer(minLength: 4); Image(systemName: "chevron.right").font(.caption) }.frame(minHeight: 44).contentShape(Rectangle()) }.buttonStyle(.plain)
                 if rows.isEmpty { Text("Немає платежів").foregroundStyle(p.muted) }
@@ -388,7 +427,11 @@ struct FinamiStudioHome: View {
                     Button { payment = row } label: {
                         HStack(spacing: 10) {
                             FinamiBrandTile(name: row.name, icon: "calendar", tint: accent, side: 34, paymentStyle: true)
-                            VStack(alignment: .leading, spacing: 4) { Text(row.name).font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true); Text(row.date.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA")))).font(.caption).foregroundStyle(p.muted) }.frame(maxWidth: .infinity, alignment: .leading)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(row.name).font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+                                Text(telemetryRows ? "\(row.date.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA")))) · \(row.kind)" : row.date.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA"))))
+                                    .font(.caption).foregroundStyle(p.muted)
+                            }.frame(maxWidth: .infinity, alignment: .leading)
                             moneyText(hidden(.obligations) || s.paymentMasked(row.id) ? "••••" : finamiShortMoney(row.amount, row.currency), font: .subheadline.weight(.semibold)).layoutPriority(2)
                         }.frame(minHeight: 48).contentShape(Rectangle())
                     }.buttonStyle(.plain)
@@ -396,6 +439,33 @@ struct FinamiStudioHome: View {
                 }
             }
         }
+    }
+    private func queueLabel(_ title: String, icon: String, count: Int, masked: Bool, _ p: FinamiHomePalette) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon).font(.body.weight(.medium)).foregroundStyle(accent).frame(width: 28).accessibilityHidden(true)
+            Text(title).font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            if !masked { Text(String(count)).font(.subheadline.monospacedDigit().weight(.semibold)).foregroundStyle(p.ink) }
+            Image(systemName: "chevron.right").font(.caption2).foregroundStyle(p.muted)
+        }.frame(minHeight: 44).contentShape(Rectangle())
+    }
+    private func actionQueue(_ p: FinamiHomePalette) -> some View {
+        let summary = syncTelemetry
+        return FinamiStudioCard(palette: p) {
+            heading(activeParadigm == .studioProTelemetry ? "Фінансовий центр" : "Потребує уваги", p)
+            NavigationLink {
+                FinamiReportReviewList(ids: [], account: nil, maskAmounts: hidden(.review), inboxOnly: true)
+            } label: { queueLabel("Вхідні операції", icon: "tray.and.arrow.down", count: summary.pendingCaptureCount, masked: hidden(.review), p) }
+                .accessibilityIdentifier("qa.studio.queue.inbox")
+            Divider()
+            NavigationLink { FinamiCommitmentsView() } label: {
+                queueLabel("Майбутні платежі", icon: "calendar.badge.clock", count: summary.upcomingPaymentsCount, masked: hidden(.obligations), p)
+            }.accessibilityIdentifier("qa.studio.queue.payments")
+            Divider()
+            NavigationLink { ReminderList() } label: {
+                queueLabel("Нагадування", icon: "bell", count: summary.activeRemindersCount, masked: hidden(.reminders), p)
+            }.accessibilityIdentifier("qa.studio.queue.reminders")
+        }.buttonStyle(.plain)
     }
     @ViewBuilder private func quick(_ p: FinamiHomePalette) -> some View {
         if s.db.preferences?.qualityQuickActions != false { quickActions(p) }
@@ -460,6 +530,7 @@ struct FinamiStudioHome: View {
                         VStack(alignment: .leading, spacing: compact ? 8 : 16) {
                             introduction(p)
                             layout(p)
+                            if s.db.preferences?.qualityQuickActions != false { actionQueue(p) }
                             if active(.review) { FinamiAttentionLink(color: accent) }
                             if !otherItems.isEmpty { FinamiConceptDashboard(design: design, pro: false, date: today, items: otherItems.filter { $0.kind != .reminders }) }
                             reminderAccess(p)
@@ -503,12 +574,12 @@ struct FinamiStudioThumbnail: View {
     }
     @ViewBuilder private var sections: some View {
         switch design {
-        case .ivoryLedger: capital; tiles; graph; lines
+        case .ivoryLedger: capital; graph; tiles; lines
         case .nordicSlate: capital; cards; graph; lines
         case .metroGlass: cards; capital; graph; tiles
         case .inkBalance: capital; lines; lines; tiles
-        case .studioOrbit: capital; tiles; graph; graph
-        case .studioPulse: budget; lines; capital; tiles
+        case .studioOrbit: capital; graph; graph; tiles
+        case .studioPulse: budget; lines; capital; graph
         case .studioAtlas: capital; tiles; cards; graph
         case .studioPrism: capital; graph; lines; cards
         default: capital

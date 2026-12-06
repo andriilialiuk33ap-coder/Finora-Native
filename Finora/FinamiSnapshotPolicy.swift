@@ -34,15 +34,17 @@ enum FinamiSnapshotPolicy {
         let weeklyFloor = calendar.date(byAdding: .weekOfYear, value: -(weeklyCount - 1), to: currentWeek) ?? currentWeek
         var seenDays = Set<Date>()
         var seenWeeks = Set<Date>()
-        for entry in sorted {
-            let day = calendar.startOfDay(for: entry.date)
-            if entry.date >= dailyFloor, entry.date <= now, !seenDays.contains(day) {
-                seenDays.insert(day)
-                keep.insert(entry.id)
+        for entry in sorted where entry.date <= now {
+            if entry.date >= dailyFloor {
+                let day = calendar.startOfDay(for: entry.date)
+                if seenDays.insert(day).inserted {
+                    keep.insert(entry.id)
+                }
             }
-            if entry.date >= weeklyFloor, entry.date <= now, let week = calendar.dateInterval(of: .weekOfYear, for: entry.date)?.start, !seenWeeks.contains(week) {
-                seenWeeks.insert(week)
-                keep.insert(entry.id)
+            if entry.date >= weeklyFloor, let week = calendar.dateInterval(of: .weekOfYear, for: entry.date)?.start {
+                if seenWeeks.insert(week).inserted {
+                    keep.insert(entry.id)
+                }
             }
         }
         return keep

@@ -50,7 +50,7 @@ enum FinamiQAFixtures {
                 if FinamiDesignPolicy.activeDesigns.contains(name) { p.applyStudioBlueprint(name) }
                 p.designDashboard = args.contains("--finami-qa-pro") ? "analytics" : "premium"
                 p.showIncome = true; p.showExpenses = true; p.hideAmounts = false; p.noCharts = false
-                p.accountsMode = "all"; p.qualityQuickActions = false
+                p.accountsMode = "all"; p.qualityQuickActions = args.contains("--finami-qa-action-center")
                 loaded.preferences = p
                 if FinamiDesign(rawValue: name)?.isStudio == true {
                     loaded.dashboard = DashboardItem.defaults.map { item in
