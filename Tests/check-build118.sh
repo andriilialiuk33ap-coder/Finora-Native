@@ -27,6 +27,8 @@ cat > "$tmp/main.swift" <<'SWIFT'
 import Foundation
 // Every name, date and amount is invented.
 func check(_ ok: @autoclosure () -> Bool, _ label: String) { precondition(ok(), label); print("PASS: " + label) }
+check(finamiSafeProgressFraction(paid: 10, target: 20, masked: false) == 0.5, "B138 installment progress")
+check(finamiSafeProgressFraction(paid: 30, target: 20, masked: false) == 1 && finamiSafeProgressFraction(paid: 10, target: 0, masked: false) == 0 && finamiSafeProgressFraction(paid: 10, target: 20, masked: true) == 0, "B138 invalid or hidden installment progress")
 func result(_ command: FinamiCommand, _ d: Database) -> Database? {
     var copy = d
     do { try command.apply(to: &copy); return copy } catch { return nil }

@@ -9,6 +9,13 @@ func check(_ c: @autoclosure () -> Bool, _ name: String) { precondition(c(), nam
 check(Set(FinamiDesignPolicy.activeDesigns) == Set(FinamiStudioTokens.clarity + FinamiStudioTokens.finance), "eight selectable design keys")
 for (old, new) in [("Dark Classic","Ink Balance"),("Bank Classic","Studio Orbit"),("Wallet Stack","Studio Orbit"),("Bento Focus","Studio Atlas"),("Horizon","Studio Prism"),("Daily Limit","Studio Pulse"),("Original Neo Classic","Ivory Ledger"),("Grid Precision","Nordic Slate"),("Aurora Glass","Metro Glass"),("unknown","Ivory Ledger")] { check(FinamiDesignPolicy.currentDesign(old) == new, "migration " + old) }
 check(FinamiDesignPolicy.currentDesign(nil) == "Ivory Ledger", "fresh installation")
+let profiles = FinamiDesignPolicy.activeDesigns.map(FinamiDesignPolicy.interfaceProfile)
+for (i, profile) in profiles.enumerated() {
+    check(profile.panelPadding > 0 && profile.rowSpacing > 0 && (1...3).contains(profile.menuColumns), "B138 valid interface profile " + FinamiDesignPolicy.activeDesigns[i])
+    check(!profiles.dropFirst(i + 1).contains(profile), "B138 unique interface profile " + FinamiDesignPolicy.activeDesigns[i])
+}
+check(FinamiAntiBug.safeFraction(2, over: 1) == 1 && FinamiAntiBug.safeFraction(-1, over: 5) == 0 && FinamiAntiBug.safeFraction(1, over: 0) == 0 && FinamiAntiBug.safeFraction(.nan, over: 1) == 0, "B138 safe progress bounds")
+check(FinamiDesignPolicy.fraction(10, 20, masked: true) == nil, "B138 private progress is not displayed")
 for key in FinamiDesignPolicy.activeDesigns {
     check(FinamiDesignPolicy.currentDesign(key) == key, "idempotent " + key)
     var p = AppearancePreferences()
@@ -44,6 +51,9 @@ for name in FinamiDesignPolicy.activeDesigns {
     p.applyStudioBlueprint(name)
     check(p.design == name && p.theme == "Preset" && p.designAccent == nil && p.designRadius == nil && p.cardTemplate == "За дизайном" && p.font == "preset" && p.mode == "preset", "B133 standard blueprint " + name)
     check(p.hideAmounts == true && p.accountsHideOwn == true && p.accountsHideCredit == true && p.noCharts == true && p.collapsedDashboard == ["ownFunds"] && p.designHiddenSubscriptions == ["private"] && p.homeAccountFields == ["own"] && p.individualCardStyles == ["personal":"original"] && p.operationsFilter == "expense" && p.designUpcomingFields == ["date"], "B133 privacy and personal data settings " + name)
+    for component in ["editor", "subscriptions", "upcoming", "installments"] {
+        check(FinamiDesignPolicy.validatedStyle(p.designStyle(for: component), component: component) != nil, "B139 blueprint component " + name + " " + component)
+    }
     p.restoreFinamiStyle(snapshot)
     check(p.designAccent == "emerald" && p.designRadius == 0 && p.cardTemplate == "Minimal" && p.hideAmounts == true && p.noCharts == true, "B133 undo " + name)
 }
@@ -128,4 +138,55 @@ print('PASS: B134 aligned grid and adaptive account rows')
 chart = read('Finora/FinamiDesignCharts.swift'); reports = read('Finora/FinamiReports.swift')
 assert 'annual ? .month : .day' in chart and 'AxisMarks(values: .stride' in chart and 'showsLegend: false' in reports and 'categoryColor(at:' in reports
 print('PASS: B134 calendar axis and a single category list with matching colors')
+PYTEST
+
+python3 - <<'PYTEST'
+from pathlib import Path
+read=lambda p: Path(p).read_text()
+h=read('Finora/FinamiStudioHomes.swift'); t=read('UITests/FinamiUITests.swift')
+for route in ('inbox','payments','reminders'):
+    assert f'qa.studio.queue.{route}' in h and f'qa.studio.queue.{route}' in t
+assert h.count('actionQueue(p)') == 1 and 's.attentionCount' in h
+assert 's.change' not in h.split('struct FinamiStudioThumbnail')[0]
+assert 'FinamiAntiBug' not in read('Finora/FinamiPaymentCore.swift') + read('Finora/FinamiStatementReconciliation.swift')
+assert 'r.diagnosticStatus' in read('Finora/BankImport.swift')
+assert 'finamiSafeProgressFraction(' in read('Finora/FinamiObligationViews.swift')
+for f in ('FinamiTheme.swift','FinamiUI.swift','FinamiConceptViews.swift','FinamiMoreView.swift','FinamiReports.swift'):
+    assert 'interfaceProfile(' in read('Finora/'+f), f
+print('PASS: B138 action-center routes, independent core, shared presentation and UI coverage')
+PYTEST
+
+python3 - <<'PYTEST'
+from pathlib import Path
+r=lambda p: Path(p).read_text()
+for name in ['FinamiAccountViews','FinamiOperations','FinamiReports','FinamiBudgetViews','FinamiReminderViews','FinamiUpcomingPaymentsView','FinamiObligationViews','FinamiSubscriptionViews','FinamiPlanningViews','FinamiCommitmentsView','FinamiCashFlowView','FinamiMoreView','FinamiApprovedDesignStudio','FinamiSettingsView','FinamiHealthView','AutomationView','FinamiSmart','FinamiPlanningView','FinamiUI']:
+    assert 'FinamiScreenIntro(' in r('Finora/'+name+'.swift'), name
+assert 'calendarMode ? searched.filter' in r('Finora/FinamiUpcomingPaymentsView.swift')
+assert 'qa.budgets.limitFilter' in r('Finora/FinamiBudgetViews.swift')
+assert 'typeSize.isAccessibilitySize' in r('Finora/FinamiReports.swift')
+print('PASS: B139 shared page compositions, payment date filter, budget filter and adaptive reports (source checks)')
+PYTEST
+
+python3 - <<'PYTEST'
+from pathlib import Path
+r=lambda name: Path('Finora/'+name+'.swift').read_text()
+menu=r('FinamiMoreView').split('private struct FinamiStudioMenu:')[1]
+assert menu.count('qa.reminders.open') == 1 and 'tile("Нагадування"' in menu
+assert 'tile("Бюджети"' in menu and 'design.isFinanceStudio' in menu
+assert 'design.corner' in menu and 'Обраний дизайн:' in menu
+assert 'typeSize >= .xxLarge' in menu and 'min(2,' in menu
+amount=r('FinamiModernComponents')
+assert 'struct FinamiAdaptiveAmountLine' in amount and 'ViewThatFits(in: .horizontal)' in amount and 'private var stacked' in amount
+budget=r('FinamiBudgetViews')
+assert 'if !s.privacyPolicy.masksAggregates {' in budget and 'usage.planned > 0' in budget and 'ProgressView(value: plannedFraction)' in budget
+assert 'FinamiAdaptiveAmountLine' in budget
+commit=r('FinamiCommitmentsView')
+assert commit.count('CalendarView()') == 1 and 'CalendarView().environment(\\.finamiMask, masked)' in commit
+assert commit.count('FinamiAdaptiveAmountLine(') == 2
+rem=r('FinamiReminderViews')
+assert 'DisclosureGroup("Вимкнені та минулі' in rem and 'Дозвіл на сповіщення є' in rem
+assert 'private var accountFilter' in r('FinamiReports') and 'private var currentPeriodButton' in r('FinamiReports')
+assert 'dynamicTypeSize < .xxLarge' in r('FinamiAccountViews') and 'dynamicTypeSize >= .xxLarge' in r('FinamiOperations')
+assert 'ще не застосовано' in r('FinamiApprovedDesignStudio')
+print('PASS: B140 responsive controls, planned budget, calendar privacy, reminder archive and design selection (source checks)')
 PYTEST

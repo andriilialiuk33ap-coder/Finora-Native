@@ -7,3 +7,14 @@
 - Do not publish a candidate before validation and successful durable persistence. Keep prior bytes on recovery and failed writes. Guard stale candidates by revision.
 - For bug fixes provide changed files with original paths; for releases provide full and patch archives and a changelog. Distinguish syntax, local tests, iOS CI, visual and device validation.
 - Never include personal backups or screenshots in distributable source archives.
+
+## Anti-bug rules (enforced across code & UI)
+- Single source of truth: derive filtered/aggregated/display states in pure helpers rather than duplicating mutable state.
+- Pure calculations & selectors: no side effects, mutations, or heavy work inside getters or SwiftUI `body`.
+- Explicit lifecycle & reset: reset drafts, errors, selections, and transient UI state when context (tab, filter, period, record) changes.
+- Explicit dependency order: enforce validation -> normalization -> persistence -> cache/index refresh in explicit steps, never via implicit timing.
+- Edge cases first: explicitly handle empty collections, `nil`, `0`, negative/large numbers, missing links, and boundary dates without assuming non-empty or valid items.
+- Safe arithmetic: guard division by zero, index bounds, date/range bounds, and integer overflow before computing.
+- Distinct states: keep empty, loading, warning, and error states distinct; validate and normalize external/untrusted inputs before entering core state.
+- Privacy & compatibility everywhere: enforce masking (`••••`) and account/subscription visibility consistently across lists, cards, details, reports, exports, and widgets; normalize legacy formats at a single boundary without hidden UI mutations.
+- Redesign without regressions: decouple visual styling/layouts from business rules, test long text/large amounts/empty states/light & dark themes/Dynamic Type, preserve key identifiers and navigation paths, and keep changes small and reversible.

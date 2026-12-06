@@ -1,3 +1,25 @@
+# Build 140 — adaptive interface modernization (candidate)
+
+- More: distinct compact/Clarity/Finance Studio quick-access tiles; reminders and budgets are direct links, selected design is visible. At large text sizes use a single column.
+- Accounts, operations, payment rows and gallery: earlier single-column/vertical fallbacks for larger Dynamic Type. Distinguish selected from applied style.
+- Reports: adaptive account filter and current-period controls. Budgets: separate actual and actual-plus-positive-planned progress, hidden when aggregate amounts are masked. Adaptive amount rows in budgets and commitments.
+- Commitments: one calendar entry with existing aggregate mask. Reminders: expandable inactive list, explicit notification permission state and Ukrainian date editor.
+- Financial calculations, schema, notification scheduling, import and workflows unchanged. Source checks added to existing B132 regression. Xcode and visual inspection still required.
+
+# Build 139 — UI reconstruction candidate
+
+- Shared adaptive screen introductions with eight design compositions; list geometry follows the active design. Native forms and existing routes retained.
+- Updated accounts, operations (direct actions), reports (paired income/expense), budgets (adaptive amounts), reminders, upcoming payment date filter, installments, subscriptions, calendar, categories, commitments, forecast, More and design studio.
+- No financial domain, database schema, import or persistence changes. Legacy design keys remain for migrations.
+- This is a source candidate; full Xcode type checking, simulator UI tests and visual acceptance are still required.
+
+# Build 138 — BentoClarity integration candidate
+
+- Based on supplied BentoClarity Final, with its historical balance, refund validation and snapshot optimizations retained. Corrected Swift string interpolation and result-builder placement. Financial modules no longer depend on the design policy.
+- Added eight interface profiles, shared form/list row geometry, report and account spacing, metric typography, adaptive panels and menu layouts. Integrated action center links on the Studio home for inbox, upcoming payments and reminders, with privacy guards. Fixed account grid alignment, long operation and budget row layout; updated gallery thumbnails and labels. Existing legacy identifiers remain for migration/QA only.
+- Wired safe payment progress and typed bank reconciliation diagnostics. Kept stored schema, previous archive/budget and Apple Pay features. Added regression assertions and a 58th UI scenario for real navigation. No UI tests disabled.
+- Linux Swift parsing and selected Foundation and source regressions passed; Xcode compilation, simulator UI tests, screenshot comparison and on-device verification remain mandatory. This is not a completed reconstruction of every screen. No actual user database was modified.
+
 # Build 137 — Studio configuration CI fix (same build number)
 
 - GitHub Actions logs 128646002657 and 128645978020: checked-out commit 478e330e621eb81e1ea159b1f661429eee265a51 compiled for iOS and passed all 13 financial XCTest tests. Regression B131 failed at its direct-write guard for FinamiStudioHome. UI tests and IPA generation were not reached. Both logs report a checkout modification in Finora/FinamiOperations.swift; that file is unchanged in this patch.

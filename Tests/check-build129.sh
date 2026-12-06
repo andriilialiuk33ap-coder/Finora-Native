@@ -20,6 +20,8 @@ func compare(_ input:BankBatch,_ before:[Operation],_ after:[Operation],_ unreso
 let result = compare(batch,[o1,future],[o1,o2,future])
 check(result.before == 80000 && result.after == 50000 && result.beforeDifference == 30000 && result.afterDifference == 0,"missing debit repairs historical balance, future operation excluded")
 check(result.matchesBalances && result.movementAfter == -50000,"complete statement matches only after adding missing row")
+check(result.diagnosticStatus == .ready, "B138 fully matched reconciliation is ready")
+check(compare(batch, [o1], [o1], 1).diagnosticStatus != .ready, "B138 unresolved bank row never reports ready")
 check(period.contains(first) && period.contains(bankDate("2026-11-30 23:59:59")!) && !period.contains(bankDate("2026-12-01")!),"Kyiv inclusive calendar dates")
 check(FinamiStatementPeriod(first:last,last:first)==nil,"reversed period rejected")
 check(FinamiStatementMatchIndex(operations:[o1,o2],account:a.id).newRows(batch.rows).isEmpty,"repeat statement imports no rows")

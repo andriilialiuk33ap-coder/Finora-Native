@@ -203,6 +203,17 @@ final class FinamiUITests: XCTestCase {
             capture("design-adopted-" + key)
         }
     }
+    func testB138ActionCenterRoutes() {
+        let routes = [("qa.studio.queue.inbox", "Вхідні операції"), ("qa.studio.queue.payments", "Майбутні платежі"), ("qa.studio.queue.reminders", "Нагадування")]
+        for (identifier, title) in routes {
+            launchConcept("ivoryLedger", ["--finami-qa-action-center"])
+            let link = homeElement(identifier)
+            for _ in 0..<20 { if link.exists && link.isHittable { break }; app.swipeUp() }
+            visible(link); XCTAssertTrue(link.isHittable); link.tap()
+            visible(app.navigationBars[title])
+            capture("b138-action-" + identifier)
+        }
+    }
     func testB131StudioHomes() {
         let designs = [("ivoryLedger", "Ivory Ledger"), ("nordicSlate", "Nordic Slate"), ("metroGlass", "Metro Glass"), ("inkBalance", "Ink Balance"),
                        ("studioOrbit", "Studio Orbit"), ("studioPulse", "Studio Pulse"), ("studioAtlas", "Studio Atlas"), ("studioPrism", "Studio Prism")]
