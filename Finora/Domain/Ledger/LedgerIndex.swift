@@ -97,10 +97,17 @@ struct FinamiLedgerIndex {
   func balanceAt(_ a:Account,date:Date)->Int64 {
     let rows=history(a.id)
     if let anchor=a.reconciliationDate,let net=a.reconciliationNet {
-      if date>=anchor {return net+rows.reduce(0){$0+Self.movement($1,account:a.id,after:anchor,until:date)}}
-      return net-rows.reduce(0){$0+Self.movement($1,account:a.id,after:date,until:anchor)}
+      var delta: Int64 = 0
+      if date>=anchor {
+        for o in rows { delta += Self.movement(o,account:a.id,after:anchor,until:date) }
+        return net + delta
+      }
+      for o in rows { delta += Self.movement(o,account:a.id,after:date,until:anchor) }
+      return net - delta
     }
-    return a.opening+rows.reduce(0){$0+Self.movement($1,account:a.id,after:nil,until:date)}
+    var delta: Int64 = 0
+    for o in rows { delta += Self.movement(o,account:a.id,after:nil,until:date) }
+    return a.opening + delta
   }
   /// The same as balanceAt. Usually nothing is dated after today, and then the history is not read again. Without later
   /// operations the balance cannot change, so this is also true before a control balance with a later date.
