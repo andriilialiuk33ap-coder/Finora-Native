@@ -20,7 +20,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   compile:
-    runs-on: ${{ inputs.runner || 'macos-26' }}
+    # Pushes use Intel: macOS ARM runners were queued or cancelled for capacity in December 2026.
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 60
     defaults:
       run:
