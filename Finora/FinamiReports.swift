@@ -38,9 +38,11 @@ struct Reports: View {
                 if snapshot.hasValidPeriod {
                     FinamiScreenIntro(title: "Огляд фінансів", detail: "Обери період і рахунок, щоб зіставити доходи, витрати та категорії.", icon: "chart.bar.xaxis")
                     controls
+                    if prefs.reportsShowOverview != false { overview(snapshot) }
                     ForEach(prefs.designOrderedReportBlocks, id: \.self) { key in
                         reportBlock(key, snapshot)
                     }
+                    if prefs.reportsShowIncomeSources == true && showIncome { incomeSources(snapshot) }
                 } else {
                     Text("Не вдалося визначити період звіту.").foregroundStyle(.secondary)
                     Button("Повернутися до поточного періоду") { date = Date() }
@@ -102,6 +104,125 @@ struct Reports: View {
     }
     private var currentPeriodButton: some View {
         Button("Поточний період") { date = Date() }.font(.subheadline.weight(.medium)).frame(minHeight: 44, alignment: .leading)
+    }
+    // MARK: Overview (approved December 2026): expense and income with change, three figures, spending by day.
+    private var reportAccount: String? { selectedAccount == "all" ? nil : selectedAccount }
+    private var amountsMasked: Bool { s.privateAmounts || s.privacyPolicy.masksAggregates }
+    private func insights(_ x: FinamiReportSnapshot) -> FinamiReportInsights {
+        s.reportInsights(x, account: reportAccount, elapsed: prefs.reportsCompareElapsed != false)
+    }
+    private func overview(_ x: FinamiReportSnapshot) -> some View {
+        let comparable = s.reportComparison(current: x.interval, previous: x.previousInterval, account: reportAccount, elapsed: prefs.reportsCompareElapsed != false)
+        let extra = insights(x)
+        return VStack(alignment: .leading, spacing: 10) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 10) { overviewCards(x, comparable) }
+                VStack(spacing: 10) { overviewCards(x, comparable) }
+            }
+            overviewFigures(x, extra)
+            if chartsAllowed && !amountsMasked { spendingBars(x, extra) }
+        }.accessibilityIdentifier("qa.reports.overview")
+    }
+    @ViewBuilder private func overviewCards(_ x: FinamiReportSnapshot, _ comparable: (current: FinamiReportTotals, previous: FinamiReportTotals)) -> some View {
+        totalCard("Витрати", icon: "arrow.up.right", amount: x.totals.expense, change: finamiChange(current: comparable.current.expense, previous: comparable.previous.expense), riseIsGood: false)
+        if showIncome { totalCard("Доходи", icon: "arrow.down.left", amount: x.totals.income, change: finamiChange(current: comparable.current.income, previous: comparable.previous.income), riseIsGood: true) }
+    }
+    private func totalCard(_ title: String, icon: String, amount: Int64, change: Double?, riseIsGood: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(title, systemImage: icon).font(.caption).foregroundStyle(.secondary)
+            Text(amountsMasked ? "••••" : s.visibleMoney(amount)).font(.title3.weight(.semibold)).monospacedDigit().lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.7)
+            // A percentage reveals the size of a hidden total, so it is hidden with it.
+            if !amountsMasked, let change {
+                let tint: Color = change == 0 ? .secondary : (change > 0) == riseIsGood ? .green : .orange
+                Text((change > 0 ? "+" : "") + change.formatted(.percent.precision(.fractionLength(1)).locale(Locale(identifier: "uk_UA"))))
+                    .font(.caption.weight(.semibold)).monospacedDigit()
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .foregroundStyle(tint)
+                    .background(tint.opacity(0.14), in: Capsule())
+                    .accessibilityLabel("Зміна до попереднього періоду")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+        .modifier(FinamiCardStyle(tint: riseIsGood ? .green : .orange))
+        .accessibilityElement(children: .combine)
+    }
+    private func overviewFigures(_ x: FinamiReportSnapshot, _ extra: FinamiReportInsights) -> some View {
+        let perDay = extra.averagePerDay.map { amountsMasked ? "••••" : s.visibleMoney($0) } ?? "—"
+        let net = amountsMasked ? "••••" : s.visibleMoney(x.totals.net)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 0) {
+                figure(annual ? "Середньо на день" : "На день", perDay)
+                Divider()
+                if showIncome { figure("Різниця", net, tint: amountsMasked ? .primary : x.totals.net >= 0 ? .green : .orange); Divider() }
+                figure("Операцій", String(x.totals.count))
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                figure(annual ? "Середньо на день" : "На день", perDay)
+                if showIncome { figure("Різниця", net, tint: amountsMasked ? .primary : x.totals.net >= 0 ? .green : .orange) }
+                figure("Операцій", String(x.totals.count))
+            }
+        }.padding(10).modifier(FinamiCardStyle(tint: .teal))
+    }
+    private func figure(_ title: String, _ value: String, tint: Color = .primary) -> some View {
+        VStack(spacing: 3) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(value).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(tint).lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.7)
+        }.frame(maxWidth: .infinity).accessibilityElement(children: .combine)
+    }
+    /// One bar per day (per month for a year). Refunds can make a day negative; such a day is drawn empty.
+    private func spendingBars(_ x: FinamiReportSnapshot, _ extra: FinamiReportInsights) -> some View {
+        let calendar = Calendar.current
+        var keys: [Date] = []
+        var cursor = x.interval.start
+        while cursor < x.interval.end && keys.count < 31 {
+            keys.append(cursor)
+            guard let next = calendar.date(byAdding: annual ? .month : .day, value: 1, to: cursor), next > cursor else { break }
+            cursor = next
+        }
+        let values = keys.map { max(0, x.periods[$0]?.expense ?? 0) }
+        let top = values.max() ?? 0
+        let average = annual ? nil : extra.averagePerDay
+        let peak = zip(keys, values).max { $0.1 < $1.1 }
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(annual ? "Витрати по місяцях" : "Витрати по днях").font(.subheadline.weight(.semibold))
+                Spacer(minLength: 6)
+                if let peak, peak.1 > 0 {
+                    Text("макс. " + finamiShortMoney(peak.1) + " · " + peak.0.formatted(annual ? .dateTime.month(.abbreviated).locale(Locale(identifier: "uk_UA")) : .dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA"))))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            GeometryReader { box in
+                let gap: CGFloat = 2
+                let width = max(1, (box.size.width - gap * CGFloat(max(0, values.count - 1))) / CGFloat(max(1, values.count)))
+                ZStack(alignment: .bottomLeading) {
+                    HStack(alignment: .bottom, spacing: gap) {
+                        ForEach(values.indices, id: \.self) { i in
+                            let height = top > 0 && values[i] > 0 ? max(3, box.size.height * CGFloat(Double(values[i]) / Double(top))) : 2
+                            RoundedRectangle(cornerRadius: 1.5).fill(values[i] > 0 ? finamiResolvedAccent(prefs) : Color.primary.opacity(0.12)).frame(width: width, height: height)
+                        }
+                    }
+                    if let average, top > 0, average > 0, average <= top {
+                        Path { p in let y = box.size.height * (1 - CGFloat(Double(average) / Double(top))); p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: box.size.width, y: y)) }
+                            .stroke(Color.secondary, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                    }
+                }
+            }.frame(height: 70).accessibilityHidden(true)
+            if average != nil { Text("Пунктир — середня витрата на день.").font(.caption).foregroundStyle(.secondary) }
+        }
+        .padding(12).modifier(FinamiCardStyle(tint: .blue))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(annual ? "Витрати по місяцях" : "Витрати по днях")
+        .accessibilityValue(peak.map { $0.1 > 0 ? "Найбільше " + s.visibleMoney($0.1) : "Витрат немає" } ?? "Витрат немає")
+    }
+    private func incomeSources(_ x: FinamiReportSnapshot) -> some View {
+        let rows = insights(x).sortedIncomeSources
+        return FinamiReportPanel(title: "Доходи за джерелами", icon: "arrow.down.left.circle", tint: .green, hidden: hidden("incomeSources")) {
+            if rows.isEmpty { Text("Немає доходів за період").font(.subheadline).foregroundStyle(.secondary) }
+            ForEach(rows.prefix(10), id: \.key) { row in movementLine(row.key, row.value, tint: .green, masked: amountsMasked) }
+            if rows.count > 10 { movementLine("Інші джерела", rows.dropFirst(10).reduce(0) { $0 + $1.value }, tint: .green, masked: amountsMasked) }
+            Text("Джерело — категорія доходу. Перекази й повернення сюди не входять.").font(.caption).foregroundStyle(.secondary)
+        }
     }
     private func flow(_ x: FinamiReportSnapshot) -> some View {
         FinamiReportPanel(title: "Доходи та витрати", icon: "wallet.pass.fill", tint: .teal, hidden: hidden("flow")) {
@@ -214,7 +335,7 @@ struct Reports: View {
                 }
             }
             if rows.count > limit { reportRow("Інші категорії", amount: rows.dropFirst(limit).reduce(0) { $0 + $1.value }, icon: "ellipsis", tint: .secondary) }
-            Text("Повернення зменшують витрати відповідної категорії.").font(.caption).foregroundStyle(.secondary)
+            Text("Повернення зменшують витрати відповідної категорії. Стрілка — зміна до попереднього періоду за ті самі дні.").font(.caption).foregroundStyle(.secondary)
     }
     private func categoryLink(_ category: String, amount: Int64, snapshot: FinamiReportSnapshot) -> some View {
         NavigationLink {
@@ -229,6 +350,12 @@ struct Reports: View {
                 Text(category).font(.subheadline).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 Text(s.visibleMoney(amount)).font(.subheadline.weight(.semibold)).monospacedDigit().fixedSize(horizontal: true, vertical: false)
+                // Change against the previous period, hidden with the amounts.
+                if !amountsMasked, let change = insights(snapshot).change(category, current: amount), change.isFinite, abs(change) >= 0.005 {
+                    Text((change > 0 ? "↑" : "↓") + abs(change).formatted(.percent.precision(.fractionLength(0)).locale(Locale(identifier: "uk_UA"))))
+                        .font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(change > 0 ? Color.orange : Color.green)
+                        .fixedSize().accessibilityLabel(change > 0 ? "Більше, ніж минулого періоду" : "Менше, ніж минулого періоду")
+                }
                 Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
             }.frame(minHeight: 44).contentShape(Rectangle())
         }.buttonStyle(.plain)
@@ -362,7 +489,9 @@ struct Reports: View {
                 EditButton()
             }
             Section("Показники") {
+                Toggle("Огляд: картки, показники, витрати по днях", isOn: binding(\.reportsShowOverview, true))
                 Toggle("Доходи та різниця", isOn: binding(\.reportsShowIncome, true))
+                Toggle("Доходи за джерелами", isOn: binding(\.reportsShowIncomeSources, false))
                 Toggle("Усі надходження", isOn: binding(\.reportsShowIncoming, true))
                 Toggle("Порівняння періодів", isOn: binding(\.reportsShowComparison, true))
                 Toggle("Категорії витрат", isOn: binding(\.reportsShowCategories, true))

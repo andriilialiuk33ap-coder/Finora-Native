@@ -25,9 +25,15 @@ struct AppearancePreferences: Codable {
     var homeAccountLayout: String? = nil
     var homeAccountRight: String? = nil
     var homeAccountFields: [String]? = nil
+    /// FinamiCardFace raw value for every account without its own; nil is the compact row.
+    var accountCardFace: String? = nil
     var operationsFilter: String? = nil
     var operationsSort: String? = nil
     var reportsShowChart: Bool? = nil
+    /// Expense and income cards with change, three figures and spending by day; shown unless switched off.
+    var reportsShowOverview: Bool? = nil
+    /// Income by category; off unless switched on.
+    var reportsShowIncomeSources: Bool? = nil
     var reportsShowMonths: Bool? = nil
     var reportsShowCategories: Bool? = nil
     var reportsHiddenSections: [String]? = nil

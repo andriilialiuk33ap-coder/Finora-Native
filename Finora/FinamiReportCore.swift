@@ -202,6 +202,57 @@ func finamiComparableTotals(operations: [Operation], current: DateInterval, prev
     return (a,b)
 }
 
+/// Extra figures for the report overview, from the same ledger values and account rule as FinamiReportSnapshot.
+struct FinamiReportInsights: Equatable {
+    /// Expense per category in the previous period; cut to the same number of days while the current one is still running.
+    var previousCategories: [String: Int64] = [:]
+    /// Income per category in the current period.
+    var incomeSources: [String: Int64] = [:]
+    /// Net expense per day passed so far; nil when no day has passed.
+    var averagePerDay: Int64? = nil
+    /// Days the average is spread over.
+    var days = 0
+    init() {}
+    init(operations: [Operation], current: DateInterval, previous: DateInterval, account: String?, expense: Int64, now: Date = Date(), elapsed: Bool, calendar: Calendar = .current) {
+        guard current.duration > 0, previous.duration > 0 else { return }
+        var previousEnd = previous.end
+        var currentEnd = current.end
+        if current.start <= now && now < current.end {
+            let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now
+            currentEnd = min(current.end, tomorrow)
+            if elapsed {
+                let passed = calendar.dateComponents([.day], from: current.start, to: currentEnd).day ?? 0
+                previousEnd = min(previous.end, calendar.date(byAdding: .day, value: passed, to: previous.start) ?? previous.end)
+            }
+        } else if now < current.start { currentEnd = current.start }
+        days = max(0, calendar.dateComponents([.day], from: current.start, to: currentEnd).day ?? 0)
+        averagePerDay = days > 0 ? expense / Int64(days) : nil
+        for o in operations {
+            guard account == nil || o.account == account || (o.kind == .transfer && o.destination == account) else { continue }
+            if o.date >= previous.start && o.date < previousEnd && o.expenseValue != 0 {
+                previousCategories[o.expenseGroup, default: 0] += o.expenseValue
+            }
+            if o.date >= current.start && o.date < current.end && o.incomeValue != 0 && (account == nil || o.account == account) {
+                let name = o.category.trimmingCharacters(in: .whitespacesAndNewlines)
+                incomeSources[name.isEmpty ? "Без категорії" : name, default: 0] += o.incomeValue
+            }
+        }
+    }
+    /// Change of one category against the previous period, as a fraction; nil when there is nothing to compare with.
+    func change(_ category: String, current: Int64) -> Double? {
+        guard let before = previousCategories[category], before > 0, current >= 0 else { return nil }
+        return Double(current - before) / Double(before)
+    }
+    var sortedIncomeSources: [(key: String, value: Int64)] {
+        incomeSources.filter { $0.value != 0 }.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
+    }
+}
+/// Change of a total as a fraction; nil when the previous value is zero or negative.
+func finamiChange(current: Int64, previous: Int64) -> Double? {
+    guard previous > 0, current >= 0 else { return nil }
+    return Double(current - previous) / Double(previous)
+}
+
 struct FinamiComparisonCache {
     private struct Key: Equatable { let current: DateInterval; let previous: DateInterval; let account: String?; let day: Date; let elapsed: Bool; let calendar: Calendar }
     private var entry: (Key, FinamiReportTotals, FinamiReportTotals)?

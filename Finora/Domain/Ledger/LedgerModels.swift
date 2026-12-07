@@ -116,6 +116,8 @@ struct AccountCardOptions: Codable, Equatable {
   var pinned: Bool? = nil
   var order: Int? = nil
   var accent: String? = nil
+  /// FinamiCardFace raw value; nil follows the general choice.
+  var face: String? = nil
 }
 struct Account: Codable, Identifiable, Equatable {
   var id = UUID().uuidString

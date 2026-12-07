@@ -22,7 +22,7 @@ import UserNotifications
       paymentRevision &+= 1
       // An unchanged array shares its storage with the old one, so these comparisons end at once for untouched data.
       let operationsChanged = oldValue.operations != db.operations
-      if operationsChanged { cachedAttention = nil; cachedInsights = nil; cachedForecast = nil; cachedRecurring = nil; cachedCategoryHistory = nil; ledgerIndex = nil; reportCache.removeAll(); comparisonCache.removeAll(); activityCache.removeAll(); historyCache.removeAll(); dashboardMonthCache.removeAll(); dashboardMetricsCache.removeAll() }
+      if operationsChanged { cachedAttention = nil; cachedInsights = nil; cachedForecast = nil; cachedRecurring = nil; cachedCategoryHistory = nil; ledgerIndex = nil; reportCache.removeAll(); comparisonCache.removeAll(); insightsCache = nil; activityCache.removeAll(); historyCache.removeAll(); dashboardMonthCache.removeAll(); dashboardMetricsCache.removeAll() }
       if oldValue.accounts != db.accounts { accountsChanged(from: oldValue.accounts) }
       if oldValue.obligations != db.obligations || oldValue.subscriptions != db.subscriptions { cachedUpcoming = nil }
       let rulesChanged = oldValue.merchantRules != db.merchantRules
@@ -215,6 +215,17 @@ import UserNotifications
   }
   func reportSnapshot(date: Date, annual: Bool, account: String?) -> FinamiReportSnapshot {
     reportCache.snapshot(operations: db.operations, date: date, annual: annual, account: account)
+  }
+  private var insightsCache: (key: String, value: FinamiReportInsights)?
+  /// One entry, keyed like the comparison cache and cleared with it whenever operations change.
+  func reportInsights(_ snapshot: FinamiReportSnapshot, account: String?, elapsed: Bool) -> FinamiReportInsights {
+    guard snapshot.hasValidPeriod else { return FinamiReportInsights() }
+    let day = Calendar.current.startOfDay(for: Date())
+    let key = [snapshot.interval.start.timeIntervalSinceReferenceDate, snapshot.interval.end.timeIntervalSinceReferenceDate, day.timeIntervalSinceReferenceDate].map { String($0) }.joined(separator: "|") + "|" + (account ?? "all") + "|" + String(elapsed) + "|" + String(snapshot.totals.expense)
+    if let insightsCache, insightsCache.key == key { return insightsCache.value }
+    let value = FinamiReportInsights(operations: db.operations, current: snapshot.interval, previous: snapshot.previousInterval, account: account, expense: snapshot.totals.expense, elapsed: elapsed)
+    insightsCache = (key, value)
+    return value
   }
   @Published var widgetRoute: String? = nil
   @Published var error: String? = nil
