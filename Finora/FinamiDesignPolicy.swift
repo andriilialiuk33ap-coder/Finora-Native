@@ -31,8 +31,8 @@ enum FinamiDesignPolicy {
 
         var title: String {
             switch self {
-            case .clarityBento: return "Finami Clarity"
-            case .studioProTelemetry: return "Finami Finance Studio"
+            case .clarityBento: return "Рідний iOS"
+            case .studioProTelemetry: return "Необанк"
             }
         }
     }
@@ -54,10 +54,11 @@ enum FinamiDesignPolicy {
     }
     static func interfaceProfile(_ name: String?) -> InterfaceProfile {
         switch currentDesign(name) {
-        case "Ivory Ledger": return .init(panelPadding: 18, rowSpacing: 12, metricSerif: true, rail: false, menuColumns: 2)
+        // Interface A «Рідний iOS» keeps the system typeface for amounts, like Wallet and Settings.
+        case "Ivory Ledger": return .init(panelPadding: 18, rowSpacing: 12, metricSerif: false, rail: false, menuColumns: 2)
         case "Nordic Slate": return .init(panelPadding: 14, rowSpacing: 10, metricSerif: false, rail: false, menuColumns: 2)
         case "Metro Glass": return .init(panelPadding: 16, rowSpacing: 11, metricSerif: false, rail: false, menuColumns: 2)
-        case "Ink Balance": return .init(panelPadding: 12, rowSpacing: 8, metricSerif: true, rail: false, menuColumns: 1)
+        case "Ink Balance": return .init(panelPadding: 12, rowSpacing: 8, metricSerif: false, rail: false, menuColumns: 1)
         case "Studio Orbit": return .init(panelPadding: 16, rowSpacing: 9, metricSerif: false, rail: false, menuColumns: 2)
         case "Studio Pulse": return .init(panelPadding: 17, rowSpacing: 12, metricSerif: false, rail: false, menuColumns: 2)
         case "Studio Atlas": return .init(panelPadding: 12, rowSpacing: 8, metricSerif: false, rail: true, menuColumns: 3)

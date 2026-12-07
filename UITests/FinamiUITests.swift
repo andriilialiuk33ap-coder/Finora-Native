@@ -26,6 +26,15 @@ final class FinamiUITests: XCTestCase {
     private func tabButton(_ name: String) -> XCUIElement {
         let names = ["Головна", "Операції", "Рахунки", "Звіти", "Ще"]
         guard let index = names.firstIndex(of: name) else { return app.buttons[name] }
+        if index == 2 {
+            // Studio docks hold the round add button in the middle; there the accounts open from the home header.
+            _ = app.buttons["qa.tab.0"].waitForExistence(timeout: 15)
+            if !app.buttons["qa.tab.2"].exists {
+                let header = app.buttons["qa.studio.accounts.open"]
+                if !header.exists { app.buttons["qa.tab.0"].tap() }
+                return header
+            }
+        }
         return app.buttons["qa.tab.\(index)"]
     }
     private func visible(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
@@ -241,7 +250,8 @@ final class FinamiUITests: XCTestCase {
                 eye.tap(); awaitValue(eye, "Показано")
             }
             do {
-                let accounts = key.hasPrefix("studio") ? app.buttons["qa.studio.accounts.open"] : tabButton("Рахунки")
+                // Both interfaces open the accounts from the header; the middle of the dock is the add button.
+                let accounts = app.buttons["qa.studio.accounts.open"]
                 visible(accounts); accounts.tap(); visible(app.navigationBars["Рахунки"]); capture("b131-" + key + "-accounts")
                 tabButton("Операції").tap(); visible(app.navigationBars["Операції"]); capture("b131-" + key + "-operations")
                 tabButton("Звіти").tap(); visible(app.navigationBars["Звіти"]); capture("b131-" + key + "-reports")

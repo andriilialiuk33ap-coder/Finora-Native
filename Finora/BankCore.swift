@@ -72,9 +72,22 @@ func bankMinor(_ value: String) -> Int64? {
     var v = x * 100; var rounded = Decimal(); NSDecimalRound(&rounded, &v, 0, .plain)
     return NSDecimalNumber(decimal: rounded).int64Value
 }
-func bankDate(_ s: String) -> Date? {
-    for format in ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "dd.MM.yyyy HH:mm:ss", "dd.MM.yyyy HH:mm", "yyyy-MM-dd", "dd.MM.yyyy"] {
+/// Statement parsers call bankDate for every row, so the formatters are made once. Imports also run off the main
+/// thread; the lock keeps one formatter from being used by two threads at the same time.
+private enum BankDateFormatters {
+    static let lock = NSLock()
+    static let statement: [DateFormatter] = ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "dd.MM.yyyy HH:mm:ss", "dd.MM.yyyy HH:mm", "yyyy-MM-dd", "dd.MM.yyyy"].map { format in
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "Europe/Kyiv"); f.dateFormat = format; f.isLenient = false
+        return f
+    }
+    static let excelWall: DateFormatter = {
+        let f = DateFormatter(); f.timeZone = TimeZone(secondsFromGMT: 0); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return f
+    }()
+}
+func bankDate(_ s: String) -> Date? {
+    BankDateFormatters.lock.lock(); defer { BankDateFormatters.lock.unlock() }
+    for f in BankDateFormatters.statement {
         if let d = f.date(from: s), f.string(from: d) == s { return d }
     }
     return nil
@@ -105,8 +118,10 @@ func excelBankDate(_ value: String) -> Date? {
     guard let serial = Double(value), serial.isFinite, serial > 30_000, serial < 100_000 else { return nil }
     // Excel serial encodes a local wall-clock date, not UTC.
     let wall = Date(timeIntervalSince1970: ((serial - 25569) * 86400).rounded())
-    let f = DateFormatter(); f.timeZone = TimeZone(secondsFromGMT: 0); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd HH:mm:ss"
-    return bankDate(f.string(from: wall))
+    BankDateFormatters.lock.lock()
+    let text = BankDateFormatters.excelWall.string(from: wall)
+    BankDateFormatters.lock.unlock()
+    return bankDate(text)
 }
 func bankMCC(_ s:String) -> Int? { guard let n = Double(s), n.isFinite, n >= 0, n <= 9999, n.rounded() == n else { return nil }; return Int(n) }
 func otpRow(_ c: [String]) -> BankRow? {

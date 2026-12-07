@@ -56,9 +56,11 @@ print('PASS: UI scenario and shared widget tokens')
 ui_tests=read('UITests/FinamiUITests.swift')
 header=core.split('private func headerButton(')[1].split('private var capitalValue')[0]
 assert 'RoundedRectangle(cornerRadius: 12).fill(p.surface)' in header and '.frame(width: 46, height: 46)' in header and '.contentShape(Rectangle())' in header
-assert 'label: { headerButton("plus", p) }' in header and 'label: { headerButton("wallet.pass", p) }' in header
+# Both interfaces add from the round button in the middle of the dock; the header opens the accounts.
+assert 'label: { headerButton("wallet.pass", p) }' in header and 'qa.studio.accounts.open' in header and 'headerButton("plus", p)' not in header
 studio_dock=dock.split('private func studioDock(')[1].split('private var dock:')[0]
 assert 'Circle().fill(accent)' in studio_dock and '.frame(width: 48, height: 48)' in studio_dock and '.contentShape(Rectangle())' in studio_dock
+assert 'qa.concept.add' in studio_dock and 'if design.isFinanceStudio {' not in studio_dock
 print('PASS: studio add and accounts controls have explicit rendered hit surfaces')
 scenario=ui_tests.split('func testB131StudioHomes()')[1].split('func testModuleHomeDesigns()')[0]
 assert 'add.frame.width, 43.5' in scenario and 'add.frame.height, 43.5' in scenario and 'add.isHittable' in scenario and 'add.tap()' in scenario and 'qa.concept.add.manual' in scenario

@@ -1,3 +1,12 @@
+# Finami redesign 2×4 — home and dock (candidate, on top of Build 140)
+
+- Palettes for all eight styles: Clarity (A: Класичний, Синій, Скло, Монохром; follows system theme) and Finance Studio (B: Нічний, Корал, Ліс, Бурштин; always dark). Stored style keys unchanged, no migration.
+- Home: no charts. Month flow shows income, expense and an overflow-guarded net. Класичний shows capital on an accent card. All four Finance Studio styles share one layout: centred balance, «Усі рахунки», quick actions, short facts (daily limit, next payment, forecast) and operations grouped by day with a day sum. Masking is preserved: a day sum is hidden when amounts or any of that day's operations are masked.
+- Dock: a round add button in the middle for both interfaces (`qa.concept.add`). Accounts open from the home header (`qa.studio.accounts.open`).
+- BankCore: statement-import date formatters are cached instead of six being created per row. Background polling interval is 15/30 s instead of 6/12 s; the immediate check on activation is unchanged.
+- Tests: B131 header/dock assertions and UI-test account navigation updated for the new dock.
+- Ledger, schema, import, persistence and privacy policy unchanged. Only source checks (a Node port of the relevant B131/B132 assertions), bracket balance and token contrast (≥ 4.5:1) were run. No Xcode compilation, UI tests, simulator screenshots or device checks yet.
+
 # Build 140 — adaptive interface modernization (candidate)
 
 - More: distinct compact/Clarity/Finance Studio quick-access tiles; reminders and budgets are direct links, selected design is visible. At large text sizes use a single column.

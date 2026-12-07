@@ -137,7 +137,8 @@ struct Root: View {
           do { try await Task.sleep(nanoseconds: 350_000_000) } catch { return }
           while !Task.isCancelled {
             await store.refreshCapturesInBackground()
-            do {try await Task.sleep(nanoseconds: store.capturePending.isEmpty ? 6_000_000_000 : 12_000_000_000)} catch {break}
+            // Activation already checks at once; while the app stays open a payment rarely arrives, so wake less often.
+            do {try await Task.sleep(nanoseconds: store.capturePending.isEmpty ? 15_000_000_000 : 30_000_000_000)} catch {break}
           }
         }
       }

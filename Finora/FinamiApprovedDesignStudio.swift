@@ -180,7 +180,7 @@ struct FinamiDesignGallery: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Активний стиль: " + current.title).font(.headline).fixedSize(horizontal: false, vertical: true)
             if shown != current { Text("Обрано: " + shown.title + " · ще не застосовано").font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true) }
-            Label(shown == current ? "Використовується зараз" : shown.scheme == .dark ? "Темний" : "Світлий", systemImage: shown == current ? "checkmark.circle.fill" : shown.scheme == .dark ? "moon.stars" : "sun.max")
+            Label(shown == current ? "Використовується зараз" : shown.scheme == .dark ? "Темний" : shown.scheme == .light ? "Світлий" : "Як у системі", systemImage: shown == current ? "checkmark.circle.fill" : shown.scheme == .dark ? "moon.stars" : shown.scheme == .light ? "sun.max" : "circle.lefthalf.filled")
                 .font(.caption.weight(.medium)).foregroundStyle(.secondary)
             Text(caption(shown)).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine).accessibilityIdentifier("qa.design.chosen")
