@@ -1,4 +1,10 @@
-# CI 2026-12 — UI tests on four machines (B1) and shorter branch runs (B3 + B4) (local candidate, not pushed)
+# CI 2026-12 — one retry when the UI test runner does not start (local candidate, not pushed)
+
+- simulator.yml, UI test step: if xcodebuild fails with «failed to initialize for UI testing» / «Timed out waiting for AX loaded notification» and no test case has started, the simulator is restarted and the part runs once more. A real test failure is never repeated. The first attempt's log stays as `ui-tests-first-attempt.log`.
+- Why: the first four-machine run (e89d7d2) lost part 1/4 to this simulator start-up error before any test ran.
+- Not run yet; CI configuration only.
+
+# CI 2026-12 — UI tests on four machines (B1) and shorter branch runs (B3 + B4) (pushed to finami-ci-shards as e89d7d2)
 
 CI configuration only; no app code or data changes.
 

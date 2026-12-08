@@ -115,7 +115,27 @@ jobs:
           only=()
           while IFS= read -r line; do [ -n "$line" ] && only+=("$line"); done < simulator-results/shard-tests.txt
           if [ "${#only[@]}" -eq 0 ]; then echo '::error::This machine has no UI tests.'; exit 1; fi
-          xcodebuild test-without-building -project Finora.xcodeproj -scheme Finora -configuration Debug -destination "platform=iOS Simulator,id=$SIM_DEVICE" -derivedDataPath simulator-build -parallel-testing-enabled NO -resultBundlePath simulator-results/FinamiQA.xcresult CODE_SIGNING_ALLOWED=NO "${only[@]}" 2>&1 | tee simulator-results/ui-tests.log
+          run_tests() {
+            rm -rf simulator-results/FinamiQA.xcresult
+            xcodebuild test-without-building -project Finora.xcodeproj -scheme Finora -configuration Debug -destination "platform=iOS Simulator,id=$SIM_DEVICE" -derivedDataPath simulator-build -parallel-testing-enabled NO -resultBundlePath simulator-results/FinamiQA.xcresult CODE_SIGNING_ALLOWED=NO "${only[@]}" 2>&1 | tee simulator-results/ui-tests.log
+            return "${PIPESTATUS[0]}"
+          }
+          set +e
+          run_tests; status=$?
+          # One more attempt only when the test runner itself did not start (a slow simulator) and no test has run.
+          # A real test failure is never repeated and keeps the run red.
+          if [ "$status" -ne 0 ] \
+             && grep -qE 'failed to initialize for UI testing|Timed out waiting for AX loaded notification' simulator-results/ui-tests.log \
+             && ! grep -q "Test Case '-\[" simulator-results/ui-tests.log; then
+            echo '::warning::The UI test runner did not start; restarting the simulator and trying once more.'
+            mv simulator-results/ui-tests.log simulator-results/ui-tests-first-attempt.log
+            xcrun simctl shutdown "$SIM_DEVICE" || true
+            xcrun simctl boot "$SIM_DEVICE" || true
+            xcrun simctl bootstatus "$SIM_DEVICE" -b 2>&1 | tee -a simulator-results/boot.log
+            sleep 30
+            run_tests; status=$?
+          fi
+          exit "$status"
       - name: Enforce nonempty successful UI test result for this part
         run: |
           xcrun xcresulttool get test-results summary --path simulator-results/FinamiQA.xcresult > simulator-results/test-summary.json
