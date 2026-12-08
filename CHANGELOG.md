@@ -1,4 +1,23 @@
-# Finami cleanup 2026-12 — unused code removed (local candidate, not pushed)
+# CI 2026-12 — UI tests on four machines (B1) and shorter branch runs (B3 + B4) (local candidate, not pushed)
+
+CI configuration only; no app code or data changes.
+
+- B1, simulator.yml:
+  - the UI tests run on four machines at once (matrix `shard: [1, 2, 3, 4]`, timeout 150 min each). Each machine builds the app itself and runs only its part with `-only-testing`;
+  - new Tests/ci-ui-shards.py splits every `func test…()` of UITests/FinamiUITests.swift by weight (lines plus a bonus for OCR, launch performance and the design screenshots). Every test is in exactly one part, a new test is placed automatically; `--check` is also run by Tests/run-regression.sh. Current split: 13 / 14 / 13 / 13;
+  - new `ui-gate` job (Linux): all four parts passed with zero failed/skipped, and together they passed at least as many tests as the source has — the same release gate as before, over four parts;
+  - the regression tests are a separate job in parallel with the UI tests;
+  - the IPA is a separate job after `ui-gate` and `regression`;
+  - artifacts: `Finami-Simulator-Results-1…4`, `Finami-Regression-Results`, `Finami-IPA-Build-Log`, `Finami-IPA-Tested` (was one `Finami-Simulator-Results`).
+- B3: the regression job runs on manual runs and before every IPA; a branch push relies on Quick Compile, which runs the same `Tests/run-regression.sh`.
+- B4, build.yml: a branch push runs the tests without the IPA; a push to main and a manual run still build the tested IPA.
+- An IPA is still never built without the regression tests and all UI tests of the same commit.
+- Expected time on Intel: about 1–1.5 h to the end instead of about 4 h, if machines are available. Up to 5 macOS machines at once on a push (4 parts + Quick Compile).
+- docs/CI-UK.md: the new scheme and how to get an IPA from a branch.
+- Checks run: whitespace/indentation of simulator.yml; the CI source assertions of check-build132 / check-storage-recovery still match by text; the split previewed with a Node mirror of ci-ui-shards.py on the real test file (53 tests, 13/14/13/13, equal weights). Not run: Python itself and the workflows; the first push to a separate branch will show the result.
+- Risk: high for CI only (new jobs, artifact names, a test order that may now matter). Push to a separate branch first.
+
+# Finami cleanup 2026-12 — unused code removed (pushed to finami-redesign as 3e7e047)
 
 Approved by the owner. No behaviour change: every removed declaration had no reference in Finora, Tests, UITests, FinamiWidgets or WidgetShared.
 

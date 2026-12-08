@@ -77,4 +77,7 @@ bash Tests/check-build135.sh
 
 bash Tests/check-focus-month.sh
 
+# B1: every UI test is in exactly one of the four CI parts.
+python3 Tests/ci-ui-shards.py --check
+
 bash Tests/check-architecture-guards.sh

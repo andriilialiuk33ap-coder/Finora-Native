@@ -9,7 +9,7 @@ on:
         options:
           - macos-26
           - macos-26-intel
-  # Every code push also gets the full simulator tests and the tested IPA, without starting it by hand.
+  # Every code push gets the full simulator tests without starting them by hand; a push to main also gets the tested IPA.
   push:
     paths: ['Finora/**', 'FinamiWidgets/**', 'WidgetShared/**', 'Config/**', 'Tests/**', 'UITests/**', 'project.yml', 'project-widget-groups.yml', '.github/workflows/simulator.yml', '.github/workflows/build.yml', 'Package.swift']
 permissions:
@@ -20,6 +20,7 @@ jobs:
     # No separate route to publish an untested IPA.
     uses: ./.github/workflows/simulator.yml
     with:
-      build_ipa: true
+      # A branch push runs the full simulator tests only. The tested IPA is built for main and for a manual run.
+      build_ipa: ${{ github.event_name != 'push' || github.ref == 'refs/heads/main' }}
       # Pushes use Intel: macOS ARM runners were queued or cancelled for capacity in December 2026.
       runner: ${{ inputs.runner || 'macos-26-intel' }}

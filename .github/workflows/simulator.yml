@@ -28,11 +28,20 @@ permissions:
 concurrency:
   group: finami-qa-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+# B1 (2026-12): the UI tests run on four machines at once (Tests/ci-ui-shards.py splits them, every test exactly once).
+# A Linux job then checks that all four parts passed and that together they ran every UI test.
+# The IPA is built on its own machine only after that check and after the regression tests.
 jobs:
   simulator:
+    name: UI tests ${{ matrix.shard }}/4
     runs-on: ${{ inputs.runner || 'macos-26' }}
-    # Intel may need substantially longer for serial XCUITest and Release build.
-    timeout-minutes: 300
+    # One quarter of the UI tests; Intel may still need much longer than ARM.
+    timeout-minutes: 150
+    strategy:
+      # Every part reports its own failures, so one red part does not hide the others.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     defaults:
       run:
         shell: bash
@@ -52,9 +61,15 @@ jobs:
         run: |
           mkdir -p simulator-results
           python3 Tests/ci-source-manifest.py --output simulator-results/source-manifest.json | tee simulator-results/source-check.log
+      - name: Choose this machine's UI tests
+        run: |
+          python3 Tests/ci-ui-shards.py --check | tee simulator-results/shards.txt
+          python3 Tests/ci-ui-shards.py --shard ${{ matrix.shard }} --of 4 > simulator-results/shard-tests.txt
+          python3 Tests/ci-ui-shards.py --count ${{ matrix.shard }} --of 4 > simulator-results/shard-count.txt
+          echo "Part ${{ matrix.shard }}: $(cat simulator-results/shard-count.txt) UI tests"
+          cat simulator-results/shard-tests.txt
       - name: Record toolchain
         run: |
-          mkdir -p simulator-results
           { git rev-parse HEAD; grep -E 'MARKETING_VERSION|CURRENT_PROJECT_VERSION' project.yml; sw_vers; xcodebuild -version; swift --version; } | tee simulator-results/toolchain.txt
           xcrun simctl list devices available -j > simulator-results/devices.json
       - name: Generate Xcode project
@@ -82,36 +97,38 @@ jobs:
             echo "$key: app=$parent widget=$widget"
             test "$parent" = "$widget"
           done
-      - name: Run financial regression and encryption tests
-        run: bash Tests/run-regression.sh 2>&1 | tee simulator-results/regression.log
       - name: Boot selected iPhone simulator
         run: |
           xcrun simctl boot "$SIM_DEVICE" || true
           xcrun simctl bootstatus "$SIM_DEVICE" -b 2>&1 | tee simulator-results/boot.log
           xcrun simctl status_bar "$SIM_DEVICE" override --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 --batteryState unplugged --batteryLevel 100 || true
       - name: Install and capture initial home
+        if: matrix.shard == 1
         run: |
           xcrun simctl install "$SIM_DEVICE" simulator-build/Build/Products/Debug-iphonesimulator/Finora.app
           xcrun simctl launch "$SIM_DEVICE" ua.finora.personal --finami-qa --finami-qa-reset | tee simulator-results/launch.txt
           sleep 5
           xcrun simctl io "$SIM_DEVICE" screenshot simulator-results/home.png
           xcrun simctl terminate "$SIM_DEVICE" ua.finora.personal || true
-      - name: Execute XCUITest interactions and actual Vision OCR
+      - name: Execute this machine's XCUITest interactions and actual Vision OCR
         run: |
-          xcodebuild test-without-building -project Finora.xcodeproj -scheme Finora -configuration Debug -destination "platform=iOS Simulator,id=$SIM_DEVICE" -derivedDataPath simulator-build -parallel-testing-enabled NO -resultBundlePath simulator-results/FinamiQA.xcresult CODE_SIGNING_ALLOWED=NO 2>&1 | tee simulator-results/ui-tests.log
-      - name: Enforce nonempty successful UI test result
+          only=()
+          while IFS= read -r line; do [ -n "$line" ] && only+=("$line"); done < simulator-results/shard-tests.txt
+          if [ "${#only[@]}" -eq 0 ]; then echo '::error::This machine has no UI tests.'; exit 1; fi
+          xcodebuild test-without-building -project Finora.xcodeproj -scheme Finora -configuration Debug -destination "platform=iOS Simulator,id=$SIM_DEVICE" -derivedDataPath simulator-build -parallel-testing-enabled NO -resultBundlePath simulator-results/FinamiQA.xcresult CODE_SIGNING_ALLOWED=NO "${only[@]}" 2>&1 | tee simulator-results/ui-tests.log
+      - name: Enforce nonempty successful UI test result for this part
         run: |
           xcrun xcresulttool get test-results summary --path simulator-results/FinamiQA.xcresult > simulator-results/test-summary.json
           python3 - <<'PYTHON'
-          import json, re
+          import json
           summary = json.load(open('simulator-results/test-summary.json'))
-          expected = len(re.findall(r'^\s*func test\w+\s*\(', open('UITests/FinamiUITests.swift').read(), re.M))
+          expected = int(open('simulator-results/shard-count.txt').read().strip())
           passed = summary.get('passedTests')
           failed = summary.get('failedTests')
           skipped = summary.get('skippedTests')
           if not isinstance(passed, int) or passed < expected or failed != 0 or skipped != 0:
-              raise SystemExit(f'UI release gate: expected at least {expected} passed, zero failed/skipped; summary={summary}')
-          print(f'UI release gate: {passed} passed; required {expected}')
+              raise SystemExit(f'UI part gate: expected at least {expected} passed, zero failed/skipped; summary={summary}')
+          print(f'UI part gate: {passed} passed; required {expected}')
           PYTHON
       - name: Export test reports and attachments
         if: always()
@@ -133,11 +150,12 @@ jobs:
           python3 - <<'PYTHON'
           import os, re
           root = os.environ.get('GITHUB_WORKSPACE', '') + '/'
+          part = os.environ.get('PART', '')
           def emit(title, lines):
               text = '\n'.join(l.replace(root, '') for l in lines)[-60000:]
-              print(f"::error title={title}::" + text.replace('%', '%25').replace('\r', '').replace('\n', '%0A'))
-          for name in ('source-check', 'build', 'regression', 'ui-tests', 'test-summary'):
-              path = next((f'simulator-results/{name}.{ext}' for ext in ('log', 'json') if os.path.exists(f'simulator-results/{name}.{ext}')), None)
+              print(f"::error title=part {part} {title}::" + text.replace('%', '%25').replace('\r', '').replace('\n', '%0A'))
+          for name in ('source-check', 'shards', 'build', 'ui-tests', 'test-summary'):
+              path = next((f'simulator-results/{name}.{ext}' for ext in ('log', 'json', 'txt') if os.path.exists(f'simulator-results/{name}.{ext}')), None)
               if not path:
                   continue
               lines = open(path, errors='replace').read().splitlines()
@@ -146,10 +164,124 @@ jobs:
                   emit(f'{name} - error lines', errors[:120])
               emit(f'{name} - last lines', lines[-80:])
           PYTHON
-      - name: Build unsigned IPA (only after successful tests)
-        if: success() && inputs.build_ipa
+        env:
+          PART: ${{ matrix.shard }}
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: Finami-Simulator-Results-${{ matrix.shard }}
+          path: simulator-results/
+          if-no-files-found: warn
+          retention-days: 14
+
+  # Financial regression and encryption tests. A branch push already runs them in Quick Compile (B3),
+  # so here they run on manual runs and before every IPA, in parallel with the UI tests.
+  regression:
+    if: github.event_name != 'push' || inputs.build_ipa
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - name: Select Xcode 26.6 and record architecture
         run: |
-          xcodebuild -project Finora.xcodeproj -scheme Finora -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath device-build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee simulator-results/ipa-build.log
+          developer=/Applications/Xcode_26.6.app/Contents/Developer
+          if [ ! -d "$developer" ]; then
+            echo '::error::Xcode 26.6 is unavailable on this runner.'
+            exit 1
+          fi
+          sudo xcode-select --switch "$developer"
+          uname -m
+          xcodebuild -version
+      - name: Run financial regression and encryption tests
+        run: |
+          mkdir -p regression-results
+          bash Tests/run-regression.sh 2>&1 | tee regression-results/regression.log
+      - name: Publish failure details as annotations
+        if: failure()
+        run: |
+          python3 - <<'PYTHON'
+          import os, re
+          root = os.environ.get('GITHUB_WORKSPACE', '') + '/'
+          lines = open('regression-results/regression.log', errors='replace').read().splitlines() if os.path.exists('regression-results/regression.log') else []
+          errors = list(dict.fromkeys(l for l in lines if re.search(r'(error|fatal error): |FAIL|failed|Assertion|Traceback|^\s*\w*Error', l)))
+          for title, chosen in (('regression - error lines', errors[:120]), ('regression - last lines', lines[-80:])):
+              if chosen:
+                  text = '\n'.join(l.replace(root, '') for l in chosen)[-60000:]
+                  print(f"::error title={title}::" + text.replace('%', '%25').replace('\r', '').replace('\n', '%0A'))
+          PYTHON
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: Finami-Regression-Results
+          path: regression-results/
+          if-no-files-found: warn
+          retention-days: 14
+
+  # The UI release gate: all four parts passed and together they ran every UI test of the source.
+  ui-gate:
+    needs: simulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: Finami-Simulator-Results-*
+          path: parts
+      - name: Every UI test passed exactly once
+        run: |
+          python3 Tests/ci-ui-shards.py --check
+          python3 - <<'PYTHON'
+          import json, re
+          from pathlib import Path
+          expected = len(re.findall(r'^\s*func test\w+\s*\(', open('UITests/FinamiUITests.swift').read(), re.M))
+          passed = 0
+          for part in range(1, 5):
+              path = Path(f'parts/Finami-Simulator-Results-{part}/test-summary.json')
+              if not path.exists():
+                  raise SystemExit(f'UI release gate: part {part} has no test summary')
+              summary = json.load(path.open())
+              if not isinstance(summary.get('passedTests'), int) or summary.get('failedTests') != 0 or summary.get('skippedTests') != 0:
+                  raise SystemExit(f'UI release gate: part {part} summary={summary}')
+              passed += summary['passedTests']
+          if passed < expected:
+              raise SystemExit(f'UI release gate: {passed} passed in four parts; required {expected}')
+          print(f'UI release gate: {passed} passed in four parts; required {expected}')
+          PYTHON
+
+  ipa:
+    # No route to an untested IPA: it waits for the UI release gate and the regression tests of the same commit.
+    needs: [ui-gate, regression]
+    if: inputs.build_ipa
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - name: Select Xcode 26.6 and record architecture
+        run: |
+          developer=/Applications/Xcode_26.6.app/Contents/Developer
+          if [ ! -d "$developer" ]; then
+            echo '::error::Xcode 26.6 is unavailable on this runner.'
+            exit 1
+          fi
+          sudo xcode-select --switch "$developer"
+          uname -m
+          xcodebuild -version
+      - name: Generate Xcode project
+        run: |
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+          xcodebuild -resolvePackageDependencies -project Finora.xcodeproj -scheme Finora
+      - name: Build unsigned IPA (only after successful tests)
+        run: |
+          mkdir -p ipa-results
+          xcodebuild -project Finora.xcodeproj -scheme Finora -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath device-build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee ipa-results/ipa-build.log
           app=device-build/Build/Products/Release-iphoneos/Finora.app
           test -d "$app/PlugIns/FinamiWidgets.appex"
           for key in CFBundleVersion CFBundleShortVersionString; do
@@ -163,12 +295,11 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: Finami-Simulator-Results
-          path: simulator-results/
+          name: Finami-IPA-Build-Log
+          path: ipa-results/
           if-no-files-found: warn
           retention-days: 14
       - uses: actions/upload-artifact@v6
-        if: success() && inputs.build_ipa
         with:
           name: Finami-IPA-Tested
           path: dist/Finami.ipa
