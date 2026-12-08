@@ -80,12 +80,23 @@ struct Operations: View {
   var sortBinding:Binding<OperationSort>{Binding(get:{sort},set:{v in s.changeAppearance { p in p.operationsSort=v.rawValue }})}
   @State private var voice = false
   @State private var scan = false
-  @State private var accountFilter = "all"
+  // C1: the account is shared with Home and Reports. O3: the shared month fills the period only while «Обмежити період» is on.
+  private var accountFilter: String { s.focusAccount }
+  private var accountBinding: Binding<String> { Binding(get: { s.focusAccount }, set: { s.setFocusAccount($0) }) }
+  @AppStorage(FinamiFocusMonth.key) private var focusMonth = ""
+  /// The shared month the dates were last taken from. Dates the user picks by hand stay until the shared month changes.
+  @State private var periodMonth: String?
   @State private var categoryFilter = "all"
   @State private var pageSize = 150
   @State private var usePeriod = false
   @State private var dateFrom = Calendar.current.date(byAdding:.month,value:-1,to:Date()) ?? Date()
   @State private var dateTo = Date()
+  /// O3: fills the period from the shared month. Does nothing while the period filter is off.
+  private func syncPeriod(force: Bool = false) {
+    guard usePeriod, force || periodMonth != focusMonth,
+          let bounds = FinamiFocusMonth.bounds(FinamiFocusMonth.resolve(focusMonth)) else { return }
+    dateFrom = bounds.from; dateTo = bounds.to; periodMonth = focusMonth
+  }
   @State private var minimum = ""
   @State private var maximum = ""
   @State private var reviewOnly = false
@@ -106,8 +117,9 @@ struct Operations: View {
     if filter != "all" || sort != .newest {
       s.changeAppearance { $0.operationsFilter = "all"; $0.operationsSort = OperationSort.newest.rawValue }
     }
-    accountFilter = "all"; categoryFilter = "all"; search = ""; settledSearch = ""
-    usePeriod = false; minimum = ""; maximum = ""; reviewOnly = false; bankFilter = "all"; pageSize = 150
+    // The account is shared, so resetting it here shows all accounts on Home and Reports too.
+    s.setFocusAccount("all"); categoryFilter = "all"; search = ""; settledSearch = ""
+    usePeriod = false; periodMonth = nil; minimum = ""; maximum = ""; reviewOnly = false; bankFilter = "all"; pageSize = 150
   }
 
   func action(_ kind: Kind, _ title: String, _ icon: String, _ tint: Color) -> some View {
@@ -205,6 +217,11 @@ struct Operations: View {
           Spacer(minLength: 0)
           Button { operationSettings = true } label: { Label(activeFilters == 0 ? "Фільтри" : "Фільтри (\(activeFilters))", systemImage: "line.3.horizontal.decrease.circle") }.buttonStyle(.bordered)
         }
+        // C1: the account can come from Home or Reports, so say which one filters the list.
+        if let chosen = s.db.accounts.first(where: { $0.id == accountFilter }) {
+          Label("Рахунок: " + chosen.name, systemImage: "creditcard").font(.subheadline).foregroundStyle(.secondary)
+            .lineLimit(2).accessibilityIdentifier("qa.operations.sharedAccount")
+        }
         if activeFilters > 0 || !searchTerm.isEmpty {
           Button { resetFilters() } label: { Label("Очистити пошук і фільтри", systemImage: "xmark.circle") }
             .font(.subheadline).buttonStyle(.bordered).accessibilityIdentifier("qa.operations.clearFilters")
@@ -236,7 +253,9 @@ struct Operations: View {
       .onChange(of: sort) { _ in pageSize = 150 }
       .onChange(of: accountFilter) { _ in pageSize = 150 }
       .onChange(of: categoryFilter) { _ in pageSize = 150 }
-      .onChange(of: usePeriod) { _ in pageSize = 150 }
+      .onChange(of: usePeriod) { on in pageSize = 150; if on { syncPeriod(force: true) } else { periodMonth = nil } }
+      .onChange(of: focusMonth) { _ in syncPeriod() }
+      .onAppear { syncPeriod() }
       .onChange(of: dateFrom) { _ in pageSize = 150 }
       .onChange(of: dateTo) { _ in pageSize = 150 }
       .onChange(of: minimum) { _ in pageSize = 150 }
@@ -255,11 +274,12 @@ struct Operations: View {
         NavigationStack { FinamiForm {
           FinamiComponentStylePicker(component: "operations", title: "Стиль операцій")
           Picker("Тип", selection: filterBinding) { Text("Усі").tag("all"); ForEach(Kind.allCases) { Text($0.title).tag($0.rawValue) }; Text("Зняття готівки").tag("cashWithdrawal") }
-          Picker("Рахунок", selection: $accountFilter) { Text("Усі").tag("all"); ForEach(s.db.accounts) { Text($0.name).tag($0.id) } }
+          Picker("Рахунок", selection: accountBinding) { Text("Усі").tag("all"); ForEach(s.db.accounts) { Text($0.name).tag($0.id) } }
           Picker("Категорія", selection: $categoryFilter) { Text("Усі").tag("all"); ForEach(Array(Set(s.db.operations.map(\.category))).sorted(), id: \.self) { Text($0).tag($0) } }
           Toggle("Потребують уточнення",isOn:$reviewOnly)
           Picker("Банк джерела",selection:$bankFilter){Text("Усі").tag("all");ForEach(Array(Set(s.db.operations.compactMap(\.sourceBank))).sorted(),id:\.self){Text($0).tag($0)}}
           Toggle("Обмежити період",isOn:$usePeriod)
+          if usePeriod { Text("Спочатку — місяць зі Звітів: " + finamiMonthName(FinamiFocusMonth.resolve(focusMonth)) + ". Дати можна змінити.").font(.caption).foregroundStyle(.secondary) }
           if usePeriod { DatePicker("Від",selection:$dateFrom,displayedComponents:.date);DatePicker("До",selection:$dateTo,displayedComponents:.date) }
           if !s.privateAmounts { FinamiField("Сума від, ₴",text:$minimum,keyboard:.decimalPad);FinamiField("Сума до, ₴",text:$maximum,keyboard:.decimalPad) }
           Picker("Сортування", selection: sortBinding) { ForEach(OperationSort.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
@@ -555,7 +575,7 @@ struct OpEditor: View {
     })
   }
   private func compensationTitle(_ original: Operation) -> String {
-    let dateText = original.date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA")))
+    let dateText = original.date.formatted(FinamiDateText.day)
     let amountText = s.operationAmountsMasked(original) ? "••••" : s.visibleMoney(original.amount)
     return [dateText, original.category, amountText].joined(separator: " · ")
   }
@@ -586,11 +606,11 @@ struct OpEditor: View {
   }
   @ViewBuilder private var editorPaymentFields: some View {
     if let parts=o.groupedBankParts {
-      Section("Звірені надходження") {Text("\(parts.count) банківських рядків. Для зміни суми або рахунку спочатку скасуй групову звірку.").font(.caption);ForEach(Array(parts.enumerated()),id:\.offset){_,part in LabeledContent(part.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA"))),value:s.operationAmountsMasked(o) ? "••••" : s.visibleMoney(part.amount))}}
+      Section("Звірені надходження") {Text("\(parts.count) банківських рядків. Для зміни суми або рахунку спочатку скасуй групову звірку.").font(.caption);ForEach(Array(parts.enumerated()),id:\.offset){_,part in LabeledContent(part.date.formatted(FinamiDateText.dayTime),value:s.operationAmountsMasked(o) ? "••••" : s.visibleMoney(part.amount))}}
     } else if let record = linkedRecord {
       Section("Пов’язаний платіж") {
         LabeledContent("Оплачено", value: s.db.obligations.first(where: { $0.id == record.paymentID })?.name ?? s.db.subscriptions?.first(where: { $0.id == record.paymentID })?.name ?? "Платіж з історії").accessibilityIdentifier("qa.operation.linked")
-        LabeledContent("Дата оплати",value:record.paidDate.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA"))))
+        LabeledContent("Дата оплати",value:record.paidDate.formatted(FinamiDateText.day))
         if o.kind == .expense, s.db.subscriptions?.contains(where:{$0.id == record.paymentID}) == true,
            o.category != "📺 Підписки", categories.contains("📺 Підписки") {
           Button("Встановити категорію «Підписки»") { o.category = "📺 Підписки"; selectedLearningCategory = nil }
@@ -623,7 +643,7 @@ struct OpEditor: View {
     if !(o.tags ?? []).isEmpty {Text((o.tags ?? []).map{"#"+$0}.joined(separator:"  ")).font(.caption).foregroundStyle(.secondary)}
     if let bank = o.sourceBank { LabeledContent("Джерело", value: bank) }
     if let suffix=o.creditContractSuffix {LabeledContent("Договір",value:"••"+suffix)}
-    if o.bankPostingKnown == true {LabeledContent("Дата постінгу",value:o.bankPostingDate?.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA"))) ?? "Невідомо — звірити з банком")}
+    if o.bankPostingKnown == true {LabeledContent("Дата постінгу",value:o.bankPostingDate?.formatted(FinamiDateText.day) ?? "Невідомо — звірити з банком")}
     if let description = o.destinationBankNote { LabeledContent("Опис другої сторони",value:description) }
     LabeledContent("Джерело запису", value: o.sourceLabel)
   }

@@ -126,29 +126,6 @@ struct FinamiAccountSettings:View {
     Section("Рахунки") { NavigationLink { FinamiAccountVisibilityView() } label: { Label("Які рахунки показувати", systemImage: "eye") } }
   }.finamiPage().navigationTitle("Налаштування рахунків").toolbar{ToolbarItem(placement:.confirmationAction){Button("Готово"){dismiss()}}} }
 }
-struct CreditAccountRow: View {
-  @EnvironmentObject var s: Store
-  let a: Account
-  var mode = "all"
-  func display(_ n:Int64)->String { a.hideAmounts == true ? "••••" : s.visibleMoney(n,a.code) }
-  var body: some View {
-    VStack(alignment: .leading, spacing: 14) {
-      HStack {
-        IzanamiGlyph(icon: a.isCredit ? "creditcard.fill" : "wallet.pass.fill", color: .teal)
-        VStack(alignment:.leading) { Text(a.name).font(.headline); Text(a.typeName + (a.lastFour.map{" · •••• " + $0} ?? "")).font(.caption).foregroundStyle(.secondary) }
-        Spacer(minLength: 0)
-        if a.hiddenInAccounts == true { Image(systemName: "eye.slash") }
-      }
-      if mode != "credit" { FinamiMetric(title: "Власні кошти", value: display(s.ownFunds(a)), tint: .primary) }
-      if a.isCredit && mode != "own" {
-        FinamiMetric(title: "Кредитний ліміт", value: display(a.limit), tint: .primary)
-        FinamiMetric(title: "Використано", value: display(s.debt(a)), tint: .orange)
-        FinamiMetric(title: "Доступний кредит", value: display(s.unusedCredit(a)), tint: .green)
-      } else if s.nativeBalance(a) < 0 { FinamiMetric(title: "Чистий залишок", value: display(s.nativeBalance(a)), tint: .orange) }
-      if a.excludedFromTotals == true { Text("Не враховується в загальних сумах").font(.caption).foregroundStyle(.secondary) }
-    }.padding(18).frame(maxWidth:.infinity,alignment:.leading).modifier(FinamiCardStyle(tint:.teal))
-  }
-}
 struct AccountEditor: View {
   @EnvironmentObject var s: Store
   @Environment(\.dismiss) var dismiss
@@ -248,7 +225,7 @@ struct AccountEditor: View {
           Toggle("Не враховувати в загальних сумах", isOn: Binding(get:{a.excludedFromTotals ?? false},set:{a.excludedFromTotals=$0}))
           Text("Видимість не видаляє операції та не змінює історію.").font(.caption)
         }
-        if let date=a.reconciliationDate {Text((a.reconciliationEstimated == true ? "Оціночний контрольний баланс на ":"Контрольний баланс на ")+date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA")))+". Зміна початкової суми скине прив’язку; нова звірка встановить контрольну дату.").font(.caption)}
+        if let date=a.reconciliationDate {Text((a.reconciliationEstimated == true ? "Оціночний контрольний баланс на ":"Контрольний баланс на ")+date.formatted(FinamiDateText.dayTime)+". Зміна початкової суми скине прив’язку; нова звірка встановить контрольну дату.").font(.caption)}
         Toggle("Звірити з поточним балансом банку",isOn:$correctBalance)
         if correctBalance {
           if a.isCredit {Picker("Яку суму показує банк",selection:$actualMode){Text("Чистий баланс (+ власні / − борг)").tag("net");Text("Доступно разом з кредитом").tag("available");Text("Власні кошти та використаний кредит").tag("components")}}

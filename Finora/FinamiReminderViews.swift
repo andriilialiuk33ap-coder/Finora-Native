@@ -207,7 +207,7 @@ struct ReminderList: View {
                 Image(systemName: r.enabled ? "bell.fill" : "bell.slash").foregroundStyle(r.enabled ? Color.accentColor : Color.secondary).frame(width: 28, height: 32)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(r.title).font(.headline).fixedSize(horizontal: false, vertical: true)
-                    Text((ReminderScheduler.nextDate(r) ?? r.date).formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA"))))
+                    Text((ReminderScheduler.nextDate(r) ?? r.date).formatted(FinamiDateText.dayTime))
                         .font(.subheadline).foregroundStyle(.secondary)
                     Text(r.recurrence.rawValue + (r.hideDetails ? " · Деталі приховано у сповіщенні" : "")).font(.caption).foregroundStyle(.secondary)
                     if !r.enabled { Text("Вимкнено").font(.caption).foregroundStyle(.secondary) }

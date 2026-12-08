@@ -384,7 +384,7 @@ struct BankReview: View {
                 VStack(alignment:.leading,spacing:4) {
                     Text(row.note.isEmpty ? "Без опису":row.note)
                     Text(statementMoney(row.signed)).bold()
-                    Text(row.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA")))).font(.caption)
+                    Text(row.date.formatted(FinamiDateText.dayTime)).font(.caption)
                     Text(kind(row).title).font(.caption).foregroundStyle(kind(row).needsReview ? Color.orange : Color.secondary)
                     Text(category(row)).font(.caption)
                     if otherKeys.contains(row.key) {Text("Цей ключ уже на іншому рахунку. Повторний запис заблоковано; перевір перенесення або звірку.").font(.caption).foregroundStyle(.orange)}
@@ -401,7 +401,7 @@ struct BankReview: View {
                 })) {
                     Text("Не пов’язувати").tag("")
                     ForEach(matches.filter { candidate in !linked.contains(where: { $0.key != row.id && $0.value == candidate.id }) }) { candidate in
-                        Text(candidate.note + " · " + candidate.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA")))).tag(candidate.id)
+                        Text(candidate.note + " · " + candidate.date.formatted(FinamiDateText.dayTime)).tag(candidate.id)
                     }
                 }
                 if linked[row.id] != nil { Label("Буде звірено без зміни балансу",systemImage:"link").font(.caption).foregroundStyle(.green) }
@@ -620,7 +620,7 @@ struct BankImportHistory: View {
             ForEach(batches) { batch in
                 let group=batch.operations
                 if let first=group.first,let id=first.importBatch {
-                    VStack(alignment:.leading,spacing:8){Text(first.sourceBank ?? first.captureSource ?? "Виписка").font(.headline);Text("\(group.count) операцій · \(s.accountName(first.account))").font(.caption);if let d=group.map(\.date).max(){Text("Остання операція: \(d.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA"))))").font(.caption)};Button("Скасувати імпорт",role:.destructive){pending=id;confirm=true}}
+                    VStack(alignment:.leading,spacing:8){Text(first.sourceBank ?? first.captureSource ?? "Виписка").font(.headline);Text("\(group.count) операцій · \(s.accountName(first.account))").font(.caption);if let d=group.map(\.date).max(){Text("Остання операція: \(d.formatted(FinamiDateText.day))").font(.caption)};Button("Скасувати імпорт",role:.destructive){pending=id;confirm=true}}
                 }
             }
         }.finamiSaving(saving).finamiPage().navigationTitle("Історія імпорту").confirmationDialog("Видалити всі операції пакета, включно з відредагованими?",isPresented:$confirm){Button("Видалити пакет",role:.destructive){if let id=pending { if s.db.operations.contains(where:{($0.mergedImportBatches ?? []).contains(id)}) {s.error="Пакет містить звірений переказ. Щоб не видалити обидві сторони, віднови попередню копію або перевір операцію окремо."} else {removeBatch(id)} };pending=nil};Button("Скасувати",role:.cancel){pending=nil}}

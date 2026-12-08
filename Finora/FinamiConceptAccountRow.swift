@@ -40,7 +40,7 @@ struct FinamiConceptAccountRow: View {
             // Home, Accounts and every list that shows a Studio row read the same face, so a choice applies everywhere at once.
             let face = FinamiCardFace.resolve(account, preferences: s.db.preferences)
             if face == .row { FinamiStudioAccountRow(account: account, figure: figure, subtitle: subtitle, accent: accent) }
-            else { FinamiAccountFaceCard(account: account, figure: figure, subtitle: subtitle, face: face) }
+            else { FinamiAccountFaceCard(account: account, figure: figure, subtitle: subtitle, face: face, masked: masked) }
         } else if compact {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 5) {

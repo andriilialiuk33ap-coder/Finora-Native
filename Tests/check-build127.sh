@@ -23,16 +23,10 @@ check(finamiReferenceSubscriptionTotals([huge], before: end) == nil, "checked su
 SWIFT
 swiftc "$tmp/Payment.swift" Finora/FinamiRecurrence.swift "$tmp/main.swift" -o "$tmp/test"
 TZ=Europe/Kyiv "$tmp/test"
-file=Finora/FinamiReferenceHomes.swift
-grep -q 'if showsIncome { parts.append' "$file"
-grep -q 'if showsExpenses { parts.append' "$file"
-grep -q 'if showsCharts && showsExpenses' "$file"
-grep -q 'if showsCharts {' "$file"
-grep -q 'if masked { return "••••" }' "$file"
-grep -q 'finamiReferenceSubscriptionTotals(payments, before: limit)' "$file"
+# The reference homes that showed these subtotals were retired; the pure helper above stays covered.
 grep -q 'refreshCapturesInBackground(force: true)' Finora/AutomationView.swift
 grep -q 'refreshCapturesInBackground(force: true)' Finora/FinamiReports.swift
-echo 'PASS: reference display flags, privacy and explicit inbox retry wiring (source checks)'
+echo 'PASS: subscription subtotals and explicit inbox retry wiring (source checks)'
 
 # CI regression: the design-specific viewport helper is not a generic page helper.
 python3 - <<'PY'
@@ -57,6 +51,7 @@ for file, token in [('FinamiOperations.swift', '"qa.editor.scroll"'), ('FinamiCa
     assert token in source or file == 'FinamiOperationSelection.swift', file
 body = source.split('func testAlternateHomeCanBeEnabledAndRestored()', 1)[1].split('func testAllFiveTabsOpen()', 1)[0]
 assert '?.isSelected == true' in body and body.count('app.terminate()') == 2 and 'XCTAssertFalse(summary.exists)' in body
-assert len(re.findall(r'^\s*func test\w+\s*\(', source, re.M)) >= 55
-print('PASS: layout selection acknowledged and both directions checked after restart; all 55 UI scenarios retained (source checks)')
+# 58 scenarios minus the five that only exercised the retired Daily Limit/Wallet, Flow, Test Main, Module and reference homes.
+assert len(re.findall(r'^\s*func test\w+\s*\(', source, re.M)) >= 53
+print('PASS: layout selection acknowledged and both directions checked after restart; all 53 UI scenarios retained (source checks)')
 PY

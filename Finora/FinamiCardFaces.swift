@@ -1,12 +1,22 @@
 import SwiftUI
 
 /// Account card faces approved in December 2026. Stored as strings, so older data and later faces still decode.
-/// `row` is the compact row every Studio design already used, so nothing changes until a face is chosen.
+/// Redesign 2026-12: card M1 «Сітка + кільце» in «Сяйво» and «Папір»; «Авто» picks one by the theme and is the default.
+/// An explicit choice, including the compact row, is stored by name from now on.
 enum FinamiCardFace: String, CaseIterable, Identifiable {
-    case row, classic, bank, minimal, pattern, metal
+    case auto, aurora, paper, row, classic, bank, minimal, pattern, metal
     var id: String { rawValue }
+    /// The faces drawn as card M1: numbers in a grid, a ring of the used limit for credit cards.
+    var isGrid: Bool { self == .auto || self == .aurora || self == .paper }
+    /// «Авто» becomes «Папір» in a light theme and «Сяйво» in a dark one; every other face stays as it is.
+    func resolved(_ scheme: ColorScheme) -> FinamiCardFace {
+        self == .auto ? (scheme == .dark ? .aurora : .paper) : self
+    }
     var title: String {
         switch self {
+        case .auto: return "Авто за темою"
+        case .aurora: return "Сяйво"
+        case .paper: return "Папір"
         case .row: return "Компактний рядок"
         case .classic: return "Класична"
         case .bank: return "Кольори банку"
@@ -17,6 +27,9 @@ enum FinamiCardFace: String, CaseIterable, Identifiable {
     }
     var detail: String {
         switch self {
+        case .auto: return "Папір у світлій темі, Сяйво в темній"
+        case .aurora: return "Перехід у кольорі стилю, сітка й кільце ліміту"
+        case .paper: return "Світла картка з темним текстом, сітка й кільце"
         case .row: return "Міні-картка в рядку списку"
         case .classic: return "Картка кольору акценту стилю"
         case .bank: return "Колір банку: моно, Приват, ПУМБ"
@@ -25,10 +38,10 @@ enum FinamiCardFace: String, CaseIterable, Identifiable {
         case .metal: return "Сріблясто-сіра, для валютних і преміум"
         }
     }
-    /// The one place that decides how an account looks: its own choice, then the general one, then the compact row.
+    /// The one place that decides how an account looks: its own choice, then the general one, then «Авто» (card M1).
     static func resolve(_ account: Account, preferences: AppearancePreferences?) -> FinamiCardFace {
         if let own = account.cardOptions?.face, let face = FinamiCardFace(rawValue: own) { return face }
-        return FinamiCardFace(rawValue: preferences?.accountCardFace ?? "") ?? .row
+        return FinamiCardFace(rawValue: preferences?.accountCardFace ?? "") ?? .auto
     }
 }
 
@@ -37,10 +50,31 @@ struct FinamiCardPaint {
     let fill: Color
     let ink: Color
     let stripe: Color?
+    /// A two-colour fill drawn instead of `fill`; `fill` stays the flat stand-in (samples, strips of other faces).
+    var gradient: [Color]? = nil
+    /// The main amount; nil keeps the ink.
+    var accent: Color? = nil
+    /// Ring of the used credit limit and its track.
+    var ring: Color = Color(red: 0.984, green: 0.573, blue: 0.235)
+    var track: Color = Color.white.opacity(0.25)
+    var border: Color? = nil
     static func make(_ face: FinamiCardFace, account: Account, preferences: AppearancePreferences, scheme: ColorScheme) -> FinamiCardPaint {
         let accent = finamiResolvedAccent(preferences)
         let onAccent = finamiOnAccent(preferences, scheme: scheme)
         switch face {
+        case .auto: return make(face.resolved(scheme), account: account, preferences: preferences, scheme: scheme)
+        case .aurora:
+            // Darkened enough that white text keeps 4.5:1 even on the light end with gold or silver accents.
+            let deep = accent.finamiMixed(with: .black, 0.70)
+            let light = accent.finamiMixed(with: .black, 0.45)
+            return .init(fill: deep, ink: .white, stripe: nil, gradient: [deep, light], accent: .white)
+        case .paper:
+            let paper = finamiPaletteColor(0xF4F1EA)
+            let ink = finamiPaletteColor(0x2C2C2A)
+            let tone = accent.finamiMixed(with: .black, 0.45)
+            // The darker amber of the status colours: the orange ring of «Сяйво» is too faint on paper.
+            return .init(fill: paper, ink: ink, stripe: nil, accent: finamiContrast(tone, paper) >= 4.5 ? tone : ink,
+                         ring: finamiPaletteColor(0xB45309), track: Color.black.opacity(0.12), border: Color.black.opacity(0.14))
         case .classic, .pattern, .row: return .init(fill: accent, ink: onAccent, stripe: nil)
         case .bank:
             if let bank = finamiBankCardColor(account) { return .init(fill: bank, ink: .white, stripe: nil) }
@@ -73,10 +107,18 @@ struct FinamiAccountFaceCard: View {
     let figure: FinamiAccountFigure?
     let subtitle: String
     let face: FinamiCardFace
+    /// The block or list hides amounts; credit numbers and the ring follow it as well.
+    var masked = false
     private var icon: String { account.accountType == "cash" || account.id == cash ? "banknote" : account.isCredit ? "creditcard" : "wave.3.right" }
     var body: some View {
+        if face.isGrid { FinamiGridCardFace(account: account, figure: figure, face: face, masked: masked) }
+        else { legacyFace }
+    }
+    /// The faces approved before the redesign; the corner now follows the chosen style.
+    private var legacyFace: some View {
         let paint = FinamiCardPaint.make(face, account: account, preferences: s.db.preferences ?? .init(), scheme: scheme)
-        VStack(alignment: .leading, spacing: 0) {
+        let corner = finamiCardCorner(s.db.preferences)
+        return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(account.name).font(.subheadline.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                 Spacer(minLength: 4)
@@ -100,9 +142,9 @@ struct FinamiAccountFaceCard: View {
         .frame(maxWidth: .infinity, minHeight: typeSize.isAccessibilitySize ? nil : 150, alignment: .leading)
         .foregroundStyle(paint.ink)
         .background { background(paint) }
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay { if face == .minimal { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 1) } }
-        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+        .overlay { if face == .minimal { RoundedRectangle(cornerRadius: corner, style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 1) } }
+        .contentShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("qa.account.face." + account.id)
     }
@@ -135,12 +177,12 @@ struct FinamiCardFaceSample: View {
         let paint = FinamiCardPaint.make(face, account: sampleAccount, preferences: s.db.preferences ?? .init(), scheme: scheme)
         HStack(spacing: 12) {
             ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 6, style: .continuous).fill(paint.fill)
+                FinamiCardBackground(paint: paint)
                 if let stripe = paint.stripe { stripe.frame(width: 3) }
                 if face == .pattern { Circle().fill(Color.white.opacity(0.18)).frame(width: 20, height: 20).offset(x: 26, y: -8) }
             }
             .frame(width: 44, height: 28).clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .overlay { RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: face == .minimal || face == .row ? 1 : 0) }
+            .overlay { RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: face == .minimal || face == .row || face.resolved(scheme) == .paper ? 1 : 0) }
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(face.title)

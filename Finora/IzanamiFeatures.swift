@@ -175,7 +175,9 @@ struct AppearanceView: View {
     var body: some View {
         FinamiForm {
             Section {
+                // P3: the family cards draw their own surface, so the form row stays clear.
                 FinamiDesignGallery(chosen: $studioChosen, pro: $studioPro)
+                    .listRowBackground(Color.clear)
             }
             Section("Кольорові стилі") {
                 FinamiAccentPicker()
@@ -371,7 +373,6 @@ struct DashboardSettings: View {
     }
 }
 struct ForecastPreferences: Codable, Equatable { var expected: Int64 = 0; var planned: Int64 = 0; var reserve: Int64 = 0; var days: Int = 30; var daily: Int64? = nil; var incomeDate: Date? = nil; var includeSchedule: Bool? = nil; var incomes: [FinamiExpectedIncome]? = nil; var weekend: Int64? = nil; var spendingFromHistory: Bool? = nil }
-struct ForecastView: View { var body: some View { FinamiPlanningView() } }
 enum ReminderRepeat: String, Codable, CaseIterable { case once = "Один раз", daily = "Щодня", weekly = "Щотижня", monthly = "Щомісяця", yearly = "Щороку" }
 struct PersonalReminder: Codable, Identifiable, Equatable {
     var id = UUID().uuidString
@@ -397,7 +398,7 @@ struct SnapshotView: View {
         FinamiList {
             Text("Зберігаються до 12 останніх, щоденні за 14 днів, щотижневі за 4 календарні тижні та до 8 захищених точок перед важливими змінами. Частина копій збігається. Оформлення зберігається окремо до наступного запису бази. Вони не захищають від видалення застосунку. Для цього експортуй JSON у «Файли».").font(.caption)
             ForEach(s.snapshotURLs(), id: \.self) { u in
-                Button { selected = u; confirm = true } label: { Text((u.resourceValuesDate ?? Date.distantPast).formatted(Date.FormatStyle(date: .abbreviated, time: .standard, locale: Locale(identifier: "uk_UA")))) }
+                Button { selected = u; confirm = true } label: { Text((u.resourceValuesDate ?? Date.distantPast).formatted(FinamiDateText.dayTimeSeconds)) }
             }
         }.finamiPage().navigationTitle("Локальні копії").confirmationDialog("Замінити поточні дані попередньою копією?",isPresented:$confirm){Button("Відновити",role:.destructive){if let selected { s.restoreSnapshot(selected) } };Button("Скасувати",role:.cancel){} }
     }

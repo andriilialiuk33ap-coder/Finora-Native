@@ -70,7 +70,7 @@ struct FinamiUpcomingDesign: View {
             }
             ForEach(payments) { payment in
                 Button { open(payment) } label: {
-                    if (style == "original" || (style == "paymentFocus" && payment.id == payments.first?.id)) && p.designUpcomingFields == nil && item.showPaymentNames != false && !(p.designHiddenSubscriptions ?? []).contains(payment.id) {
+                    if (style == "original" || (style == "paymentFocus" && payment.id == payments.first?.id)) && p.designUpcomingFields == nil && item.showPaymentNames != false && !(p.designHiddenSubscriptions ?? []).contains(payment.id) { // finami-privacy-allow: hides the name, not an amount
                         FinamiPaymentCard(payment: payment, showRemaining: item.showPaymentRemaining ?? true, showDate: item.showPaymentDate ?? true, showImage: item.showPaymentImage ?? true, dashboardSize: size)
                     } else {
                         HStack(alignment: .center, spacing: 8) {
@@ -82,12 +82,12 @@ struct FinamiUpcomingDesign: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 if p.designShowsUpcoming("name") && item.showPaymentNames != false { Text(payment.name).font(.subheadline.bold()) }
                                 if p.designShowsUpcoming("kind") { Text(payment.kind).font(.caption) }
-                                if p.designShowsUpcoming("date") && style != "paymentTimeline" && item.showPaymentDate != false { Text(payment.date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA")))).font(.caption) }
+                                if p.designShowsUpcoming("date") && style != "paymentTimeline" && item.showPaymentDate != false { Text(payment.date.formatted(FinamiDateText.day)).font(.caption) }
                                 if p.designShowsUpcoming("overdue") && payment.overdue { Text("Прострочено").font(.caption2).foregroundStyle(.orange) }
                                 if p.designShowsUpcoming("days") && !payment.overdue { Text("Днів: " + String(max(0,Calendar.current.dateComponents([.day],from: Calendar.current.startOfDay(for: Date()),to: Calendar.current.startOfDay(for: payment.date)).day ?? 0))).font(.caption2).foregroundStyle(.secondary) }
                             }
                             Spacer(minLength: 2)
-                            if p.designShowsUpcoming("amount") { Text((p.designHiddenSubscriptions ?? []).contains(payment.id) ? "••••" : amount(payment.amount,payment.currency)).font(style == "paymentFocus" && payment.id == payments.first?.id ? .title3.bold() : .subheadline.bold()).monospacedDigit() }
+                            if p.designShowsUpcoming("amount") { Text(s.paymentMasked(payment.id) ? "••••" : amount(payment.amount,payment.currency)).font(style == "paymentFocus" && payment.id == payments.first?.id ? .title3.bold() : .subheadline.bold()).monospacedDigit() }
                             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                         }.padding(style == "paymentFocus" && payment.id == payments.first?.id ? 14 : 8).background(Color.accentColor.opacity(style == "paymentFocus" && payment.id == payments.first?.id ? 0.13 : 0.04), in: RoundedRectangle(cornerRadius: 12))
                     }
@@ -103,7 +103,7 @@ struct FinamiSubscriptionDesign: View {
     var record: SubscriptionRecord
     var collapsed: Bool
     private var p: AppearancePreferences { s.db.preferences ?? .init() }
-    private var masked: Bool { environmentMasked || s.privateAmounts || (p.designHiddenSubscriptions ?? []).contains(record.id) }
+    private var masked: Bool { environmentMasked || s.paymentMasked(record.id) }
     private func money(_ v: Int64) -> String { masked ? "••••" : s.visibleMoney(v,record.currency) }
     private func estimate(annual: Bool) -> String {
         guard !masked else { return "••••" }
@@ -124,7 +124,7 @@ struct FinamiSubscriptionDesign: View {
                 if let data = s.db.paymentPhotos?[record.id], let image = FinamiImageCache.shared.image(data) { Image(uiImage: image).resizable().scaledToFill().frame(width: 34,height: 34).clipShape(RoundedRectangle(cornerRadius: 8)) }
                 else if custom != "auto" { FinamiIconTile(icon: custom, tint: tint, side: compact ? 30 : 40) }
                 else { FinamiBrandTile(name: record.name, icon: "repeat", tint: tint, side: compact ? 30 : 40) }
-                VStack(alignment: .leading) { Text(record.name).font(.subheadline.bold()); if !collapsed { Text(record.active ? record.next.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA"))) : "Призупинено").font(.caption) } }
+                VStack(alignment: .leading) { Text(record.name).font(.subheadline.bold()); if !collapsed { Text(record.active ? record.next.formatted(FinamiDateText.day) : "Призупинено").font(.caption) } }
                 Spacer(minLength: 4)
                 Text(money(record.amount)).font(.subheadline.bold()).monospacedDigit()
             }

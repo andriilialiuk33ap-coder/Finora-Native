@@ -62,7 +62,7 @@ studio_dock=dock.split('private func studioDock(')[1].split('private var dock:')
 assert 'Circle().fill(accent)' in studio_dock and '.frame(width: 48, height: 48)' in studio_dock and '.contentShape(Rectangle())' in studio_dock
 assert 'qa.concept.add' in studio_dock and 'if design.isFinanceStudio {' not in studio_dock
 print('PASS: studio add and accounts controls have explicit rendered hit surfaces')
-scenario=ui_tests.split('func testB131StudioHomes()')[1].split('func testModuleHomeDesigns()')[0]
+scenario=ui_tests.split('func testB131StudioHomes()')[1].split('private var revealingText')[0]
 assert 'add.frame.width, 43.5' in scenario and 'add.frame.height, 43.5' in scenario and 'add.isHittable' in scenario and 'add.tap()' in scenario and 'qa.concept.add.manual' in scenario
 print('PASS: studio hit target assertions and actual quick-action opening retained')
 assert 'qa.categories.scroll' in read('Finora/FinamiPlanningViews.swift') and 'qa.payment.scroll' in read('Finora/FinamiPayments.swift')

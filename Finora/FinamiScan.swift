@@ -585,7 +585,7 @@ private struct ScanInstallmentReview: View {
             }
             if !scheduleRows.isEmpty {
                 Section("Графік зі скриншота") {
-                    ForEach(scheduleRows) { row in LabeledContent(row.date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA"))), value: s.visibleMoney(row.amount)) }
+                    ForEach(scheduleRows) { row in LabeledContent(row.date.formatted(FinamiDateText.day), value: s.visibleMoney(row.amount)) }
                     Toggle("Зберегти як довідковий графік", isOn: $keepSchedule)
                     Toggle("Використовувати підтверджений графік", isOn: $useSchedule)
                     if useSchedule { Text(proposedSchedule == nil ? "Не збігається з датою чи залишком боргу." : "Сума внесків від вибраної дати збігається із залишком. Перевір, що це перший несплачений внесок і всі наступні. Нульові внески не створять списання.").font(.caption) }
@@ -622,10 +622,10 @@ private struct ScanInstallmentReview: View {
             if scanDraft.pumbParts {
                 Section("ПУМБ · Сплачуйте частинами") {
                     if let paid = scanDraft.paidCount, let count = scanDraft.paymentCount { LabeledContent("Внесено платежів", value: "\(paid) з \(count)") }
-                    if let opened = scanDraft.opened { LabeledContent("Оформлено", value: opened.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA")))) }
+                    if let opened = scanDraft.opened { LabeledContent("Оформлено", value: opened.formatted(FinamiDateText.day)) }
                     if let next = scanDraft.nextAmount { LabeledContent("Найближчий внесок банку", value: s.visibleMoney(next)) }
-                    if let next = scanDraft.bankNextDue { LabeledContent("Дата найближчого внеску банку", value: next.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA")))) }
-                    if let end = scanDraft.finalDue { LabeledContent("Кінцевий термін", value: end.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA")))) }
+                    if let next = scanDraft.bankNextDue { LabeledContent("Дата найближчого внеску банку", value: next.formatted(FinamiDateText.day)) }
+                    if let end = scanDraft.finalDue { LabeledContent("Кінцевий термін", value: end.formatted(FinamiDateText.day)) }
                     if scanDraft.monthlyEstimated { Text("Щомісячний внесок розраховано з суми та кількості платежів; перевір за договором.").font(.caption).foregroundStyle(.orange) }
                     if scanDraft.nextAmount == 0 && (scanDraft.remaining ?? 0) > 0 { Text("Найближчий внесок банку нульовий. Вкажи дату першого ненульового платежу, а не дату нульового внеску.").font(.caption).foregroundStyle(.orange) }
                 }
@@ -646,8 +646,8 @@ private struct ScanInstallmentReview: View {
                     if let count = scanDraft.paymentCount { LabeledContent("Кількість платежів", value: String(count)) }
                     if let paid = scanDraft.paidCount { LabeledContent("Сплачено платежів", value: String(paid)) }
                     if let value = scanDraft.nextAmount { LabeledContent("Найближчий внесок", value: s.visibleMoney(value)) }
-                    if let date = scanDraft.opened { LabeledContent("Оформлено", value: date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA")))) }
-                    if let date = scanDraft.finalDue { LabeledContent("Кінцева дата", value: date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA")))) }
+                    if let date = scanDraft.opened { LabeledContent("Оформлено", value: date.formatted(FinamiDateText.day)) }
+                    if let date = scanDraft.finalDue { LabeledContent("Кінцева дата", value: date.formatted(FinamiDateText.day)) }
                 }
                 Toggle("Зберегти ці довідкові дані", isOn: $keepBankFacts)
                 Text("Перевір значення. Комісія та перший внесок не додаються до боргу або списань автоматично. Якщо дані помилкові, вимкни їх збереження.").font(.caption)

@@ -35,7 +35,7 @@ struct SubscriptionsView: View {
                     Button { edit = .saved(r) } label: {
                         FinamiSubscriptionDesign(record: r, collapsed: collapsed)
                     }.buttonStyle(.plain)
-                    Button { s.changeAppearance { p in var ids = Set(p.designHiddenSubscriptions ?? []); if ids.contains(r.id) { ids.remove(r.id) } else { ids.insert(r.id) }; p.designHiddenSubscriptions = ids.sorted() } } label: { Image(systemName: (s.db.preferences?.designHiddenSubscriptions ?? []).contains(r.id) ? "eye.slash" : "eye").frame(minWidth:44,minHeight:44) }.buttonStyle(.borderless).accessibilityLabel("Видимість суми підписки")
+                    Button { s.changeAppearance { p in var ids = Set(p.designHiddenSubscriptions ?? []); if ids.contains(r.id) { ids.remove(r.id) } else { ids.insert(r.id) }; p.designHiddenSubscriptions = ids.sorted() } } label: { Image(systemName: (s.db.preferences?.designHiddenSubscriptions ?? []).contains(r.id) ? "eye.slash" : "eye").frame(minWidth:44,minHeight:44) }.buttonStyle(.borderless).accessibilityLabel("Видимість суми підписки") // finami-privacy-allow: edits the hidden set
                     Button { s.changeAppearance { $0.toggleDesignCard(r.id, subscription: true) } } label: {
                         Image(systemName:collapsed ? "chevron.down" : "chevron.up").frame(minWidth:44,minHeight:44)
                     }.buttonStyle(.borderless).accessibilityLabel(collapsed ? "Розгорнути підписку" : "Згорнути підписку").accessibilityIdentifier("qa.subscription.collapse." + r.id)
@@ -105,7 +105,7 @@ struct SubscriptionEditor: View {
                     }
                 }
                 Section("Історія оплат") {
-                    ForEach(r.payments.sorted{$0.date > $1.date}) { p in VStack(alignment:.leading){Text(masked || (s.db.preferences?.designHiddenSubscriptions ?? []).contains(r.id) ? "••••" : s.visibleMoney(p.amount,p.currency)).bold();Text("Сплачено: \(p.date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA")))) · До: \(p.through.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA"))))").font(.caption)} }
+                    ForEach(r.payments.sorted{$0.date > $1.date}) { p in VStack(alignment:.leading){Text(masked || s.paymentMasked(r.id) ? "••••" : s.visibleMoney(p.amount,p.currency)).bold();Text("Сплачено: \(p.date.formatted(FinamiDateText.day)) · До: \(p.through.formatted(FinamiDateText.day))").font(.caption)} }
                     DatePicker("Дата фактичної оплати",selection:$paidDate,displayedComponents:.date)
                     FinamiField("Фактична сума (необов’язково)", text: $payment, keyboard: .decimalPad)
                     Button("Записати оплату") { recordPayment() }.disabled(!valid || (!payment.isEmpty && (cents(payment) ?? 0)<=0))

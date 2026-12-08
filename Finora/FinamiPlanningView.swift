@@ -2,10 +2,12 @@ import SwiftUI
 
 struct FinamiEnvelopesView: View {
     @EnvironmentObject private var s: Store
-    @State private var month = Date()
+    // C1: the same month as Reports, remembered between launches.
+    @AppStorage(FinamiFocusMonth.key) private var focusMonth = ""
+    private var month: Date { FinamiFocusMonth.resolve(focusMonth) }
     var body: some View {
         FinamiList {
-            Section { MonthControl(date:$month); Text("Конверти — це наявні ліміти категорій, а не окремі гроші. Вони не створюють переказів і не зменшують баланс.").font(.caption) }
+            Section { MonthControl(date: Binding(get: { month }, set: { focusMonth = FinamiFocusMonth.stored($0) })); Text("Конверти — це наявні ліміти категорій, а не окремі гроші. Вони не створюють переказів і не зменшують баланс.").font(.caption) }
             Section("Ліміти категорій") {
                 let ops = s.month(month)
                 ForEach(s.db.expenseCategories.filter{ (s.db.limits[$0] ?? 0) > 0 },id:\.self) { category in

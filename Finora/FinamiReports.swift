@@ -3,7 +3,9 @@ import SwiftUI
 struct Reports: View {
     @EnvironmentObject var s: Store
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var date = Date()
+    // C1: the month is shared with Operations and category limits and remembered between launches.
+    @AppStorage(FinamiFocusMonth.key) private var focusMonth = ""
+    private var date: Date { FinamiFocusMonth.resolve(focusMonth) }
     @State private var settings = false
     @State private var groupedCategories = false
     @State private var comparisonDate: Date?
@@ -11,7 +13,8 @@ struct Reports: View {
     @State private var accountSettings: FinamiAccountReportSelection?
     private var prefs: AppearancePreferences { s.db.preferences ?? .init() }
     private var annual: Bool { prefs.reportsPeriod != "month" }
-    private var selectedAccount: String { s.db.accounts.contains(where: { $0.id == prefs.reportsAccount }) ? (prefs.reportsAccount ?? "all") : "all" }
+    // C1: the same account as Home and Operations.
+    private var selectedAccount: String { s.focusAccount }
     private var showIncome: Bool { prefs.reportsShowIncome != false }
     private var studio: Bool { FinamiDesign(rawValue: prefs.design ?? "")?.isStudio == true }
     private var reportStyle: String { prefs.designReportStyle("flow") }
@@ -29,7 +32,7 @@ struct Reports: View {
         annual ? "\(Calendar.current.component(.year, from: date)) р." : finamiMonthName(date) + " \(Calendar.current.component(.year, from: date)) р."
     }
     private func shift(_ value: Int) {
-        if let next = Calendar.current.date(byAdding: annual ? .year : .month, value: value, to: date) { date = next }
+        if let next = Calendar.current.date(byAdding: annual ? .year : .month, value: value, to: date) { focusMonth = FinamiFocusMonth.stored(next) }
     }
     var body: some View {
         let snapshot = s.reportSnapshot(date: date, annual: annual, account: selectedAccount == "all" ? nil : selectedAccount)
@@ -45,7 +48,7 @@ struct Reports: View {
                     if prefs.reportsShowIncomeSources == true && showIncome { incomeSources(snapshot) }
                 } else {
                     Text("Не вдалося визначити період звіту.").foregroundStyle(.secondary)
-                    Button("Повернутися до поточного періоду") { date = Date() }
+                    Button("Повернутися до поточного періоду") { focusMonth = "" }
                 }
             }.padding()
         }.background(finamiScreenBackground(s.db.preferences)).finamiPage().navigationTitle("Звіти")
@@ -97,13 +100,13 @@ struct Reports: View {
         }.padding(studio ? FinamiDesignPolicy.interfaceProfile(prefs.design).panelPadding : 14).modifier(FinamiCardStyle(tint: .teal))
     }
     private var accountFilter: some View {
-        Picker("Рахунок", selection: Binding(get: { selectedAccount }, set: { binding(\.reportsAccount, "all").wrappedValue = $0 })) {
+        Picker("Рахунок", selection: Binding(get: { selectedAccount }, set: { s.setFocusAccount($0) })) {
             Text("Усі рахунки").tag("all")
             ForEach(finamiOrderedAccounts(s.db.accounts)) { Text($0.name).tag($0.id) }
         }.pickerStyle(.menu).frame(minHeight: 44, alignment: .leading)
     }
     private var currentPeriodButton: some View {
-        Button("Поточний період") { date = Date() }.font(.subheadline.weight(.medium)).frame(minHeight: 44, alignment: .leading)
+        Button("Поточний період") { focusMonth = "" }.font(.subheadline.weight(.medium)).frame(minHeight: 44, alignment: .leading)
     }
     // MARK: Overview (approved December 2026): expense and income with change, three figures, spending by day.
     private var reportAccount: String? { selectedAccount == "all" ? nil : selectedAccount }
@@ -385,7 +388,7 @@ struct Reports: View {
             if ids.isEmpty { Text("Немає руху коштів за рахунками").font(.subheadline).foregroundStyle(.secondary) }
             ForEach(ids, id: \.self) { id in
                 if let t = x.accounts[id] {
-                    let masked = s.db.accounts.first(where: { $0.id == id })?.hideAmounts == true
+                    let masked = s.accountMasked(id)
                     let fields = FinamiAccountReportField.selected(account: id, preferences: prefs.reportsAccountFields)
                         .filter { $0.isVisible(in: t, showIncome: showIncome) }
                     VStack(alignment: .leading, spacing: 9) {
@@ -586,7 +589,7 @@ struct FinamiReportReviewList: View {
     private var showsInbox: Bool { includeInbox || inboxOnly }
     private func refreshStates() { if showsInbox { states = s.captureStates() } }
     private func inboxMasked(_ e: CapturedPayment) -> Bool {
-        maskAmounts || s.privateAmounts || e.account.isEmpty || s.db.accounts.first(where: { $0.id == e.account })?.hideAmounts == true
+        maskAmounts || e.account.isEmpty || s.accountMasked(e.account)
     }
     private func inboxAmount(_ e: CapturedPayment) -> String {
         if e.amountMissing == true { return "—" }
@@ -611,7 +614,7 @@ struct FinamiReportReviewList: View {
             FinamiIconTile(icon: e.source == "Apple Pay" ? "wallet.pass.fill" : "message.fill", tint: .orange, side: 36)
             VStack(alignment: .leading, spacing: 4) {
                 Text(e.merchant.isEmpty ? (e.source == "Bank message" ? "Повідомлення банку" : e.source) : e.merchant).font(.subheadline.weight(.semibold))
-                Text((e.account.isEmpty ? "Рахунок не визначено" : s.accountName(e.account)) + " · " + e.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA")))).font(.caption).foregroundStyle(.secondary)
+                Text((e.account.isEmpty ? "Рахунок не визначено" : s.accountName(e.account)) + " · " + e.date.formatted(FinamiDateText.dayTime)).font(.caption).foregroundStyle(.secondary)
                 ForEach(finamiCaptureReasons(e, state: states[e.id] ?? .init(), autoEnabled: e.source == "Apple Pay" ? (s.db.capturePreferences?.walletAuto ?? false) : (s.db.capturePreferences?.messageAuto ?? false)), id: \.self) { reasonLabel($0) }
             }.frame(maxWidth: .infinity, alignment: .leading)
             Text(inboxAmount(e)).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
@@ -653,7 +656,7 @@ struct FinamiReportReviewList: View {
             ForEach(entries) { o in
                 Button { reviewSheet = .operation(o) } label: {
                     VStack(alignment: .leading, spacing: 4) {
-                        OperationRow(o: o).environment(\.finamiMask, maskAmounts || s.db.accounts.first(where: { $0.id == o.account })?.hideAmounts == true)
+                        OperationRow(o: o).environment(\.finamiMask, maskAmounts || s.accountMasked(o.account))
                         reasonLabel(reason(o))
                     }
                 }.buttonStyle(.plain).accessibilityIdentifier("qa.review.operation." + o.id)

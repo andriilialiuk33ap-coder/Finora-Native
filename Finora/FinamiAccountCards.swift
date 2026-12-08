@@ -259,7 +259,7 @@ struct FinamiHomeAccountCard: View {
             else { HomeAccountArt(account: a, tint: tint) }
         case .actions: quickActions(a, vertical: true)
         case .last: panel { if let o = activity.history.first { metric("Остання операція", amount(activity.signed(o), a)); Text(o.note.isEmpty ? o.category : o.note).font(.caption2).foregroundStyle(.secondary).lineLimit(2) } else { Text("Немає операцій").font(.caption).foregroundStyle(.secondary) } }
-        case .count: panel { metric("Операцій за місяць", String(activity.count)) }
+        case .count: panel { metric("Операцій за місяць", String(activity.count)).accessibilityIdentifier("qa.home.accounts.metric.count") }
         case .none: EmptyView()
         }
     }
@@ -310,7 +310,7 @@ struct FinamiHomeAccountCard: View {
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.buttonStyle(.plain)
             }
-            if fields.contains("updated") { Text("Останній запис: " + last.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA")))).font(.caption2).foregroundStyle(.secondary) }
+            if fields.contains("updated") { Text("Останній запис: " + last.date.formatted(FinamiDateText.dayTime)).font(.caption2).foregroundStyle(.secondary) }
         } 
     }
     private func action(_ kind: Kind, _ label: String, _ icon: String, _ a: Account) -> some View {
@@ -343,8 +343,9 @@ struct FinamiHomeAccountsSettings: View {
         FinamiList {
             Section { NavigationLink { FinamiAccountVisibilityView() } label: { Label("Які рахунки показувати", systemImage: "eye") }.accessibilityIdentifier("qa.home.accounts.visibility") }
             Section {
-                Picker("Вигляд картки", selection: Binding(get: { FinamiCardFace(rawValue: s.db.preferences?.accountCardFace ?? "") ?? .row }, set: { face in
-                    s.changeAppearance { $0.accountCardFace = face == .row ? nil : face.rawValue }
+                // Redesign 2026-12: nothing stored means «Авто»; every choice, the compact row included, is stored by name.
+                Picker("Вигляд картки", selection: Binding(get: { FinamiCardFace(rawValue: s.db.preferences?.accountCardFace ?? "") ?? .auto }, set: { face in
+                    s.changeAppearance { $0.accountCardFace = face == .auto ? nil : face.rawValue }
                 })) {
                     ForEach(FinamiCardFace.allCases) { face in FinamiCardFaceSample(face: face, account: accounts.first).tag(face) }
                 }.pickerStyle(.inline).labelsHidden().accessibilityIdentifier("qa.accounts.face")

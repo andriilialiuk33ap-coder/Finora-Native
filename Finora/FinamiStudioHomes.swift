@@ -47,6 +47,7 @@ struct FinamiStudioAccountRow: View {
 
 private struct FinamiStudioCard<Content: View>: View {
     @EnvironmentObject private var s: Store
+    @Environment(\.accessibilityReduceTransparency) private var solid
     let palette: FinamiHomePalette
     var filled = false
     var equalHeight = false
@@ -66,7 +67,8 @@ private struct FinamiStudioCard<Content: View>: View {
             // Monochrome keeps one hairline, because its surface is close to its background.
             inner.foregroundStyle(filled ? palette.fill(1).ink : palette.ink)
             .background {
-                RoundedRectangle(cornerRadius: corner, style: .continuous).fill(filled ? palette.fill(1).color : palette.surface)
+                // Скло: a see-through surface over its gradient, solid when the system asks for less transparency.
+                RoundedRectangle(cornerRadius: corner, style: .continuous).fill(filled ? palette.fill(1).color : design == .metroGlass && !solid ? palette.surface.opacity(0.78) : palette.surface)
             }
             .overlay {
                 if design == .inkBalance { RoundedRectangle(cornerRadius: corner, style: .continuous).strokeBorder(palette.line, lineWidth: 1).allowsHitTesting(false) }
@@ -103,6 +105,33 @@ struct FinamiStudioHome: View {
     private func hidden(_ kind: DashboardKind) -> Bool { privateTotals || items.contains { $0.kind == kind && $0.hideAmounts == true } }
     private var month: FinamiHomeMonth? { FinamiHomeMonth(today) }
     private var actual: [Operation] { guard let month else { return [] }; return s.month(today).filter { $0.date < month.tomorrow } }
+    // C1 · H1: Home always shows the current month. Only the account is shared with Operations and Reports.
+    @AppStorage(FinamiFocusMonth.key) private var focusMonth = ""
+    /// The shared account, nil for «Усі рахунки» or when the chosen account no longer exists.
+    private var focusAccount: Account? { let id = s.focusAccount; return id == "all" ? nil : s.db.accounts.first { $0.id == id } }
+    /// An account's own privacy hides its month figures as well as its balance.
+    private func accountPrivate(_ item: Account) -> Bool { s.accountMasked(item.id) || item.hideAmounts == true }
+    /// Expense and income of the month so far, the change to the same days of last month, and whether they are hidden.
+    private struct HomeFlow { var expense: Int64 = 0; var income: Int64 = 0; var expenseChange: Double?; var incomeChange: Double?; var masked: Bool }
+    /// One source for the tiles and the facts: all accounts as before, or the shared account counted as in Reports.
+    private func homeFlow() -> HomeFlow {
+        if let item = focusAccount {
+            let masked = hidden(.cashflow) || accountPrivate(item)
+            guard let totals = monthTotals(account: item.id) else { return HomeFlow(masked: masked) }
+            return HomeFlow(expense: totals.current.expense, income: totals.current.income,
+                            expenseChange: masked ? nil : finamiChange(current: totals.current.expense, previous: totals.previous.expense),
+                            incomeChange: masked ? nil : finamiChange(current: totals.current.income, previous: totals.previous.income), masked: masked)
+        }
+        let metrics = FinamiDashboardMetrics(operations: actual)
+        let change: (expense: Double?, income: Double?) = hidden(.cashflow) ? (nil, nil) : monthChange(metrics)
+        return HomeFlow(expense: metrics.expense, income: metrics.income, expenseChange: change.expense, incomeChange: change.income, masked: hidden(.cashflow))
+    }
+    /// Operations of this month up to today: all of them, or those of the shared account, as the Operations tab lists them.
+    private var scopedCount: Int {
+        guard let item = focusAccount else { return actual.count }
+        guard let month, let interval = Calendar.current.dateInterval(of: .month, for: today) else { return 0 }
+        return s.historyForAccount(item.id).filter { $0.date >= interval.start && $0.date < month.tomorrow }.count
+    }
     private var customKinds: Set<DashboardKind> { [.ownFunds, .cashflow, .forecast, .budget, .accounts, .recent, .obligations, .review, .reminders] }
     private func customizesPayment(_ item: DashboardItem) -> Bool {
         item.kind == .obligations && (item.showPaymentNames != nil || item.showPaymentDate != nil || item.showPaymentTotal != nil || item.showPaymentImage != nil || item.showPaymentRemaining != nil || s.db.preferences?.designUpcomingFields != nil || s.db.preferences?.designUpcomingCount != nil)
@@ -133,8 +162,9 @@ struct FinamiStudioHome: View {
     }
     private func headerButton(_ icon: String, _ p: FinamiHomePalette) -> some View {
         // Give the label a real rendered surface, not just an SF Symbol in an empty frame.
+        // A: a rounded square, as in Apple's apps. B: a circle, as in banking apps.
         ZStack {
-            RoundedRectangle(cornerRadius: 12).fill(p.surface)
+            if neobank { Circle().fill(p.surface) } else { RoundedRectangle(cornerRadius: 12).fill(p.surface) }
             Image(systemName: icon).font(.system(size: 20, weight: .medium))
         }
         .frame(width: 46, height: 46)
@@ -144,6 +174,8 @@ struct FinamiStudioHome: View {
         HStack(alignment: .center, spacing: 4) {
             // A: the large title of an iOS tab. B: a greeting over the date, as in a banking app.
             VStack(alignment: .leading, spacing: 1) {
+                // Класичний: a short accent rule over the title.
+                if design == .ivoryLedger { Capsule().fill(p.fill(0).color).frame(width: 34, height: 3).padding(.bottom, 3).accessibilityHidden(true) }
                 Text(neobank ? greeting : dayLine).font(neobank ? .headline : .subheadline).foregroundStyle(neobank ? p.ink : p.muted)
                     .lineLimit(1).minimumScaleFactor(0.8)
                 if neobank { Text(dayLine).font(.caption).foregroundStyle(p.muted).lineLimit(1) }
@@ -152,6 +184,8 @@ struct FinamiStudioHome: View {
                         .lineLimit(1).minimumScaleFactor(0.7).accessibilityAddTraits(.isHeader)
                 }
             }
+            // The style name is no longer printed on the page; the identifier stays for the UI tests.
+            .accessibilityElement(children: .contain).accessibilityIdentifier("qa.studio.blueprint." + design.rawValue)
             Spacer(minLength: 4)
             // Both interfaces add from the round button in the middle of the bottom menu, so «Рахунки» takes this place.
             Button { shell.selectTab(2) } label: { headerButton("wallet.pass", p) }
@@ -165,71 +199,111 @@ struct FinamiStudioHome: View {
         if s.currentRate == nil && s.includedAccounts.contains(where: { $0.code == "USD" }) { return "Потрібен курс USD" }
         return finamiExactMoney(s.ownFundsToday(today))
     }
-    private var blueprintName: String { design.title }
     private var heroFont: Font {
-        // B: a large rounded number in the manner of a banking app. A: the system face of the style.
-        neobank ? .system(.largeTitle, design: .rounded).weight(.heavy) : .system(.largeTitle, design: design.font).weight(.bold)
+        // B: a large number as in a banking app; Бурштин sets it with serifs. A: the system face of the style.
+        if design == .studioPrism { return .system(.largeTitle, design: .serif).weight(.semibold) }
+        return neobank ? .system(.largeTitle, design: .rounded).weight(.heavy) : .system(.largeTitle, design: design.font).weight(.bold)
     }
-    /// The month's income minus expense, signed, for the filled card of Класичний; nil when the cash flow is private or off.
-    private var heroNet: String? {
-        guard active(.cashflow), !hidden(.cashflow), showIncome, showExpenses else { return nil }
-        guard let net = monthNet(FinamiDashboardMetrics(operations: actual)) else { return nil }
-        return (net > 0 ? "+" : "") + finamiShortMoney(net)
-    }
-    /// onFill: the ink of a filled card (Класичний). centred: the neobank balance in the middle of the page.
-    private func heroContents(_ p: FinamiHomePalette, onFill: Color? = nil, centred: Bool = false) -> some View {
-        let quiet = onFill ?? p.muted
-        return VStack(alignment: centred ? .center : .leading, spacing: neobank ? 6 : 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(neobank ? "Власні кошти" : "Власні кошти сьогодні").font(.subheadline.weight(neobank ? .regular : .medium)).foregroundStyle(quiet)
-                if onFill != nil {
+    /// Step 3 · D: «Грудень: 8 з 31 днів», the forecast on the right and the bar of the elapsed month.
+    /// The forecast is a total, so it follows its own block and its own privacy; the bar shows days only.
+    @ViewBuilder private func monthLine(_ p: FinamiHomePalette, quiet: Color) -> some View {
+        if let progress = FinamiMonthProgress(today) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("\(finamiMonthName(today)): \(progress.day) з \(progress.days) днів").font(.footnote).foregroundStyle(quiet)
                     Spacer(minLength: 6)
-                    Text(finamiMonthName(today)).font(.footnote.weight(.semibold)).foregroundStyle(p.fill(1).ink)
-                        .padding(.horizontal, 10).padding(.vertical, 4).background(p.fill(1).color, in: Capsule())
+                    // The forecast is for all accounts, so it is not printed under one account's balance.
+                    if focusAccount == nil, active(.forecast), !hidden(.forecast), let month {
+                        FinamiTimelineLoader(month: month) { timeline in
+                            if !timeline.updating, let plan = timeline.plan, plan.isComplete {
+                                Text("→ " + finamiShortMoney(plan.closing)).font(.footnote.weight(.medium)).monospacedDigit().foregroundStyle(quiet)
+                                    .accessibilityLabel("Прогноз на кінець місяця " + finamiShortMoney(plan.closing))
+                            }
+                        }
+                    }
                 }
+                FinamiMonthBar(fraction: progress.fraction, fill: p.fill(0).color, track: neobank && design == .studioAtlas ? p.fill(1).ink.opacity(0.25) : p.track)
             }
-            moneyText(capitalValue, font: heroFont).accessibilityIdentifier("qa.home.total")
-            if onFill == nil { Text(finamiMonthName(today)).font(.footnote).foregroundStyle(quiet) }
-            else if let net = heroNet { Text(net + " за місяць").font(.subheadline.weight(.medium)).foregroundStyle(quiet) }
-        }.frame(maxWidth: .infinity, alignment: centred ? .center : .leading).multilineTextAlignment(centred ? .center : .leading)
+        }
     }
-    @ViewBuilder private func capital(_ p: FinamiHomePalette, filled: Bool = false, centred: Bool = false) -> some View {
+    /// C1: the shared account's own figure (balance or own funds), with the account's own privacy.
+    private func accountHero(_ item: Account) -> (title: String, value: String) {
+        guard let figure = s.accountFigure(item, masked: hidden(.ownFunds) || s.accountMasked(item.id)) else { return (item.name, "—") }
+        return (figure.title + " · " + item.name, figure.hidden ? "••••" : s.visibleMoney(figure.amount, item.code))
+    }
+    private func heroContents(_ p: FinamiHomePalette, quiet: Color) -> some View {
+        let chosen = focusAccount.map { accountHero($0) }
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(chosen?.title ?? (neobank ? "Власні кошти" : "Власні кошти сьогодні")).font(.subheadline.weight(neobank ? .regular : .medium)).foregroundStyle(quiet)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+            moneyText(chosen?.value ?? capitalValue, font: heroFont).accessibilityIdentifier("qa.home.total")
+            monthLine(p, quiet: quiet).padding(.top, 4)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+    @ViewBuilder private func capital(_ p: FinamiHomePalette) -> some View {
         if active(.ownFunds) {
-            if neobank {
-                // B: the balance in the middle of the page, as in banking apps.
-                heroContents(p, centred: true).padding(.top, 14).padding(.bottom, 4)
-            } else if design == .ivoryLedger {
-                // A · Класичний: the main figure on a card of the accent colour.
-                let fill = p.fill(0)
-                heroContents(p, onFill: fill.ink).padding(18).foregroundStyle(fill.ink)
-                    .background(fill.color, in: RoundedRectangle(cornerRadius: design.corner, style: .continuous))
-            } else if design == .inkBalance {
-                // A · Монохром: an editorial figure over a single rule.
-                VStack(alignment: .leading, spacing: 10) {
-                    heroContents(p)
-                    Rectangle().fill(p.ink).frame(height: 1).accessibilityHidden(true)
-                }.padding(.vertical, 8).padding(.horizontal, 4)
-            } else {
-                // A: one white card, the way Wallet and Health show their main figure.
-                heroContents(p).padding(18)
-                    .background(p.surface, in: RoundedRectangle(cornerRadius: design.corner, style: .continuous))
+            switch design {
+            case .studioOrbit:
+                // Нічний: the number on the page itself.
+                heroContents(p, quiet: p.muted).padding(.horizontal, 4).padding(.vertical, 8)
+            case .studioPrism:
+                // Бурштин: the number over a thin accent rule.
+                VStack(alignment: .leading, spacing: 12) {
+                    heroContents(p, quiet: p.muted)
+                    Rectangle().fill(p.fill(0).color).frame(height: 1).accessibilityHidden(true)
+                }.padding(.horizontal, 4).padding(.vertical, 8)
+            case .studioPulse:
+                // Корал: the number in a soft card.
+                heroContents(p, quiet: p.fill(1).ink).padding(18).foregroundStyle(p.fill(1).ink)
+                    .background(p.fill(1).color, in: RoundedRectangle(cornerRadius: design.corner, style: .continuous))
+            case .studioAtlas:
+                // Ліс: the soft colour fading into the page.
+                heroContents(p, quiet: p.fill(1).ink).padding(18).foregroundStyle(p.fill(1).ink)
+                    .background(LinearGradient(colors: [p.fill(1).color, p.fill(1).color.opacity(0.72)], startPoint: .topLeading, endPoint: .bottomTrailing),
+                                in: RoundedRectangle(cornerRadius: design.corner, style: .continuous))
+            default:
+                // A: one card, the way Wallet and Health show their main figure.
+                FinamiStudioCard(palette: p) { heroContents(p, quiet: p.muted).padding(4) }
             }
         }
     }
     // A missing/disabled block is not permission to expose its balance. Offer the existing editor instead.
+    // The page no longer prints the interface and style name (it is on the «Дизайн» page). Only missing blocks are offered here.
     @ViewBuilder private func introduction(_ p: FinamiHomePalette) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            // The interface and style in one quiet line; the title is already in the header.
-            Text(activeParadigm.title + " · " + blueprintName).font(.caption.weight(.medium)).foregroundStyle(p.muted)
-                .accessibilityIdentifier("qa.studio.blueprint." + design.rawValue)
-            if !active(.ownFunds) || !active(.cashflow) || (design == .studioPulse && !active(.budget)) || (design == .studioOrbit && !active(.forecast)) {
+        if !active(.ownFunds) || !active(.cashflow) || (design == .studioPulse && !active(.budget)) || (design == .studioOrbit && !active(.forecast)) {
+            VStack(alignment: .leading, spacing: 4) {
                 NavigationLink { DashboardSettings() } label: {
                     Label("Налаштувати показники", systemImage: "slider.horizontal.3").font(.subheadline).foregroundStyle(accent).frame(minHeight: 44)
                 }.buttonStyle(.plain).accessibilityIdentifier("qa.studio.configure")
                 Button("Увімкнути основні показники") { s.enableStudioIndicators() }.font(.subheadline.weight(.medium)).frame(minHeight: 44).accessibilityIdentifier("qa.studio.enableIndicators")
                 Text("Вмикає блоки без зміни прихованих сум або фінансових даних.").font(.caption).foregroundStyle(p.muted)
-            }
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
+        }
+    }
+    /// Step 5 · F: shortcuts under the title. Neither shows an amount.
+    /// C1 · H1: the month opens Reports on the current month (Home itself is always the current month);
+    /// the accounts capsule chooses the account shared by Home, Operations and Reports.
+    private func filterChips(_ p: FinamiHomePalette) -> some View {
+        let chosen = focusAccount
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                Button { focusMonth = ""; shell.selectTab(3) } label: { FinamiFilterChip(title: finamiMonthName(today), selected: true, palette: p) }
+                    .accessibilityLabel("Звіт за " + finamiMonthName(today)).accessibilityIdentifier("qa.studio.chip.month")
+                Menu {
+                    Picker("Рахунок", selection: Binding(get: { s.focusAccount }, set: { s.setFocusAccount($0) })) {
+                        Text("Усі рахунки").tag("all")
+                        ForEach(finamiOrderedAccounts(s.db.accounts)) { Text($0.name).tag($0.id) }
+                    }
+                    Divider()
+                    Button { shell.selectTab(2) } label: { Label("Відкрити рахунки", systemImage: "wallet.pass") }
+                } label: {
+                    FinamiFilterChip(title: chosen?.name ?? "Усі рахунки · \(s.homeAccounts.count)", icon: "chevron.down", selected: chosen != nil, palette: p)
+                }
+                .accessibilityLabel(chosen.map { "Рахунок: " + $0.name } ?? "Усі рахунки")
+                .accessibilityHint("Обрати рахунок для Головної, Операцій і Звітів")
+                .accessibilityIdentifier("qa.studio.chip.accounts")
+            }.buttonStyle(.plain)
+        }
     }
     @ViewBuilder private func quickTile(_ title: String, icon: String, _ p: FinamiHomePalette) -> some View {
         if neobank {
@@ -281,56 +355,54 @@ struct FinamiStudioHome: View {
             NavigationLink { FinamiCommitmentsView() } label: { ivoryLink("Майбутні платежі", icon: "calendar") }
         }.buttonStyle(.plain)
     }
-    private func flowValue(_ title: String, _ value: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            moneyText(value).foregroundStyle(color)
-        }.frame(maxWidth: .infinity, alignment: .leading)
+    /// The change of this month against the same days of the previous one. nil when either side is unknown,
+    /// and also when the comparison does not count the same operations as the tiles, so a tile never shows a percentage of another sum.
+    private func monthTotals(account: String?) -> (current: FinamiReportTotals, previous: FinamiReportTotals)? {
+        let calendar = Calendar.current
+        guard let current = calendar.dateInterval(of: .month, for: today),
+              let earlier = calendar.date(byAdding: .month, value: -1, to: today),
+              let previous = calendar.dateInterval(of: .month, for: earlier) else { return nil }
+        return s.reportComparison(current: current, previous: previous, account: account, elapsed: true)
     }
+    private func monthChange(_ metrics: FinamiDashboardMetrics) -> (expense: Double?, income: Double?) {
+        guard let totals = monthTotals(account: nil) else { return (nil, nil) }
+        guard totals.current.expense == metrics.expense, totals.current.income == metrics.income else { return (nil, nil) }
+        return (finamiChange(current: totals.current.expense, previous: totals.previous.expense),
+                finamiChange(current: totals.current.income, previous: totals.previous.income))
+    }
+    private func flowTile(_ title: String, icon: String, amount: Int64, change: Double?, riseIsGood: Bool, masked: Bool, _ p: FinamiHomePalette) -> some View {
+        let colors = FinamiStatusColors(scheme)
+        return FinamiStudioCard(palette: p, equalHeight: true) {
+            HStack(spacing: 7) {
+                Image(systemName: icon).font(.caption.weight(.bold)).foregroundStyle(p.fill(1).ink)
+                    .frame(width: 26, height: 26).background(p.fill(1).color, in: RoundedRectangle(cornerRadius: min(design.corner / 2, 9), style: .continuous)).accessibilityHidden(true)
+                Text(title).font(.caption).foregroundStyle(p.muted)
+            }
+            moneyText(masked ? "••••" : finamiShortMoney(amount), font: .headline)
+            // A percentage reveals the size of a hidden total, so it is hidden with it.
+            if !masked, let change {
+                let good: Bool? = change == 0 ? nil : (change > 0) == riseIsGood
+                let tint: Color = good == nil ? p.muted : good == true ? positive : colors.overdue
+                Text((change > 0 ? "+" : "") + change.formatted(.percent.precision(.fractionLength(1)).locale(Locale(identifier: "uk_UA"))))
+                    .font(.caption2.weight(.semibold)).monospacedDigit().foregroundStyle(tint)
+                    .padding(.horizontal, 7).padding(.vertical, 2).background(tint.opacity(0.14), in: Capsule())
+                    .accessibilityLabel("Зміна до минулого місяця")
+            }
+        }.accessibilityElement(children: .combine)
+    }
+    /// Step 3 · D: «Витрати» and «Доходи» as two tiles under the main figure, each with its change.
     @ViewBuilder private func monthFlow(_ p: FinamiHomePalette) -> some View {
         if active(.cashflow), showIncome || showExpenses {
-            FinamiStudioCard(palette: p) {
-                NavigationLink { FinamiPlanningView() } label: { HStack { heading("Грошовий потік · " + finamiMonthName(today), p); Spacer(minLength: 4); Image(systemName: "chevron.right").font(.caption) }.frame(minHeight: 44).contentShape(Rectangle()) }.buttonStyle(.plain)
-                if hidden(.cashflow) { moneyText("••••") }
-                else {
-                    let metrics = FinamiDashboardMetrics(operations: actual)
-                    let flow = Group {
-                        if showIncome { flowValue("Доходи", finamiShortMoney(metrics.income), color: positive) }
-                        if showExpenses { flowValue("Витрати", finamiShortMoney(metrics.expense), color: p.ink) }
-                    }
-                    if typeSize.isAccessibilitySize { VStack(alignment: .leading, spacing: 10) { flow } }
-                    else { HStack(alignment: .top, spacing: 12) { flow } }
-                    // No charts on the home: the month is told in numbers. The difference only when both sides are shown.
-                    if showIncome && showExpenses, let net = monthNet(metrics) {
-                        Divider()
-                        HStack { Text("Залишок").font(.subheadline.weight(.semibold)); Spacer(minLength: 8); moneyText(finamiShortMoney(net), font: .subheadline.weight(.bold)) }
-                    }
-                }
+            // C1: all accounts, or the shared account counted as in Reports.
+            let flow = homeFlow()
+            let tiles = Group {
+                if showExpenses { flowTile("Витрати", icon: "arrow.up.right", amount: flow.expense, change: flow.expenseChange, riseIsGood: false, masked: flow.masked, p) }
+                if showIncome { flowTile("Доходи", icon: "arrow.down.left", amount: flow.income, change: flow.incomeChange, riseIsGood: true, masked: flow.masked, p) }
             }
-        }
-    }
-    /// Income minus expense of the month in minor units; nil on overflow rather than a wrong figure.
-    private func monthNet(_ metrics: FinamiDashboardMetrics) -> Int64? {
-        let (net, overflow) = metrics.income.subtractingReportingOverflow(metrics.expense)
-        return overflow ? nil : net
-    }
-    @ViewBuilder private func forecast(_ p: FinamiHomePalette) -> some View {
-        if active(.forecast) {
-            FinamiStudioCard(palette: p) {
-                NavigationLink { FinamiPlanningView() } label: { HStack { heading("Прогноз до кінця місяця", p); Spacer(minLength: 4); Image(systemName: "chevron.right").font(.caption) }.frame(minHeight: 44).contentShape(Rectangle()) }.buttonStyle(.plain)
-                if hidden(.forecast) { moneyText("••••") }
-                else if let month {
-                    FinamiTimelineLoader(month: month) { timeline in
-                        if timeline.updating { ProgressView("Розрахунок…").font(.caption) }
-                        else if let plan = timeline.plan, plan.isComplete {
-                            moneyText(finamiExactMoney(plan.closing), font: .title2.bold())
-                            Text("Звичайний сценарій · до кінця місяця").font(.caption).foregroundStyle(p.muted)
-                        } else {
-                            Text(timeline.plan?.missing ?? "Прогноз недоступний").font(.subheadline).foregroundStyle(p.muted)
-                        }
-                    }
-                }
-            }
+            NavigationLink { FinamiPlanningView() } label: {
+                if typeSize.isAccessibilitySize { VStack(spacing: 8) { tiles } }
+                else { HStack(alignment: .top, spacing: 8) { tiles }.fixedSize(horizontal: false, vertical: true) }
+            }.buttonStyle(.plain).accessibilityIdentifier("qa.studio.cashflow")
         }
     }
     @ViewBuilder private func budget(_ p: FinamiHomePalette) -> some View {
@@ -349,36 +421,21 @@ struct FinamiStudioHome: View {
     private func accountLine(_ item: Account, _ p: FinamiHomePalette) -> some View {
         Button { account = item } label: { FinamiConceptAccountRow(account: item, design: design, masked: hidden(.accounts), compact: false) }.buttonStyle(.plain)
     }
-    private func cardTile(_ item: Account, _ p: FinamiHomePalette, equalHeight: Bool = false) -> some View {
-        Button { account = item } label: {
-            FinamiStudioCard(palette: p, filled: design == .metroGlass, equalHeight: equalHeight) {
-                FinamiBrandTile(name: item.bankName ?? item.name, icon: "creditcard", tint: accent, side: 30, banksOnly: true)
-                Text(item.name).font(.subheadline.weight(.semibold)).lineLimit(2, reservesSpace: true)
-                if let mask = item.lastFour { Text("•••• " + mask).font(.caption).monospacedDigit() }
-                else { Text(" ").font(.caption).accessibilityHidden(true) }
-                if let figure = s.accountFigure(item, masked: hidden(.accounts)) { moneyText(figure.hidden ? "••••" : finamiShortMoney(figure.amount, item.code)); Text(figure.title).font(.caption2).lineLimit(2, reservesSpace: true) }
-            }.contentShape(Rectangle())
-        }.buttonStyle(.plain)
+    /// The compact row as the general card face keeps the plain list; so do accessibility text sizes, where strips would clip.
+    private var accountsAsList: Bool {
+        typeSize.isAccessibilitySize || s.db.preferences?.accountCardFace == FinamiCardFace.row.rawValue
     }
-    @ViewBuilder private func accounts(_ p: FinamiHomePalette, grid: Bool = false, carousel: Bool = false) -> some View {
+    // Redesign 2026-12 · W2: every style shows the accounts as a stack of strips with amounts and one card in front.
+    // The cards are the same faces as on the accounts tab, so a choice made there shows here at once.
+    @ViewBuilder private func accounts(_ p: FinamiHomePalette) -> some View {
         if active(.accounts) {
             let rows = Array(s.homeAccounts.prefix(4))
             HStack { heading("Рахунки", p); Spacer(); Button("Усі") { shell.selectTab(2) }.font(.subheadline).frame(minHeight: 44) }
             if rows.isEmpty { Text("Немає рахунків").foregroundStyle(p.muted) }
-            else if carousel && !typeSize.isAccessibilitySize {
-                ScrollView(.horizontal, showsIndicators: false) { HStack(alignment: .top, spacing: 8) { ForEach(rows) { item in cardTile(item,p).frame(width: 190) } } }
-            } else if grid && !typeSize.isAccessibilitySize {
-                VStack(spacing: 8) {
-                    ForEach(Array(stride(from: 0, to: rows.count, by: 2)), id: \.self) { i in
-                        HStack(alignment: .top, spacing: 8) {
-                            cardTile(rows[i], p, equalHeight: true).frame(maxWidth: .infinity)
-                            if i + 1 < rows.count { cardTile(rows[i + 1], p, equalHeight: true).frame(maxWidth: .infinity) }
-                            else { Color.clear.frame(maxWidth: .infinity).accessibilityHidden(true) }
-                        }.fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            } else {
+            else if accountsAsList {
                 FinamiStudioCard(palette: p) { ForEach(rows) { item in accountLine(item,p); if item.id != rows.last?.id { Divider() } } }
+            } else {
+                FinamiWalletStack(accounts: rows, figure: { item in s.accountFigure(item, masked: hidden(.accounts)) }, masked: hidden(.accounts), open: { account = $0 })
             }
         }
     }
@@ -427,22 +484,14 @@ struct FinamiStudioHome: View {
     @ViewBuilder private func payments(_ p: FinamiHomePalette) -> some View {
         if active(.obligations), !items.contains(where: customizesPayment) {
             let rows = Array(s.upcomingPayments.prefix(s.db.preferences?.designDashboard == "analytics" ? 5 : 3))
-            let telemetryRows = s.db.preferences?.designDashboard == "analytics"
             FinamiStudioCard(palette: p) {
                 NavigationLink { FinamiCommitmentsView() } label: { HStack { heading("Майбутні платежі", p); Spacer(minLength: 4); Image(systemName: "chevron.right").font(.caption) }.frame(minHeight: 44).contentShape(Rectangle()) }.buttonStyle(.plain)
                 if rows.isEmpty { Text("Немає платежів").foregroundStyle(p.muted) }
                 ForEach(rows) { row in
+                    // Step 2 · 3c: date, count with segments, amount with a status dot.
                     Button { payment = row } label: {
-                        HStack(spacing: 10) {
-                            FinamiBrandTile(name: row.name, icon: "calendar", tint: accent, side: 34, paymentStyle: true)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(row.name).font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
-                                Text(telemetryRows ? "\(row.date.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA")))) · \(row.kind)" : row.date.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA"))))
-                                    .font(.caption).foregroundStyle(p.muted)
-                            }.frame(maxWidth: .infinity, alignment: .leading)
-                            moneyText(hidden(.obligations) || s.paymentMasked(row.id) ? "••••" : finamiShortMoney(row.amount, row.currency), font: .subheadline.weight(.semibold)).layoutPriority(2)
-                        }.frame(minHeight: 48).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
+                        FinamiPaymentStatusRow(payment: row, count: s.paymentCount(row), masked: hidden(.obligations) || s.paymentMasked(row.id), palette: p, accent: p.fill(0).color, now: today)
+                    }.buttonStyle(.plain).accessibilityIdentifier("qa.studio.payment." + row.id)
                     if row.id != rows.last?.id { Divider() }
                 }
             }
@@ -480,60 +529,56 @@ struct FinamiStudioHome: View {
     }
     // MARK: B «Необанк»: balance, actions, short facts, the feed by day.
     @ViewBuilder private func neoHome(_ p: FinamiHomePalette) -> some View {
-        capital(p); accountsPill(p); quick(p); neoFacts(p); neoFeed(p)
+        capital(p); quick(p); accounts(p); monthFlow(p); neoFacts(p); payments(p); neoFeed(p)
     }
-    /// The account switcher under the balance opens the accounts tab; it shows no amount of its own.
-    private func accountsPill(_ p: FinamiHomePalette) -> some View {
-        Button { shell.selectTab(2) } label: {
-            HStack(spacing: 6) {
-                Text("Усі рахунки · \(s.homeAccounts.count)").font(.subheadline.weight(.semibold))
-                Image(systemName: "chevron.right").font(.caption.weight(.bold)).accessibilityHidden(true)
-            }.padding(.horizontal, 14).frame(minHeight: 44).background(p.surface, in: Capsule()).contentShape(Capsule())
-        }.buttonStyle(.plain).frame(maxWidth: .infinity)
-    }
-    private func factCard(_ title: String, _ value: String, _ note: String?, _ p: FinamiHomePalette) -> some View {
+    /// One column of the facts card: a caption, a value and an optional note.
+    private func factColumn(_ title: String, _ value: String, _ note: String?, _ p: FinamiHomePalette) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title).font(.caption).foregroundStyle(p.muted).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-            moneyText(value)
-            if let note { Text(note).font(.caption).foregroundStyle(p.muted).lineLimit(typeSize.isAccessibilitySize ? nil : 1) }
-        }.padding(12)
-            .frame(width: typeSize.isAccessibilitySize ? nil : 156, alignment: .leading)
-            .frame(maxWidth: typeSize.isAccessibilitySize ? CGFloat.infinity : nil, alignment: .leading)
-            .background(p.surface, in: RoundedRectangle(cornerRadius: design.corner, style: .continuous))
-            .contentShape(Rectangle()).accessibilityElement(children: .combine)
+            moneyText(value, font: .subheadline.weight(.semibold))
+            if let note { Text(note).font(.caption2).foregroundStyle(p.muted).lineLimit(typeSize.isAccessibilitySize ? nil : 1) }
+        }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()).accessibilityElement(children: .combine)
     }
-    private var nextPayment: FinamiPayment? { active(.obligations) ? s.upcomingPayments.first : nil }
-    @ViewBuilder private func neoFactCards(_ p: FinamiHomePalette) -> some View {
+    /// The average expense per elapsed day of this month; nil when there is nothing to average.
+    private func dailyAverage(_ expense: Int64) -> Int64? {
+        guard expense > 0, let progress = FinamiMonthProgress(today), progress.day > 0 else { return nil }
+        return expense / Int64(progress.day)
+    }
+    @ViewBuilder private func neoFactColumns(_ p: FinamiHomePalette) -> some View {
         if active(.budget) {
             NavigationLink { Budgets() } label: {
-                if hidden(.budget) { factCard("Доступно сьогодні", "••••", nil, p) }
-                else if let limit = s.dailyLimit(today) { factCard("Доступно сьогодні", finamiExactMoney(limit.left), "з " + finamiShortMoney(limit.limit), p) }
-                else { factCard("Доступно сьогодні", "—", "бюджет не задано", p) }
-            }
+                if hidden(.budget) { factColumn("Доступно сьогодні", "••••", nil, p) }
+                else if let limit = s.dailyLimit(today) { factColumn("Доступно сьогодні", finamiExactMoney(limit.left), "з " + finamiShortMoney(limit.limit), p) }
+                else { factColumn("Доступно сьогодні", "—", "бюджет не задано", p) }
+            }.accessibilityIdentifier("qa.studio.fact.budget")
+        } else {
+            let flow = homeFlow()
+            let average = dailyAverage(flow.expense)
+            factColumn("На день", flow.masked ? "••••" : average.map { finamiShortMoney($0) } ?? "—", "у середньому", p)
+                .accessibilityIdentifier("qa.studio.fact.average")
         }
-        if let next = nextPayment {
-            Button { payment = next } label: {
-                factCard("Платіж " + next.date.formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "uk_UA"))),
-                         hidden(.obligations) || s.paymentMasked(next.id) ? "••••" : finamiShortMoney(next.amount, next.currency), next.name, p)
-            }
-        }
-        if active(.forecast), let month {
+        // C1: the Operations tab opens filtered by the same account, so the count matches its list.
+        Button { shell.selectTab(1) } label: { factColumn("Операцій", "\(scopedCount)", "цього місяця", p) }
+            .accessibilityIdentifier("qa.studio.fact.count")
+        // The forecast is for all accounts, so it is left out while one account is chosen.
+        if focusAccount == nil, active(.forecast), let month {
             NavigationLink { FinamiPlanningView() } label: {
-                if hidden(.forecast) { factCard("До кінця місяця", "••••", "прогноз", p) }
+                if hidden(.forecast) { factColumn("Прогноз", "••••", "на кінець місяця", p) }
                 else {
                     FinamiTimelineLoader(month: month) { timeline in
-                        if !timeline.updating, let plan = timeline.plan, plan.isComplete { factCard("До кінця місяця", finamiShortMoney(plan.closing), "прогноз", p) }
-                        else { factCard("До кінця місяця", "…", timeline.updating ? "розрахунок" : "прогноз недоступний", p) }
+                        if !timeline.updating, let plan = timeline.plan, plan.isComplete { factColumn("Прогноз", finamiShortMoney(plan.closing), "на кінець місяця", p) }
+                        else { factColumn("Прогноз", "…", timeline.updating ? "розрахунок" : "недоступний", p) }
                     }
                 }
-            }
+            }.accessibilityIdentifier("qa.studio.fact.forecast")
         }
     }
+    /// B · facts in one card of up to three columns; a column per row at accessibility sizes.
     @ViewBuilder private func neoFacts(_ p: FinamiHomePalette) -> some View {
-        if active(.budget) || nextPayment != nil || active(.forecast) {
-            if typeSize.isAccessibilitySize { VStack(alignment: .leading, spacing: 8) { neoFactCards(p) }.buttonStyle(.plain) }
-            else { ScrollView(.horizontal, showsIndicators: false) { HStack(alignment: .top, spacing: 8) { neoFactCards(p) } }.buttonStyle(.plain) }
-        }
+        FinamiStudioCard(palette: p) {
+            if typeSize.isAccessibilitySize { VStack(alignment: .leading, spacing: 10) { neoFactColumns(p) } }
+            else { HStack(alignment: .top, spacing: 10) { neoFactColumns(p) } }
+        }.buttonStyle(.plain)
     }
     /// The latest operations of the month up to today, newest first, grouped by calendar day.
     private var neoDays: [FinamiFeedDay] {
@@ -596,19 +641,28 @@ struct FinamiStudioHome: View {
     @ViewBuilder private func layout(_ p: FinamiHomePalette) -> some View {
         switch design {
         case .ivoryLedger: // A · Класичний
-            capital(p); quick(p); accounts(p); payments(p); recent(p); monthFlow(p); budget(p); forecast(p); ivoryLinks(p)
-        case .nordicSlate: // A · Синій: accounts as a grid of tiles
-            capital(p); quick(p); accounts(p, grid: true); monthFlow(p); payments(p); recent(p); budget(p); forecast(p)
-        case .metroGlass: // A · Скло: accounts as a row of cards above the figure
-            accounts(p, carousel: true); capital(p); quick(p); payments(p); monthFlow(p); recent(p); forecast(p); budget(p)
+            // The forecast now lives in the hero line under the total, and the month tiles follow the hero.
+            capital(p); monthFlow(p); quick(p); payments(p); accounts(p); recent(p); budget(p); ivoryLinks(p)
+        case .nordicSlate: // A · Синій: the card stack right after the shortcuts
+            capital(p); monthFlow(p); quick(p); accounts(p); payments(p); recent(p); budget(p)
+        case .metroGlass: // A · Скло: the card stack above the figure
+            accounts(p); capital(p); monthFlow(p); quick(p); payments(p); recent(p); budget(p)
         case .inkBalance: // A · Монохром: the journal comes first
-            capital(p); recent(p); payments(p); accounts(p); quick(p); monthFlow(p); forecast(p); budget(p)
+            capital(p); monthFlow(p); recent(p); payments(p); accounts(p); quick(p); budget(p)
         // B «Необанк»: one structure in four colours, so a change of style never moves the blocks.
         case .studioOrbit: neoHome(p) // B · Нічний
         case .studioPulse: neoHome(p) // B · Корал
         case .studioAtlas: neoHome(p) // B · Ліс
         case .studioPrism: neoHome(p) // B · Бурштин
         default: capital(p); quick(p); recent(p)
+        }
+    }
+    /// Скло: a soft wash from the tinted fill into the page colour; every other style keeps its flat background.
+    @ViewBuilder private func backdrop(_ p: FinamiHomePalette) -> some View {
+        if design == .metroGlass {
+            LinearGradient(colors: [p.fill(1).color, p.background], startPoint: .top, endPoint: .center)
+        } else {
+            p.background
         }
     }
     private func reminderAccess(_ p: FinamiHomePalette) -> some View {
@@ -627,7 +681,7 @@ struct FinamiStudioHome: View {
                 NavigationLink { ReminderEditor(.saved(reminder)) } label: {
                     HStack { VStack(alignment: .leading, spacing: 4) {
                         Text(reminder.hideDetails || s.privateAmounts ? "Нагадування" : reminder.title).font(.subheadline.weight(.medium))
-                        Text((ReminderScheduler.nextDate(reminder) ?? reminder.date).formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA")))).font(.caption).foregroundStyle(p.muted)
+                        Text((ReminderScheduler.nextDate(reminder) ?? reminder.date).formatted(FinamiDateText.dayTime)).font(.caption).foregroundStyle(p.muted)
                     }; Spacer(); Image(systemName: "chevron.right").font(.caption) }.frame(minHeight: 44)
                 }.buttonStyle(.plain)
             }
@@ -641,6 +695,7 @@ struct FinamiStudioHome: View {
                     header(p)
                     ScrollView {
                         VStack(alignment: .leading, spacing: compact ? 8 : 16) {
+                            filterChips(p)
                             introduction(p)
                             layout(p)
                             if s.db.preferences?.qualityQuickActions != false { actionQueue(p) }
@@ -649,7 +704,7 @@ struct FinamiStudioHome: View {
                             reminderAccess(p)
                         }.padding(.horizontal, 14).padding(.vertical, 8).padding(.bottom, 8)
                     }.accessibilityIdentifier("qa.studio.scroll")
-                }.foregroundStyle(p.ink).background(p.background.ignoresSafeArea())
+                }.foregroundStyle(p.ink).background(backdrop(p).ignoresSafeArea())
             }
         }.modifier(FinamiTodayModifier(today: $today))
             .sheet(item: $edit) { OpEditor($0) }

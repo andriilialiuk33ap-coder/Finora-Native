@@ -37,6 +37,10 @@ final class FinamiUITests: XCTestCase {
         }
         return app.buttons["qa.tab.\(index)"]
     }
+    /// Looks an element up by its accessibility identifier, whatever its type, so copy changes do not break tests.
+    private func byID(_ id: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
     private func visible(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(element.waitForExistence(timeout: 15), "Missing: \(element)", file: file, line: line)
     }
@@ -97,113 +101,17 @@ final class FinamiUITests: XCTestCase {
         app.launch()
         visible(tabButton("Головна"))
     }
-    func testOwnHomeDesigns() {
-        for (key, name, marker) in [("dailyLimit", "Daily Limit", "qa.daily.limit"), ("wallet", "Wallet Stack", "qa.wallet.total")] {
-            launchConcept(key)
-            visible(app.descendants(matching: .any).matching(identifier: "qa.home.design." + name).firstMatch)
-            visible(app.staticTexts[marker])
-            let add = app.buttons["qa.concept.add"]
-            visible(add); XCTAssertTrue(add.isHittable)
-            capture("design-own-" + key)
-            let screen = app.windows.firstMatch.frame
-            for title in ["Операції", "Рахунки", "Звіти", "Ще", "Головна"] {
-                let tab = tabButton(title)
-                visible(tab)
-                XCTAssertGreaterThanOrEqual(tab.frame.width, 43.5); XCTAssertGreaterThanOrEqual(tab.frame.height, 43.5)
-                XCTAssertTrue(screen.contains(tab.frame), title + " must fit on the screen")
-                tab.tap(); capture("design-own-" + key + "-" + title)
-            }
-            visible(add); add.tap()
-            visible(app.buttons["qa.concept.add.manual"].firstMatch)
-            app.buttons["Скасувати"].firstMatch.tap()
-            visible(app.staticTexts[marker])
-        }
-    }
     private func homeElement(_ identifier: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: identifier).firstMatch
     }
-    func testFlowHomeDesigns() {
-        for (key, name) in [("horizon", "Horizon"), ("route", "Month Route"), ("stack", "Month Stack"), ("bars", "Account Bars")] {
+    // Retired homes were removed. A stored retired design shows the nearest Studio home even before the migration runs.
+    func testRetiredDesignsOpenNearestStudioHome() {
+        for (key, expected) in [("gridPrecision", "Nordic Slate"), ("bankClassic", "Studio Orbit"), ("horizon", "Studio Prism"), ("mosaic", "Studio Atlas"),
+                                ("dailyLimit", "Studio Pulse"), ("wallet", "Studio Orbit"), ("testMain", "Studio Pulse")] {
             launchConcept(key)
-            visible(homeElement("qa.home.design." + name))
+            visible(homeElement("qa.home.design." + expected))
             visible(homeElement("qa.home.total"))
-            let add = app.buttons["qa.concept.add"], screen = app.windows.firstMatch.frame
-            visible(add); XCTAssertTrue(add.isHittable)
-            XCTAssertEqual(add.frame.midX, screen.midX, accuracy: 2, "The plus button must be centred")
-            XCTAssertFalse(tabButton("Звіти").exists)
-            visible(homeElement("qa.home.reports"))
-            for title in ["Головна", "Операції", "Рахунки", "Ще"] {
-                let tab = tabButton(title)
-                visible(tab)
-                XCTAssertGreaterThanOrEqual(tab.frame.width, 43.5); XCTAssertGreaterThanOrEqual(tab.frame.height, 43.5)
-                XCTAssertTrue(screen.contains(tab.frame), title + " must fit on the screen")
-            }
-            if key == "horizon" {
-                let found = homeElement("qa.horizon.chart").waitForExistence(timeout: 15)
-                if !found { capture("design-flow-horizon-missing") }
-                // The forecast and the history come separately, so the message says which of them is missing.
-                let state = ["qa.home.forecast", "qa.home.history.note"].map { identifier -> String in
-                    let element = homeElement(identifier)
-                    return identifier + ": " + (element.exists ? element.label : "absent")
-                }
-                XCTAssertTrue(found, "The chart is missing. " + state.joined(separator: "; "))
-            }
-            capture("design-flow-" + key)
-            app.swipeUp(); capture("design-flow-" + key + "-below")
-        }
-    }
-    // «ТЕСТ ОСНОВНИЙ» works like the other designs with their own home. The owner turns it on; it is never the default.
-    func testMainTestDesign() {
-        launchConcept("testMain")
-        visible(homeElement("qa.home.design.Test Main"))
-        visible(homeElement("qa.clear.limit"))
-        visible(homeElement("qa.clear.payments"))
-        let add = app.buttons["qa.concept.add"], screen = app.windows.firstMatch.frame
-        visible(add); XCTAssertTrue(add.isHittable)
-        XCTAssertEqual(add.frame.midX, screen.midX, accuracy: 2, "The plus button must be centred")
-        XCTAssertFalse(tabButton("Звіти").exists)
-        visible(homeElement("qa.home.reports"))
-        for title in ["Головна", "Операції", "Рахунки", "Ще"] {
-            let tab = tabButton(title)
-            visible(tab)
-            XCTAssertGreaterThanOrEqual(tab.frame.width, 43.5); XCTAssertGreaterThanOrEqual(tab.frame.height, 43.5)
-            XCTAssertTrue(screen.contains(tab.frame), title + " must fit on the screen")
-        }
-        capture("design-test-main")
-        app.swipeUp(); capture("design-test-main-below")
-        // The colours of the design are on the other pages too.
-        tabButton("Рахунки").tap(); capture("design-test-main-accounts")
-        tabButton("Операції").tap(); capture("design-test-main-operations")
-    }
-    // Build 126: every design of the references has its home, its tab bar and its colours on the other pages.
-    func testNewDesignSystem() {
-        let designs = [("gridPrecision", "Grid Precision", "qa.ref.accounts"), ("ledgerCompact", "Ledger Compact", "qa.ref.list"),
-                       ("titaniumMono", "Titanium Mono", "qa.ref.accounts"), ("studioCrisp", "Studio Crisp", "qa.ref.categories"),
-                       ("crimsonPulse", "Crimson Pulse", "qa.ref.hero"), ("auroraSurface", "Aurora Surface", "qa.ref.hero"),
-                       ("bentoAnalytics", "Bento Analytics", "qa.ref.days"), ("bankClassic", "Bank Classic", "qa.ref.card")]
-        for (key, name, marker) in designs {
-            launchConcept(key)
-            visible(homeElement("qa.home.design." + name))
-            visible(homeElement("qa.home.total"))
-            visible(homeElement(marker))
-            let screen = app.windows.firstMatch.frame
-            for title in ["Головна", "Операції", "Рахунки", "Звіти", "Ще"] {
-                let tab = tabButton(title)
-                visible(tab)
-                XCTAssertGreaterThanOrEqual(tab.frame.height, 43.5)
-                XCTAssertTrue(screen.contains(tab.frame), title + " must fit on the screen")
-            }
-            if key == "bankClassic" {
-                let expense = app.buttons["qa.ref.quick.expense"]
-                visible(expense); expense.tap()
-                // The quick button opens the editor of a new expense.
-                let cancel = app.buttons["Скасувати"].firstMatch
-                visible(cancel); capture("design-bankClassic-expense"); cancel.tap()
-            }
-            capture("design-" + key)
-            app.swipeUp(); capture("design-" + key + "-below")
-            tabButton("Рахунки").tap(); capture("design-" + key + "-accounts")
-            tabButton("Операції").tap(); capture("design-" + key + "-operations")
+            capture("design-retired-" + key)
         }
         // An older design becomes the nearest new one after the start.
         for (key, expected) in [("horizon", "Studio Prism"), ("bento", "Studio Atlas"), ("dailyLimit", "Studio Pulse")] {
@@ -259,32 +167,6 @@ final class FinamiUITests: XCTestCase {
             }
         }
     }
-    func testModuleHomeDesigns() {
-        for (key, name) in [("mosaic", "Mosaic"), ("heat", "Heat Map"), ("levels", "Levels"), ("split", "Now and Later")] {
-            launchConcept(key)
-            visible(homeElement("qa.home.design." + name))
-            visible(homeElement("qa.home.total"))
-            let add = app.buttons["qa.concept.add"], screen = app.windows.firstMatch.frame
-            visible(add); XCTAssertTrue(add.isHittable)
-            XCTAssertGreaterThan(add.frame.width, screen.width * 0.8, "The add button must be wide")
-            for title in ["Головна", "Операції", "Рахунки", "Звіти", "Ще"] {
-                let tab = tabButton(title)
-                visible(tab)
-                XCTAssertGreaterThanOrEqual(tab.frame.width, 43.5); XCTAssertGreaterThanOrEqual(tab.frame.height, 43.5)
-                XCTAssertTrue(screen.contains(tab.frame), title + " must fit on the screen")
-            }
-            capture("design-module-" + key)
-            if key == "heat" {
-                // Always another day: on the 1st, a tap on the 1st would change nothing.
-                let target = Calendar.current.component(.day, from: Date()) == 1 ? 2 : 1
-                let button = app.buttons["qa.heat.day.\(target)"]
-                visible(button); button.tap()
-                let chosen = app.staticTexts.matching(NSPredicate(format: "identifier == %@ AND label BEGINSWITH %@", "qa.heat.selected", "\(target) ")).firstMatch
-                visible(chosen); capture("design-module-heat-day")
-            }
-            app.swipeUp(); capture("design-module-" + key + "-below")
-        }
-    }
     // Titles about overspending reveal something about hidden amounts.
     private var revealingText: XCUIElement {
         let words = ["перевищ", "не вистачить", "більше, ніж отримано"]
@@ -292,24 +174,12 @@ final class FinamiUITests: XCTestCase {
         return app.descendants(matching: .any).matching(NSCompoundPredicate(orPredicateWithSubpredicates: rules)).firstMatch
     }
     func testNewHomesHideAmountsAndCharts() {
-        // With visible amounts the same data shows these titles, so the checks below really test something.
-        for key in ["mosaic", "stack"] {
-            launchConcept(key, ["--finami-qa-overspent"])
-            visible(homeElement("qa.home.total"))
-            visible(revealingText)
-            capture("design-overspent-" + key)
-        }
-        for key in ["horizon", "route", "stack", "bars", "mosaic", "heat", "levels", "split"] {
+        // One hidden account hides every total of the Studio homes, and no title says that too much was spent.
+        for key in ["ivoryLedger", "inkBalance", "studioOrbit", "studioPrism"] {
             launchConcept(key, ["--finami-qa-overspent", "--finami-qa-masked-account"])
             let total = homeElement("qa.home.total")
             visible(total); XCTAssertTrue(total.label.contains("••••"), key + " must hide its total")
             XCTAssertFalse(revealingText.exists, key + " must not reveal that too much was spent")
-            if key == "horizon" { XCTAssertFalse(homeElement("qa.horizon.chart").exists, "A chart would show hidden amounts") }
-            if key == "stack" { visible(homeElement("qa.stack.hidden")) }
-            if key == "split" {
-                let closing = homeElement("qa.split.closing")
-                visible(closing); XCTAssertTrue(closing.label.contains("••••"))
-            }
             capture("design-hidden-" + key)
         }
     }
@@ -321,32 +191,11 @@ final class FinamiUITests: XCTestCase {
             visible(note); capture("categories-hidden-" + key)
         }
     }
-    func testPaymentWithoutRateStaysOnNewHomes() {
-        for key in ["horizon", "route", "mosaic", "heat", "levels", "split"] {
-            launchConcept(key, ["--finami-qa-dollar-payment"])
-            visible(homeElement("qa.home.total"))
-            let payment = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "QA Dollars")).firstMatch
-            visible(payment)
-            capture("design-dollars-" + key)
-        }
-    }
-    func testWalletCardSelectionPersists() {
+    func testRetiredWalletMigratesToStudioOrbit() {
         launchConcept("wallet")
-        let cashCard = app.buttons["qa.wallet.account.qa-concept-cash"]
-        visible(cashCard); XCTAssertTrue(cashCard.isHittable); cashCard.tap()
-        let selected = app.staticTexts["qa.wallet.selected.qa-concept-cash"]
-        visible(selected); capture("wallet-cash-selected")
-        app.terminate(); app.launchArguments = ["--finami-qa", "--finami-qa-keep-retired-design"]; app.launch()
-        // The fixture itself must survive the relaunch; distinguish that from selection loss.
-        visible(app.staticTexts["qa.wallet.total"])
-        visible(selected)
-        let other = app.buttons["qa.wallet.account.qa-concept-card"]
-        visible(other); other.tap()
-        let cardSelected = app.staticTexts["qa.wallet.selected.qa-concept-card"]
-        visible(cardSelected)
-        app.terminate(); app.launch()
-        visible(app.staticTexts["qa.wallet.total"])
-        visible(cardSelected)
+        // The Wallet home was removed: the saved design already shows the Studio Orbit home before the migration.
+        visible(homeElement("qa.home.design.Studio Orbit"))
+        XCTAssertFalse(app.staticTexts["qa.wallet.total"].exists)
         // Explicitly enable production migration in the QA environment. B132
         // retires Bank Classic too; a saved Wallet migrates directly to Studio Orbit.
         app.terminate(); app.launchArguments = ["--finami-qa", "--finami-qa-adopt"]; app.launch()
@@ -358,11 +207,10 @@ final class FinamiUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["qa.wallet.total"].exists)
     }
     func testAccountVisibilityHidesAndShowsOnHome() {
-        launchConcept("wallet", ["--finami-qa-hidden-account"])
-        let hiddenCard = app.buttons["qa.wallet.account.qa-concept-cash"]
-        visible(app.staticTexts["qa.wallet.total"])
-        XCTAssertFalse(hiddenCard.exists)
-        let total = app.staticTexts["qa.wallet.total"].label
+        launchConcept("studioOrbit", ["--finami-qa-hidden-account"])
+        let totalElement = homeElement("qa.home.total")
+        visible(totalElement)
+        let total = totalElement.label
         app.buttons["qa.signature.menu"].tap()
         let item = app.buttons["Видимість рахунків"].firstMatch
         visible(item); item.tap()
@@ -372,8 +220,8 @@ final class FinamiUITests: XCTestCase {
         awaitValue(app.buttons["qa.visibility.accounts.qa-concept-cash"], "Показано")
         capture("account-visibility")
         app.navigationBars["Видимість рахунків"].buttons["Готово"].tap()
-        visible(hiddenCard)
-        XCTAssertEqual(app.staticTexts["qa.wallet.total"].label, total, "Visibility must not change the totals")
+        visible(totalElement)
+        XCTAssertEqual(totalElement.label, total, "Visibility must not change the totals")
     }
     private func openDesignGallery() {
         tabButton("Ще").tap()
@@ -397,7 +245,7 @@ final class FinamiUITests: XCTestCase {
     }
     // Amounts hidden by one account used to hide the totals for good: the eye of the totals was switched off.
     func testHiddenAmountsCanBeShownAgain() {
-        for key in ["horizon", "original"] {
+        for key in ["studioPrism", "original"] {
             launchConcept(key, ["--finami-qa-masked-account"])
             tabButton("Рахунки").tap()
             let eye = app.buttons["qa.accounts.own.eye"], total = app.buttons["qa.accounts.own.total"]
@@ -646,7 +494,7 @@ final class FinamiUITests: XCTestCase {
         visible(open); open.tap()
         visible(app.navigationBars["Майбутні платежі"])
         visible(app.descendants(matching: .any).matching(identifier: "qa.commitments.period").firstMatch)
-        XCTAssertFalse(app.staticTexts["Не вдалося порахувати всі платежі. Перевір суми й дати графіків."].exists)
+        XCTAssertFalse(byID("qa.commitments.calculationWarning").exists)
         capture("future-obligations")
     }
     func testHomeQuickActionsOpenEditor() {
@@ -811,7 +659,7 @@ final class FinamiUITests: XCTestCase {
             revealAppearanceControl(button); awaitValue(button, value)
         }
         openDesign()
-        visible(app.staticTexts["Обери свій стиль"])
+        visible(byID("qa.b139.intro.paintpalette"))
         XCTAssertFalse(app.staticTexts["6.2 · Finami Design"].exists)
         XCTAssertFalse(app.staticTexts["Finami Design · нові стилі"].exists)
         select("accent", title: "Акцент", key: "blue", value: "Синій")
@@ -1018,7 +866,7 @@ final class FinamiUITests: XCTestCase {
         visible(app.navigationBars["Мої рахунки"]); revealSetting(right); awaitValue(right, "Кількість операцій")
         app.navigationBars.buttons["Готово"].tap()
         let stripe = app.staticTexts["qa.account.physical.qa-home-account"]
-        let metric = app.staticTexts["Операцій за місяць"].firstMatch
+        let metric = byID("qa.home.accounts.metric.count")
         visible(stripe); visible(metric)
         app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch()
         visible(tabButton("Головна")); visible(stripe); visible(metric)
@@ -1077,7 +925,8 @@ final class FinamiUITests: XCTestCase {
         let remove = app.buttons["Видалити"]; visible(remove); remove.tap()
         let confirm = app.buttons["Видалити в архів"]; visible(confirm); confirm.tap()
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: sixth)], timeout: 8), .completed)
-        visible(app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Усього: 5")).firstMatch)
+        // The header keeps its id; only the number matters, not the wording around it.
+        visible(app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ AND label ENDSWITH %@", "qa.upcoming.count", ": 5")).firstMatch)
         capture("upcoming-all-and-archive")
     }
     func testIncomingOperationsFromJournal() {
@@ -1167,7 +1016,7 @@ final class FinamiUITests: XCTestCase {
         for _ in 0..<12 { if hub.exists && hub.isHittable { break }; app.swipeUp() }
         visible(hub); hub.tap()
         visible(app.navigationBars["Імпорт та експорт"])
-        visible(app.staticTexts["Скриншоти розстрочок"])
+        visible(byID("qa.smart.installments"))
         capture("import-hub")
     }
     func testExportAndRulesScreensOpen() {
@@ -1175,12 +1024,12 @@ final class FinamiUITests: XCTestCase {
         let hub = app.descendants(matching:.any).matching(identifier:"qa.smart.hub").firstMatch
         for _ in 0..<12 { if hub.exists && hub.isHittable { break }; app.swipeUp() }
         visible(hub);hub.tap();visible(app.navigationBars["Імпорт та експорт"])
-        let export = app.staticTexts["PDF, Excel, CSV, календар"].firstMatch
+        let export = byID("qa.smart.export")
         for _ in 0..<10 { if export.exists && export.isHittable { break }; app.swipeUp() }
         visible(export);export.tap();visible(app.navigationBars["Експорт звітів"])
-        visible(app.staticTexts["Показувати суми"]);capture("export-privacy")
+        visible(byID("qa.export.amounts"));capture("export-privacy")
         app.navigationBars.buttons.firstMatch.tap()
-        let rules=app.staticTexts["Правила категоризації"].firstMatch
+        let rules=byID("qa.smart.rules")
         for _ in 0..<10 { if rules.exists && rules.isHittable { break }; app.swipeUp() }
         visible(rules);rules.tap();visible(app.navigationBars["Правила категорій"])
         let install=app.buttons["Додати погоджений набір категорій і правил"]

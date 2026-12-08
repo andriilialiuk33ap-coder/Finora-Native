@@ -71,7 +71,7 @@ struct FinamiCommitmentsView: View {
             if let plan = s.commitmentPlan(months: months) { content(plan) }
             else {
                 Section {
-                    Text("Не вдалося порахувати всі платежі. Перевір суми й дати графіків.").foregroundStyle(.orange)
+                    Text("Не вдалося порахувати всі платежі. Перевір суми й дати графіків.").foregroundStyle(.orange).accessibilityIdentifier("qa.commitments.calculationWarning")
                     NavigationLink("Знайти причину") { FinamiHealthView() }.accessibilityIdentifier("qa.commitments.health")
                 }
             }

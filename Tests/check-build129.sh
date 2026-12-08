@@ -73,7 +73,7 @@ s=Path('Finora/BankImport.swift').read_text(); grid=Path('Finora/FinamiOperation
 assert 'allowsMultipleSelection: true' in s and 'Result<[URL], Error>' in s
 assert 'entry.wrappedValue.account' in s and 'prepareImport()' in s and 'expectedVersion: version' in s
 assert 'compactGrid && !dynamicType.isAccessibilitySize' in grid and 'LazyVGrid' in grid and 'side: 28' in grid
-assert 'compactGrid: true' in Path('Finora/AutomationView.swift').read_text()
+assert 'compactGrid: true' in Path('Finora/CaptureReview.swift').read_text()
 assert 'compactGrid: true' in Path('Finora/FinamiGroupedCategoryPicker.swift').read_text()
 assert 'Майбутні платежі' in Path('Finora/FinamiCommitmentsView.swift').read_text()
 print('PASS: multi-file routing, version gate, category grid and title source policies')

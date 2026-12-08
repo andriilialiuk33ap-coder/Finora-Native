@@ -273,7 +273,7 @@ struct FinamiConceptDashboard: View {
             header(item, item.kind.title, compact: compact)
             if all.isEmpty { Text("Немає активних платежів").font(.caption).foregroundStyle(.secondary) }
             ForEach(rows) { payment in
-                let hide = masked(item) || (prefs.designHiddenSubscriptions ?? []).contains(payment.id)
+                let hide = masked(item) || s.paymentMasked(payment.id)
                 let loan = loans[payment.id]
                 Button { selectedPayment = payment } label: {
                     HStack(alignment: .center, spacing: 9) {

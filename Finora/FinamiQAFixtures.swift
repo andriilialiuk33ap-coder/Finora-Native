@@ -13,6 +13,8 @@ enum FinamiQAFixtures {
           }
           UserDefaults.standard.removeObject(forKey: "finami.wallet.selected")
           UserDefaults.standard.removeObject(forKey: FinamiExportStamp.key)
+          // C1: UI tests start on the current month.
+          UserDefaults.standard.removeObject(forKey: FinamiFocusMonth.key)
           // Only synthetic QA paths are cleared.
           try? manager.removeItem(at: FinamiScanStorage.files(for: file).folder)
           try? manager.removeItem(at: FinamiLocalSnapshots.folder(for: file))

@@ -187,14 +187,13 @@ struct DashboardTile: View {
         .contextMenu { Button(collapsed ? "Розгорнути блок" : "Згорнути блок") { toggleCollapsed() } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("qa.dashboard.tile." + item.id)
-        .sheet(item:$paymentDetails) { FinamiPaymentDetails(payment:$0).environment(\.finamiMask, masked || (s.db.preferences?.designHiddenSubscriptions ?? []).contains($0.id)) }
+        .sheet(item:$paymentDetails) { FinamiPaymentDetails(payment:$0).environment(\.finamiMask, masked || s.paymentMasked($0.id)) }
         .sheet(isPresented:$accountSettings) { FinamiHomeAccountsSettings().finamiInSheet { accountSettings = false } }
         .finamiHiddenAmounts($privacyReasons)
     }
-    private var reviewOperations: [Operation] { s.db.operations.filter { $0.needsCaptureAttention } }
-    private var reviewCount: Int { reviewOperations.count + s.capturePending.count }
+    private var reviewCount: Int { s.savedAttentionCount + s.capturePending.count }
     private var reviewDestination: some View {
-        FinamiReportReviewList(ids: reviewOperations.map(\.id), account: nil, maskAmounts: masked, includeInbox: true)
+        FinamiReportReviewList(ids: s.attentionOperationIDs, account: nil, maskAmounts: masked, includeInbox: true)
     }
     private var titleLabel: some View {
         Text(item.kind == .accounts ? "Мої рахунки" : item.kind.title)
@@ -229,7 +228,7 @@ struct DashboardTile: View {
         let next = payments.first
         let prefs = s.db.preferences ?? .init()
         let dateText = item.showPaymentDate == false || (item.kind == .obligations && !prefs.designShowsUpcoming("date")) ? nil : next.map { $0.date.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier:"uk_UA"))) }
-        let amountText = item.showPaymentTotal == false || (item.kind == .obligations && !prefs.designShowsUpcoming("amount")) ? nil : next.map { (prefs.designHiddenSubscriptions ?? []).contains($0.id) ? "••••" : visible($0.amount,$0.currency) }
+        let amountText = item.showPaymentTotal == false || (item.kind == .obligations && !prefs.designShowsUpcoming("amount")) ? nil : next.map { s.paymentMasked($0.id) ? "••••" : visible($0.amount,$0.currency) }
         return FinamiDashboardPreviewPolicy.payments(count:payments.count,nextAmount:amountText,nextDate:dateText,overdue:next?.overdue == true,masked:false)
     }
     private func toggleCollapsed() { s.changeAppearance { p in var ids = Set(p.collapsedDashboard ?? []); if ids.contains(item.id) { ids.remove(item.id) } else { ids.insert(item.id) }; p.collapsedDashboard = ids.sorted() } }
@@ -441,7 +440,7 @@ struct DashboardTile: View {
                 ForEach(Array(payments.prefix(max(1, min(20, item.categoryCount ?? (compact ? 1 : detailed ? 6 : 3)))))) { p in
                     Button { paymentDetails = p } label: {
                         let loan = s.db.obligations.first { $0.id == p.id }
-                        FinamiModernPaymentRow(name:p.name,kind:p.kind,date:p.date,currency:p.currency,due:p.amount,total:loan?.target,monthly:loan?.monthly,remaining:p.remaining,status:p.overdue ? "Прострочено" : "Очікує оплати",showDate:item.showPaymentDate != false,showImage:item.showPaymentImage != false,showRemaining:remainingMode,masked:masked || (s.db.preferences?.designHiddenSubscriptions ?? []).contains(p.id))
+                        FinamiModernPaymentRow(name:p.name,kind:p.kind,date:p.date,currency:p.currency,due:p.amount,total:loan?.target,monthly:loan?.monthly,remaining:p.remaining,status:p.overdue ? "Прострочено" : "Очікує оплати",showDate:item.showPaymentDate != false,showImage:item.showPaymentImage != false,showRemaining:remainingMode,masked:masked || s.paymentMasked(p.id))
                     }.buttonStyle(.plain)
                 }
 

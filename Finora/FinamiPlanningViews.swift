@@ -217,7 +217,7 @@ struct Insights: View {
         HStack { Text(candidate.merchant).lineLimit(2); Spacer(); Text(s.visibleMoney(candidate.amount, candidate.currency)).font(.subheadline.bold()) }
       }
       if !increases.isEmpty { NavigationLink("Перевірити тарифи підписок") { SubscriptionsView() } }
-      Text("Потребують уточнення: \(s.db.operations.filter { $0.requiresReview }.count + s.capturePending.count)").font(.subheadline)
+      Text("Потребують уточнення: \(s.reviewOperationIDs.count + s.capturePending.count)").font(.subheadline)
       NavigationLink("Виявлення регулярних платежів") { FinamiRecurringSuggestionsView() }
       NavigationLink("Звірити залишки") { FinamiReconciliation() }
       NavigationLink("Уточнити операції") { FinamiImportHub() }

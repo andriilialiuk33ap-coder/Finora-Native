@@ -94,9 +94,9 @@ settings=r('Finora/FinamiAccountCards.swift').split('struct FinamiHomeAccountsSe
 assert settings.count('navigate: true)') == 2 and 'qa.home.accounts.settings.scroll' in settings
 assert 'selectHomeAccountTemplate(value)' in settings and 'selectHomeAccountRight(value)' in settings and '.pickerStyle(.menu)' not in settings
 ui=r('UITests/FinamiUITests.swift')
-wallet=ui.split('func testWalletCardSelectionPersists()')[1].split('func testAccountVisibilityHidesAndShowsOnHome()')[0]
-assert '--finami-qa-adopt' in wallet and wallet.count('qa.home.design.Studio Orbit') == 2 and 'qa.home.design.Bank Classic' not in wallet
-assert 'visible(selected)' in wallet and 'visible(cardSelected)' in wallet
+wallet=ui.split('func testRetiredWalletMigratesToStudioOrbit()')[1].split('func testAccountVisibilityHidesAndShowsOnHome()')[0]
+assert '--finami-qa-adopt' in wallet and wallet.count('qa.home.design.Studio Orbit') == 3 and 'qa.home.design.Bank Classic' not in wallet
+assert wallet.count('XCTAssertFalse(app.staticTexts["qa.wallet.total"].exists)') == 3
 account=ui.split('func testHomeAccountTemplateAndRightPersist()')[1].split('func testMoreReselectReturnsToRoot()')[0]
 assert 'qa.home.accounts.template.option.physical' in account and 'qa.home.accounts.right.option.count' in account and 'qa.home.accounts.right.cancel' in account and 'visible(stripe); visible(metric)' in account
 print('PASS: explicit account selection routes, cancellation, migration and persistence assertions')

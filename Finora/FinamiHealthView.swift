@@ -189,7 +189,7 @@ struct FinamiHealthView: View {
                 } icon: {
                     Image(systemName: current.report.status.icon).foregroundStyle(current.report.status.color)
                 }.font(.headline)
-                Text("Перевірено " + current.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA")))).font(.caption).foregroundStyle(.secondary)
+                Text("Перевірено " + current.date.formatted(FinamiDateText.dayTime)).font(.caption).foregroundStyle(.secondary)
             }.accessibilityElement(children: .combine).accessibilityIdentifier("qa.health.status")
         } else {
             ProgressView("Перевірка…").accessibilityIdentifier("qa.health.progress")

@@ -50,7 +50,7 @@ struct FinamiSimpleHome: View {
                 }
                 Spacer(minLength:6)
                 VStack(alignment:.trailing,spacing:4) {
-                    Text(amount(item.amount,item.currency,hide:(p.designHiddenSubscriptions ?? []).contains(item.id))).font(.subheadline.bold()).monospacedDigit()
+                    Text(amount(item.amount,item.currency,hide:s.paymentMasked(item.id))).font(.subheadline.bold()).monospacedDigit()
                     Text("До сплати").font(.caption).foregroundStyle(.secondary)
                     if let monthly=item.recurringAmount,monthly != item.amount,p.modernPaymentMonthly != false { Text("Місяць: "+amount(monthly,item.currency)).font(.caption) }
                 }
@@ -61,10 +61,10 @@ struct FinamiSimpleHome: View {
         ScrollView { LazyVStack(alignment:.leading,spacing:12) {
             summary
             actions
-            let review = s.db.operations.filter { $0.needsCaptureAttention }
+            let review = s.attentionOperationIDs
             let count = review.count + s.capturePending.count
             Group {
-                NavigationLink { FinamiReportReviewList(ids: review.map(\.id), account: nil, maskAmounts: masked, includeInbox: true) } label: {
+                NavigationLink { FinamiReportReviewList(ids: review, account: nil, maskAmounts: masked, includeInbox: true) } label: {
                     FinamiCollapsedDashboardCard(title: "Необхідна увага", summary: "\(count) · Відкрити операції", icon: "exclamationmark.bubble.fill", tint: .orange, template: nil)
                 }.buttonStyle(.plain)
             }
@@ -85,6 +85,6 @@ struct FinamiSimpleHome: View {
             NavigationLink {FinamiGlobalSearch()} label:{Image(systemName:"magnifyingglass")}.accessibilityLabel("Пошук Finami")
             FinamiHideAmountsButton(compact: true)
             NavigationLink {AppearanceView()} label:{Image(systemName:"paintpalette")}.accessibilityLabel("Finami Design")
-        }.sheet(item:$operation){OpEditor(.new($0))}.sheet(item:$payment){FinamiPaymentDetails(payment:$0).environment(\.finamiMask, masked || (p.designHiddenSubscriptions ?? []).contains($0.id))}
+        }.sheet(item:$operation){OpEditor(.new($0))}.sheet(item:$payment){FinamiPaymentDetails(payment:$0).environment(\.finamiMask, masked || s.paymentMasked($0.id))}
     }
 }
