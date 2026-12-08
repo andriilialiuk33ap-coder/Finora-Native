@@ -37,7 +37,7 @@ struct FinamiAllUpcomingPayments: View {
                 Picker("Вигляд", selection: $calendarMode) { Text("Список").tag(false); Text("За датою").tag(true) }.pickerStyle(.segmented)
                 if calendarMode { DatePicker("Дата", selection: $selectedDay, displayedComponents: .date).datePickerStyle(.graphical).environment(\.locale, Locale(identifier: "uk_UA")) }
             }
-            Section(calendarMode ? "На обрану дату: \(visible.count)" : term.isEmpty ? "Всього: \(all.count)" : "Знайдено: \(visible.count) з \(all.count)") {
+            Section(calendarMode ? "На обрану дату: \(visible.count)" : term.isEmpty ? "Усього: \(all.count)" : "Знайдено: \(visible.count) з \(all.count)") {
                 if visible.isEmpty { Text(calendarMode ? "На обрану дату немає платежів у цьому списку" : term.isEmpty ? "Немає запланованих платежів" : "Нічого не знайдено").foregroundStyle(.secondary) }
                 ForEach(visible) { p in
                     Button { selected = p } label: {

@@ -811,7 +811,7 @@ final class FinamiUITests: XCTestCase {
             revealAppearanceControl(button); awaitValue(button, value)
         }
         openDesign()
-        visible(app.staticTexts["Студія дизайну"])
+        visible(app.staticTexts["Обери свій стиль"])
         XCTAssertFalse(app.staticTexts["6.2 · Finami Design"].exists)
         XCTAssertFalse(app.staticTexts["Finami Design · нові стилі"].exists)
         select("accent", title: "Акцент", key: "blue", value: "Синій")
@@ -1077,7 +1077,7 @@ final class FinamiUITests: XCTestCase {
         let remove = app.buttons["Видалити"]; visible(remove); remove.tap()
         let confirm = app.buttons["Видалити в архів"]; visible(confirm); confirm.tap()
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: sixth)], timeout: 8), .completed)
-        visible(app.staticTexts["Усього: 5"])
+        visible(app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", "Усього: 5")).firstMatch)
         capture("upcoming-all-and-archive")
     }
     func testIncomingOperationsFromJournal() {
