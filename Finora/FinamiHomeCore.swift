@@ -27,7 +27,6 @@ struct FinamiHomeMonth: Equatable {
     }
     /// Today is included.
     var daysLeft: Int { max(1, days - day + 1) }
-    var lastDay: Date { end.addingTimeInterval(-1) }
     func date(_ day: Int, calendar: Calendar = .current) -> Date? { calendar.date(byAdding: .day, value: day - 1, to: start) }
     /// The ends of all days until today. It is the same moment as in Cash Flow.
     func ends(calendar: Calendar = .current) -> [Date] {

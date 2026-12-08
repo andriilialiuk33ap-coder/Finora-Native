@@ -239,14 +239,6 @@ struct DashboardTile: View {
             else { s.change { d in var all=DashboardItem.merged(d.dashboard);if let i=all.firstIndex(where:{$0.id==item.id}){all[i].hideAmounts = !(all[i].hideAmounts ?? false)};d.dashboard=all } }
         } label:{Image(systemName:masked ? "eye.slash" : "eye").frame(minWidth:44,minHeight:44)}.buttonStyle(.plain).accessibilityLabel("Показати або приховати суми блоку").accessibilityIdentifier("qa.dashboard.hide." + item.id)
     }
-    var cardBackground: some View {
-        ZStack {
-            Color(uiColor: .secondarySystemGroupedBackground)
-            if item.kind == .balance {
-                LinearGradient(colors: [color.opacity(0.18), color.opacity(0.025)], startPoint: .topLeading, endPoint: .bottomTrailing)
-            }
-        }
-    }
     func value(_ text: String) -> some View {
         Text(text).font(compact ? .title3.weight(.semibold) : detailed ? .largeTitle.weight(.bold) : .title.weight(.bold))
             .monospacedDigit().lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2).minimumScaleFactor(0.68)

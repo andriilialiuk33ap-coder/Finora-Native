@@ -645,7 +645,6 @@ import UserNotifications
       return FinamiPrivacyPolicy(global: global, maskedAccounts: Set(database.accounts.filter { $0.hideAmounts == true }.map(\.id)), maskedOperations: linked, hiddenSubscriptions: !hidden.isEmpty)
     }
   }
-  var hiddenSubscriptionOperationIDs: Set<String> { privacyPolicy.maskedOperations }
   func operationAmountsMasked(_ o: Operation) -> Bool { privacyPolicy.masks(o) }
   /// For every value made from several operations, accounts or payments. Use it for charts, percentages, comparisons,
   /// rankings and warnings too: they can reveal a hidden amount without showing it. visibleMoney checks only the

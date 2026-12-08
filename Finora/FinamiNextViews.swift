@@ -254,67 +254,6 @@ private struct FinamiExchangeEditor:View {
     }
 }
 
-private struct FinamiPartnerEditor:View {
-    @EnvironmentObject private var s:Store
-    @Environment(\.dismiss) private var dismiss
-    @State private var group:FinamiPartnerGroup
-    @State private var limit:String
-    @State private var prepaid:String
-    @State private var selected:Set<String>
-    @State private var saving=false
-    @State private var conflicts:FinamiEditConflictGuard<FinamiPartnerGroup>
-    init(_ edit:FinamiEdit<FinamiPartnerGroup>) {
-        let group=edit.record
-        _conflicts=State(initialValue:FinamiEditConflictGuard(edit))
-        _group=State(initialValue:group)
-        _limit=State(initialValue:group.limit==0 ? "" : amountText(group.limit))
-        _prepaid=State(initialValue:amountText(group.prepaid))
-        _selected=State(initialValue:Set(group.obligationIDs))
-    }
-    private var candidates:[Obligation] {
-        let used=Set((s.db.partnerGroups ?? []).filter{$0.id != group.id}.flatMap(\.obligationIDs))
-        return s.db.obligations.filter{$0.kind == .installment && !used.contains($0.id)}
-    }
-    private var updated:FinamiPartnerGroup? {
-        guard let cap=bankMinor(limit),cap>0,let advance=bankMinor(prepaid),advance>=0 else{return nil}
-        var value=group;value.limit=cap;value.prepaid=advance;value.name=value.name.trimmingCharacters(in:.whitespacesAndNewlines)
-        value.obligationIDs=selected.intersection(Set(candidates.map(\.id))).sorted()
-        let next=(s.db.partnerGroups ?? []).filter{$0.id != group.id}+[value]
-        return finamiValidPartnerGroups(next) ? value:nil
-    }
-    private func save() {
-        guard !saving,let updated else{return}
-        saving=s.perform(.savePartnerGroup(updated,conflicts)) {saved in
-            saving=false
-            if saved {dismiss()}
-        }
-    }
-    private var draft:FinamiEditorDraft<FinamiPartnerGroup> {
-        FinamiEditorDraft(value:group,fields:[limit,prepaid,selected.sorted().joined(separator:"|")])
-    }
-    var body:some View {
-        NavigationStack {
-            FinamiForm {
-                Section("Параметри ліміту UAH") {
-                    TextField("Назва партнера",text:$group.name)
-                    FinamiField("Ліміт",text:$limit,keyboard:.decimalPad)
-                    FinamiField("Окремий баланс для оплати",text:$prepaid,keyboard:.decimalPad)
-                }
-                Section("Договори") {
-                    Text("Договір може належати лише одній групі. Нульовий поточний платіж не означає відсутність залишку боргу.").font(.caption)
-                    ForEach(candidates) {o in
-                        Toggle(isOn:Binding(get:{selected.contains(o.id)},set:{value in if value {selected.insert(o.id)} else {selected.remove(o.id)}})) {
-                            VStack(alignment:.leading){Text(o.name);Text(s.visibleMoney(o.remaining)).font(.caption).foregroundStyle(.secondary)}
-                        }
-                    }
-                }
-            }.finamiSaving(saving).finamiPage().navigationTitle("Кредитний партнер").navigationBarTitleDisplayMode(.inline).toolbar {
-                ToolbarItem(placement:.confirmationAction){Button("Зберегти",action:save).disabled(saving || updated==nil)}
-            }.finamiEditor(draft,saving:saving){dismiss()}
-        }
-    }
-}
-
 struct FinamiPositionHistoryView:View {
     @EnvironmentObject private var s:Store
     @State private var months=12

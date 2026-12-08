@@ -123,23 +123,6 @@ private struct FinamiFontChoice: ViewModifier {
         if #available(iOS 16.4, *) { content.fontDesign(design) } else { content }
     }
 }
-// A single visual vocabulary for menus and overview cards.
-struct IzanamiGlyph: View {
-    @EnvironmentObject var s: Store
-    var icon: String
-    var color: Color
-    var compact = false
-    var body: some View {
-        let p = s.db.preferences ?? .init()
-        let side: CGFloat = compact ? 30 : (p.largeIcons ? 42 : 34)
-        Image(systemName: icon)
-            .font(.system(size: side * 0.48, weight: .semibold))
-            .foregroundStyle(color)
-            .frame(width: side, height: side)
-            .background(color.opacity(p.glow ? 0.19 : 0.09), in: RoundedRectangle(cornerRadius: side * 0.28))
-            .accessibilityHidden(true)
-    }
-}
 struct IzanamiLabel: View {
     @EnvironmentObject var s: Store
     var title: String; var icon: String; var color: Color
@@ -158,7 +141,6 @@ struct AppearanceView: View {
     @State private var studioPro = false
     @State private var studioInitialized = false
     @State private var studioUndo: FinamiDesignUndo?
-    private var ownHome: Bool { FinamiDesign(rawValue: s.db.preferences?.design ?? "")?.hasOwnHome == true }
 
     func binding<T>(_ key: WritableKeyPath<AppearancePreferences,T>) -> Binding<T> {
         Binding(get: { (s.db.preferences ?? .init())[keyPath: key] }, set: { value in

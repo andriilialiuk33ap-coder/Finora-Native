@@ -1,4 +1,20 @@
-# Finami redesign 2026-12, stage 2 — tab sync C1 (H1 · O3 · L2) (local candidate, not pushed)
+# Finami cleanup 2026-12 — unused code removed (local candidate, not pushed)
+
+Approved by the owner. No behaviour change: every removed declaration had no reference in Finora, Tests, UITests, FinamiWidgets or WidgetShared.
+
+- Removed:
+  - `cardBackground` (FinamiCustomDashboardViews.swift);
+  - `FinamiPartnerEditor` (FinamiNextViews.swift; the `savePartnerGroup` command and its tests stay);
+  - `IzanamiGlyph` and `AppearanceView.ownHome` (IzanamiFeatures.swift);
+  - `Store.hiddenSubscriptionOperationIDs` (FinamiStore.swift; `privacyPolicy.maskedOperations` is the one source);
+  - `FinamiHomeMonth.lastDay` (FinamiHomeCore.swift);
+  - `FinamiDesign.isExpressive`, `.simplicity`, `.revolution`, `.featured` (FinamiUI.swift; stored raw names are untouched, so migration is unchanged).
+- Tests/check-build118.sh: the editors with a conflict guard are now 6 (the partner editor was the seventh).
+- Kept on purpose: `reportsShowMonths` and `reportsShowReview` (stored preferences, needed to read older files); framework entry points.
+- Checks run: bracket balance, Node port of the B131/B132 source assertions (all pass), a project-wide scan for unused declarations.
+- Not run: Tests/*.sh, Xcode compile, UI tests.
+
+# Finami redesign 2026-12, stage 2 — tab sync C1 (H1 · O3 · L2) (pushed to finami-redesign as b49f237)
 
 One month and one account are shared by the tabs. Visual and navigation state only; ledger, transfers, fees, refunds, schedules and schema unchanged.
 

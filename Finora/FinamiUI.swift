@@ -42,7 +42,6 @@ enum FinamiDesign: String, CaseIterable, Identifiable {
     // «1. Structured Ledger» and «2. Expressive Flow», four designs each.
     static let structured: [Self] = [.gridPrecision, .ledgerCompact, .titaniumMono, .studioCrisp]
     static let expressive: [Self] = [.crimsonPulse, .auroraSurface, .bentoAnalytics, .bankClassic]
-    var isExpressive: Bool { Self.expressive.contains(self) }
     var isReference: Bool { Self.structured.contains(self) || Self.expressive.contains(self) }
     // Designs with their own home screen and dock.
     static let ownHomes: [Self] = [.dailyLimit, .walletStack, .testMain] + flow + modules + structured + expressive + studioDesigns
@@ -86,9 +85,6 @@ enum FinamiDesign: String, CaseIterable, Identifiable {
     // Build 126: the designs start over. The gallery offers the two variants and, in its own section, Original only.
     // Every other older design is replaced by the nearest new one (FinamiDesign.replacement).
     static let others: [Self] = []
-    static let simplicity: [Self] = [.midnightBlue,.amethyst,.warmSand,.carbonRed,.nordicWhite]
-    static let revolution: [Self] = [.blackTitanium,.digitalBank,.compactPro,.liquidGlass,.emeraldAnalytics,.whiteStudio]
-    static let featured: [Self] = [.darkClassic,.graphiteGlass,.premiumNeon,.cleanLight]
     var id: String { rawValue }
     var tint: Color {
         if let light = FinamiStudioTokens.resolve(rawValue, dark: false), let dark = FinamiStudioTokens.resolve(rawValue, dark: true) {
