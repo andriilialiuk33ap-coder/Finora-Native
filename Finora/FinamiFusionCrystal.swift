@@ -285,38 +285,29 @@ struct FinamiConceptNavigation: View {
             VStack(spacing: 3) {
                 Image(systemName: tabs[index].1).font(.system(size: 19, weight: selected ? .semibold : .regular))
                 if !typeSize.isAccessibilitySize { Text(tabs[index].0).font(.caption2).lineLimit(1).minimumScaleFactor(0.65) }
-            }.foregroundStyle(selected ? accent : palette.muted)
+            }
+            // A: the system tab bar, only colour marks the tab. B: the chosen tab in full ink with a dot under it.
+            .foregroundStyle(selected ? (design.isFinanceStudio ? palette.ink : accent) : palette.muted)
                 .frame(minWidth: 44, maxWidth: .infinity, minHeight: 48)
-                .background {
-                    if selected {
-                        if design == .inkBalance || design == .ivoryLedger {
-                            VStack { Spacer(minLength: 0); Capsule().fill(accent).frame(width: 26, height: 3) }.padding(.bottom, 2)
-                        } else {
-                            RoundedRectangle(cornerRadius: design.corner / 2).fill(accent.opacity(0.12)).padding(2)
-                        }
-                    }
+                .overlay(alignment: .bottom) {
+                    if selected && design.isFinanceStudio { Circle().fill(accent).frame(width: 4, height: 4).offset(y: 1).accessibilityHidden(true) }
                 }.contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel(tabs[index].0).accessibilityAddTraits(selected ? .isSelected : []).accessibilityIdentifier("qa.tab.\(index)")
     }
     private func studioDock(_ palette: FinamiHomePalette) -> some View {
         HStack(spacing: 0) {
-            studioTab(0, palette)
-            if design.isFinanceStudio {
-                studioTab(1, palette)
-                Button { showingActions = true } label: {
-                    ZStack {
-                        Circle().fill(accent)
-                        Image(systemName: "plus").font(.title2.weight(.semibold)).foregroundStyle(finamiOnAccent(s.db.preferences, scheme: scheme))
-                    }.frame(width: 48, height: 48)
-                        .frame(minWidth: 44, maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel("Додати операцію").accessibilityIdentifier("qa.concept.add")
-            } else {
-                studioTab(2, palette); studioTab(1, palette)
-            }
+            // Both interfaces: the round add button in the middle; «Рахунки» opens from the header of the home.
+            studioTab(0, palette); studioTab(1, palette)
+            Button { showingActions = true } label: {
+                ZStack {
+                    Circle().fill(accent)
+                    Image(systemName: "plus").font(.title2.weight(.semibold)).foregroundStyle(finamiOnAccent(s.db.preferences, scheme: scheme))
+                }.frame(width: 48, height: 48)
+                    .frame(minWidth: 44, maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel("Додати операцію").accessibilityIdentifier("qa.concept.add")
             studioTab(3, palette); studioTab(4, palette)
-        }.padding(.horizontal, 8).padding(.vertical, 2)
-            .background(palette.surface, ignoresSafeAreaEdges: .bottom)
-            .overlay(alignment: .top) { Rectangle().fill(palette.line).frame(height: 1).allowsHitTesting(false) }
+        }
+        .modifier(FinamiStudioDockSurface(palette: palette, floating: design.isFinanceStudio, corner: design.corner))
     }
     @ViewBuilder private var dock: some View {
         if let palette = FinamiHomePalette.of(design, scheme) {
@@ -381,5 +372,25 @@ struct FinamiConceptNavigation: View {
                 .frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel(tabs[index].0)
             .accessibilityAddTraits(selection == index ? .isSelected : []).accessibilityIdentifier("qa.tab.\(index)")
+    }
+}
+
+/// The surface of the 2 × 4 dock. A «Рідний iOS»: a full-width bar with a hairline, like the system tab bar.
+/// B «Необанк»: a rounded bar that floats above the page background. Both reserve layout space, never overlay content.
+struct FinamiStudioDockSurface: ViewModifier {
+    let palette: FinamiHomePalette
+    let floating: Bool
+    let corner: CGFloat
+    @ViewBuilder func body(content: Content) -> some View {
+        if floating {
+            content.padding(.horizontal, 6).padding(.vertical, 4)
+                .background(palette.surface, in: RoundedRectangle(cornerRadius: min(corner + 6, 30), style: .continuous))
+                .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 4)
+                .background(palette.background, ignoresSafeAreaEdges: .bottom)
+        } else {
+            content.padding(.horizontal, 8).padding(.vertical, 2)
+                .background(palette.surface, ignoresSafeAreaEdges: .bottom)
+                .overlay(alignment: .top) { Rectangle().fill(palette.line).frame(height: 0.5).allowsHitTesting(false) }
+        }
     }
 }

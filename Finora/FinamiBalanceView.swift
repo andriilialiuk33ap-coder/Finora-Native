@@ -26,31 +26,38 @@ struct FinamiBalanceView: View {
     @State private var redundantAdjustment=""
     private var protected:Set<String> {Set((s.db.paidRecords ?? []).compactMap(\.operationID) + (s.db.exchangeDiary ?? []).flatMap{$0.linkedReceiptIDs ?? []} + s.db.operations.compactMap(\.refundOriginalID))}
     private var banks:[Account] {s.db.accounts.filter{$0.code=="UAH"}}
-    private var transfers:[Operation] {s.db.operations.filter{o in o.kind == .transfer && o.groupedBankParts==nil && o.bankKey==nil && o.destinationBankKey==nil && s.db.accounts.first(where:{$0.id==o.account})?.code=="USD" && s.db.accounts.first(where:{$0.id==o.destination})?.code=="UAH" && !protected.contains(o.id)}.sorted{$0.date>$1.date}}
+    // `protected` walks the whole journal: read it once per value, never inside a per-operation filter.
+    private var transfers:[Operation] {
+        let guarded=protected
+        let codes=Dictionary(s.db.accounts.map{($0.id,$0.code)},uniquingKeysWith:{first,_ in first}) // first match, as accounts.first(where:)
+        return s.db.operations.filter{o in o.kind == .transfer && o.groupedBankParts==nil && o.bankKey==nil && o.destinationBankKey==nil && codes[o.account]=="USD" && codes[o.destination]=="UAH" && !guarded.contains(o.id)}.sorted{$0.date>$1.date}
+    }
     private var transfer:Operation? {transfers.first{$0.id==transferID}}
     private var batches:[String] {Array(Set(s.db.operations.compactMap(\.importBatch))).sorted()}
     private var candidates:[Operation] {
         if mode=="group",let t=transfer {
-            return s.db.operations.filter{o in finamiGroupedConversion(transfer:t,rows:[o],accounts:s.db.accounts,protected:protected) != nil}.sorted{$0.date<$1.date}
+            let guarded=protected
+            return s.db.operations.filter{o in finamiGroupedConversion(transfer:t,rows:[o],accounts:s.db.accounts,protected:guarded) != nil}.sorted{$0.date<$1.date}
         }
-        if mode=="move",!batch.isEmpty {return s.db.operations.filter{$0.importBatch==batch && $0.kind != .transfer && $0.bankKey != nil && !protected.contains($0.id)}.sorted{$0.date<$1.date}}
+        if mode=="move",!batch.isEmpty {let guarded=protected;return s.db.operations.filter{$0.importBatch==batch && $0.kind != .transfer && $0.bankKey != nil && !guarded.contains($0.id)}.sorted{$0.date<$1.date}}
         return []
     }
     private var proposal:[Operation]? {
         let rows=s.db.operations.filter{selected.contains($0.id)}
-        if mode=="group",let t=transfer,rows.count==selected.count,let grouped=finamiGroupedConversion(transfer:t,rows:rows,accounts:s.db.accounts,protected:protected) {
+        let guarded=protected
+        if mode=="group",let t=transfer,rows.count==selected.count,let grouped=finamiGroupedConversion(transfer:t,rows:rows,accounts:s.db.accounts,protected:guarded) {
             var removed=selected
             if !redundantAdjustment.isEmpty {
-                guard let adjustment=s.db.operations.first(where:{$0.id==redundantAdjustment}),finamiRedundantFXAdjustment(adjustment,original:t,grouped:grouped,protected:protected) else{return nil}
+                guard let adjustment=s.db.operations.first(where:{$0.id==redundantAdjustment}),finamiRedundantFXAdjustment(adjustment,original:t,grouped:grouped,protected:guarded) else{return nil}
                 removed.insert(adjustment.id)
             }
             return s.db.operations.filter{!removed.contains($0.id)}.map{$0.id==t.id ? grouped:$0}
         }
-        if mode=="move",let a=banks.first(where:{$0.id==destination}) {return finamiMoveStatementRows(s.db.operations,ids:selected,to:a,accounts:s.db.accounts,protected:protected)}
+        if mode=="move",let a=banks.first(where:{$0.id==destination}) {return finamiMoveStatementRows(s.db.operations,ids:selected,to:a,accounts:s.db.accounts,protected:guarded)}
         return nil
     }
     private var groupDraft:Operation? {guard let t=transfer else{return nil};return finamiGroupedConversion(transfer:t,rows:s.db.operations.filter{selected.contains($0.id)},accounts:s.db.accounts,protected:protected)}
-    private var adjustmentCandidates:[Operation] {guard let t=transfer,let g=groupDraft else{return []};return s.db.operations.filter{finamiRedundantFXAdjustment($0,original:t,grouped:g,protected:protected)}}
+    private var adjustmentCandidates:[Operation] {guard let t=transfer,let g=groupDraft else{return []};let guarded=protected;return s.db.operations.filter{finamiRedundantFXAdjustment($0,original:t,grouped:g,protected:guarded)}}
     private var groupSuggestion:[Operation] {
         guard let t=transfer,let g=finamiGroupedConversion(transfer:t,rows:candidates,accounts:s.db.accounts,protected:protected) else{return []}
         let expected=t.destinationMinor ?? t.amount
@@ -119,17 +126,17 @@ struct FinamiBalanceView: View {
         .confirmationDialog("Підтвердити зміни фінансової бази?",isPresented:$confirm){Button("Застосувати"){apply()}}
     }
     private var groupSection:some View {Section("Валютний переказ") {
-        Picker("Переказ USD → UAH",selection:$transferID){Text("Обрати").tag("");ForEach(transfers){o in Text(o.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA")))+" · "+(s.operationAmountsMasked(o) ? "••••" : s.visibleMoney(o.sourceMinor ?? 0,"USD"))).tag(o.id)}}
+        Picker("Переказ USD → UAH",selection:$transferID){Text("Обрати").tag("");ForEach(transfers){o in Text(o.date.formatted(FinamiDateText.dayTime)+" · "+(s.operationAmountsMasked(o) ? "••••" : s.visibleMoney(o.sourceMinor ?? 0,"USD"))).tag(o.id)}}
         if let t=transfer {Text("Призначення: "+s.accountName(t.destination));Text("Вибери лише банківські зарахування, які дійсно є частинами цього обміну, навіть якщо вони помилково на іншому рахунку. Усі ключі залишаться у переказі. Окремі комісії не видаляються автоматично.").font(.caption)}
     }}
     private var destinationSection:some View {Section("Рахунок") {Picker("Рахунок",selection:$destination){Text("Обрати").tag("");ForEach(banks){a in Text(a.name).tag(a.id)}}.accessibilityIdentifier("qa.reconcile.account")}}
     private var batchSection:some View {Section("Пакет імпорту") {Picker("Виписка",selection:$batch){Text("Обрати").tag("");ForEach(batches,id:\.self){id in Text(batchLabel(id)).tag(id)}};Text("Вибирай тільки рядки, належність яких підтверджена випискою. Пов’язані з платежами операції захищені.").font(.caption)}}
-    private func batchLabel(_ id:String)->String {let rows=s.db.operations.filter{$0.importBatch==id};return (rows.map(\.date).min()?.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA"))) ?? "Виписка")+" · \(rows.count) оп. · "+String(id.prefix(4))}
+    private func batchLabel(_ id:String)->String {let rows=s.db.operations.filter{$0.importBatch==id};return (rows.map(\.date).min()?.formatted(FinamiDateText.day) ?? "Виписка")+" · \(rows.count) оп. · "+String(id.prefix(4))}
     private var selectionSection:some View {Section("Операції · \(selected.count)") {
         if mode=="move" {Button("Вибрати всі з пакета"){selected=Set(candidates.map(\.id))}}
         if mode=="group",!groupSuggestion.isEmpty {Button("Запропонована група · \(groupSuggestion.count) рядків"){selected=Set(groupSuggestion.map(\.id))};Text("Суми близькі до ручного переказу. Перевір усі зарахування перед підтвердженням.").font(.caption)}
         Button("Очистити вибір"){selected=[]}
-        ForEach(candidates){o in Toggle(isOn:Binding(get:{selected.contains(o.id)},set:{if $0 {selected.insert(o.id)}else{selected.remove(o.id)}})){VStack(alignment:.leading){Text(o.note.isEmpty ? o.kind.title:finamiMerchantDisplay(o.note));Text(s.accountName(o.account)+" · "+o.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA")))+" · "+(s.operationAmountsMasked(o) ? "••••" : s.visibleMoney(o.signedNative))).font(.caption)}}}
+        ForEach(candidates){o in Toggle(isOn:Binding(get:{selected.contains(o.id)},set:{if $0 {selected.insert(o.id)}else{selected.remove(o.id)}})){VStack(alignment:.leading){Text(o.note.isEmpty ? o.kind.title:finamiMerchantDisplay(o.note));Text(s.accountName(o.account)+" · "+o.date.formatted(FinamiDateText.dayTime)+" · "+(s.operationAmountsMasked(o) ? "••••" : s.visibleMoney(o.signedNative))).font(.caption)}}}
     }}
     @ViewBuilder private var previewSection:some View {if let p=proposal {Section("Баланси до → після") {
         if let new = FinamiLedgerIndex(checking: p, accounts: s.db.accounts) {
@@ -157,11 +164,11 @@ struct FinamiBalanceView: View {
             balanceReadout("Поточний чистий баланс Finami", amount: s.nativeBalance(a), account: a, identifier: "qa.reconcile.currentNet")
             if a.isCredit {
                 LabeledContent("Кредитний ліміт",value:a.hideAmounts == true ? "••••":s.visibleMoney(a.limit,a.code))
-                balanceReadout("Доступний кредит Finami", amount: s.unusedCredit(a), account: a, identifier: "qa.reconcile.currentAvailable")
+                balanceReadout("Доступний кредит Finami", amount: CardPosition(net: s.nativeBalance(a), limit: a.limit).unused, account: a, identifier: "qa.reconcile.currentAvailable")
             }
             // Read the persisted anchor, not the current editor draft.
             if let date = a.reconciliationDate, let net = a.reconciliationNet {
-                LabeledContent("Остання звірка", value: date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA"))))
+                LabeledContent("Остання звірка", value: date.formatted(FinamiDateText.dayTime))
                 balanceReadout(a.reconciliationEstimated == true ? "Збережена оцінка" : "Збережений контрольний баланс", amount: net, account: a, identifier: "qa.reconcile.persistedNet")
             }
             Picker("Тип банківських даних",selection:$anchorKind) {

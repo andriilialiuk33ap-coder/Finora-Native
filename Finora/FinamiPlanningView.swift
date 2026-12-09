@@ -2,10 +2,12 @@ import SwiftUI
 
 struct FinamiEnvelopesView: View {
     @EnvironmentObject private var s: Store
-    @State private var month = Date()
+    // C1: the same month as Reports, remembered between launches.
+    @AppStorage(FinamiFocusMonth.key) private var focusMonth = ""
+    private var month: Date { FinamiFocusMonth.resolve(focusMonth) }
     var body: some View {
         FinamiList {
-            Section { MonthControl(date:$month); Text("Конверти — це наявні ліміти категорій, а не окремі гроші. Вони не створюють переказів і не зменшують баланс.").font(.caption) }
+            Section { MonthControl(date: Binding(get: { month }, set: { focusMonth = FinamiFocusMonth.stored($0) })); Text("Конверти — це наявні ліміти категорій, а не окремі гроші. Вони не створюють переказів і не зменшують баланс.").font(.caption) }
             Section("Ліміти категорій") {
                 let ops = s.month(month)
                 ForEach(s.db.expenseCategories.filter{ (s.db.limits[$0] ?? 0) > 0 },id:\.self) { category in
@@ -44,11 +46,11 @@ struct FinamiCreditCenter: View {
     }
     var body: some View {
         FinamiList {
-        FinamiScreenIntro(title: "Кредитний центр", detail: "Ліміти, використані кошти та графіки погашення.", icon: "creditcard")
+        FinamiScreenIntro(title: "Кредити", detail: "Ліміти, використані кошти та графіки погашення.", icon: "creditcard")
             Section("Кредитні рахунки") {
-                LabeledContent("Загальний ліміт",value:s.aggregateMoney(s.totalCreditLimit))
-                LabeledContent("Використано",value:s.aggregateMoney(s.totalCreditUsed))
-                LabeledContent("Невикористаний ліміт",value:s.aggregateMoney(s.totalAvailableCredit))
+                LabeledContent("Загальний ліміт",value:!s.aggregatesMasked && s.creditTotalsNeedRate ? Store.needsRateText : s.aggregateMoney(s.totalCreditLimit))
+                LabeledContent("Використано",value:!s.aggregatesMasked && s.creditTotalsNeedRate ? Store.needsRateText : s.aggregateMoney(s.totalCreditUsed))
+                LabeledContent("Невикористаний ліміт",value:!s.aggregatesMasked && s.creditTotalsNeedRate ? Store.needsRateText : s.aggregateMoney(s.totalAvailableCredit))
                 ForEach(s.includedAccounts.filter(\.isCredit)) { a in
                     VStack(alignment:.leading,spacing:6) {
                         creditTitle(a.name, icon: "creditcard.fill", subtitle: a.lastFour.map { "•••• " + $0 })

@@ -8,7 +8,7 @@ if grep -nE 'startSaving\(|changeInBackground\(' Finora/FinamiSubscriptionViews.
   Finora/FinamiOperations.swift Finora/FinamiNextViews.swift Finora/FinamiReminderViews.swift; then
   echo "FAIL: an editor saves its record only with a checked command"; exit 1
 fi
-test "$(cat Finora/*.swift | grep -cE '_conflicts *= *State\(initialValue: *FinamiEditConflictGuard\(edit\)\)')" = 7
+test "$(cat Finora/*.swift | grep -cE '_conflicts *= *State\(initialValue: *FinamiEditConflictGuard\(edit\)\)')" = 6
 if grep -rnE 'ReminderScheduler\.(cancel|set|schedule)' Finora --include='*.swift'; then
   echo "FAIL: only FinamiReminderSync changes the notifications of reminders"; exit 1
 fi

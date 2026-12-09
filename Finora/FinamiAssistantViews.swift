@@ -93,7 +93,7 @@ struct FinamiSmartCategoriesView: View {
                 Text(finamiMerchantDisplay(row.operation.note)).font(.subheadline.weight(.semibold))
                 Text(row.category).font(.subheadline)
                 Text(row.reason).font(.caption).foregroundStyle(.secondary)
-                Text(row.operation.date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA")))).font(.caption2).foregroundStyle(.secondary)
+                Text(row.operation.date.formatted(FinamiDateText.day)).font(.caption2).foregroundStyle(.secondary)
             }.frame(maxWidth: .infinity, alignment: .leading)
         }.frame(minHeight: 44).contentShape(Rectangle())
     }

@@ -102,7 +102,7 @@ struct CustomDashboard: View {
                 Button { scan = true } label: { Image(systemName: "doc.viewfinder").frame(minWidth:44,minHeight:44) }.buttonStyle(.bordered).accessibilityLabel("Імпорт зі скриншота").accessibilityIdentifier("qa.home.scan")
             }.padding(.horizontal).padding(.vertical,7).background(Color(uiColor:.systemGroupedBackground))
         }
-        }.background(finamiScreenBackground(s.db.preferences)).finamiPage().navigationTitle(s.db.preferences?.homeTitle ?? "Головна")
+        }.background(finamiScreenBackground(s.db.preferences)).finamiPage().navigationTitle("Головна")
             .toolbar { reportsLink; NavigationLink { FinamiGlobalSearch() } label: { Image(systemName:"magnifyingglass") }.accessibilityLabel("Пошук Finami"); FinamiHideAmountsButton(compact: true); blockSettings }
             .sheet(isPresented: $add) { OpEditor(.new(Operation(category: "Без категорії", account: s.db.accounts.first?.id ?? cash))) }
             .sheet(item: $quickDraft) { OpEditor(.new($0)) }
@@ -135,6 +135,10 @@ struct DashboardTile: View {
         if ![.accounts, .recent, .review, .uncategorized, .reminders].contains(item.kind) && s.privacyPolicy.masksAggregates { return true }
         return false
     }
+    /// 9: blocks that only sum account balances or limits follow masksBalanceTotals; the rest keep masksAggregates.
+    static let balanceKinds: Set<DashboardKind> = [.balance, .creditLimit, .creditPortfolio, .allAvailable, .creditDebt, .availableCredit]
+    var balanceMasked: Bool { inheritedMask || s.privateAmounts || item.hideAmounts == true || s.privacyPolicy.masksBalanceTotals }
+    var shownMasked: Bool { Self.balanceKinds.contains(item.kind) ? balanceMasked : masked }
     func display(_ n:Int64)->String { masked ? "••••" : s.displayed(n) }
     func visible(_ n:Int64,_ code:String = "UAH")->String { masked ? "••••" : s.visibleMoney(n,code) }
     var showCharts:Bool { s.db.preferences?.noCharts == false && !masked }
@@ -183,18 +187,17 @@ struct DashboardTile: View {
         .frame(maxWidth: .infinity, minHeight: item.kind == .accounts || collapsed ? nil : tileMinHeight, maxHeight: fillsRow ? .infinity : nil, alignment: .topLeading)
         .padding(item.kind == .accounts || collapsed ? 0 : tilePadding)
         .modifier(FinamiDashboardSurface(isAccounts: item.kind == .accounts || collapsed, tint: color, template: item.template, aurora: item.kind == .ownFunds))
-        .environment(\.finamiMask, masked)
+        .environment(\.finamiMask, shownMasked)
         .contextMenu { Button(collapsed ? "Розгорнути блок" : "Згорнути блок") { toggleCollapsed() } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("qa.dashboard.tile." + item.id)
-        .sheet(item:$paymentDetails) { FinamiPaymentDetails(payment:$0).environment(\.finamiMask, masked || (s.db.preferences?.designHiddenSubscriptions ?? []).contains($0.id)) }
+        .sheet(item:$paymentDetails) { FinamiPaymentDetails(payment:$0).environment(\.finamiMask, masked || s.paymentMasked($0.id)) }
         .sheet(isPresented:$accountSettings) { FinamiHomeAccountsSettings().finamiInSheet { accountSettings = false } }
         .finamiHiddenAmounts($privacyReasons)
     }
-    private var reviewOperations: [Operation] { s.db.operations.filter { $0.needsCaptureAttention } }
-    private var reviewCount: Int { reviewOperations.count + s.capturePending.count }
+    private var reviewCount: Int { s.savedAttentionCount + s.capturePending.count }
     private var reviewDestination: some View {
-        FinamiReportReviewList(ids: reviewOperations.map(\.id), account: nil, maskAmounts: masked, includeInbox: true)
+        FinamiReportReviewList(ids: s.attentionOperationIDs, account: nil, maskAmounts: masked, includeInbox: true)
     }
     private var titleLabel: some View {
         Text(item.kind == .accounts ? "Мої рахунки" : item.kind.title)
@@ -229,29 +232,32 @@ struct DashboardTile: View {
         let next = payments.first
         let prefs = s.db.preferences ?? .init()
         let dateText = item.showPaymentDate == false || (item.kind == .obligations && !prefs.designShowsUpcoming("date")) ? nil : next.map { $0.date.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier:"uk_UA"))) }
-        let amountText = item.showPaymentTotal == false || (item.kind == .obligations && !prefs.designShowsUpcoming("amount")) ? nil : next.map { (prefs.designHiddenSubscriptions ?? []).contains($0.id) ? "••••" : visible($0.amount,$0.currency) }
+        let amountText = item.showPaymentTotal == false || (item.kind == .obligations && !prefs.designShowsUpcoming("amount")) ? nil : next.map { s.paymentMasked($0.id) ? "••••" : visible($0.amount,$0.currency) }
         return FinamiDashboardPreviewPolicy.payments(count:payments.count,nextAmount:amountText,nextDate:dateText,overdue:next?.overdue == true,masked:false)
     }
     private func toggleCollapsed() { s.changeAppearance { p in var ids = Set(p.collapsedDashboard ?? []); if ids.contains(item.id) { ids.remove(item.id) } else { ids.insert(item.id) }; p.collapsedDashboard = ids.sorted() } }
     var privacyButton: some View {
         Button {
             // Hidden by something else: this block alone cannot show its amounts again.
-            if masked && item.hideAmounts != true { privacyReasons = true }
+            if shownMasked && item.hideAmounts != true { privacyReasons = true }
             else { s.change { d in var all=DashboardItem.merged(d.dashboard);if let i=all.firstIndex(where:{$0.id==item.id}){all[i].hideAmounts = !(all[i].hideAmounts ?? false)};d.dashboard=all } }
-        } label:{Image(systemName:masked ? "eye.slash" : "eye").frame(minWidth:44,minHeight:44)}.buttonStyle(.plain).accessibilityLabel("Показати або приховати суми блоку").accessibilityIdentifier("qa.dashboard.hide." + item.id)
-    }
-    var cardBackground: some View {
-        ZStack {
-            Color(uiColor: .secondarySystemGroupedBackground)
-            if item.kind == .balance {
-                LinearGradient(colors: [color.opacity(0.18), color.opacity(0.025)], startPoint: .topLeading, endPoint: .bottomTrailing)
-            }
-        }
+        } label:{Image(systemName:shownMasked ? "eye.slash" : "eye").frame(minWidth:44,minHeight:44)}.buttonStyle(.plain).accessibilityLabel("Показати або приховати суми блоку").accessibilityIdentifier("qa.dashboard.hide." + item.id)
     }
     func value(_ text: String) -> some View {
         Text(text).font(compact ? .title3.weight(.semibold) : detailed ? .largeTitle.weight(.bold) : .title.weight(.bold))
             .monospacedDigit().lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2).minimumScaleFactor(0.68)
             .foregroundStyle(.primary).accessibilityAddTraits(.isHeader)
+    }
+    /// 6: a total over the accounts; without the USD rate it says so instead of counting dollars as 0. Masking comes first.
+    @ViewBuilder func accountTotal(_ n: Int64, needsRate: Bool) -> some View {
+        let hide = Self.balanceKinds.contains(item.kind) ? balanceMasked : masked
+        if hide { value("••••") }
+        else if needsRate { value(Store.needsRateText) }
+        else {
+            let pieces = s.displayed(n).components(separatedBy: " · ")
+            value(pieces.first ?? money(n))
+            if pieces.count > 1 { Text(pieces[1]).font(.caption).monospacedDigit().foregroundStyle(.secondary) }
+        }
     }
     @ViewBuilder func amount(_ n: Int64) -> some View {
         let pieces = display(n).components(separatedBy: " · ")
@@ -340,10 +346,10 @@ struct DashboardTile: View {
     }
     @ViewBuilder var content: some View {
         switch item.kind {
-        case .balance: amount(balance); detail("Чистий баланс рахунків · без невикористаного кредиту")
-        case .creditLimit: amount(s.totalCreditLimit);detail("Ліміт усіх включених кредитних рахунків")
+        case .balance: accountTotal(balance, needsRate: s.allTotalsNeedRate); detail("Чистий баланс рахунків · без невикористаного кредиту")
+        case .creditLimit: accountTotal(s.totalCreditLimit, needsRate: s.creditTotalsNeedRate);detail("Ліміт усіх включених кредитних рахунків")
         case .creditPortfolio: FinamiCreditSummary(showLimit:item.showLimit ?? true,showUsed:item.showUsed ?? true,showAvailable:item.showAvailable ?? true, dashboardSize: item.size)
-        case .allAvailable: amount(s.totalOwnFunds+s.totalAvailableCredit);detail("Власні кошти разом із доступним кредитом")
+        case .allAvailable: accountTotal(s.totalOwnFunds+s.totalAvailableCredit, needsRate: s.allTotalsNeedRate);detail("Власні кошти разом із доступним кредитом")
         case .monthlyPayments: FinamiMonthPayments(dashboardSize: item.size)
         case .paymentCalendar: FinamiCalendarGrid(compact: compact, masked: masked)
         case .cashflow: cashFlow
@@ -396,7 +402,7 @@ struct DashboardTile: View {
         case .statistics: value(String(ops.count)); detail("Операцій · потік \(visible(inc-exp))")
         case .fees: amount(s.totals(ops.filter{$0.expenseGroup == "🏦 Комісії"}, .expense))
         case .ownFunds:
-            amount(s.totalOwnFunds); detail("Без кредитних коштів")
+            accountTotal(s.totalOwnFunds, needsRate: s.allTotalsNeedRate); detail("Без кредитних коштів")
             if s.db.preferences?.showIncome == true || s.db.preferences?.showExpenses != false {
                 Divider().padding(.vertical, 2)
                 if dynamicTypeSize.isAccessibilitySize {
@@ -405,8 +411,8 @@ struct DashboardTile: View {
                     HStack(alignment: .top, spacing: 12) { overviewFlowMetrics }
                 }
             }
-        case .creditDebt: amount(s.totalAccountDebt); detail("Використані кредитні кошти")
-        case .availableCredit: amount(s.totalAvailableCredit); detail("Не є власними коштами")
+        case .creditDebt: accountTotal(s.totalAccountDebt, needsRate: s.allTotalsNeedRate); detail("Використані кредитні кошти")
+        case .availableCredit: accountTotal(s.totalAvailableCredit, needsRate: s.creditTotalsNeedRate); detail("Не є власними коштами")
         case .review:
             NavigationLink { reviewDestination } label: {
                 HStack(alignment: .center, spacing: 6) {
@@ -419,6 +425,15 @@ struct DashboardTile: View {
                 }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel("Уточнити операції").accessibilityValue(String(reviewCount)).accessibilityIdentifier("qa.dashboard.review.open")
         case .savings: value(masked ? "••••" : inc > 0 ? ((Double(inc-exp)/Double(inc)).formatted(.percent.precision(.fractionLength(1)))) : "—"); detail("Частка доходу після витрат")
+        case .attention:
+            // The Studio home draws this block as its own card; other layouts show the count and open the same list.
+            NavigationLink { reviewDestination } label: {
+                HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 4) { value(String(s.attentionCount)); detail("Вхідні та уточнення · відкрити") }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityIdentifier("qa.dashboard.attention.open")
         }
     }
     @ViewBuilder func paymentSummary(_ payments: [FinamiPayment], showRemaining: Bool) -> some View {
@@ -441,7 +456,7 @@ struct DashboardTile: View {
                 ForEach(Array(payments.prefix(max(1, min(20, item.categoryCount ?? (compact ? 1 : detailed ? 6 : 3)))))) { p in
                     Button { paymentDetails = p } label: {
                         let loan = s.db.obligations.first { $0.id == p.id }
-                        FinamiModernPaymentRow(name:p.name,kind:p.kind,date:p.date,currency:p.currency,due:p.amount,total:loan?.target,monthly:loan?.monthly,remaining:p.remaining,status:p.overdue ? "Прострочено" : "Очікує оплати",showDate:item.showPaymentDate != false,showImage:item.showPaymentImage != false,showRemaining:remainingMode,masked:masked || (s.db.preferences?.designHiddenSubscriptions ?? []).contains(p.id))
+                        FinamiModernPaymentRow(name:p.name,kind:p.kind,date:p.date,currency:p.currency,due:p.amount,total:loan?.target,monthly:loan?.monthly,remaining:p.remaining,status:p.overdue ? "Прострочено" : "Очікує оплати",showDate:item.showPaymentDate != false,showImage:item.showPaymentImage != false,showRemaining:remainingMode,masked:masked || s.paymentMasked(p.id))
                     }.buttonStyle(.plain)
                 }
 

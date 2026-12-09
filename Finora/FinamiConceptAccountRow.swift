@@ -1,6 +1,11 @@
 import SwiftUI
 
 /// The main amount of an account card, with the same field settings and privacy rules in every design.
+/// Operations dated after today (owner-approved 4, 2026-12-09): how many and what they will change, nil when unknown.
+struct FinamiPlanned: Equatable {
+    let count: Int
+    let change: Int64?
+}
 struct FinamiAccountFigure {
     let title: String
     let amount: Int64
@@ -15,7 +20,7 @@ struct FinamiAccountFigure {
         case "limit": return .init(title: "Кредитний ліміт", amount: account.limit, hidden: hidden)
         case "used": return .init(title: "Використано", amount: debt(account), hidden: hidden)
         case "available": return .init(title: "Доступний кредит", amount: unusedCredit(account), hidden: hidden)
-        default: return .init(title: account.isCredit ? "Власні кошти" : "Баланс", amount: account.isCredit ? ownFunds(account) : nativeBalance(account), hidden: hidden)
+        default: return .init(title: account.isCredit ? "Власні кошти" : "Баланс", amount: account.isCredit ? ownFunds(account) : todayBalance(account), hidden: hidden)
         }
     }
 }
@@ -37,7 +42,10 @@ struct FinamiConceptAccountRow: View {
     }
     @ViewBuilder var body: some View {
         if design.isStudio && !compact {
-            FinamiStudioAccountRow(account: account, figure: figure, subtitle: subtitle, accent: accent)
+            // Home, Accounts and every list that shows a Studio row read the same face, so a choice applies everywhere at once.
+            let face = FinamiCardFace.resolve(account, preferences: s.db.preferences)
+            if face == .row { FinamiStudioAccountRow(account: account, figure: figure, subtitle: subtitle, accent: accent) }
+            else { FinamiAccountFaceCard(account: account, figure: figure, subtitle: subtitle, face: face, masked: masked) }
         } else if compact {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 5) {

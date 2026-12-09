@@ -1,3 +1,329 @@
+# CI fix after ae39f98 · 2026-12-09 (local candidate, not committed)
+
+- Quick Compile #51: compilation and `check-load-database` now pass.
+- `check-build132` stopped on «unlocalized date in Finora/FinamiReports.swift». The week/custom period title (`intervalTitle`, from fbe9aa4) passed the locale through a variable. The check requires `Locale(identifier: "uk_UA")` on each formatting line, so it is written there now. The text shown is unchanged.
+- Checks run locally (Node ports, no Python or Swift on this PC):
+  - every Python assertion of `check-build132`;
+  - the whole-tree greps of `check-architecture-guards` and `check-build115…132`;
+  - `check-focus-month` greps.
+  
+  All pass.
+- Not run: Swift parts and `check-import-generic.sh`.
+# CI fixes after 9acd0ef · 2026-12-09 (local candidate, not committed)
+
+CI on 9acd0ef: the app and the UI tests compiled. One regression check and five UI tests failed. `testAllUpcomingPaymentsAndArchive` failed once and passed on retry.
+
+- **Regression `check-load-database.sh`.** It compiles the real `loadDatabase` with stub models. The new call `adoptAttentionBlock()` (from fbe9aa4) needs the full `DashboardItem`.
+  - The harness now has a no-op stub.
+  - Two `grep` checks keep the real call and its definition.
+- **`testOnlyEightStudioDesignsAvailable`, `testAppearanceSheetsSelectionAndPersistence`** (missing `qa.quick.design`). The «Інструменти» menu (fbe9aa4) builds its sections with `LazyVGrid`, so «Finami Design» exists only near the viewport. The tests swiped down only. Both now use `openMenuItem`, which scrolls both ways.
+- **`testStudioTabsCoreFlows`** (missing `qa.reports.summary`). The overview stack's `accessibilityIdentifier("qa.reports.overview")` overrode the inner card's identifier. The stack is now `.accessibilityElement(children: .contain)`, so both identifiers exist. `FinamiReports.swift` changed.
+- **`testStatementImportOpensFromTools`.** The test opened the legacy menu, which the default QA launch shows (no design set), and the new entry was not there.
+  - The test now launches a Studio interface.
+  - The legacy menu also gets «Імпорт виписок PDF / Excel» (`qa.statements.open`), so a database without a design shows it too.
+- **`testCollapsedDashboardPreviewPersistsAndRespectsPrivacy`** (likely cause, not confirmed: logs need a GitHub sign-in). With the new «Потребує уваги» block the page is longer. The header found by swiping can sit behind the «Додати операцію» bar: it reports `isHittable`, but the tap lands on the bar. The test now moves in small steps until the control is between the navigation bar and the bottom bar.
+- Checks run: brackets, source assertions (ALL PASS), tabs checks. Not run: Swift and UI tests (CI will run them).
+# Statement import I1–I5 · 2026-12-09 (owner-approved plan; local candidate, not committed)
+
+- **I1: Excel and CSV from any bank.** `BankCore.swift` adds `bankCSVRows`, `bankTableColumns`, `bankGenericBatch` and `bankTableBatch`.
+  - The OTP template is tried first and is unchanged. Any other table is read by its header words: date (or date + time), amount (or debit/credit), account currency, original amount/currency, description, category, MCC, fee, status, type.
+  - CSV: UTF-8 or Windows-1251; `;`, `,` or tab.
+  - Never recorded: rows of a non-UAH account currency, and declined or pending rows. They count as skipped.
+  - A positive amount whose type says «Списання» becomes spending.
+  - The bank name is taken from the title above the table or from the file name.
+  - The first worksheet is read even when it is not named sheet1.
+  - `.csv` can be chosen. `.xls` shows «збережи як .xlsx чи CSV» (`BankFailure.oldExcel`).
+- **I3: one operation from two files.** `FinamiEarlierImportIndex` (`FinamiStatementMatch.swift`) finds a matching operation already imported to the account:
+  - inside the statement's dates;
+  - with a bank key this statement does not repeat;
+  - with the same amount within 36 hours.
+  
+  The row shows «вже імпортовано з іншої виписки» and is not recorded until the owner turns it on. Nothing is deleted or merged.
+- **I4: categories learn from the review.** Each spending/income row of «Перевірити імпорт» has a category picker. After the import is saved, the choices become merchant rules through the existing `finamiRememberMerchant`, so the next statement gets them automatically.
+- **I5: remove a statement and keep its operations.** «Історія імпорту» has two actions:
+  - «Прибрати виписку, операції залишити» stores the batch id in the new optional `Database.closedImportBatches`. Older copies decode it as nil. The operations, bank keys and batch ids stay, so a re-import adds nothing twice. «Прибрані виписки» can bring an entry back.
+  - «Видалити виписку разом з операціями» is the former «Скасувати імпорт», with the same confirmation.
+- New regression check `Tests/check-import-generic.sh`, registered in `run-regression.sh`.
+- Checks run: brackets, source assertions (ALL PASS), tabs checks.
+- Not run:
+  - Swift compilation, `check-import-generic.sh` and the UI tests (no Swift on this PC);
+  - real bank files: owner samples of ПУМБ, ПриватБанк and ОТП are still to come.
+# Fix 2026-12-09 — CI compile error; statement import one tap away (local candidate, not committed)
+
+- CI (commit fbe9aa4) failed with one error: `FinamiReportCore.swift:187` value of type 'DateInterval' has no member 'add'. The new `init(... previous: DateInterval ...)` parameter hid the stored totals `previous`; it now writes `self.previous`.
+- `.github/workflows/build.yml` and `quick-compile.yml` were stored with CRLF in the working folder, so the source check reported them CHANGED (a warning). Both are LF now; the manifest was rewritten (330 files).
+- The owner could not find the statement import. It was three steps deep: «Інструменти» → «Виписки та імпорт» → «Банківські виписки».
+  - «Інструменти» → «Щодня» now opens «Імпорт виписок PDF / Excel» (`BankCenter`) directly (`qa.statements.open`). It is the first default item of «Часто».
+  - The hub is «Імпорт, експорт та історія» (`qa.smart.hub` kept). Inside it, «Банківські виписки PDF / Excel» is the first row (`qa.hub.statements`).
+  - New UI test `testStatementImportOpensFromTools`.
+- What can be read is unchanged: Privat, PUMB, A-Bank PDF, OTP XLSX, UAH accounts. The plan for any bank (I1–I5) waits for approval.
+- Checks run: bracket balance, the Node port of the check-build131/132 source assertions (ALL PASS), tabs checks. Not run: Swift compilation, tests.
+# Cleanup 2026-12-09 — unused chart code removed (owner-approved: «Так, видаляй»)
+
+- Removed `Finora/FinamiInsightsChart.swift` (`CashFlowPoint`, `AnnualCashFlowChart`), `FinamiDesignPeriodChart` in `FinamiDesignCharts.swift` and `chartPoints` in `FinamiReports.swift`. Nothing named them after the Reports redesign (screens, tests, project). `FinamiDesignWaterfall` stays: Reports use it.
+- `Tests/check-build132.sh`: the B134 axis assertion read the removed chart; it now checks that the Reports bars use months for a year (`if annual { return .month }`).
+- `.github/finami-source-manifest.json` rewritten: 330 files.
+- Checks run: bracket balance, the Node port of the check-build131/132 source assertions (ALL PASS), tabs checks. Not run: Swift compilation and tests.
+# Improvements 2026-12-09 — items 2–11 of the review (local candidate, not committed)
+
+- Approved by the owner item by item: 2 «Зроби щоб все правильно було», 3 «Давай», 4, 5, 8–11 «ок», 6 «ок (якщо це в $ транзакція)», 7 «на сьогодні».
+- 5 · Operations: the day sum is now shown for every day, also with a USD account. `Operation.amount` is the hryvnia value for every account (the dollars are in `sourceMinor`), the same values Reports sum. Masking is unchanged.
+- 6 · USD rate: a total over the included accounts counts a USD account as 0 while no rate is set. Then it now says «Потрібен курс USD» instead of the smaller sum, as Home already did: the Accounts header totals, the dashboard blocks of account totals, «Кредити» (limit, used, unused) and the credit summary. Credit totals ask for the rate only when a USD account is a credit one (`Store.allTotalsNeedRate`, `creditTotalsNeedRate`). Masking comes first. Single operations in dollars keep their own amounts.
+- 7 · Export: the accounts sheet is «Баланс на сьогодні» (`todayBalance`), the same moment as every screen. Reconciliation keeps the whole ledger.
+- 4 · Planned: operations dated after today are left out of the balances since S1, so they are listed. Home under «Власні кошти» (`qa.home.planned`) shows «Заплановано: N · ±сума»: what they will change in own funds (each account counted as max(0, balance), as the figure above). The Accounts tab row of each account (`qa.studio.account.planned.<id>`) shows the change of that account's balance. Cached per financial revision and day. The count is shown also when amounts are hidden; the sum follows the same privacy as the figure, «—» when the rate is missing or a sum overflows.
+- 8 · Restore: after a successful restore of a copy with active reminders, one alert offers «Встановити» (the existing `activateReminders()`) or «Пізніше». Recovery at launch never asks. Nothing is scheduled without the button.
+- 9 · Privacy: new `FinamiPrivacyPolicy.masksBalanceTotals` (global switch or a hidden account). Every included account that is not hidden already shows its own balance, so the sum of balances or limits reveals nothing new. A hidden subscription or hidden operation therefore no longer hides «Власні кошти» on Home, the Accounts totals, the widget and the dashboard blocks of account totals. A hidden account still hides them all. Operation totals (income, spending, categories, budget, forecast, reports) keep `masksAggregates` unchanged.
+- 10 · Reminders: `Store.reminderNextDates(now:)` computes the next notification of every reminder once per database version. It keeps them until the earliest one passes, at most an hour. The reminders list, its calendar and the Home reminders block read it instead of computing every row on each drawing. Nothing is scheduled there.
+- 11 · Reports: the chosen week and own period are kept like the month (`finami.reports.week`, `.from`, `.to`). 0 follows today; a damaged or reversed value falls back to «this month to today». «Скинути період» clears them.
+- 2 · UI tests on a Studio interface:
+  - `testStudioTabsCoreFlows`: Operations search; Reports period and summary; Reminders with the test notification.
+  - `testStudioPlannedOperationsAreShown`: an income in ten days is listed on Home and on its account.
+  - `testStudioMaskedAccountHidesBalanceTotals`.
+  - `testStudioHiddenSubscriptionKeepsBalanceTotals`, with the new QA flag `--finami-qa-hidden-concept-subscription`.
+  - The parts of CI pick them up by themselves (Tests/ci-ui-shards.py).
+- 3 · `.github/finami-source-manifest.json` was rewritten from the current sources (331 files) by a Node port of `Tests/ci-source-manifest.py --write-baseline`, because Python is not installed here. It has 10 files that were missing from the old list and were already on the CI branch. Files changed: 70. Files missing: 0.
+- Checks run: bracket balance of every changed file; the Node port of the check-build131/132 source assertions (ALL PASS); the tabs checks; the check-build118 reminder rules (two `holdReminders(for: `, no direct `ReminderScheduler.cancel/set/schedule`).
+- Not run: Swift compilation, Swift tests, UI tests, device checks.
+# Fix 2026-12-09 — one «Власні кошти» everywhere (S1), reminder notification check (R1, R2) (local candidate, not committed)
+
+- Approved by the owner: «r1 r2 ok», «S1 ок».
+- Found: «Власні кошти» was counted three ways — Home at the end of today; the Accounts tab and the account cards with operations dated later; the widget with UAH accounts only, skipping hidden ones. With a future-dated operation, a USD account or a hidden account the three sums differed.
+- S1:
+  - `Store.todayBalance(_:)`: the balance at the end of today, without operations dated later; cached per financial revision and day, keyed with the account's opening and control balance.
+  - `cardPosition` uses it, so own funds, debt, available and unused credit of every account and all their totals are as of today. `totalOwnFunds` is now `ownFundsToday()`, so Home, the Accounts tab, the legacy homes and dashboard blocks show one value. `balance(_:)`, the account pickers, the non-credit balance of the account rows and «Окремі залишки» use the same moment.
+  - `nativeBalance` is unchanged (the whole ledger): reconciliation, editors, the balance check of a scan and exports still use it. The reconciliation screen now computes its «Доступний кредит Finami» from that same full balance, so both of its lines describe one moment.
+  - Widget: the same accounts and moment as Home (included accounts, USD at the current rate). When Home hides the sum (a private account or a hidden subscription), or the USD rate is missing, the widget shows «••••» with «Відкрий Finami, щоб побачити суму» instead of a smaller sum. New optional `FinamiWidgetSnapshot.ownMasked`; old snapshots decode unchanged. The caption is «Як на головній · на сьогодні».
+- Reminders: the notification path (save → FinamiReminderSync → iOS) was checked and no fault was found. The likely cause is a reinstall or a restored copy: iOS drops pending notifications, and a restored copy never sets them by itself (by design).
+  - R1: «Тестове сповіщення за 1 хвилину» in «Нагадування» (`qa.reminders.test`). It asks for permission if needed and adds one notification with its own identifier, so the reminder sync never touches it.
+  - R2: after every pass of the sync (launch, return to the app, each save), `Store.trackMissingReminders(after:)` counts the active reminders without a notification on this iPhone into `remindersWithoutNotification`. Home's reminders block shows «Сповіщення не встановлено: N» (`qa.studio.reminders.missing`), and «Нагадування» shows a section with «Встановити зараз» (`qa.reminders.missing.set`), which calls the existing `activateReminders()`. FinamiReminderSync itself is unchanged.
+- Checks run: bracket balance of the changed files; the Node port of the check-build131/132 source assertions (ALL PASS); the source rules of check-build118 (two `holdReminders(for: `, no direct `ReminderScheduler.cancel/set/schedule`). Not run: Swift compilation, the Swift tests that compile `WidgetShared/FinamiWidgetData.swift` (check-52, check-130, check-architecture-progress, check-stable-safety), UI tests, device test of notifications (CI and iPhone).
+# Redesign 2026-12-09 — Операції, Звіти, «Ще» → «Інструменти» (local candidate, not committed)
+
+- Approved by the owner: «1. А 2. А 3. Б 4. Інструменти». Only the Studio branches (Clarity and Finance Studio) change; the legacy views used by the default UI tests keep their layout.
+- Операції (A):
+  - The «Журнал» card with «Нова операція» and the add buttons is removed; the round «+» of the bottom menu adds (expense, income, transfer, voice, screenshot).
+  - Order: search, type capsules «Усі / Витрати / Доходи / Перекази / Фільтри (n)», the inbox as one strip (same count, route and `qa.operations.inbox`), then the days.
+  - A type chosen in «Фільтри» outside the four capsules is shown as its own capsule.
+  - Day headers read «Сьогодні», «Вчора» or the weekday and date, with the day's income minus expense on the right. The sum is masked (••••) when any record of the day is private or aggregates are hidden; it is left out when an account of the day is not in UAH, when a sum would overflow, and for a day cut by «Показати ще».
+- Звіти (A):
+  - The page title is «Звіти» (was «Огляд фінансів»).
+  - Periods «Тиждень / Місяць / Рік / Свій». A week and a custom period («Від», «До») live while the tab is open; the month stays shared with Operations and limits. Arrows move by a week or by the custom period's length. The stored `reportsPeriod` gains "week" and "custom"; old values read as before, unknown values as a year.
+  - Core: `FinamiReportPeriodKind`, `FinamiReportSnapshot.periods(_:date:from:to:calendar:)`, and an init for any interval with the one it is compared to; the old init delegates to it, so month and year results are unchanged. The cache key now includes the previous interval and the bucket. Custom periods over ten years are refused; over 62 days the bars go by month.
+  - Summary card: the category ring with «Всього» in the middle, and «Витрати», «Доходи», «Різниця» with the change beside it. The ring and the percentages are hidden whenever amounts or aggregates are masked, or charts are off.
+  - The ring (also in the legacy donut) is now drawn inside its square, so it no longer spills over its frame or squeezes «Всього».
+  - «Порівняти з: …» is a switch (`reportsShowComparison`) right under the summary; on, it shows the change in expense, income and difference, «Однакові дні / Цілі періоди», and for a month or year «Інший період».
+  - Categories: a bar of the largest category's length and its share of expenses; hidden with the amounts.
+  - «За рахунками»: one line per account with its net expense; the chosen figures open under it. The legacy view keeps the full panels.
+- «Ще» (B) → «Інструменти»:
+  - The title «Фінансовий центр» is now «Інструменти».
+  - Search first; «Часто»: the last four opened tools (stored on the device as keys only; defaults «Вхідні», «Бюджети», «Звірка», «Курси»).
+  - Two big cards: «Кредити» and «Платежі» with the number of upcoming payments.
+  - Coloured grids of four: «Щодня», «Планування», «Банки», «Налаштування», «Діагностика». Every previous destination and identifier is kept; «Майбутні платежі» became the big card «Платежі» (`qa.commitments.open`).
+  - Kept as it was: the «Фінансовий центр» heading of the analytics home's action queue, which is a different block.
+- Tests: `Tests/check-build127.sh` no longer looks for the UI test removed with the simplified home and requires 52 scenarios. `Tests/check-build132.sh` now expects the Studio Operations page without a page intro (owner-approved) and checks the search, the capsules and the inbox strip instead.
+- Checks run: bracket balance; the Node port of the check-build131/132 source assertions (ALL PASS); a Node check of the other source assertions that read the changed files (check-build127/130/132, check-focus-month). Not run: Swift compilation, the Swift report regression tests (check-preview6/103/105 etc., which compile `FinamiReportCore.swift`), UI tests, simulator screenshots (CI).
+# Redesign 2026-12-09 — 1D: block sizes and the long-press menu on Home (local candidate, not committed)
+
+- Approved by the owner from the mock-up of three sizes.
+- Long press on a Home block: «Розмір» (Компактний / Середній / Великий), «Налаштувати блок» (the block's own settings in a sheet), «Прибрати з головної». Removing only switches the block off; «Блоки головної» switches it on again with its settings. The writes go through the explicit `Store.updateDashboardBlock(_:_:)`; the home itself still never writes.
+- The sizes now change the main blocks of both interfaces:
+  - Власні кошти: compact one line; medium the figure; large the figure with the month line, forecast and bar (as before, the default).
+  - Доходи та витрати: compact one line with the change; medium the two tiles (as before, the default); large adds the average per day.
+  - Рахунки: compact one line with the count and own funds; medium up to four cards (as before, the default); large up to eight.
+  - Майбутні платежі: compact the count and the nearest date; medium two; large three, or five in the analytics view (as before, the default).
+  - Останні операції (A list and B feed): compact today's count and sum; medium two operations (A) or three (B); large as before (the default).
+  - Бюджет (A only; B shows it as a column of the facts card): compact the amount left today; medium as before (the default); large adds today's expense and the month budget.
+  - Нагадування: compact the count and the next time; medium three (as before, the default); large five. With the block off, the card to add a reminder stays as before.
+  - Потребує уваги: compact the inbox count; medium the card as before (the default).
+- Each block's default size is its previous look, so homes with default sizes do not change. A size changed earlier in «Блоки головної» (which this home used to ignore) now takes effect.
+- Privacy: every compact figure follows the same masks as the full block; the compact accounts sum is hidden when the accounts or own funds block is masked or any shown account is private. Counts and dates are not amounts and follow the existing card rules.
+- Compact blocks take the full width; they are not paired in one row.
+- Checks run: bracket balance; the Node port of the check-build131/132 source assertions (ALL PASS), including «the home has no s.change» and the action-centre routes. Not run: Swift compilation, UI tests, simulator screenshots (CI).
+
+# Redesign 2026-12-09 — home blocks: «Потребує уваги» as a block, reset button name (local candidate, not committed)
+
+- Approved by the owner (variants 2B and 3B of the visual options).
+- «Повернути стандартні блоки» is now «Блоки за замовчуванням»; it does the same.
+- New dashboard block `.attention` «Потребує уваги» (the card with «Вхідні операції», «Майбутні платежі», «Нагадування»). It is switched, ordered and hidden in «Блоки головної» like any block; the «Швидкі дії на головній» switch is removed. The Studio home shows the card when the block is on; other layouts show the count and open the same list.
+- Compatibility: a stored block list without `.attention` gets it switched on, as the old switch was on by default. If the old switch was off (`qualityQuickActions == false`), `Database.adoptAttentionBlock()` adds the block switched off once at load, so the card does not come back; nothing is written until the next ordinary save. The `qualityQuickActions` field stays readable. A backup restored through another path than the launch load is not adjusted.
+- «Блоки за замовчуванням» switches the new block on.
+- QA fixtures: the Studio fixture switches the block on only with `--finami-qa-action-center`, as before.
+- Found while checking 1D: the sizes in «Блоки головної» do not change the main blocks of the Studio home (власні кошти, доходи та витрати, рахунки, платежі, операції, бюджет, прогноз, нагадування); they apply only to the other blocks. 1D (long press: sizes and «Прибрати з головної») waits for an approved mock-up of each size.
+- Checks run: bracket balance of the changed files; the Node port of the check-build131/132 source assertions (ALL PASS); the extracted ranges of the Swift regression tests still contain only Foundation code. Not run: Swift compilation and tests (CI).
+
+# Redesign 2026-12-09 — removals requested by the owner (local candidate, not committed)
+
+- Home blocks (Блоки головної): removed the «Поточна / Спрощена» picker, the simplified home itself (FinamiSimpleHome.swift) and «Мої конфігурації головної» (FinamiDashboardPresetsView.swift). The stored `simpleHome` and `dashboardLayoutPresets` stay readable and are ignored, so an older backup still opens; a stored «Спрощена» now opens the normal home. `FinamiDashboardLayoutPreset` stays (regression test check-build63-layout).
+- Removed the «Назва вкладки» section; the tab, the bottom menu and the large title always say «Головна». The stored `homeTitle` stays readable.
+- Studio home: removed the «Грудень» capsule that opened Reports and the row «Додати · Переказ · Звірка · Ще». Adding stays on the round button of the bottom menu; the «Швидкі дії на головній» switch now controls only the «Потребує уваги» card.
+- Reports: removed «Динаміка місяця / року» and its «Річна діаграма» switch. The «chart» key stays in the stored block order and is not shown or offered.
+- `FinamiQuickMenuTile` (used by «Ще») moved from the deleted file to FinamiMoreView.swift unchanged.
+- UITests: removed testAlternateHomeCanBeEnabledAndRestored (the simplified home no longer exists). 52 UI tests remain; the four-part split adapts by itself.
+- No change to ledger data, amounts, privacy masking or identifiers of the remaining controls.
+- Checks run: bracket balance of the changed Swift files; the Node port of the check-build131/132 source assertions (ALL PASS); no remaining references to the removed types. Not run: Swift compilation, regression and UI tests (CI).
+
+# CI 2026-12 — stronger UI test retry, re-runnable artifacts, category test focus (pushed to finami-ci-shards as 7629966)
+
+- simulator.yml, retry of failed tests: up to 5 failed tests are retried (was 3), and the simulator is restarted (shutdown, boot, bootstatus, 30 s) before the retry. Why: in manual run 48250157389 part 2/4 lost 5 tests at once to a slowed-down simulator (screenshot, UI query and terminate timeouts), so the retry did not start; parts 1, 3, 4 and regression passed.
+- simulator.yml, every `upload-artifact` step has `overwrite: true`, so «Re-run failed jobs» replaces the part's earlier result instead of failing on the same artifact name.
+- UITests: new `typeInto(_:_:)` taps the field and types only after it reports keyboard focus (up to 3 taps, 5 s each); `testCategoryIconAndNamePersist` uses it. Why: it failed with «Neither element nor any descendant has keyboard focus» in 2 of the last 3 runs. Test-only change; no app code.
+- Checks run: whitespace/indentation of simulator.yml; bracket balance of UITests/FinamiUITests.swift; the four-part split previewed with the Node mirror (53 tests, 13/14/13/13, unchanged). Not run: Swift compilation of the test and the workflow; `hasKeyboardFocus` is read through key-value coding on XCUIElement, verified only on CI.
+
+# CI 2026-12 — one retry of failed UI tests (pushed to finami-ci-shards as 27ef347)
+
+- simulator.yml, UI test step: when 1–3 tests of a part fail, only those tests run once more on the same machine, into a separate `FinamiQA-retry.xcresult` / `ui-tests-retry.log`. More than 3 failures are not retried. The failed names come from the `Test Case '-[…] failed` lines of the first log.
+- Part gate: green only if every first-run failure was retried and all of them passed (first failed count = retried count, retry passed = retried count, retry failed/skipped = 0); passed = first passed + retry passed. It writes `part-result.json`.
+- ui-gate now reads `part-result.json` of each part (it exists only when the part gate passed) instead of the raw first summary, and repeats the names of tests that passed only on the retry as a warning.
+- Export and annotations also cover the retry summary, log and attachments.
+- Own retry instead of `-retry-tests-on-failure`: a report says Xcode 26.2 does not retry UI tests with that flag, and the own retry keeps the first failure visible.
+- Why: in the first four-machine run (e89d7d2) three tests failed that passed in 27cc28e (testCategoryIconAndNamePersist: keyboard focus; testPumbZeroNextPaymentOCR: switch value; testAllUpcomingPaymentsAndArchive: row still present after 8 s). Their test code is unchanged and the app changes in those screens are display-only, so they look timing-dependent; a retry tells this apart from a regression.
+- Checks run: whitespace/indentation of simulator.yml; the failed-name extraction run with the bundled sh on sample log lines (two names, duplicates removed, correct `-only-testing` arguments). Not run: the workflow itself.
+
+# CI 2026-12 — one retry when the UI test runner does not start (pushed to finami-ci-shards as 25e5317)
+
+- simulator.yml, UI test step: if xcodebuild fails with «failed to initialize for UI testing» / «Timed out waiting for AX loaded notification» and no test case has started, the simulator is restarted and the part runs once more. A real test failure is never repeated. The first attempt's log stays as `ui-tests-first-attempt.log`.
+- Why: the first four-machine run (e89d7d2) lost part 1/4 to this simulator start-up error before any test ran.
+- Not run yet; CI configuration only.
+
+# CI 2026-12 — UI tests on four machines (B1) and shorter branch runs (B3 + B4) (pushed to finami-ci-shards as e89d7d2)
+
+CI configuration only; no app code or data changes.
+
+- B1, simulator.yml:
+  - the UI tests run on four machines at once (matrix `shard: [1, 2, 3, 4]`, timeout 150 min each). Each machine builds the app itself and runs only its part with `-only-testing`;
+  - new Tests/ci-ui-shards.py splits every `func test…()` of UITests/FinamiUITests.swift by weight (lines plus a bonus for OCR, launch performance and the design screenshots). Every test is in exactly one part, a new test is placed automatically; `--check` is also run by Tests/run-regression.sh. Current split: 13 / 14 / 13 / 13;
+  - new `ui-gate` job (Linux): all four parts passed with zero failed/skipped, and together they passed at least as many tests as the source has — the same release gate as before, over four parts;
+  - the regression tests are a separate job in parallel with the UI tests;
+  - the IPA is a separate job after `ui-gate` and `regression`;
+  - artifacts: `Finami-Simulator-Results-1…4`, `Finami-Regression-Results`, `Finami-IPA-Build-Log`, `Finami-IPA-Tested` (was one `Finami-Simulator-Results`).
+- B3: the regression job runs on manual runs and before every IPA; a branch push relies on Quick Compile, which runs the same `Tests/run-regression.sh`.
+- B4, build.yml: a branch push runs the tests without the IPA; a push to main and a manual run still build the tested IPA.
+- An IPA is still never built without the regression tests and all UI tests of the same commit.
+- Expected time on Intel: about 1–1.5 h to the end instead of about 4 h, if machines are available. Up to 5 macOS machines at once on a push (4 parts + Quick Compile).
+- docs/CI-UK.md: the new scheme and how to get an IPA from a branch.
+- Checks run: whitespace/indentation of simulator.yml; the CI source assertions of check-build132 / check-storage-recovery still match by text; the split previewed with a Node mirror of ci-ui-shards.py on the real test file (53 tests, 13/14/13/13, equal weights). Not run: Python itself and the workflows; the first push to a separate branch will show the result.
+- Risk: high for CI only (new jobs, artifact names, a test order that may now matter). Push to a separate branch first.
+
+# Finami cleanup 2026-12 — unused code removed (pushed to finami-redesign as 3e7e047)
+
+Approved by the owner. No behaviour change: every removed declaration had no reference in Finora, Tests, UITests, FinamiWidgets or WidgetShared.
+
+- Removed:
+  - `cardBackground` (FinamiCustomDashboardViews.swift);
+  - `FinamiPartnerEditor` (FinamiNextViews.swift; the `savePartnerGroup` command and its tests stay);
+  - `IzanamiGlyph` and `AppearanceView.ownHome` (IzanamiFeatures.swift);
+  - `Store.hiddenSubscriptionOperationIDs` (FinamiStore.swift; `privacyPolicy.maskedOperations` is the one source);
+  - `FinamiHomeMonth.lastDay` (FinamiHomeCore.swift);
+  - `FinamiDesign.isExpressive`, `.simplicity`, `.revolution`, `.featured` (FinamiUI.swift; stored raw names are untouched, so migration is unchanged).
+- Tests/check-build118.sh: the editors with a conflict guard are now 6 (the partner editor was the seventh).
+- Kept on purpose: `reportsShowMonths` and `reportsShowReview` (stored preferences, needed to read older files); framework entry points.
+- Checks run: bracket balance, Node port of the B131/B132 source assertions (all pass), a project-wide scan for unused declarations.
+- Not run: Tests/*.sh, Xcode compile, UI tests.
+
+# Finami redesign 2026-12, stage 2 — tab sync C1 (H1 · O3 · L2) (pushed to finami-redesign as b49f237)
+
+One month and one account are shared by the tabs. Visual and navigation state only; ledger, transfers, fees, refunds, schedules and schema unchanged.
+
+- Shared state (new Finora/FinamiFocusPeriod.swift):
+  - month: `@AppStorage("finami.focus.month")`, stored as "yyyy-MM"; empty means the current month, so a choice of the current month keeps following the calendar. Damaged or out-of-range values mean today. Another month opens on the same day, clamped to its length (31 → 28/29/30).
+  - account: the existing `reportsAccount` preference through `Store.focusAccount` / `setFocusAccount`. A removed account means «Усі рахунки»; an unchanged value writes nothing.
+  - both are remembered between launches (L2). The QA reset clears the month, so UI tests start on the current month.
+- Reports: the month and the account are the shared ones. «Поточний період» and «Повернутися до поточного періоду» set the current month. The annual view still steps by year.
+- Category limits («Ліміти категорій»): the shared month.
+- Operations (O3):
+  - the account filter is the shared account; a line «Рахунок: …» (`qa.operations.sharedAccount`) says which account filters the list;
+  - the shared month is used only while «Обмежити період» is on: turning it on fills «Від / До» with that month; a later change of the shared month refills them; dates picked by hand stay until the shared month changes;
+  - behaviour change: «Скинути фільтри» also sets the shared account to «Усі рахунки», so Home and Reports show all accounts too.
+- Home (H1, all 8 styles):
+  - always the current month; the month capsule opens Reports on the current month;
+  - the accounts capsule is now a menu: «Усі рахунки» or one account, plus «Відкрити рахунки». It changes the account for Home, Operations and Reports;
+  - with one account: the hero shows that account's figure (balance or own funds) with its own privacy; «Витрати / Доходи» with % and «На день» are counted as in Reports for that account and are hidden when the block, all amounts or the account itself are hidden; «Операцій» counts that account's operations, as listed by Operations; the forecast (hero line and fact) is left out because it is for all accounts;
+  - payments, budget, the account stack and the feed stay for all accounts.
+- Not synced on purpose: the payment calendar (its account filter has «Не визначено» and its own month view), export, the old non-Studio Home and the custom dashboard.
+- New test: Tests/check-focus-month.sh (source rules + month store/resolve/clamp/bounds), added to Tests/run-regression.sh.
+- Checks run: bracket balance on every changed file; Node port of the B131/B132 source assertions (all pass); the literal greps of the new test against the sources.
+- Not run: no bash/python/Swift on this machine, so Tests/*.sh (including the new one) were not executed; no Xcode compile, no UI tests, no simulator screenshots or device checks.
+- Risk: moderate. New state on four screens and a changed accounts capsule. Needs a CI run (compile + UI tests) on a separate branch before merging.
+
+# Finami redesign 2026-12, stage 1 — home, payments, account cards, «Дизайн» page (local candidate, not pushed)
+
+Design decisions: docs/FINAMI-REDESIGN-2026-12-UK.md. Visual only; ledger, transfers, fees, refunds, schedules, schema and stored keys unchanged.
+
+- Home (all 8 Studio styles):
+  - Hero: «Власні кошти» with «Грудень: d з N днів», the forecast «→ X» (only when the plan is complete and the forecast is not hidden) and a month bar.
+    - Hero per style: Класичний card with an accent rule over the title; Orbit and Prism plain (Prism serif); Pulse soft card; Atlas gradient card.
+  - «Витрати / Доходи» tiles with % change against the same elapsed part of last month. The % shows only when the comparison matches the tile sums and the block is not hidden.
+  - Payment rows 3c (new FinamiPaymentStatusRow):
+    - date badge, name, «N з M платежів» (only when exact), segments;
+    - amount, and status with a dot (Прострочено / Сьогодні / Завтра / через N днів);
+    - hidden amounts show «••••» only in place of the amount.
+  - Filter capsules under the title: month → Reports, «Усі рахунки · N» → Accounts (`qa.studio.chip.month`, `qa.studio.chip.accounts`). The «interface · style» caption is gone; `qa.studio.blueprint.<design>` moved to the header.
+  - Finance Studio: one facts card (Доступно сьогодні or На день, Операцій, Прогноз), payments block added. The separate forecast card was removed, its value is in the hero.
+  - Скло: soft gradient background; cards at 78 % opacity unless Reduce Transparency is on.
+  - Card corners per style: 20 / 14 / 26 / 16 / 18 / 28 / 22 / 14.
+- Accounts (approved W2 + M1 + N1/N4):
+  - Home shows the accounts as a stack: strips with bank dot, name and amount; one whole card in front. A strip brings its card forward; the card opens the account. Accessibility text sizes and the «Компактний рядок» face keep the plain list.
+  - New card M1:
+    - credit: Доступно, Використано and Ліміт in a grid with a ring of the used limit; the ring steps aside when there is no room;
+    - debit and cash: balance and currency.
+  - New faces «Сяйво», «Папір» and «Авто за темою» (default: Папір in light, Сяйво in dark). Accent colours are darkened or fall back to the ink to keep 4.5:1.
+  - The same faces on Home and Accounts.
+  - Hidden amounts: «••••» on strips and in the grid; the ring draws only its track, without a percentage.
+  - Behaviour change: an empty `accountCardFace` now means «Авто» instead of the compact row, and a choice of the compact row is stored by name. Accounts that had the compact row chosen show «Авто» until it is chosen again.
+  - Legacy faces keep their look; their corner follows the style.
+- «Дизайн» page (P3):
+  - two family cards with four styles side by side (two columns at large text sizes; no horizontal scrolling, so every option stays on screen for UI tests);
+  - the chosen card with the theme switch «Світла / Темна / Авто» (`qa.design.theme`, stored in the existing `mode`);
+  - thumbnails follow the chosen theme;
+  - applying another style keeps the theme; «Відновити вигляд за дизайном» still resets it.
+  - Identifiers `qa.design.option.*`, `qa.design.apply`, `qa.design.chosen`, `qa.design.settings`, `qa.design.resetAppearance` and the screen intro are unchanged.
+- New files: Finora/FinamiRedesignParts.swift (month progress, payment count/status, status row, filter chip, month bar), Finora/FinamiWalletCards.swift (colour/contrast helpers, credit figures, limit ring, card M1, wallet stack).
+- Checks run:
+  - bracket balance on every changed file;
+  - Node port of the B131/B132 source assertions (all pass);
+  - grep replay of check-architecture-guards (inline masking rules);
+  - EOL-insensitive diff against the previous full archive.
+- Not run: no bash/python on this machine, so Tests/*.sh were not executed; no Xcode compile, no UI tests, no simulator screenshots or device checks.
+- Risk: account-card default and home layout changes. Needs a CI run (compile + UI tests) on a separate branch before merging.
+- Not in this stage: Reports (block editor, installments sheet), operation editor, delete sheet with undo, widgets, removal of screen intros, tab synchronisation, removal of unused code (waiting for the owner's choice).
+
+# Finami consistency — revision-keyed caches, one masking path, dead code, id-based UI tests (local candidate, not pushed)
+
+- New Finora/FinamiStamped.swift: a cache value remembers the data revisions it was built from and is rebuilt only when they differ. Store `didSet` now only bumps revisions (operations, accounts ledger/codes, schedules, rules, categories, privacy); the hand-written `cached… = nil` / `.removeAll()` resets are gone. Upcoming payments, rules, forecast, capture index, privacy policy, attention, insights, recurring, category history, ledger index, dashboard/activity/history/report/comparison caches use it. Results unchanged; a stale cache after a missed reset is no longer possible.
+- Amount hiding goes through the Store helpers everywhere: inline `hideAmounts == true` reads (search, reports) became `s.accountMasked`, and the inline hidden-subscription checks across homes, payments and subscriptions became `s.paymentMasked`. Three deliberate exceptions (name hiding, the toggle itself, the helper) are marked `finami-privacy-allow`.
+- New Tests/check-architecture-guards.sh (run at the end of run-regression.sh) fails on new inline masking checks, on Store caches without revisions and on manual cache resets.
+- Removed unused code with no references in app, widgets or tests: CreditAccountRow, FinamiPartnerCalculatorView, FinamiMoneyCard, FinamiDesignPreview, ForecastView. Retired home layouts and their DEBUG fixtures are kept (AGENTS B132, migration and regression tests).
+- UI tests find headings and menu rows by accessibility id instead of copy: `qa.upcoming.count` (header of «Усі платежі», now a Section header Text), `qa.smart.installments/export/rules`, `qa.export.amounts`, `qa.home.accounts.metric.count`, `qa.commitments.calculationWarning`, and the existing `qa.b139.intro.paintpalette`. Visible text is unchanged. Navigation-bar titles are still matched by title.
+- Checks run: bracket balance on every changed file, Node port of the B131/B132 source checks, grep replay of the new architecture guards (with a positive control). Not compiled with Xcode, no UI tests, simulator or device run yet; needs a CI run on a separate branch before merging.
+- Retired home layouts removed at the owner's request: FinamiReferenceHomes, FinamiFlowHomes, FinamiModuleHomes and FinamiClearHome (deleted), the Daily Limit and Wallet homes in FinamiSignatureHomes, FinamiNewHome and the parts only it used in FinamiHomeParts, and two formatters used only there (finamiShare, finamiThousands). About 139 KB of view code. FinamiSignatureHome now always shows FinamiStudioHome; a stored retired name (only possible in QA without migration, or if the migration write fails) opens the nearest Studio design, the same mapping as `adoptNewDesignIfRetired`. Raw design names, the migration table, DEBUG fixtures, widgets and the older docks, thumbnails and palettes are unchanged. The Original/Bento block dashboard (CustomDashboard) is kept: several functional UI tests run on it.
+- Tests for that removal: UI tests for the removed homes are gone (testOwnHomeDesigns, testFlowHomeDesigns, testMainTestDesign, testModuleHomeDesigns, testPaymentWithoutRateStaysOnNewHomes; 58 → 53 scenarios). testNewDesignSystem became testRetiredDesignsOpenNearestStudioHome; testWalletCardSelectionPersists became testRetiredWalletMigratesToStudioOrbit; the hidden-amounts and account-visibility tests run on Studio homes. check-build121/122/125/126/127/131/132 and `.github/finami-source-manifest.json` updated; AGENTS.md B132 records the decision. Pure core helpers that only those homes used (FinamiMonthParts, finamiHeat*, finamiDaySpending, finamiReferenceSubscriptionTotals) are kept with their compile tests.
+- Not done: moving files into feature folders (needs every test path rewritten and a CI run).
+
+# Finami optimisation — attention cache, shared date styles, smaller AutomationView (local candidate, not pushed)
+
+- Store keeps one cached index of operations that need attention and of operations that need review, rebuilt only when operations change. Home (simple and custom dashboard), Insights and the data-quality screen read it instead of filtering the whole journal on every redraw. The counts and lists are unchanged.
+- Reconciliation wizard (FinamiBalanceView): the protected-operation set, which walks the whole journal, was recomputed inside per-operation filters (O(n²)). It is now computed once per value. Account currency and credit lookups use a first-match dictionary instead of a linear search per operation. Same results.
+- Data-quality screen: «Можливі доходи» is computed once per redraw instead of twice.
+- New Finora/FinamiDateText.swift: one Ukrainian locale and four shared date styles (day, day+time, day+time+seconds, time). 59 inline Date.FormatStyle(... uk_UA) values in 24 view files now use them. The output text is identical. Ranges that test scripts extract with sed were left untouched.
+- CaptureReview moved from AutomationView.swift to its own Finora/CaptureReview.swift without changes (AutomationView 66 KB → 51 KB). Tests/check-build129.sh now looks for `compactGrid: true` in the new file. Core files compiled by tests (AutomationCore, FinamiScanCore) and FinamiScan.swift (whose content tests pin) were not split.
+- Checks run: bracket balance on every changed file, Node port of the B131/B132 source checks, and manual replay of the B117/B127/B129/B132/check-model file assertions. Not compiled with Xcode yet; needs a CI run (Quick Compile + UI tests) before release.
+# Finami redesign — account card faces, Reports overview, CI fix (candidate)
+
+- Account cards: six faces (Компактний рядок, Класична, Кольори банку, Мінімал, Візерунок, Металік), chosen for all accounts (`qa.accounts.face`) or per account (`qa.account.face`, «Як для всіх рахунків» by default). Stored as optional `AccountCardOptions.face` and `AppearancePreferences.accountCardFace`; old databases decode unchanged. Masked accounts show «••••» on every face.
+- Reports: overview with expense/income cards and % change against the same elapsed part of the previous period, three stats (per day, operations, days), spending by day with an average line (only when charts are allowed and amounts are not masked), and category change arrows. «Доходи за джерелами» is off by default and can be switched on in report settings. «Найбільші витрати» and «Регулярні й разові» were not added. Insights are cached in Store and reset when operations change.
+- Credits screen title is «Кредити», matching the More menu (fixes B130 regression assert «consistent credit title», which was also failing on main).
+- UI tests (first full run, 56/58 passed): «Усі платежі» shows «Усього: N» again, matching the home link; testAllUpcomingPaymentsAndArchive matches that header case-insensitively; testAppearanceSheetsSelectionAndPersistence expects the current gallery title «Обери свій стиль» (renamed from «Студія дизайну» in f6b19df).
+- CI: pushes run on macos-26-intel; failed steps publish their error and last log lines as annotations.
+- Ledger, transfer, privacy policy and schema semantics unchanged. iOS simulator build passed on CI; regression rerun after this fix pending. No simulator screenshots or device checks yet.
+# Finami redesign 2×4 — home and dock (candidate, on top of Build 140)
+
+- Palettes for all eight styles: Clarity (A: Класичний, Синій, Скло, Монохром; follows system theme) and Finance Studio (B: Нічний, Корал, Ліс, Бурштин; always dark). Stored style keys unchanged, no migration.
+- Home: no charts. Month flow shows income, expense and an overflow-guarded net. Класичний shows capital on an accent card. All four Finance Studio styles share one layout: centred balance, «Усі рахунки», quick actions, short facts (daily limit, next payment, forecast) and operations grouped by day with a day sum. Masking is preserved: a day sum is hidden when amounts or any of that day's operations are masked.
+- Dock: a round add button in the middle for both interfaces (`qa.concept.add`). Accounts open from the home header (`qa.studio.accounts.open`).
+- BankCore: statement-import date formatters are cached instead of six being created per row. Background polling interval is 15/30 s instead of 6/12 s; the immediate check on activation is unchanged.
+- Tests: B131 header/dock assertions and UI-test account navigation updated for the new dock.
+- Ledger, schema, import, persistence and privacy policy unchanged. Only source checks (a Node port of the relevant B131/B132 assertions), bracket balance and token contrast (≥ 4.5:1) were run. No Xcode compilation, UI tests, simulator screenshots or device checks yet.
+
 # Build 140 — adaptive interface modernization (candidate)
 
 - More: distinct compact/Clarity/Finance Studio quick-access tiles; reminders and budgets are direct links, selected design is visible. At large text sizes use a single column.

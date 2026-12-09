@@ -61,7 +61,7 @@ struct FinamiGlobalSearch: View {
                     let rows = operationResults
                     if rows.isEmpty {Text("Немає відповідних операцій").foregroundStyle(.secondary)}
                     ForEach(Array(rows.prefix(60))) { o in
-                        Button {operation=o} label: {OperationRow(o:o).environment(\.finamiMask,s.db.accounts.first(where:{$0.id==o.account})?.hideAmounts == true)}.buttonStyle(.plain)
+                        Button {operation=o} label: {OperationRow(o:o).environment(\.finamiMask,s.accountMasked(o.account))}.buttonStyle(.plain)
                     }
                     if rows.count>60 {Text("Показано 60 із \(rows.count). Уточни запит або відкрий журнал операцій.").font(.caption)}
                     }

@@ -7,7 +7,31 @@ struct FinamiDesignCategoryChart: View {
     var values: [String: Int64]
     var style: String
     var showsLegend = true
+    /// Reports A: the ring alone, smaller, for the summary card; nothing when it cannot show shares.
+    var compact = false
     @State private var selected: String?
+    /// 2026-12-09: the ring is drawn inside its square (inset by half the widest stroke), with a small gap between
+    /// segments and the total in whole hryvnias, so it no longer spills over its frame or squeezes «Всього».
+    @ViewBuilder private func ring(_ data: [Row], total: Double, side: CGFloat, line: CGFloat) -> some View {
+        let gap = data.count > 1 ? 0.004 : 0
+        ZStack {
+            Circle().stroke(Color.primary.opacity(0.08), lineWidth: line).padding(line / 2 + 2).accessibilityHidden(true)
+            ForEach(Array(data.enumerated()), id: \.element.id) { i, row in
+                let start = data.prefix(i).reduce(0) { $0 + $1.value } / total
+                let end = start + row.value / total
+                Circle().trim(from: CGFloat(start), to: CGFloat(max(start, end - gap)))
+                    .stroke(row.color, style: StrokeStyle(lineWidth: selected == row.id ? line + 4 : line, lineCap: .butt))
+                    .rotationEffect(.degrees(-90)).padding(line / 2 + 2)
+                    .opacity(selected == nil || selected == row.id ? 1 : 0.35)
+            }
+            let chosen = data.first(where: { $0.id == selected })
+            VStack(spacing: 2) {
+                Text(chosen?.id ?? "Всього").font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
+                Text(finamiShortMoney(Int64(((chosen?.value ?? total) * 100).rounded()))).font(.caption.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
+            }.multilineTextAlignment(.center).frame(width: max(0, side - 2 * line - 16))
+        }.frame(width: side, height: side)
+            .accessibilityElement(children: .ignore).accessibilityLabel("Категорії витрат")
+    }
     private static let colors: [Color] = [.purple,.blue,.teal,.orange,.pink,.indigo,.mint,.cyan]
     static func categoryColor(at index: Int) -> Color { colors[index % colors.count] }
     private var rows: [Row] { values.filter { $0.value != 0 }.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.enumerated().map { Row(id: $0.element.key, value: Double($0.element.value)/100, color: Self.categoryColor(at: $0.offset)) } }
@@ -16,16 +40,12 @@ struct FinamiDesignCategoryChart: View {
         let data = rows
         let total = data.reduce(0) { $0 + $1.value }
         let validParts = total > 0 && data.allSatisfy { $0.value >= 0 }
-        if !data.isEmpty {
+        if compact {
+            if validParts && !data.isEmpty { ring(data, total: total, side: 112, line: 12) }
+        } else if !data.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 if style == "Donut" && validParts {
-                    ZStack {
-                        ForEach(Array(data.enumerated()), id: \.element.id) { i, row in
-                            let start = data.prefix(i).reduce(0) { $0 + $1.value } / total
-                            Circle().trim(from: CGFloat(start), to: CGFloat(start + row.value/total)).stroke(row.color, lineWidth: selected == row.id ? 24 : 18).rotationEffect(.degrees(-90)).opacity(selected == nil || selected == row.id ? 1 : 0.35)
-                        }
-                        VStack { Text(data.first(where: { $0.id == selected })?.id ?? "Всього").font(.caption).lineLimit(1); Text((data.first(where: { $0.id == selected })?.value ?? total).formatted(.currency(code: "UAH").locale(Locale(identifier: "uk_UA")))).font(.caption.bold()).minimumScaleFactor(0.6) }.padding(28)
-                    }.frame(width: 155,height: 155).frame(maxWidth: .infinity)
+                    ring(data, total: total, side: 155, line: 18).frame(maxWidth: .infinity)
                 } else if style == "Treemap" && validParts {
                     GeometryReader { geo in
                         HStack(spacing: 0) {
@@ -56,54 +76,6 @@ struct FinamiDesignCategoryChart: View {
                     }
                 }
             }
-        }
-    }
-}
-struct FinamiDesignPeriodChart: View {
-    var snapshot: FinamiReportSnapshot
-    var style: String
-    var showIncome: Bool
-    var annual: Bool
-    private var unit: Calendar.Component { annual ? .month : .day }
-    private struct Row: Identifiable { let date: Date; let series: String; let value: Double; var id: String { String(date.timeIntervalSince1970)+series } }
-    private var rows: [Row] { snapshot.periods.keys.sorted().flatMap { day -> [Row] in
-        let t = snapshot.periods[day] ?? .init()
-        let expense = Row(date: day, series: "Витрати", value: Double(t.expense)/100)
-        return showIncome && style == "Income vs Expense" ? [Row(date: day, series: "Доходи", value: Double(t.income)/100), expense] : [expense]
-    } }
-    var body: some View {
-        let data = rows
-        if data.isEmpty { Text("Немає даних").font(.caption) }
-        else if style == "Heatmap" {
-            let expenses = data.filter { $0.series == "Витрати" }
-            let maxValue = max(1,expenses.map { abs($0.value) }.max() ?? 1)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible()),count: 7)) {
-                ForEach(expenses) { row in
-                    VStack { Text(row.date.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA")))).font(.caption2); Text(row.value.formatted(.number.precision(.fractionLength(0)))).font(.caption2).minimumScaleFactor(0.5) }.frame(maxWidth: .infinity,minHeight: 42).background((row.value < 0 ? Color.blue : Color.orange).opacity(max(0.06,abs(row.value)/maxValue*0.65)), in: RoundedRectangle(cornerRadius: 6))
-                }
-            }
-        } else {
-            Chart(data) { row in
-                if style == "Area Chart" {
-                    AreaMark(x: .value("Дата",row.date,unit: unit), y: .value("UAH",row.value)).foregroundStyle(by: .value("Тип",row.series)).opacity(0.5)
-                    LineMark(x: .value("Дата",row.date,unit: unit), y: .value("UAH",row.value)).foregroundStyle(by: .value("Тип",row.series))
-                } else {
-                    BarMark(x: .value("Дата",row.date,unit: unit), y: .value("UAH",row.value)).foregroundStyle(by: .value("Тип",row.series)).position(by: .value("Тип",row.series))
-                }
-            }
-            .chartXScale(domain: snapshot.interval.start...snapshot.interval.end)
-            .chartXAxis {
-                AxisMarks(values: .stride(by: unit, count: annual ? 2 : 5)) { value in
-                    AxisGridLine()
-                    AxisTick()
-                    if let date = value.as(Date.self), date < snapshot.interval.end {
-                        AxisValueLabel {
-                            Text(annual ? date.formatted(.dateTime.month(.abbreviated).locale(Locale(identifier: "uk_UA"))) : date.formatted(.dateTime.day().locale(Locale(identifier: "uk_UA"))))
-                        }
-                    }
-                }
-            }
-            .chartForegroundStyleScale(["Доходи": Color.teal,"Витрати": Color.purple]).frame(height: 190)
         }
     }
 }

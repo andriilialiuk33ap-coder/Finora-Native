@@ -138,7 +138,7 @@ struct FinamiExchangeDiaryView:View {
                                 Label(matched ? "Звірено банківські рядки: \(links.count)" : "Потрібна повторна звірка",systemImage:matched ? "checkmark.circle" : "exclamationmark.circle").font(.caption).foregroundStyle(matched ? Color.green:Color.orange)
                             }
                         }
-                        Text(r.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA")))).font(.caption).foregroundStyle(.secondary)
+                        Text(r.date.formatted(FinamiDateText.dayTime)).font(.caption).foregroundStyle(.secondary)
                     }}.buttonStyle(.plain).swipeActions {Button("Видалити",role:.destructive){deleting=r;confirmDelete=true}}
                 }
             }
@@ -213,7 +213,7 @@ private struct FinamiExchangeEditor:View {
             if receipts.isEmpty {Text("Немає доступних банківських рядків").font(.caption).foregroundStyle(.secondary)}
             ForEach(receipts) {o in
                 Toggle(isOn:Binding(get:{linked.contains(o.id)},set:{v in if v {linked.insert(o.id)}else{linked.remove(o.id)}})) {
-                    VStack(alignment:.leading){Text(s.accountName(o.kind == .transfer ? o.destination:o.account));Text(o.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA")))+" · "+s.visibleMoney(finamiExchangeReceipt(o,accounts:s.db.accounts,date:record.date) ?? 0)).font(.caption).foregroundStyle(.secondary)}
+                    VStack(alignment:.leading){Text(s.accountName(o.kind == .transfer ? o.destination:o.account));Text(o.date.formatted(FinamiDateText.dayTime)+" · "+s.visibleMoney(finamiExchangeReceipt(o,accounts:s.db.accounts,date:record.date) ?? 0)).font(.caption).foregroundStyle(.secondary)}
                 }
             }
         }
@@ -248,99 +248,6 @@ private struct FinamiExchangeEditor:View {
                 if record.kind=="sale" {receiptSection}
                 if updated==nil {Text("Перевір суми, курс, залишок USDT і суму вибраних зарахувань.").font(.caption).foregroundStyle(.orange)}
             }.finamiSaving(saving).finamiPage().navigationTitle("USDT").navigationBarTitleDisplayMode(.inline).toolbar {
-                ToolbarItem(placement:.confirmationAction){Button("Зберегти",action:save).disabled(saving || updated==nil)}
-            }.finamiEditor(draft,saving:saving){dismiss()}
-        }
-    }
-}
-
-struct FinamiPartnerCalculatorView:View {
-    @EnvironmentObject private var s:Store
-    @State private var editing:FinamiEdit<FinamiPartnerGroup>?
-    @State private var deleting:FinamiPartnerGroup?
-    @State private var confirm=false
-    private var groups:[FinamiPartnerGroup] {s.db.partnerGroups ?? []}
-    var body:some View {
-        FinamiList {
-            Section {
-                Text("Групуй договори одного кредитного партнера. Група — представлення наявних розстрочок, а не ще один борг у загальній сумі. Передоплата окремо до фактичного погашення.").font(.caption)
-                Button {editing = .new(FinamiPartnerGroup())} label:{Label("Новий спільний ліміт",systemImage:"plus.circle")}
-            }
-            ForEach(groups) {g in
-                let rows=s.db.obligations.filter{$0.kind == .installment && g.obligationIDs.contains($0.id)}
-                let position=finamiPartnerPosition(limit:g.limit,balances:rows.map(\.remaining),prepaid:g.prepaid)
-                Section(g.name) {
-                    LabeledContent("Ліміт",value:s.visibleMoney(g.limit))
-                    LabeledContent("Залишок договорів",value:position.map{s.visibleMoney($0.used)} ?? "—")
-                    LabeledContent("Доступно",value:rows.count==g.obligationIDs.count ? (position.map{s.visibleMoney($0.available)} ?? "—") : "Потрібна звірка")
-                    LabeledContent("Баланс для оплати",value:s.visibleMoney(g.prepaid))
-                    if rows.count != g.obligationIDs.count {Text("Один або кілька договорів видалено. Перевір групу.").font(.caption).foregroundStyle(.orange)}
-                    ForEach(rows) {o in LabeledContent(o.name,value:s.visibleMoney(o.remaining))}
-                    Button("Редагувати") {editing = .saved(g)}
-                    Button("Видалити групу",role:.destructive){deleting=g;confirm=true}
-                }
-            }
-        }.finamiPage().navigationTitle("Спільні кредитні ліміти").sheet(item:$editing){FinamiPartnerEditor($0)}
-         .confirmationDialog("Видалити групу? Договори залишаться.",isPresented:$confirm,titleVisibility:.visible) {
-             Button("Видалити",role:.destructive){if let deleting {s.perform(.removePartnerGroup(deleting.id,FinamiEditConflictGuard(saved:deleting)))}}
-         }
-    }
-}
-private struct FinamiPartnerEditor:View {
-    @EnvironmentObject private var s:Store
-    @Environment(\.dismiss) private var dismiss
-    @State private var group:FinamiPartnerGroup
-    @State private var limit:String
-    @State private var prepaid:String
-    @State private var selected:Set<String>
-    @State private var saving=false
-    @State private var conflicts:FinamiEditConflictGuard<FinamiPartnerGroup>
-    init(_ edit:FinamiEdit<FinamiPartnerGroup>) {
-        let group=edit.record
-        _conflicts=State(initialValue:FinamiEditConflictGuard(edit))
-        _group=State(initialValue:group)
-        _limit=State(initialValue:group.limit==0 ? "" : amountText(group.limit))
-        _prepaid=State(initialValue:amountText(group.prepaid))
-        _selected=State(initialValue:Set(group.obligationIDs))
-    }
-    private var candidates:[Obligation] {
-        let used=Set((s.db.partnerGroups ?? []).filter{$0.id != group.id}.flatMap(\.obligationIDs))
-        return s.db.obligations.filter{$0.kind == .installment && !used.contains($0.id)}
-    }
-    private var updated:FinamiPartnerGroup? {
-        guard let cap=bankMinor(limit),cap>0,let advance=bankMinor(prepaid),advance>=0 else{return nil}
-        var value=group;value.limit=cap;value.prepaid=advance;value.name=value.name.trimmingCharacters(in:.whitespacesAndNewlines)
-        value.obligationIDs=selected.intersection(Set(candidates.map(\.id))).sorted()
-        let next=(s.db.partnerGroups ?? []).filter{$0.id != group.id}+[value]
-        return finamiValidPartnerGroups(next) ? value:nil
-    }
-    private func save() {
-        guard !saving,let updated else{return}
-        saving=s.perform(.savePartnerGroup(updated,conflicts)) {saved in
-            saving=false
-            if saved {dismiss()}
-        }
-    }
-    private var draft:FinamiEditorDraft<FinamiPartnerGroup> {
-        FinamiEditorDraft(value:group,fields:[limit,prepaid,selected.sorted().joined(separator:"|")])
-    }
-    var body:some View {
-        NavigationStack {
-            FinamiForm {
-                Section("Параметри ліміту UAH") {
-                    TextField("Назва партнера",text:$group.name)
-                    FinamiField("Ліміт",text:$limit,keyboard:.decimalPad)
-                    FinamiField("Окремий баланс для оплати",text:$prepaid,keyboard:.decimalPad)
-                }
-                Section("Договори") {
-                    Text("Договір може належати лише одній групі. Нульовий поточний платіж не означає відсутність залишку боргу.").font(.caption)
-                    ForEach(candidates) {o in
-                        Toggle(isOn:Binding(get:{selected.contains(o.id)},set:{value in if value {selected.insert(o.id)} else {selected.remove(o.id)}})) {
-                            VStack(alignment:.leading){Text(o.name);Text(s.visibleMoney(o.remaining)).font(.caption).foregroundStyle(.secondary)}
-                        }
-                    }
-                }
-            }.finamiSaving(saving).finamiPage().navigationTitle("Кредитний партнер").navigationBarTitleDisplayMode(.inline).toolbar {
                 ToolbarItem(placement:.confirmationAction){Button("Зберегти",action:save).disabled(saving || updated==nil)}
             }.finamiEditor(draft,saving:saving){dismiss()}
         }

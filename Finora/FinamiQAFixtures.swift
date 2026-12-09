@@ -13,6 +13,8 @@ enum FinamiQAFixtures {
           }
           UserDefaults.standard.removeObject(forKey: "finami.wallet.selected")
           UserDefaults.standard.removeObject(forKey: FinamiExportStamp.key)
+          // C1: UI tests start on the current month.
+          UserDefaults.standard.removeObject(forKey: FinamiFocusMonth.key)
           // Only synthetic QA paths are cleared.
           try? manager.removeItem(at: FinamiScanStorage.files(for: file).folder)
           try? manager.removeItem(at: FinamiLocalSnapshots.folder(for: file))
@@ -51,11 +53,14 @@ enum FinamiQAFixtures {
                 p.designDashboard = args.contains("--finami-qa-pro") ? "analytics" : "premium"
                 p.showIncome = true; p.showExpenses = true; p.hideAmounts = false; p.noCharts = false
                 p.accountsMode = "all"; p.qualityQuickActions = args.contains("--finami-qa-action-center")
+                // 9: a hidden subscription hides operation totals, but no longer the sums of account balances.
+                if args.contains("--finami-qa-hidden-concept-subscription") { p.designHiddenSubscriptions = ["qa-concept-sub"] }
                 loaded.preferences = p
                 if FinamiDesign(rawValue: name)?.isStudio == true {
                     loaded.dashboard = DashboardItem.defaults.map { item in
                         var value = item
                         value.enabled = [.ownFunds, .accounts, .cashflow, .budget, .forecast, .categories, .obligations, .subscriptions, .recent].contains(item.kind)
+                            || (item.kind == .attention && p.qualityQuickActions == true)
                         return value
                     }
                 }

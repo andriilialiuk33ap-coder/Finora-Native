@@ -94,9 +94,9 @@ settings=r('Finora/FinamiAccountCards.swift').split('struct FinamiHomeAccountsSe
 assert settings.count('navigate: true)') == 2 and 'qa.home.accounts.settings.scroll' in settings
 assert 'selectHomeAccountTemplate(value)' in settings and 'selectHomeAccountRight(value)' in settings and '.pickerStyle(.menu)' not in settings
 ui=r('UITests/FinamiUITests.swift')
-wallet=ui.split('func testWalletCardSelectionPersists()')[1].split('func testAccountVisibilityHidesAndShowsOnHome()')[0]
-assert '--finami-qa-adopt' in wallet and wallet.count('qa.home.design.Studio Orbit') == 2 and 'qa.home.design.Bank Classic' not in wallet
-assert 'visible(selected)' in wallet and 'visible(cardSelected)' in wallet
+wallet=ui.split('func testRetiredWalletMigratesToStudioOrbit()')[1].split('func testAccountVisibilityHidesAndShowsOnHome()')[0]
+assert '--finami-qa-adopt' in wallet and wallet.count('qa.home.design.Studio Orbit') == 3 and 'qa.home.design.Bank Classic' not in wallet
+assert wallet.count('XCTAssertFalse(app.staticTexts["qa.wallet.total"].exists)') == 3
 account=ui.split('func testHomeAccountTemplateAndRightPersist()')[1].split('func testMoreReselectReturnsToRoot()')[0]
 assert 'qa.home.accounts.template.option.physical' in account and 'qa.home.accounts.right.option.count' in account and 'qa.home.accounts.right.cancel' in account and 'visible(stripe); visible(metric)' in account
 print('PASS: explicit account selection routes, cancellation, migration and persistence assertions')
@@ -135,8 +135,9 @@ print('PASS: B134 notification status and permission route')
 h = read('Finora/FinamiStudioHomes.swift')
 assert 'equalHeight: true' in h and 'fixedSize(horizontal: false, vertical: true)' in h and 'ViewThatFits(in: .horizontal)' in h
 print('PASS: B134 aligned grid and adaptive account rows')
-chart = read('Finora/FinamiDesignCharts.swift'); reports = read('Finora/FinamiReports.swift')
-assert 'annual ? .month : .day' in chart and 'AxisMarks(values: .stride' in chart and 'showsLegend: false' in reports and 'categoryColor(at:' in reports
+# 2026-12-09: the old period chart (FinamiDesignPeriodChart) was removed unused; the Reports bars choose months for a year themselves.
+reports = read('Finora/FinamiReports.swift')
+assert 'if annual { return .month }' in reports and 'showsLegend: false' in reports and 'categoryColor(at:' in reports
 print('PASS: B134 calendar axis and a single category list with matching colors')
 PYTEST
 
@@ -159,8 +160,11 @@ PYTEST
 python3 - <<'PYTEST'
 from pathlib import Path
 r=lambda p: Path(p).read_text()
-for name in ['FinamiAccountViews','FinamiOperations','FinamiReports','FinamiBudgetViews','FinamiReminderViews','FinamiUpcomingPaymentsView','FinamiObligationViews','FinamiSubscriptionViews','FinamiPlanningViews','FinamiCommitmentsView','FinamiCashFlowView','FinamiMoreView','FinamiApprovedDesignStudio','FinamiSettingsView','FinamiHealthView','AutomationView','FinamiSmart','FinamiPlanningView','FinamiUI']:
+for name in ['FinamiAccountViews','FinamiReports','FinamiBudgetViews','FinamiReminderViews','FinamiUpcomingPaymentsView','FinamiObligationViews','FinamiSubscriptionViews','FinamiPlanningViews','FinamiCommitmentsView','FinamiCashFlowView','FinamiMoreView','FinamiApprovedDesignStudio','FinamiSettingsView','FinamiHealthView','AutomationView','FinamiSmart','FinamiPlanningView','FinamiUI']:
     assert 'FinamiScreenIntro(' in r('Finora/'+name+'.swift'), name
+# 2026-12-09 · Operations A (owner-approved): the Studio page starts with the search instead of the «Журнал» card.
+ops=r('Finora/FinamiOperations.swift')
+assert 'FinamiScreenIntro(' not in ops and 'searchField' in ops and 'typeChips' in ops and 'qa.operations.inbox' in ops
 assert 'calendarMode ? searched.filter' in r('Finora/FinamiUpcomingPaymentsView.swift')
 assert 'qa.budgets.limitFilter' in r('Finora/FinamiBudgetViews.swift')
 assert 'typeSize.isAccessibilitySize' in r('Finora/FinamiReports.swift')

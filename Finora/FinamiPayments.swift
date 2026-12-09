@@ -100,7 +100,7 @@ struct FinamiPaymentDetails:View {
         if !(s.db.paidRecords ?? []).filter({$0.paymentID == payment.id}).isEmpty {
             Section("Історія оплат") {
                 ForEach((s.db.paidRecords ?? []).filter{$0.paymentID == payment.id}.sorted{$0.paidDate > $1.paidDate}) { record in
-                    VStack(alignment:.leading, spacing:4) { Text(historyAmount(record)).accessibilityIdentifier("qa.payment.history.amount." + record.id).bold(); Text(record.paidDate.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA"))) + " · " + (record.accountID.map{s.accountName($0)} ?? "Без списання")).font(.caption); if let id = record.operationID {
+                    VStack(alignment:.leading, spacing:4) { Text(historyAmount(record)).accessibilityIdentifier("qa.payment.history.amount." + record.id).bold(); Text(record.paidDate.formatted(FinamiDateText.day) + " · " + (record.accountID.map{s.accountName($0)} ?? "Без списання")).font(.caption); if let id = record.operationID {
                         if let op=s.db.operations.first(where:{$0.id == id}) { Button("Відкрити списання") { historyOperation=op } }
                         else { Text("Пов’язану операцію видалено").font(.caption).foregroundStyle(.orange) }
                     } }
@@ -108,7 +108,7 @@ struct FinamiPaymentDetails:View {
             }
         }
         Section("Нагадування") {
-            ForEach((s.db.reminders ?? []).filter{$0.linkedID==payment.id}) {r in NavigationLink {ReminderEditor(.saved(r))} label:{Label(r.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA"))),systemImage:r.enabled ? "bell.fill" : "bell.slash")}}
+            ForEach((s.db.reminders ?? []).filter{$0.linkedID==payment.id}) {r in NavigationLink {ReminderEditor(.saved(r))} label:{Label(r.date.formatted(FinamiDateText.dayTime),systemImage:r.enabled ? "bell.fill" : "bell.slash")}}
             .onDelete { offsets in let all=(s.db.reminders ?? []).filter{$0.linkedID==payment.id};s.perform(.removeReminders(offsets.map{all[$0]})) }
             NavigationLink {ReminderEditor(.new(.init(title:payment.name,date:max(Date().addingTimeInterval(3600),payment.date.addingTimeInterval(-86400)),linkedID:payment.id,hideDetails:true)))} label:{Label("Додати нагадування",systemImage:"bell.badge")}
             Text("Можна створити кілька нагадувань із власними датою та часом.").font(.caption)
@@ -211,15 +211,15 @@ struct FinamiPaymentCheckout: View {
                     ForEach(recentPayments) { record in
                         VStack(alignment:.leading,spacing:5) {
                             Label("Оплату вже записано",systemImage:"checkmark.circle.fill").foregroundStyle(.green)
-                            LabeledContent("Фактична дата",value:record.paidDate.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA"))))
+                            LabeledContent("Фактична дата",value:record.paidDate.formatted(FinamiDateText.day))
                             LabeledContent("Сума",value:displayedAmount(record.amount,currency:record.currency,account:record.accountID))
-                            LabeledContent("Період платежу",value:record.scheduledDate.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA"))))
+                            LabeledContent("Період платежу",value:record.scheduledDate.formatted(FinamiDateText.day))
                             if let id=record.operationID, let operation=s.db.operations.first(where:{$0.id == id}) {
                                 Button("Відкрити пов’язане списання") { openedOperation=operation }.accessibilityIdentifier("qa.payment.alreadyLinked")
                             } else { Text("Оплата вже є в історії графіка.").font(.caption) }
                         }
                     }
-                    Text("Наступний платіж за графіком: " + payment.date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA"))) + ". Не записуй попередню оплату повторно.").font(.caption)
+                    Text("Наступний платіж за графіком: " + payment.date.formatted(FinamiDateText.day) + ". Не записуй попередню оплату повторно.").font(.caption)
                     Button("Готово — оплату вже записано") { dismiss() }
                 }
             }
@@ -235,7 +235,7 @@ struct FinamiPaymentCheckout: View {
                     if !candidates.isEmpty {
                         Picker("Операція",selection:selection) {
                             Text("Обрати існуючу").tag("")
-                            ForEach(candidates) { o in Text((o.note.isEmpty ? "Списання" : o.note) + " · " + displayedAmount(o.sourceMinor ?? o.amount,currency:payment.currency,account:o.account) + " · " + o.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA")))).tag(o.id) }
+                            ForEach(candidates) { o in Text((o.note.isEmpty ? "Списання" : o.note) + " · " + displayedAmount(o.sourceMinor ?? o.amount,currency:payment.currency,account:o.account) + " · " + o.date.formatted(FinamiDateText.dayTime)).tag(o.id) }
                         }
                         Button("Показати вибране списання") { openedOperation=selected }.disabled(selected == nil)
                         if chosen != nil && selected == nil { Text("Вибране списання змінилося. Перевір його та обери ще раз.").font(.caption).foregroundStyle(.orange) }
@@ -247,7 +247,7 @@ struct FinamiPaymentCheckout: View {
                             Button { openedOperation=operation } label: {
                                 VStack(alignment:.leading,spacing:4) {
                                     Label(record.paymentID == payment.id ? "Уже оплачено: " + payment.name : "Пов’язано: " + paymentName(record.paymentID),systemImage:"link")
-                                    Text(operation.date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA"))) + " · " + displayedAmount(operation.sourceMinor ?? operation.amount,currency:payment.currency,account:operation.account)).font(.caption).foregroundStyle(.secondary)
+                                    Text(operation.date.formatted(FinamiDateText.day) + " · " + displayedAmount(operation.sourceMinor ?? operation.amount,currency:payment.currency,account:operation.account)).font(.caption).foregroundStyle(.secondary)
                                 }
                             }
                         }

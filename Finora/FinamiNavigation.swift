@@ -31,7 +31,7 @@ struct FinamiAccountsBalance: View {
         }.finamiHiddenAmounts($reasons)
     }
     private func metric(_ own: Bool) -> some View {
-        let hidden = s.aggregatesMasked || (own ? prefs.accountsHideOwn == true : prefs.accountsHideCredit == true)
+        let hidden = s.privacyPolicy.masksBalanceTotals || (own ? prefs.accountsHideOwn == true : prefs.accountsHideCredit == true)
         let tint: Color = own ? .green : .blue
         let key = own ? "own" : "credit"
         return VStack(alignment: .leading, spacing: studio ? 3 : 7) {
@@ -50,7 +50,7 @@ struct FinamiAccountsBalance: View {
             Button { change { $0.accountsMode = key } } label: {
                 VStack(alignment: .leading, spacing: 6) {
                     if !studio { Text(own ? "Власні кошти" : "Кредитні кошти").font(.subheadline.weight(.medium)) }
-                    Text(hidden ? "••••" : s.displayed(own ? s.totalOwnFunds : s.totalAvailableCredit)).font(.title2.bold()).monospacedDigit().minimumScaleFactor(0.6).fixedSize(horizontal: false, vertical: true)
+                    Text(hidden ? "••••" : (own ? s.allTotalsNeedRate : s.creditTotalsNeedRate) ? Store.needsRateText : s.displayed(own ? s.totalOwnFunds : s.totalAvailableCredit)).font(.title2.bold()).monospacedDigit().minimumScaleFactor(0.6).fixedSize(horizontal: false, vertical: true)
                     Text(own ? "Без кредиту" : "Доступний кредит").font(.caption).foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityIdentifier(own ? "qa.accounts.own.total" : "qa.accounts.credit.total")

@@ -3,20 +3,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/home" "$tmp/commands"
-views="Finora/FinamiHomeParts.swift Finora/FinamiFlowHomes.swift Finora/FinamiModuleHomes.swift"
-
 # Rules for the source itself. Hidden amounts must not choose a title, an order or a colour.
-if grep -nE 'FinamiBudgetFigure\(' $views | grep -v 'return FinamiBudgetFigure(dailyLimit(today))'; then
-  echo "FAIL: screens get the budget only from homeBudget, which knows about hidden amounts"; exit 1
-fi
-if grep -nE 'FinamiMonthParts\(s\.|finamiDaySpending\(s\.' $views | grep -vE 'aggregatesMasked|homeGraphics'; then
-  echo "FAIL: nothing is calculated only to be hidden"; exit 1
-fi
+# The Flow and Module homes that read the budget, month parts and payment schedule were removed with the retired designs.
 if grep -n 'metrics\.categories\.filter' Finora/FinamiConceptViews.swift Finora/FinamiCustomDashboardViews.swift | grep -vE '(hidden|masked) \? \[\]'; then
   echo "FAIL: the order of categories reveals something about hidden amounts"; exit 1
-fi
-if grep -nE 'upcomingPayments' Finora/FinamiFlowHomes.swift Finora/FinamiModuleHomes.swift; then
-  echo "FAIL: upcomingPayments has only the nearest date of every payment. Use homeSchedule"; exit 1
 fi
 # SwiftUI updates a view only for the state that its body has read. A closure that another view runs later is too late.
 loader=$(sed -n '/^struct FinamiTimelineLoader</,/^}/p' Finora/FinamiHomeParts.swift)

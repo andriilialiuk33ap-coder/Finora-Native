@@ -122,6 +122,8 @@ struct FinamiConceptDashboard: View {
     private var aggregateMasked: Bool { s.privacyPolicy.masksAggregates }
     private func masked(_ item: DashboardItem) -> Bool { aggregateMasked || item.hideAmounts == true }
     private func value(_ n: Int64, _ item: DashboardItem) -> String { masked(item) ? "••••" : s.displayed(n) }
+    /// 6: «Власні кошти» without the USD rate says so instead of counting dollars as 0.
+    private func ownValue(_ item: DashboardItem) -> String { !masked(item) && s.allTotalsNeedRate ? Store.needsRateText : value(s.totalOwnFunds, item) }
     private func toggle(_ item: DashboardItem) {
         s.changeAppearance { p in var ids = Set(p.collapsedDashboard ?? []); if !ids.insert(item.id).inserted { ids.remove(item.id) }; p.collapsedDashboard = ids.sorted() }
     }
@@ -148,7 +150,7 @@ struct FinamiConceptDashboard: View {
                 VStack(alignment: .leading, spacing: 10) {
                     header(item, "Власні кошти")
                     HStack(alignment: .center) {
-                        Text(value(s.totalOwnFunds, item)).font(.system(.largeTitle, design: .rounded).weight(.bold)).monospacedDigit().minimumScaleFactor(0.55)
+                        Text(ownValue(item)).font(.system(.largeTitle, design: .rounded).weight(.bold)).monospacedDigit().minimumScaleFactor(0.55)
                         Spacer(minLength: 4)
                         if !typeSize.isAccessibilitySize && design != .obsidianBlack { FinamiArt(icon: "wallet.pass", tint: accent, size: 48) }
                     }
@@ -164,7 +166,7 @@ struct FinamiConceptDashboard: View {
                 HStack(alignment:.top,spacing:9) {
                     VStack(alignment:.leading,spacing:8) {
                         Text("Власні кошти").font(.caption.weight(.medium))
-                        Text(value(s.totalOwnFunds,item)).font(.title2.bold()).monospacedDigit().minimumScaleFactor(0.6)
+                        Text(ownValue(item)).font(.title2.bold()).monospacedDigit().minimumScaleFactor(0.6)
                         Text("Без кредитних коштів").font(.caption2).foregroundStyle(.secondary)
                     }.modifier(FinamiConceptPanel(design:design))
                     if s.db.preferences?.showExpenses != false {
@@ -180,7 +182,7 @@ struct FinamiConceptDashboard: View {
         } else {
         VStack(alignment:.leading,spacing:12) {
             header(item,"Власні кошти")
-            Text(value(s.totalOwnFunds,item)).font(.system(.largeTitle,design:.rounded).weight(.bold)).monospacedDigit().minimumScaleFactor(0.6)
+            Text(ownValue(item)).font(.system(.largeTitle,design:.rounded).weight(.bold)).monospacedDigit().minimumScaleFactor(0.6)
             Text("Без кредитних коштів").font(.caption)
             if !typeSize.isAccessibilitySize { HStack(alignment:.top,spacing:9) { flows(item) } }
             else { VStack(alignment:.leading,spacing:8) { flows(item) } }
@@ -273,7 +275,7 @@ struct FinamiConceptDashboard: View {
             header(item, item.kind.title, compact: compact)
             if all.isEmpty { Text("Немає активних платежів").font(.caption).foregroundStyle(.secondary) }
             ForEach(rows) { payment in
-                let hide = masked(item) || (prefs.designHiddenSubscriptions ?? []).contains(payment.id)
+                let hide = masked(item) || s.paymentMasked(payment.id)
                 let loan = loans[payment.id]
                 Button { selectedPayment = payment } label: {
                     HStack(alignment: .center, spacing: 9) {

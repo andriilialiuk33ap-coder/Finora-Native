@@ -11,12 +11,9 @@ if grep -rn '"Test Main"' Finora --include='*.swift' | grep -vE '^Finora/(Finami
 fi
 # Build 126: the designs start over (check-build126.sh). The test design is not offered in the gallery any more.
 if grep -q 'row(\[\.testMain\])' Finora/FinamiApprovedDesignStudio.swift; then echo "FAIL: the test design is not offered any more"; exit 1; fi
-grep -q 'case .testMain: FinamiClearHome(items: items)' Finora/FinamiSignatureHomes.swift || { echo "FAIL: the test design has its own home"; exit 1; }
 for file in Finora/FinamiDesignPolicy.swift Finora/FinamiQAFixtures.swift FinamiWidgets/FinamiWidgets.swift; do
   grep -q '"Test Main"' "$file" || { echo "FAIL: Test Main is missing in $file"; exit 1; }
 done
-
-# Its totals are hidden together with every other total, and a bar never shows a hidden amount.
-grep -q 'private var masked: Bool { s.privacyPolicy.masksAggregates }' Finora/FinamiClearHome.swift || { echo "FAIL: the test design shows hidden totals"; exit 1; }
-grep -q 'if !masked {' Finora/FinamiClearHome.swift || { echo "FAIL: the bar of the test design shows a hidden amount"; exit 1; }
-echo "PASS: historical test design decodes, is never selectable and preserves privacy"
+# Its own home was removed; a stored "Test Main" shows the nearest Studio home (check-build126.sh).
+if [ -e Finora/FinamiClearHome.swift ]; then echo "FAIL: the retired test home is back"; exit 1; fi
+echo "PASS: historical test design decodes, is never selectable and opens a Studio home"

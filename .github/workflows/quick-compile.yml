@@ -20,8 +20,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   compile:
-    runs-on: ${{ inputs.runner || 'macos-26' }}
-    timeout-minutes: 35
+    # Pushes use Intel: macOS ARM runners were queued or cancelled for capacity in December 2026.
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -57,6 +58,28 @@ jobs:
           xcodebuild -project Finora.xcodeproj -scheme Finora -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$SIM_DEVICE" -derivedDataPath quick-build CODE_SIGNING_ALLOWED=NO build-for-testing 2>&1 | tee quick-results/build.log
           test -d quick-build/Build/Products/Debug-iphonesimulator/Finora.app/PlugIns/FinamiWidgets.appex
           /usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' quick-build/Build/Products/Debug-iphonesimulator/Finora.app/PlugIns/FinamiWidgets.appex/Info.plist | grep -Fx com.apple.widgetkit-extension
+      - name: Run financial regression and source checks (no simulator)
+        run: bash Tests/run-regression.sh 2>&1 | tee quick-results/regression.log
+      - name: Publish failure details as annotations
+        if: failure()
+        run: |
+          # Raw logs need a sign-in; annotations are readable through the public API, so a failed run can be diagnosed from them.
+          python3 - <<'PYTHON'
+          import os, re
+          root = os.environ.get('GITHUB_WORKSPACE', '') + '/'
+          def emit(title, lines):
+              text = '\n'.join(l.replace(root, '') for l in lines)[-60000:]
+              print(f"::error title={title}::" + text.replace('%', '%25').replace('\r', '').replace('\n', '%0A'))
+          for name in ('source-check', 'dependencies', 'build', 'regression'):
+              path = f'quick-results/{name}.log'
+              if not os.path.exists(path):
+                  continue
+              lines = open(path, errors='replace').read().splitlines()
+              errors = list(dict.fromkeys(l for l in lines if re.search(r'(error|fatal error): |FAIL|Assertion|Traceback|^\s*\w*Error', l)))
+              if errors:
+                  emit(f'{name} - error lines', errors[:120])
+              emit(f'{name} - last lines', lines[-80:])
+          PYTHON
       - uses: actions/upload-artifact@v6
         if: always()
         with:

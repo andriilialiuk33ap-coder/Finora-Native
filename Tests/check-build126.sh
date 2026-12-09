@@ -10,7 +10,12 @@ for name in "Grid Precision" "Ledger Compact" "Titanium Mono" "Studio Crisp" "Cr
 done
 grep -q 'row(FinamiDesign.clarity)' Finora/FinamiApprovedDesignStudio.swift && grep -q 'row(FinamiDesign.financeStudio)' Finora/FinamiApprovedDesignStudio.swift || { echo "FAIL: only new Studio series"; exit 1; }
 if grep -nE 'row\(FinamiDesign\.(structured|expressive|flow|modules|others|primary)\)' Finora/FinamiApprovedDesignStudio.swift; then exit 1; fi
-grep -q 'FinamiReferenceHome(design: design, items: items)' Finora/FinamiSignatureHomes.swift || { echo "FAIL: the new designs have their home"; exit 1; }
+# Retired homes were removed: every stored design name opens a Studio home, mapped like the migration at launch.
+grep -qF 'private var shown: FinamiDesign { design.isStudio ? design : (design.replacement ?? .ivoryLedger) }' Finora/FinamiSignatureHomes.swift \
+  && grep -qF 'FinamiStudioHome(design: shown, items: items)' Finora/FinamiSignatureHomes.swift || { echo "FAIL: a retired design must open the nearest Studio home"; exit 1; }
+for file in FinamiReferenceHomes FinamiFlowHomes FinamiModuleHomes FinamiClearHome; do
+  if [ -e "Finora/$file.swift" ]; then echo "FAIL: retired home $file is back"; exit 1; fi
+done
 grep -q 'if design.isReference { referenceDock(palette) }' Finora/FinamiFusionCrystal.swift || { echo "FAIL: the new designs have their tab bar"; exit 1; }
 
 # B132 explicitly retires all earlier user-selectable designs. Legacy QA is DEBUG-only.
@@ -18,7 +23,6 @@ grep -q 'if isStudio { return nil }' Finora/FinamiDesignSystem.swift || exit 1
 grep -q 'store.adoptNewDesignIfRetired()' Finora/Finora.swift || exit 1
 grep -qF 'arguments.contains("--finami-qa") && !arguments.contains("--finami-qa-adopt")' Finora/FinamiDesignSystem.swift || { echo "FAIL: only QA can retain retired designs"; exit 1; }
 grep -qF '#if DEBUG && targetEnvironment(simulator)' Finora/FinamiDesignSystem.swift || { echo "FAIL: QA exception must not ship"; exit 1; }
-grep -qF 'app.launchArguments = ["--finami-qa", "--finami-qa-keep-retired-design"]' UITests/FinamiUITests.swift || { echo "FAIL: wallet relaunch must retain the old layout without resetting the fixture"; exit 1; }
 # B131 splits the geometry guard from the hit-point query so off-screen lazy rows
 # never ask XCTest to resolve a hit point. Verify both parts and the appearance
 # caller's mandatory hit check, rather than the old single expression.
@@ -39,14 +43,4 @@ print('PASS: appearance geometry precedes mandatory hit check, outside navigatio
 PYTHON
 grep -qF 'p.selectStudioLayout(target, keepSimple: true)' Finora/FinamiDesignSystem.swift || exit 1
 
-# A design is only presentation: totals are hidden with every other total, bars and shares only for shown amounts.
-file=Finora/FinamiReferenceHomes.swift
-grep -q 'private var masked: Bool { s.privacyPolicy.masksAggregates }' "$file" || { echo "FAIL: the new homes show hidden totals"; exit 1; }
-grep -qE 'operationAmountsMasked' "$file" && grep -q 'paymentMasked' "$file" && grep -q 'figure.hidden' "$file" \
-  || { echo "FAIL: the new homes ignore hidden operations, payments or accounts"; exit 1; }
-if grep -nE '\.change(Appearance)?\(|db\.operations\.(append|remove)|\.save\(' "$file"; then
-  echo "FAIL: a home screen of a design never writes data"; exit 1
-fi
-# Bank Classic shows only the last four digits that Finami stores.
-if grep -nE 'cardNumber|fullNumber|pan\b' "$file"; then echo "FAIL: a card shows only its last four digits"; exit 1; fi
-echo "PASS: eight designs of the references, legacy fixtures preserved, old gallery retired, privacy unchanged"
+echo "PASS: reference design names stay readable, their homes are retired to Studio, old gallery retired"

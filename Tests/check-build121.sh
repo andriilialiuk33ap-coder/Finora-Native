@@ -4,8 +4,9 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 
 # Rules for the source itself.
-if grep -nE 'visibleMoney|displayed\(|currencyMoney|aggregateMoney' Finora/FinamiHomeParts.swift Finora/FinamiFlowHomes.swift Finora/FinamiModuleHomes.swift; then
-  echo "FAIL: these screens show totals with homeMoney, which hides them together with all other totals"; exit 1
+# The Flow and Module homes were removed; their shared parts remain in FinamiHomeParts.
+if grep -nE 'visibleMoney|displayed\(|currencyMoney|aggregateMoney' Finora/FinamiHomeParts.swift; then
+  echo "FAIL: shared home parts never show a total that ignores hidden amounts"; exit 1
 fi
 if grep -nE '(let|var) tab: Int$' Finora/FinamiTabStacks.swift | grep -v '^[0-9]*:    let tab: Int$'; then
   echo "FAIL: UIViewController already has a property with the name tab"; exit 1

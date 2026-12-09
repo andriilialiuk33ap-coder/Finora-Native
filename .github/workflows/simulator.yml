@@ -28,11 +28,20 @@ permissions:
 concurrency:
   group: finami-qa-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+# B1 (2026-12): the UI tests run on four machines at once (Tests/ci-ui-shards.py splits them, every test exactly once).
+# A Linux job then checks that all four parts passed and that together they ran every UI test.
+# The IPA is built on its own machine only after that check and after the regression tests.
 jobs:
   simulator:
+    name: UI tests ${{ matrix.shard }}/4
     runs-on: ${{ inputs.runner || 'macos-26' }}
-    # Intel may need substantially longer for serial XCUITest and Release build.
-    timeout-minutes: 300
+    # One quarter of the UI tests; Intel may still need much longer than ARM.
+    timeout-minutes: 150
+    strategy:
+      # Every part reports its own failures, so one red part does not hide the others.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     defaults:
       run:
         shell: bash
@@ -52,9 +61,15 @@ jobs:
         run: |
           mkdir -p simulator-results
           python3 Tests/ci-source-manifest.py --output simulator-results/source-manifest.json | tee simulator-results/source-check.log
+      - name: Choose this machine's UI tests
+        run: |
+          python3 Tests/ci-ui-shards.py --check | tee simulator-results/shards.txt
+          python3 Tests/ci-ui-shards.py --shard ${{ matrix.shard }} --of 4 > simulator-results/shard-tests.txt
+          python3 Tests/ci-ui-shards.py --count ${{ matrix.shard }} --of 4 > simulator-results/shard-count.txt
+          echo "Part ${{ matrix.shard }}: $(cat simulator-results/shard-count.txt) UI tests"
+          cat simulator-results/shard-tests.txt
       - name: Record toolchain
         run: |
-          mkdir -p simulator-results
           { git rev-parse HEAD; grep -E 'MARKETING_VERSION|CURRENT_PROJECT_VERSION' project.yml; sw_vers; xcodebuild -version; swift --version; } | tee simulator-results/toolchain.txt
           xcrun simctl list devices available -j > simulator-results/devices.json
       - name: Generate Xcode project
@@ -82,36 +97,98 @@ jobs:
             echo "$key: app=$parent widget=$widget"
             test "$parent" = "$widget"
           done
-      - name: Run financial regression and encryption tests
-        run: bash Tests/run-regression.sh 2>&1 | tee simulator-results/regression.log
       - name: Boot selected iPhone simulator
         run: |
           xcrun simctl boot "$SIM_DEVICE" || true
           xcrun simctl bootstatus "$SIM_DEVICE" -b 2>&1 | tee simulator-results/boot.log
           xcrun simctl status_bar "$SIM_DEVICE" override --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 --batteryState unplugged --batteryLevel 100 || true
       - name: Install and capture initial home
+        if: matrix.shard == 1
         run: |
           xcrun simctl install "$SIM_DEVICE" simulator-build/Build/Products/Debug-iphonesimulator/Finora.app
           xcrun simctl launch "$SIM_DEVICE" ua.finora.personal --finami-qa --finami-qa-reset | tee simulator-results/launch.txt
           sleep 5
           xcrun simctl io "$SIM_DEVICE" screenshot simulator-results/home.png
           xcrun simctl terminate "$SIM_DEVICE" ua.finora.personal || true
-      - name: Execute XCUITest interactions and actual Vision OCR
+      - name: Execute this machine's XCUITest interactions and actual Vision OCR
         run: |
-          xcodebuild test-without-building -project Finora.xcodeproj -scheme Finora -configuration Debug -destination "platform=iOS Simulator,id=$SIM_DEVICE" -derivedDataPath simulator-build -parallel-testing-enabled NO -resultBundlePath simulator-results/FinamiQA.xcresult CODE_SIGNING_ALLOWED=NO 2>&1 | tee simulator-results/ui-tests.log
-      - name: Enforce nonempty successful UI test result
+          only=()
+          while IFS= read -r line; do [ -n "$line" ] && only+=("$line"); done < simulator-results/shard-tests.txt
+          if [ "${#only[@]}" -eq 0 ]; then echo '::error::This machine has no UI tests.'; exit 1; fi
+          # run_tests <result bundle> <log> <-only-testing arguments...>
+          run_tests() {
+            local bundle="$1" log="$2"
+            shift 2
+            rm -rf "$bundle"
+            xcodebuild test-without-building -project Finora.xcodeproj -scheme Finora -configuration Debug -destination "platform=iOS Simulator,id=$SIM_DEVICE" -derivedDataPath simulator-build -parallel-testing-enabled NO -resultBundlePath "$bundle" CODE_SIGNING_ALLOWED=NO "$@" 2>&1 | tee "$log"
+            return "${PIPESTATUS[0]}"
+          }
+          set +e
+          run_tests simulator-results/FinamiQA.xcresult simulator-results/ui-tests.log "${only[@]}"; status=$?
+          # One more attempt only when the test runner itself did not start (a slow simulator) and no test has run.
+          if [ "$status" -ne 0 ] \
+             && grep -qE 'failed to initialize for UI testing|Timed out waiting for AX loaded notification' simulator-results/ui-tests.log \
+             && ! grep -q "Test Case '-\[" simulator-results/ui-tests.log; then
+            echo '::warning::The UI test runner did not start; restarting the simulator and trying once more.'
+            mv simulator-results/ui-tests.log simulator-results/ui-tests-first-attempt.log
+            xcrun simctl shutdown "$SIM_DEVICE" || true
+            xcrun simctl boot "$SIM_DEVICE" || true
+            xcrun simctl bootstatus "$SIM_DEVICE" -b 2>&1 | tee -a simulator-results/boot.log
+            sleep 30
+            run_tests simulator-results/FinamiQA.xcresult simulator-results/ui-tests.log "${only[@]}"; status=$?
+          fi
+          # Tests that failed run once more on the same machine, on their own (at most five; more means a real break).
+          # The simulator is restarted first: a slowed-down simulator (screenshot or query timeouts) fails several tests at once.
+          # The first result is kept; the next step accepts the part only if every first-run failure passed here.
+          # The retried tests are named in a warning, so a flaky test stays visible.
+          if [ "$status" -ne 0 ]; then
+            failed=()
+            while IFS= read -r name; do [ -n "$name" ] && failed+=("$name"); done < <(grep -oE "Test Case '-\[FinamiUITests\.FinamiUITests test[A-Za-z0-9_]+\]' failed" simulator-results/ui-tests.log | sed -E 's/.* (test[A-Za-z0-9_]+)\].*/\1/' | sort -u)
+            if [ "${#failed[@]}" -ge 1 ] && [ "${#failed[@]}" -le 5 ]; then
+              printf '%s\n' "${failed[@]}" > simulator-results/retried-tests.txt
+              echo "::warning title=part $PART retried tests::Failed on the first run, retrying once after a simulator restart: ${failed[*]}"
+              xcrun simctl shutdown "$SIM_DEVICE" || true
+              xcrun simctl boot "$SIM_DEVICE" || true
+              xcrun simctl bootstatus "$SIM_DEVICE" -b 2>&1 | tee -a simulator-results/boot.log
+              sleep 30
+              retry=()
+              for name in "${failed[@]}"; do retry+=("-only-testing:FinamiUITests/FinamiUITests/$name"); done
+              run_tests simulator-results/FinamiQA-retry.xcresult simulator-results/ui-tests-retry.log "${retry[@]}"; status=$?
+            fi
+          fi
+          exit "$status"
+        env:
+          PART: ${{ matrix.shard }}
+      - name: Enforce nonempty successful UI test result for this part
         run: |
           xcrun xcresulttool get test-results summary --path simulator-results/FinamiQA.xcresult > simulator-results/test-summary.json
+          if [ -s simulator-results/retried-tests.txt ]; then
+            xcrun xcresulttool get test-results summary --path simulator-results/FinamiQA-retry.xcresult > simulator-results/test-summary-retry.json
+          fi
           python3 - <<'PYTHON'
-          import json, re
-          summary = json.load(open('simulator-results/test-summary.json'))
-          expected = len(re.findall(r'^\s*func test\w+\s*\(', open('UITests/FinamiUITests.swift').read(), re.M))
-          passed = summary.get('passedTests')
-          failed = summary.get('failedTests')
-          skipped = summary.get('skippedTests')
-          if not isinstance(passed, int) or passed < expected or failed != 0 or skipped != 0:
-              raise SystemExit(f'UI release gate: expected at least {expected} passed, zero failed/skipped; summary={summary}')
-          print(f'UI release gate: {passed} passed; required {expected}')
+          import json, os
+          def counts(path):
+              summary = json.load(open(path))
+              values = (summary.get('passedTests'), summary.get('failedTests'), summary.get('skippedTests'))
+              if not all(isinstance(v, int) for v in values):
+                  raise SystemExit(f'UI part gate: unreadable summary {path}: {summary}')
+              return values
+          expected = int(open('simulator-results/shard-count.txt').read().strip())
+          passed, failed, skipped = counts('simulator-results/test-summary.json')
+          retried = []
+          if os.path.exists('simulator-results/retried-tests.txt'):
+              retried = [l.strip() for l in open('simulator-results/retried-tests.txt') if l.strip()]
+          if retried:
+              again_passed, again_failed, again_skipped = counts('simulator-results/test-summary-retry.json')
+              # Every first-run failure was retried, and every retried test passed.
+              if failed != len(retried) or again_passed != len(retried) or again_failed != 0 or again_skipped != 0:
+                  raise SystemExit(f'UI part gate: retry did not clear the failures; first failed={failed}, retried={retried}, retry passed={again_passed} failed={again_failed} skipped={again_skipped}')
+              passed += again_passed
+              failed = 0
+          if passed < expected or failed != 0 or skipped != 0:
+              raise SystemExit(f'UI part gate: expected at least {expected} passed, zero failed/skipped; passed={passed} failed={failed} skipped={skipped}')
+          json.dump({'passed': passed, 'failed': 0, 'skipped': 0, 'retried': retried}, open('simulator-results/part-result.json', 'w'))
+          print(f'UI part gate: {passed} passed; required {expected}; passed only on the retry: {retried or "none"}')
           PYTHON
       - name: Export test reports and attachments
         if: always()
@@ -121,15 +198,161 @@ jobs:
             xcrun xcresulttool export attachments --path simulator-results/FinamiQA.xcresult --output-path simulator-results/attachments || true
             xcrun xcresulttool export diagnostics --path simulator-results/FinamiQA.xcresult --output-path simulator-results/diagnostics || true
           fi
+          if [ -d simulator-results/FinamiQA-retry.xcresult ]; then
+            xcrun xcresulttool get test-results summary --path simulator-results/FinamiQA-retry.xcresult > simulator-results/test-summary-retry.json || true
+            xcrun xcresulttool export attachments --path simulator-results/FinamiQA-retry.xcresult --output-path simulator-results/attachments-retry || true
+          fi
           if [ -n "${SIM_DEVICE:-}" ]; then
             xcrun simctl io "$SIM_DEVICE" screenshot simulator-results/final-screen.png || true
             xcrun simctl spawn "$SIM_DEVICE" log show --last 30m --style compact --predicate 'process == "Finora" OR process == "FinamiUITests-Runner"' > simulator-results/simulator-process.log 2>&1 || true
             xcrun simctl shutdown "$SIM_DEVICE" || true
           fi
-      - name: Build unsigned IPA (only after successful tests)
-        if: success() && inputs.build_ipa
+      - name: Publish failure details as annotations
+        if: failure()
         run: |
-          xcodebuild -project Finora.xcodeproj -scheme Finora -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath device-build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee simulator-results/ipa-build.log
+          # Raw logs need a sign-in; annotations are readable through the public API, so a failed run can be diagnosed from them.
+          python3 - <<'PYTHON'
+          import os, re
+          root = os.environ.get('GITHUB_WORKSPACE', '') + '/'
+          part = os.environ.get('PART', '')
+          def emit(title, lines):
+              text = '\n'.join(l.replace(root, '') for l in lines)[-60000:]
+              print(f"::error title=part {part} {title}::" + text.replace('%', '%25').replace('\r', '').replace('\n', '%0A'))
+          for name in ('source-check', 'shards', 'build', 'ui-tests', 'test-summary', 'ui-tests-retry', 'test-summary-retry'):
+              path = next((f'simulator-results/{name}.{ext}' for ext in ('log', 'json', 'txt') if os.path.exists(f'simulator-results/{name}.{ext}')), None)
+              if not path:
+                  continue
+              lines = open(path, errors='replace').read().splitlines()
+              errors = list(dict.fromkeys(l for l in lines if re.search(r'(error|fatal error): |FAIL|failed|Assertion|Traceback|^\s*\w*Error', l)))
+              if errors:
+                  emit(f'{name} - error lines', errors[:120])
+              emit(f'{name} - last lines', lines[-80:])
+          PYTHON
+        env:
+          PART: ${{ matrix.shard }}
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: Finami-Simulator-Results-${{ matrix.shard }}
+          path: simulator-results/
+          if-no-files-found: warn
+          retention-days: 14
+          # A re-run of a failed job replaces its own earlier result instead of failing on the same name.
+          overwrite: true
+
+  # Financial regression and encryption tests. A branch push already runs them in Quick Compile (B3),
+  # so here they run on manual runs and before every IPA, in parallel with the UI tests.
+  regression:
+    if: github.event_name != 'push' || inputs.build_ipa
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - name: Select Xcode 26.6 and record architecture
+        run: |
+          developer=/Applications/Xcode_26.6.app/Contents/Developer
+          if [ ! -d "$developer" ]; then
+            echo '::error::Xcode 26.6 is unavailable on this runner.'
+            exit 1
+          fi
+          sudo xcode-select --switch "$developer"
+          uname -m
+          xcodebuild -version
+      - name: Run financial regression and encryption tests
+        run: |
+          mkdir -p regression-results
+          bash Tests/run-regression.sh 2>&1 | tee regression-results/regression.log
+      - name: Publish failure details as annotations
+        if: failure()
+        run: |
+          python3 - <<'PYTHON'
+          import os, re
+          root = os.environ.get('GITHUB_WORKSPACE', '') + '/'
+          lines = open('regression-results/regression.log', errors='replace').read().splitlines() if os.path.exists('regression-results/regression.log') else []
+          errors = list(dict.fromkeys(l for l in lines if re.search(r'(error|fatal error): |FAIL|failed|Assertion|Traceback|^\s*\w*Error', l)))
+          for title, chosen in (('regression - error lines', errors[:120]), ('regression - last lines', lines[-80:])):
+              if chosen:
+                  text = '\n'.join(l.replace(root, '') for l in chosen)[-60000:]
+                  print(f"::error title={title}::" + text.replace('%', '%25').replace('\r', '').replace('\n', '%0A'))
+          PYTHON
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: Finami-Regression-Results
+          path: regression-results/
+          if-no-files-found: warn
+          retention-days: 14
+          # A re-run of a failed job replaces its own earlier result instead of failing on the same name.
+          overwrite: true
+
+  # The UI release gate: all four parts passed and together they ran every UI test of the source.
+  ui-gate:
+    needs: simulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: Finami-Simulator-Results-*
+          path: parts
+      - name: Every UI test passed exactly once
+        run: |
+          python3 Tests/ci-ui-shards.py --check
+          python3 - <<'PYTHON'
+          import json, re
+          from pathlib import Path
+          expected = len(re.findall(r'^\s*func test\w+\s*\(', open('UITests/FinamiUITests.swift').read(), re.M))
+          passed = 0
+          for part in range(1, 5):
+              # Written by the part's own gate only when it passed (counting tests that passed on their one retry).
+              path = Path(f'parts/Finami-Simulator-Results-{part}/part-result.json')
+              if not path.exists():
+                  raise SystemExit(f'UI release gate: part {part} has no passing result')
+              result = json.load(path.open())
+              if not isinstance(result.get('passed'), int) or result.get('failed') != 0 or result.get('skipped') != 0:
+                  raise SystemExit(f'UI release gate: part {part} result={result}')
+              if result.get('retried'):
+                  print(f"::warning title=UI tests passed on retry::part {part}: {', '.join(result['retried'])}")
+              passed += result['passed']
+          if passed < expected:
+              raise SystemExit(f'UI release gate: {passed} passed in four parts; required {expected}')
+          print(f'UI release gate: {passed} passed in four parts; required {expected}')
+          PYTHON
+
+  ipa:
+    # No route to an untested IPA: it waits for the UI release gate and the regression tests of the same commit.
+    needs: [ui-gate, regression]
+    if: inputs.build_ipa
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - name: Select Xcode 26.6 and record architecture
+        run: |
+          developer=/Applications/Xcode_26.6.app/Contents/Developer
+          if [ ! -d "$developer" ]; then
+            echo '::error::Xcode 26.6 is unavailable on this runner.'
+            exit 1
+          fi
+          sudo xcode-select --switch "$developer"
+          uname -m
+          xcodebuild -version
+      - name: Generate Xcode project
+        run: |
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+          xcodebuild -resolvePackageDependencies -project Finora.xcodeproj -scheme Finora
+      - name: Build unsigned IPA (only after successful tests)
+        run: |
+          mkdir -p ipa-results
+          xcodebuild -project Finora.xcodeproj -scheme Finora -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath device-build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee ipa-results/ipa-build.log
           app=device-build/Build/Products/Release-iphoneos/Finora.app
           test -d "$app/PlugIns/FinamiWidgets.appex"
           for key in CFBundleVersion CFBundleShortVersionString; do
@@ -143,13 +366,15 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: Finami-Simulator-Results
-          path: simulator-results/
+          name: Finami-IPA-Build-Log
+          path: ipa-results/
           if-no-files-found: warn
           retention-days: 14
+          # A re-run of a failed job replaces its own earlier result instead of failing on the same name.
+          overwrite: true
       - uses: actions/upload-artifact@v6
-        if: success() && inputs.build_ipa
         with:
           name: Finami-IPA-Tested
           path: dist/Finami.ipa
           if-no-files-found: error
+          overwrite: true

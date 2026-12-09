@@ -37,7 +37,7 @@ struct FinamiAllUpcomingPayments: View {
                 Picker("Вигляд", selection: $calendarMode) { Text("Список").tag(false); Text("За датою").tag(true) }.pickerStyle(.segmented)
                 if calendarMode { DatePicker("Дата", selection: $selectedDay, displayedComponents: .date).datePickerStyle(.graphical).environment(\.locale, Locale(identifier: "uk_UA")) }
             }
-            Section(calendarMode ? "На обрану дату: \(visible.count)" : term.isEmpty ? "Всього: \(all.count)" : "Знайдено: \(visible.count) з \(all.count)") {
+            Section {
                 if visible.isEmpty { Text(calendarMode ? "На обрану дату немає платежів у цьому списку" : term.isEmpty ? "Немає запланованих платежів" : "Нічого не знайдено").foregroundStyle(.secondary) }
                 ForEach(visible) { p in
                     Button { selected = p } label: {
@@ -45,12 +45,12 @@ struct FinamiAllUpcomingPayments: View {
                             if let data = s.db.paymentPhotos?[p.id], let image = FinamiImageCache.shared.image(data) { Image(uiImage: image).resizable().scaledToFill().frame(width: 36, height: 36).clipShape(RoundedRectangle(cornerRadius: 8)) } else { FinamiBrandTile(name: p.name, icon: p.subscription ? "repeat" : "creditcard.fill", tint: .indigo, side: 36) }
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(p.name).font(.headline)
-                                Text(p.kind + " · " + p.date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA")))).font(.caption).foregroundStyle(.secondary)
+                                Text(p.kind + " · " + p.date.formatted(FinamiDateText.day)).font(.caption).foregroundStyle(.secondary)
                                 if p.confirmedSchedule != nil { Text("За графіком банку").font(.caption).foregroundStyle(.secondary) }
                                 if p.overdue { Text("Прострочено").font(.caption).foregroundStyle(.orange) }
                             }
                             Spacer()
-                            Text(maskAmounts || (s.db.preferences?.designHiddenSubscriptions ?? []).contains(p.id) ? "••••" : s.visibleMoney(p.amount, p.currency)).monospacedDigit()
+                            Text(maskAmounts || s.paymentMasked(p.id) ? "••••" : s.visibleMoney(p.amount, p.currency)).monospacedDigit()
                             Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityIdentifier("qa.upcoming.row." + p.id)
@@ -60,11 +60,14 @@ struct FinamiAllUpcomingPayments: View {
                         }
                     }
                 }
+            } header: {
+                Text(calendarMode ? "На обрану дату: \(visible.count)" : term.isEmpty ? "Усього: \(all.count)" : "Знайдено: \(visible.count) з \(all.count)")
+                    .accessibilityIdentifier("qa.upcoming.count")
             }
             if filter == "all" || filter == "installments" { NavigationLink("Усі розстрочки, включно зі сплаченими") { Obligations(kind: .installment).environment(\.finamiMask, maskAmounts) } }
             NavigationLink("Календар платежів") { CalendarView().environment(\.finamiMask, maskAmounts) }
         }.finamiPage().navigationTitle("Усі платежі").searchable(text: $search, prompt: "Назва або тип платежу")
-        .sheet(item: $selected) { p in FinamiPaymentDetails(payment: p).environment(\.finamiMask, maskAmounts || (s.db.preferences?.designHiddenSubscriptions ?? []).contains(p.id)) }
+        .sheet(item: $selected) { p in FinamiPaymentDetails(payment: p).environment(\.finamiMask, maskAmounts || s.paymentMasked(p.id)) }
         .confirmationDialog("Видалити розстрочку з активного плану?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
             Button("Видалити в архів", role: .destructive) {
                 if let p = removing, let contract = s.db.obligations.first(where: { $0.id == p.id }) {

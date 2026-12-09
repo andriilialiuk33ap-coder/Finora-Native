@@ -60,7 +60,7 @@ struct FinamiExportView: View {
         FinamiForm {
             Section("Формат") { Picker("Файл",selection:$format) { ForEach(FinamiReportExportFormat.allCases) { Text($0.rawValue).tag($0) } } }
             Section("Період") { DatePicker("Від",selection:$start,displayedComponents:.date); DatePicker("До",selection:$end,displayedComponents:.date); if format != .calendar { Picker("Рахунок",selection:$account) { Text("Усі").tag("all"); ForEach(s.db.accounts) { Text($0.name).tag($0.id) } };Picker("Категорія",selection:$category){Text("Усі").tag("all");ForEach(Array(Set(s.db.expenseCategories+s.db.incomeCategories+s.db.availableReceiptCategories)).sorted(),id:\.self){Text($0).tag($0)}} } }
-            Section("Приватність") { Toggle("Показувати суми",isOn:$includeAmounts).disabled(s.privacyPolicy.masksAggregates); Toggle("Назви рахунків і платежів",isOn:$includeNames); if format != .calendar { Toggle("Оригінальні описи операцій",isOn:$includeNotes) }; Text("За замовчуванням суми, назви та банківські описи приховані. Експорт не є зашифрованою резервною копією.").font(.caption) }
+            Section("Приватність") { Toggle("Показувати суми",isOn:$includeAmounts).disabled(s.privacyPolicy.masksAggregates).accessibilityIdentifier("qa.export.amounts"); Toggle("Назви рахунків і платежів",isOn:$includeNames); if format != .calendar { Toggle("Оригінальні описи операцій",isOn:$includeNotes) }; Text("За замовчуванням суми, назви та банківські описи приховані. Експорт не є зашифрованою резервною копією.").font(.caption) }
             Section("Попередній перегляд") { if format != .calendar { LabeledContent("Операцій",value:String(filtered.count)) }; Text(format == .calendar ? "Заплановані платежі за вибраний період, без автоматичного додавання до календаря." : "Операції та підсумки вибраного періоду. Залишки рахунків і зобов’язань — поточні, якщо обрано всі рахунки.").font(.caption); Button("Створити файл") { make() }.disabled(busy || start > end); if busy { ProgressView() }; if !status.isEmpty { Text(status).font(.caption) } }
         }.disabled(busy).finamiPage().navigationTitle("Експорт звітів").fileExporter(isPresented:$exporting,document:document,contentType:format.type,defaultFilename:"Finami-report.\(format.ext)") { result in if case .failure(let error)=result {status=error.localizedDescription}; document=nil }
     }
@@ -112,9 +112,10 @@ struct FinamiExportView: View {
         func moneyCell(_ value: Int64) -> FinamiExportCell {
             amountsAllowed ? FinamiExportCell(minor: value) : FinamiExportCell("—")
         }
-        var accounts = [[text("Рахунок"), text("Валюта"), text("Баланс")]]
+        // 7 (2026-12-09, owner-approved): the balance as of the end of today, the same moment as the app's screens.
+        var accounts = [[text("Рахунок"), text("Валюта"), text("Баланс на сьогодні")]]
         for item in s.db.accounts {
-            accounts.append([text(accountNames[item.id] ?? "—"), text(item.code), moneyCell(s.nativeBalance(item))])
+            accounts.append([text(accountNames[item.id] ?? "—"), text(item.code), moneyCell(s.todayBalance(item))])
         }
         var obligations = [[text("Назва"), text("Тип"), text("Залишок UAH")]]
         for item in s.db.obligations {

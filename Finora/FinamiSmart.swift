@@ -33,16 +33,16 @@ struct FinamiImportHub: View {
     var body: some View {
         FinamiList {
             Section("Додати дані") {
+                NavigationLink("Банківські виписки PDF / Excel") { BankCenter() }.accessibilityIdentifier("qa.hub.statements")
                 NavigationLink("Скриншоти операцій") { FinamiScanView(initialMode: .transactions) }
-                NavigationLink("Скриншоти розстрочок") { FinamiScanView(initialMode: .installment) }
+                NavigationLink("Скриншоти розстрочок") { FinamiScanView(initialMode: .installment) }.accessibilityIdentifier("qa.smart.installments")
                 NavigationLink("Звірка залишків") { FinamiReconciliation() }
                 NavigationLink("Фото чека") { ReceiptScanView() }
-                NavigationLink("Банківські виписки") { BankCenter() }
                 Button("Голосовий запис") { voice = true }
                 NavigationLink("Автоматизація") { AutomationCenter() }
             }
-            Section("Експорт і резервні копії") { NavigationLink("PDF, Excel, CSV, календар") { FinamiExportView() }; NavigationLink("JSON та відновлення") { Settings() } }
-            Section("Якість обліку") { NavigationLink("Аудит фінансової бази") { FinamiAuditView() }; NavigationLink("Правила категоризації") { FinamiRulesView() } }
+            Section("Експорт і резервні копії") { NavigationLink("PDF, Excel, CSV, календар") { FinamiExportView() }.accessibilityIdentifier("qa.smart.export"); NavigationLink("JSON та відновлення") { Settings() } }
+            Section("Якість обліку") { NavigationLink("Аудит фінансової бази") { FinamiAuditView() }; NavigationLink("Правила категоризації") { FinamiRulesView() }.accessibilityIdentifier("qa.smart.rules") }
             Section("Відновлення") {
                 NavigationLink("Історія та скасування імпорту") { BankImportHistory() }
                 NavigationLink("Локальні попередні копії") { SnapshotView() }
@@ -70,7 +70,7 @@ struct FinamiDiagnostics: View {
     @AppStorage("finami.lastNotificationStatus") private var lastNotificationStatus = ""
     @AppStorage("finami.notificationShortcutLink") private var bankLink = ""
     @AppStorage("finami.walletShortcutLink") private var walletLink = ""
-    private func stamp(_ t: Double) -> String { t > 0 ? Date(timeIntervalSince1970: t).formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA"))) : "Ще не отримано" }
+    private func stamp(_ t: Double) -> String { t > 0 ? Date(timeIntervalSince1970: t).formatted(FinamiDateText.dayTime) : "Ще не отримано" }
     var body: some View {
         FinamiList {
             Section { NavigationLink("Перевірка стану") { FinamiHealthView() } }
@@ -205,7 +205,7 @@ struct FinamiReconciliation: View {
                     if let observation = s.db.balanceObservations?[account.id], observation.currency == account.code {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(account.name).font(.headline)
-                            Text(observation.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA")))).font(.caption)
+                            Text(observation.date.formatted(FinamiDateText.dayTime)).font(.caption)
                             LabeledContent("Доступно за даними банку", value: account.hideAmounts == true ? "••••" : s.visibleMoney(observation.available, account.code))
                             let result = finamiReconcile(account: account, operations: s.historyForAccount(account.id), observedAt: observation.date, reported: observation.available)
                             LabeledContent("Finami на час сповіщення", value: account.hideAmounts == true ? "••••" : s.visibleMoney(result.computedAtObservation, account.code))

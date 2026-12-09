@@ -259,7 +259,7 @@ struct FinamiHomeAccountCard: View {
             else { HomeAccountArt(account: a, tint: tint) }
         case .actions: quickActions(a, vertical: true)
         case .last: panel { if let o = activity.history.first { metric("Остання операція", amount(activity.signed(o), a)); Text(o.note.isEmpty ? o.category : o.note).font(.caption2).foregroundStyle(.secondary).lineLimit(2) } else { Text("Немає операцій").font(.caption).foregroundStyle(.secondary) } }
-        case .count: panel { metric("Операцій за місяць", String(activity.count)) }
+        case .count: panel { metric("Операцій за місяць", String(activity.count)).accessibilityIdentifier("qa.home.accounts.metric.count") }
         case .none: EmptyView()
         }
     }
@@ -310,7 +310,7 @@ struct FinamiHomeAccountCard: View {
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.buttonStyle(.plain)
             }
-            if fields.contains("updated") { Text("Останній запис: " + last.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "uk_UA")))).font(.caption2).foregroundStyle(.secondary) }
+            if fields.contains("updated") { Text("Останній запис: " + last.date.formatted(FinamiDateText.dayTime)).font(.caption2).foregroundStyle(.secondary) }
         } 
     }
     private func action(_ kind: Kind, _ label: String, _ icon: String, _ a: Account) -> some View {
@@ -342,6 +342,14 @@ struct FinamiHomeAccountsSettings: View {
     var body: some View {
         FinamiList {
             Section { NavigationLink { FinamiAccountVisibilityView() } label: { Label("Які рахунки показувати", systemImage: "eye") }.accessibilityIdentifier("qa.home.accounts.visibility") }
+            Section {
+                // Redesign 2026-12: nothing stored means «Авто»; every choice, the compact row included, is stored by name.
+                Picker("Вигляд картки", selection: Binding(get: { FinamiCardFace(rawValue: s.db.preferences?.accountCardFace ?? "") ?? .auto }, set: { face in
+                    s.changeAppearance { $0.accountCardFace = face == .auto ? nil : face.rawValue }
+                })) {
+                    ForEach(FinamiCardFace.allCases) { face in FinamiCardFaceSample(face: face, account: accounts.first).tag(face) }
+                }.pickerStyle(.inline).labelsHidden().accessibilityIdentifier("qa.accounts.face")
+            } header: { Text("Вигляд картки") } footer: { Text("Діє на головній і в рахунках. Прихована сума показується як ••••. Окремий рахунок може мати свій вигляд.") }
             Section("Загальний стиль") {
                 FinamiComponentStylePicker(component: "accounts", title: "Design 3.0")
                 FinamiOperationSelection(title: "Шаблон рахунку", identifier: "qa.home.accounts.template",
@@ -374,7 +382,7 @@ struct FinamiHomeAccountsSettings: View {
                     var p = d.preferences ?? .init()
                     for i in d.accounts.indices {
                         var options = d.accounts[i].cardOptions ?? .init()
-                        options.style = nil; options.right = nil
+                        options.style = nil; options.right = nil; options.face = nil
                         d.accounts[i].cardOptions = options
                         p.setDesignAccountStyle(nil, for: d.accounts[i].id)
                     }
@@ -428,6 +436,10 @@ struct FinamiHomeAccountSettings: View {
                     Toggle("Приховати суми", isOn: Binding(get: { account?.hideAmounts == true }, set: { v in s.change { d in if let i = d.accounts.firstIndex(where: { $0.id == accountID }) { d.accounts[i].hideAmounts = v } } }))
                 }
                 Section("Дизайн") {
+                    Picker(selection: Binding(get: { options.face ?? "" }, set: { value in update { $0.face = value.isEmpty ? nil : value } })) {
+                        Text("Як для всіх рахунків").tag("")
+                        ForEach(FinamiCardFace.allCases) { face in FinamiCardFaceSample(face: face, account: a).tag(face.rawValue) }
+                    } label: { Text("Вигляд картки") }.pickerStyle(.navigationLink).accessibilityIdentifier("qa.account.face")
                     FinamiComponentStylePicker(component: "accounts", title: "Design 3.0", accountID: a.id)
                     Picker("Шаблон", selection: Binding(get: { options.style ?? "" }, set: { value in
                         update { $0.style = value.isEmpty ? nil : value }
@@ -453,7 +465,7 @@ struct FinamiHomeAccountSettings: View {
                     Toggle("Використовувати загальні показники", isOn: Binding(get: { options.fields == nil }, set: { v in update { $0.fields = v ? nil : (s.db.preferences?.homeAccountFields ?? HomeAccountField.defaults) } }))
                     if options.fields != nil { ForEach(HomeAccountField.allCases) { f in Toggle(f.title, isOn: field(f)) } }
                 }
-                Section { Button("Скинути індивідуальний дизайн") { update { $0.style = nil; $0.right = nil; $0.fields = nil; $0.accent = nil }; s.changeAppearance { $0.setDesignAccountStyle(nil, for: accountID) } } }
+                Section { Button("Скинути індивідуальний дизайн") { update { $0.style = nil; $0.right = nil; $0.fields = nil; $0.accent = nil; $0.face = nil }; s.changeAppearance { $0.setDesignAccountStyle(nil, for: accountID) } } }
             } else { Text("Рахунок не знайдено") }
         }.finamiPage().navigationTitle(account?.name ?? "Оформлення рахунку")
             .toolbar { if closeButton { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } } }

@@ -7,10 +7,15 @@ struct FinamiAuditView: View {
     @State private var selectedPair: FinamiAuditIssue?
     @State private var oldPayment: FinamiPaidRecord?
     private var issues:[FinamiAuditIssue] { finamiAuditIssues(operations:s.db.operations,accounts:s.db.accounts,records:s.db.paidRecords ?? []) }
-    private var incomes:[Operation] { s.db.operations.filter { o in o.kind == .unclassifiedCredit && bankKind(signed:o.amount,note:o.note,mcc:o.bankMCC,operationType:o.bankType,creditAccount:s.db.accounts.first(where:{$0.id==o.account})?.isCredit ?? false) == "income" } }
+    private var incomes:[Operation] {
+        // First account with an id wins, as with accounts.first(where:).
+        let credit = Dictionary(s.db.accounts.map { ($0.id, $0.isCredit) }, uniquingKeysWith: { first, _ in first })
+        return s.db.operations.filter { o in o.kind == .unclassifiedCredit && bankKind(signed:o.amount,note:o.note,mcc:o.bankMCC,operationType:o.bankType,creditAccount:credit[o.account] ?? false) == "income" }
+    }
     var body: some View {
         let currentIssues = issues
-        let reviewIDs = s.db.operations.filter { $0.requiresReview }.map(\.id)
+        let currentIncomes = incomes
+        let reviewIDs = s.reviewOperationIDs
         FinamiList {
             Section("Стан бази") {
                 LabeledContent("Операцій",value:String(s.db.operations.count))
@@ -30,7 +35,7 @@ struct FinamiAuditView: View {
                 if currentIssues.isEmpty {Text("Суперечностей за цими правилами не знайдено")}
                 ForEach(currentIssues) { issue in issueRow(issue) }
             }
-            if !incomes.isEmpty { incomeSection }
+            if !currentIncomes.isEmpty { incomeSection(currentIncomes) }
             Section("Можливі старі оплати") { ForEach(s.db.obligations.filter{$0.kind == .installment}) { o in historicalRow(o) } }
         }.finamiPage().navigationTitle("Якість фінансових даних").sheet(item:$operation){OpEditor(.saved($0))}
         .confirmationDialog("Підтвердити, що всі запропоновані зарахування є доходами?",isPresented:$confirmIncome){Button("Підтвердити"){applyIncome()}}
@@ -53,7 +58,7 @@ struct FinamiAuditView: View {
             if transfer(issue) != nil { Button("Підтвердити внутрішній переказ"){selectedPair=issue}.buttonStyle(.borderless) }
         }
     }
-    private var incomeSection:some View { Section("Можливі доходи") {
+    private func incomeSection(_ incomes:[Operation])->some View { Section("Можливі доходи") {
         Text("Явні ознаки зарплати, винагороди або кешбеку. Зміна типу не змінює залишок рахунку.").font(.caption)
         ForEach(incomes){o in Button {operation=o} label:{VStack(alignment:.leading){Text(o.note);Text(auditAmount(o)).font(.caption)}}}
         Button("Підтвердити всі як доходи"){confirmIncome=true}
@@ -64,7 +69,7 @@ struct FinamiAuditView: View {
             Text("Збіг суми або маски договору не доводить оплату. Якщо вона вже врахована в залишку, додай тільки до історії. Якщо ще не врахована, відкрий операцію та зв’яжи її з поточним платежем.").font(.caption)
             ForEach(candidates.prefix(20)) { o in
                 VStack(alignment:.leading,spacing:6) {
-                    Text(s.accountName(o.account)+" · "+o.date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA"))));Text(auditAmount(o)).font(.caption)
+                    Text(s.accountName(o.account)+" · "+o.date.formatted(FinamiDateText.day));Text(auditAmount(o)).font(.caption)
                     Button("Вже враховано в залишку"){oldPayment=finamiHistoricalPaymentRecord(obligation:obligation,operation:o,accounts:s.db.accounts,records:s.db.paidRecords ?? [])}.buttonStyle(.borderless)
                     Button("Відкрити операцію"){operation=o}.buttonStyle(.borderless)
                 }

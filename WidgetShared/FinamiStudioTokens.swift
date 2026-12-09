@@ -16,24 +16,25 @@ struct FinamiStudioTokens: Equatable {
     static let clarity = ["Ivory Ledger", "Nordic Slate", "Metro Glass", "Ink Balance"]
     static let finance = ["Studio Orbit", "Studio Pulse", "Studio Atlas", "Studio Prism"]
     static func resolve(_ name: String, dark: Bool) -> Self? {
-        // Separate foreground and filled-control inks guarantee contrast in both schemes.
+        // Separate foreground and filled-control inks guarantee contrast in both schemes (≥ 4.5:1, Tests/check-build131.sh).
+        // Interface A «Рідний iOS» uses the four Clarity keys, interface B «Необанк» the four Studio keys.
         switch name {
-        case "Ivory Ledger":
-            return dark ? .init(background:0x211D18,surface:0x312B23,ink:0xFFF9EF,muted:0xC9BBA8,line:0x493E31,track:0x493E31,accent:0xE0B878,onAccent:0x211D18,soft:0x483824,onSoft:0xF4D8A7) : .init(background:0xF6F2EC,surface:0xFFFCF8,ink:0x29231D,muted:0x685D50,line:0xE6DED3,track:0xE8E0D5,accent:0x805A25,onAccent:0xFFFFFF,soft:0xEEE2CF,onSoft:0x674719)
-        case "Nordic Slate":
-            return dark ? .init(background:0x111C28,surface:0x1E2B3A,ink:0xF0F5FA,muted:0xB2C0CE,line:0x35465B,track:0x35465B,accent:0x9BC5F1,onAccent:0x111C28,soft:0x293F58,onSoft:0xC8E2FF) : .init(background:0xEDF2F7,surface:0xFFFFFF,ink:0x233548,muted:0x526579,line:0xD8E2EC,track:0xD8E2EC,accent:0x365E88,onAccent:0xFFFFFF,soft:0xDFEAF5,onSoft:0x284B70)
-        case "Metro Glass":
-            return dark ? .init(background:0x16192E,surface:0x232943,ink:0xF3F5FF,muted:0xBAC3DF,line:0x3A4266,track:0x3A4266,accent:0xB6B9FF,onAccent:0x16192E,soft:0x393B68,onSoft:0xD8D9FF) : .init(background:0xE9EDFB,surface:0xF9FAFF,ink:0x273357,muted:0x555F80,line:0xD9DFF1,track:0xD9DFF1,accent:0x5251A3,onAccent:0xFFFFFF,soft:0xE3E5FA,onSoft:0x3E4089)
-        case "Ink Balance":
-            return dark ? .init(background:0x101114,surface:0x1D1F24,ink:0xF5F5F6,muted:0xB7BBC4,line:0x33363C,track:0x33363C,accent:0xDBDEE5,onAccent:0x101114,soft:0x303238,onSoft:0xE5E7EB) : .init(background:0xF3F3F4,surface:0xFFFFFF,ink:0x191A1D,muted:0x5B5F67,line:0xDFE0E3,track:0xDFE0E3,accent:0x373A40,onAccent:0xFFFFFF,soft:0xE7E8EA,onSoft:0x303238)
-        case "Studio Orbit":
-            return dark ? .init(background:0x091626,surface:0x142942,ink:0xF3F8FF,muted:0xB3C8DF,line:0x294560,track:0x294560,accent:0x27E2F3,onAccent:0x092231,soft:0x1B3B55,onSoft:0xBCF5FF) : .init(background:0xEAF4F9,surface:0xFFFFFF,ink:0x152F45,muted:0x486278,line:0xD1E3EC,track:0xD1E3EC,accent:0x006A80,onAccent:0xFFFFFF,soft:0xD6EEF3,onSoft:0x174C60)
-        case "Studio Pulse":
-            return dark ? .init(background:0x281724,surface:0x3C2637,ink:0xFFF3F7,muted:0xD9B9C9,line:0x593C50,track:0x593C50,accent:0xFFA1B5,onAccent:0x351322,soft:0x613448,onSoft:0xFFE0E8) : .init(background:0xFBEEF2,surface:0xFFF9FA,ink:0x422332,muted:0x765261,line:0xECD7E0,track:0xECD7E0,accent:0xA13558,onAccent:0xFFFFFF,soft:0xF5DDE5,onSoft:0x812E4A)
-        case "Studio Atlas":
-            return dark ? .init(background:0x102821,surface:0x1A3B31,ink:0xF0FFF5,muted:0xB4D3C1,line:0x315446,track:0x315446,accent:0xA8E0BB,onAccent:0x102821,soft:0x2B5141,onSoft:0xD1F5DC) : .init(background:0xE9F3ED,surface:0xFCFFFD,ink:0x203D31,muted:0x506D60,line:0xD4E5DB,track:0xD4E5DB,accent:0x256A48,onAccent:0xFFFFFF,soft:0xD7EDE0,onSoft:0x24583F)
-        case "Studio Prism":
-            return dark ? .init(background:0x201F1D,surface:0x32302C,ink:0xFBF7F0,muted:0xD0C7B8,line:0x4B453B,track:0x4B453B,accent:0xF2C17D,onAccent:0x282013,soft:0x51432D,onSoft:0xFFE6BC) : .init(background:0xF5F1E9,surface:0xFFFDF8,ink:0x332D24,muted:0x6B6051,line:0xE7DFD1,track:0xE7DFD1,accent:0x82571E,onAccent:0xFFFFFF,soft:0xF1E3CB,onSoft:0x6B4617)
+        case "Ivory Ledger": // A · Класичний: system grey and white, indigo.
+            return dark ? .init(background:0x000000,surface:0x1C1C1E,ink:0xFFFFFF,muted:0xA8A8AE,line:0x38383A,track:0x38383A,accent:0x9E9CFF,onAccent:0x0E0B3D,soft:0x26254A,onSoft:0xC9C8FF) : .init(background:0xF2F2F7,surface:0xFFFFFF,ink:0x000000,muted:0x5E5E63,line:0xE3E3E8,track:0xE3E3E8,accent:0x4643C9,onAccent:0xFFFFFF,soft:0xE8E8FB,onSoft:0x3330A8)
+        case "Nordic Slate": // A · Синій: cool slate, system blue.
+            return dark ? .init(background:0x0A0F16,surface:0x161D27,ink:0xF2F6FA,muted:0xA4B0BD,line:0x2C3644,track:0x2C3644,accent:0x5AA9FF,onAccent:0x04182E,soft:0x17304D,onSoft:0xBBDBFF) : .init(background:0xEFF3F8,surface:0xFFFFFF,ink:0x0B1724,muted:0x56636F,line:0xDDE4EC,track:0xDDE4EC,accent:0x0A5BC4,onAccent:0xFFFFFF,soft:0xDCEAFB,onSoft:0x0A4A9E)
+        case "Metro Glass": // A · Скло: lavender, violet.
+            return dark ? .init(background:0x0F0E1C,surface:0x1D1B33,ink:0xF4F3FF,muted:0xB1AFCB,line:0x36334F,track:0x36334F,accent:0xB9A8FF,onAccent:0x1C1240,soft:0x312A5C,onSoft:0xDCD3FF) : .init(background:0xEBEBF7,surface:0xFAFAFF,ink:0x17162B,muted:0x5A5970,line:0xDCDCEE,track:0xDCDCEE,accent:0x5B44C9,onAccent:0xFFFFFF,soft:0xE6E1FA,onSoft:0x45309E)
+        case "Ink Balance": // A · Монохром: black and white only.
+            return dark ? .init(background:0x000000,surface:0x161616,ink:0xF5F5F5,muted:0xA6A6A6,line:0x2E2E2E,track:0x2E2E2E,accent:0xF2F2F2,onAccent:0x0A0A0A,soft:0x2A2A2A,onSoft:0xE6E6E6) : .init(background:0xF5F5F5,surface:0xFFFFFF,ink:0x0A0A0A,muted:0x5C5C5C,line:0xE2E2E2,track:0xE2E2E2,accent:0x111111,onAccent:0xFFFFFF,soft:0xEBEBEB,onSoft:0x262626)
+        case "Studio Orbit": // B · Нічний: near-black, mint.
+            return dark ? .init(background:0x0B0C10,surface:0x17181D,ink:0xF4F4F5,muted:0xA0A3AD,line:0x2A2B31,track:0x2A2B31,accent:0x2EE6C5,onAccent:0x00201B,soft:0x12342F,onSoft:0x9FF5E5) : .init(background:0xF1F4F7,surface:0xFFFFFF,ink:0x0C1116,muted:0x55606B,line:0xDDE3E9,track:0xDDE3E9,accent:0x00756A,onAccent:0xFFFFFF,soft:0xD5F2EE,onSoft:0x005A51)
+        case "Studio Pulse": // B · Корал: plum black, coral.
+            return dark ? .init(background:0x130B10,surface:0x22151D,ink:0xFFF0F4,muted:0xC7AAB8,line:0x3E2833,track:0x3E2833,accent:0xFF7A98,onAccent:0x2E0612,soft:0x4A1A2A,onSoft:0xFFCDD9) : .init(background:0xFFF5F6,surface:0xFFFFFF,ink:0x1F0F15,muted:0x6E5560,line:0xF1DDE3,track:0xF1DDE3,accent:0xC21E52,onAccent:0xFFFFFF,soft:0xFCDDE6,onSoft:0x9C1640)
+        case "Studio Atlas": // B · Ліс: deep green, emerald.
+            return dark ? .init(background:0x08110D,surface:0x131F19,ink:0xEEFBF3,muted:0xA2B8AB,line:0x26372E,track:0x26372E,accent:0x4BE39B,onAccent:0x002613,soft:0x153827,onSoft:0xB3F5D1) : .init(background:0xF0F6F2,surface:0xFFFFFF,ink:0x0D1A13,muted:0x506358,line:0xD9E6DE,track:0xD9E6DE,accent:0x157347,onAccent:0xFFFFFF,soft:0xD3EEDF,onSoft:0x0F5A37)
+        case "Studio Prism": // B · Бурштин: warm black, amber.
+            return dark ? .init(background:0x100E0A,surface:0x1E1A14,ink:0xFBF6EE,muted:0xB9AF9F,line:0x38322A,track:0x38322A,accent:0xFFB547,onAccent:0x2B1A00,soft:0x45331A,onSoft:0xFFDDA6) : .init(background:0xFAF6EF,surface:0xFFFFFF,ink:0x1B160E,muted:0x635A4C,line:0xEBE3D5,track:0xEBE3D5,accent:0x8A5300,onAccent:0xFFFFFF,soft:0xF6E6C9,onSoft:0x6E4300)
         default: return nil
         }
     }

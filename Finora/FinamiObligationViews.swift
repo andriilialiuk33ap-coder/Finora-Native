@@ -52,7 +52,7 @@ struct Obligations: View {
               if kind == .installment { FinamiInstallmentDesign(obligation: o) }
               else if !s.privateAmounts && !masked { ProgressView(value: finamiSafeProgressFraction(paid: o.paid, target: o.target, masked: false)) }
               Text(
-                "\(visibleMoney(o.paid)) із \(visibleMoney(o.target)) · \(o.due.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA"))))"
+                "\(visibleMoney(o.paid)) із \(visibleMoney(o.target)) · \(o.due.formatted(FinamiDateText.day))"
               ).font(.caption).foregroundStyle(.secondary)
             }
           }
@@ -204,14 +204,14 @@ struct ObligationEditor: View {
       FinamiForm {
       if let rows = o.confirmedSchedule {
         Section("Підтверджений залишок графіка") {
-          ForEach(rows) { row in LabeledContent(row.date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA"))), value: s.visibleMoney(row.amount)) }
+          ForEach(rows) { row in LabeledContent(row.date.formatted(FinamiDateText.day), value: s.visibleMoney(row.amount)) }
           Text("Для зміни фінансових параметрів спочатку вимкни графік або імпортуй оновлений договір. Історія списань не змінюється.").font(.caption)
           Button("Вимкнути підтверджений графік", role: .destructive) { o.confirmedSchedule = nil }
         }
       }
       if let rows = o.importedSchedule, !rows.isEmpty {
         Section("Графік з банківського скриншота") {
-          ForEach(rows) { row in LabeledContent(row.date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA"))), value: s.visibleMoney(row.amount)) }
+          ForEach(rows) { row in LabeledContent(row.date.formatted(FinamiDateText.day), value: s.visibleMoney(row.amount)) }
           Text("Довідкові дані імпорту; можуть застаріти після зміни договору.").font(.caption)
           Button("Видалити довідковий графік", role: .destructive) { o.importedSchedule = nil }
         }
@@ -237,7 +237,7 @@ struct ObligationEditor: View {
           }
         }
         if !(s.db.paidRecords ?? []).filter({$0.paymentID == o.id}).isEmpty {
-          Section("Історія оплат") { ForEach((s.db.paidRecords ?? []).filter{$0.paymentID==o.id}.sorted{$0.paidDate>$1.paidDate}) { record in VStack(alignment:.leading) { LabeledContent(record.paidDate.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: Locale(identifier: "uk_UA"))) + " · " + (record.accountID.map{s.accountName($0)} ?? "Без списання"),value:s.visibleMoney(record.amount,record.currency)); if s.canUndoObligationPayment(record.id) { Button("Скасувати зв’язок оплати",role:.destructive) { undoRecord=record.id }.font(.caption) } } } }
+          Section("Історія оплат") { ForEach((s.db.paidRecords ?? []).filter{$0.paymentID==o.id}.sorted{$0.paidDate>$1.paidDate}) { record in VStack(alignment:.leading) { LabeledContent(record.paidDate.formatted(FinamiDateText.day) + " · " + (record.accountID.map{s.accountName($0)} ?? "Без списання"),value:s.visibleMoney(record.amount,record.currency)); if s.canUndoObligationPayment(record.id) { Button("Скасувати зв’язок оплати",role:.destructive) { undoRecord=record.id }.font(.caption) } } } }
         }
         if o.kind == .installment, s.db.obligations.contains(where: { $0.id == o.id }) {
           Section("Оплата") { Text("Для часткової або дострокової оплати відкрий розстрочку та натисни «Сплатив з картки / рахунку».").font(.caption) }

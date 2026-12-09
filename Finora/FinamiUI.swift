@@ -42,7 +42,6 @@ enum FinamiDesign: String, CaseIterable, Identifiable {
     // «1. Structured Ledger» and «2. Expressive Flow», four designs each.
     static let structured: [Self] = [.gridPrecision, .ledgerCompact, .titaniumMono, .studioCrisp]
     static let expressive: [Self] = [.crimsonPulse, .auroraSurface, .bentoAnalytics, .bankClassic]
-    var isExpressive: Bool { Self.expressive.contains(self) }
     var isReference: Bool { Self.structured.contains(self) || Self.expressive.contains(self) }
     // Designs with their own home screen and dock.
     static let ownHomes: [Self] = [.dailyLimit, .walletStack, .testMain] + flow + modules + structured + expressive + studioDesigns
@@ -51,10 +50,15 @@ enum FinamiDesign: String, CaseIterable, Identifiable {
     var reportsInMenu: Bool { usesConceptLayout && (!hasOwnHome || isFlowHome || self == .testMain) }
     var title: String {
         switch self {
-        case .studioOrbit: return "Orbit"
-        case .studioPulse: return "Pulse"
-        case .studioAtlas: return "Atlas"
-        case .studioPrism: return "Prism"
+        // The stored keys stay; only the names people see changed with the 2 × 4 redesign.
+        case .ivoryLedger: return "Класичний"
+        case .nordicSlate: return "Синій"
+        case .metroGlass: return "Скло"
+        case .inkBalance: return "Монохром"
+        case .studioOrbit: return "Нічний"
+        case .studioPulse: return "Корал"
+        case .studioAtlas: return "Ліс"
+        case .studioPrism: return "Бурштин"
         case .testMain: return "ТЕСТ ОСНОВНИЙ"
         case .gridPrecision, .ledgerCompact, .titaniumMono, .studioCrisp, .crimsonPulse, .auroraSurface, .bentoAnalytics, .bankClassic: return rawValue
         case .horizon: return "Горизонт"
@@ -81,9 +85,6 @@ enum FinamiDesign: String, CaseIterable, Identifiable {
     // Build 126: the designs start over. The gallery offers the two variants and, in its own section, Original only.
     // Every other older design is replaced by the nearest new one (FinamiDesign.replacement).
     static let others: [Self] = []
-    static let simplicity: [Self] = [.midnightBlue,.amethyst,.warmSand,.carbonRed,.nordicWhite]
-    static let revolution: [Self] = [.blackTitanium,.digitalBank,.compactPro,.liquidGlass,.emeraldAnalytics,.whiteStudio]
-    static let featured: [Self] = [.darkClassic,.graphiteGlass,.premiumNeon,.cleanLight]
     var id: String { rawValue }
     var tint: Color {
         if let light = FinamiStudioTokens.resolve(rawValue, dark: false), let dark = FinamiStudioTokens.resolve(rawValue, dark: true) {
@@ -142,20 +143,21 @@ enum FinamiDesign: String, CaseIterable, Identifiable {
         }
     }
     var corner: CGFloat {
-        switch self { case .ivoryLedger: return 18; case .nordicSlate: return 12; case .metroGlass: return 26; case .inkBalance: return 6; case .studioOrbit: return 24; case .studioPulse: return 28; case .studioAtlas: return 16; case .studioPrism: return 10; case .pure,.cleanLight,.whiteStudio: return 16; case .canvas,.rose: return 24; case .pulse,.nord,.graphite,.compactPro: return 14; case .obsidian,.darkClassic,.blackTitanium: return 18; case .graphiteGlass,.liquidGlass: return 22; case .premiumNeon,.midnightBlue: return 20; case .warmSand,.amethyst: return 24; case .carbonRed,.nordicWhite: return 14; default: return 20 }
+        switch self { case .ivoryLedger: return 20; case .nordicSlate: return 14; case .metroGlass: return 26; case .inkBalance: return 16; case .studioOrbit: return 18; case .studioPulse: return 28; case .studioAtlas: return 22; case .studioPrism: return 14; case .pure,.cleanLight,.whiteStudio: return 16; case .canvas,.rose: return 24; case .pulse,.nord,.graphite,.compactPro: return 14; case .obsidian,.darkClassic,.blackTitanium: return 18; case .graphiteGlass,.liquidGlass: return 22; case .premiumNeon,.midnightBlue: return 20; case .warmSand,.amethyst: return 24; case .carbonRed,.nordicWhite: return 14; default: return 20 }
     }
-    var font: Font.Design { self == .ivoryLedger ? .serif : (self == .studioPulse || self == .metroGlass || self == .canvas || self == .rose || self == .warmSand ? .rounded : .default) }
-    var scheme: ColorScheme? { switch self { case .inkBalance, .studioOrbit, .studioPulse, .studioAtlas, .studioPrism: return .dark; case .ivoryLedger, .nordicSlate, .metroGlass: return .light; case .testMain, .gridPrecision, .ledgerCompact, .studioCrisp, .bentoAnalytics, .bankClassic: return nil; case .titaniumMono, .crimsonPulse, .auroraSurface: return .dark; case .mosaic,.heatMap,.levels,.nowAndLater,.graphitePro,.sapphireBlue,.obsidianBlack,.bentoFocus,.signature,.aurora,.obsidian,.graphite,.ocean,.darkClassic,.graphiteGlass,.premiumNeon,.blackTitanium,.digitalBank,.compactPro,.liquidGlass,.emeraldAnalytics,.midnightBlue,.amethyst,.carbonRed:return .dark; default:return .light } }
+    var font: Font.Design { self == .studioPulse || self == .metroGlass || self == .canvas || self == .rose || self == .warmSand ? .rounded : .default }
+    // Interface A follows the system like Apple's own apps; interface B is dark by default. Both keep both palettes.
+    var scheme: ColorScheme? { switch self { case .studioOrbit, .studioPulse, .studioAtlas, .studioPrism: return .dark; case .ivoryLedger, .nordicSlate, .metroGlass, .inkBalance: return nil; case .testMain, .gridPrecision, .ledgerCompact, .studioCrisp, .bentoAnalytics, .bankClassic: return nil; case .titaniumMono, .crimsonPulse, .auroraSurface: return .dark; case .mosaic,.heatMap,.levels,.nowAndLater,.graphitePro,.sapphireBlue,.obsidianBlack,.bentoFocus,.signature,.aurora,.obsidian,.graphite,.ocean,.darkClassic,.graphiteGlass,.premiumNeon,.blackTitanium,.digitalBank,.compactPro,.liquidGlass,.emeraldAnalytics,.midnightBlue,.amethyst,.carbonRed:return .dark; default:return .light } }
     var description: String {
         switch self {
-        case .ivoryLedger: return "Теплий мінімалізм · золотий акцент"
-        case .nordicSlate: return "Холодний білий · рахунки сіткою"
-        case .metroGlass: return "Індиго · горизонтальні картки"
-        case .inkBalance: return "Чорний · редакційний список"
-        case .studioOrbit: return "Нічний синій · капітал і прогноз"
-        case .studioPulse: return "Сливовий · контроль денних витрат"
-        case .studioAtlas: return "Смарагдовий · фінансові модулі"
-        case .studioPrism: return "Графіт · сьогодні та майбутнє"
+        case .ivoryLedger: return "Рідний iOS · сірий фон, індиго"
+        case .nordicSlate: return "Рідний iOS · холодний, синій акцент"
+        case .metroGlass: return "Рідний iOS · лаванда, картки рахунків"
+        case .inkBalance: return "Рідний iOS · чорне на білому"
+        case .studioOrbit: return "Необанк · темний, м'ятний акцент"
+        case .studioPulse: return "Необанк · сливовий, кораловий акцент"
+        case .studioAtlas: return "Необанк · глибокий зелений, смарагд"
+        case .studioPrism: return "Необанк · теплий чорний, бурштин"
         case .neoClassic: return "Кремовий · тепле золото"
         case .graphitePro: return "Графіт · металеве золото"
         case .softGlass: return "Перламутр · рожеве скло"
@@ -298,10 +300,6 @@ struct FinamiMetric: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }
-struct FinamiMoneyCard: View {
-    var title:String; var amount:String; var icon:String; var tint:Color; var subtitle:String
-    var body:some View { VStack(alignment:.leading,spacing:12) { HStack { Text(title).font(.headline); Spacer(); FinamiArt(icon:icon,tint:tint,size:56) }; Text(amount).font(.largeTitle.bold()).monospacedDigit().fixedSize(horizontal:false,vertical:true); Text(subtitle).font(.caption).foregroundStyle(.secondary) }.frame(maxWidth:.infinity,alignment:.leading).padding(20).modifier(FinamiCardStyle(tint:tint)) }
-}
 struct FinamiCreditSummary: View {
     @EnvironmentObject var s:Store
     @Environment(\.finamiMask) private var masked
@@ -315,7 +313,7 @@ struct FinamiCreditSummary: View {
         if !showLimit && !showUsed && !showAvailable { Text("Усі показники приховано").font(.caption) }
         if dashboardSize != .small { Text("Кредит не входить до власних коштів.").font(.caption).foregroundStyle(.secondary) }
     }.padding(dashboardSize == .small ? 5 : dashboardSize == .large ? 20 : 14).frame(maxWidth:.infinity,alignment:.leading).modifier(FinamiCardStyle(tint:.blue)) }
-    func metric(_ name:String,_ amount:Int64,_ color:Color)->some View { FinamiMetric(title:name,value:masked || s.aggregatesMasked ? "••••" : s.displayed(amount),tint:color).padding(dashboardSize == .small ? 5 : dashboardSize == .large ? 14 : 9).background(color.opacity(0.07),in:RoundedRectangle(cornerRadius:14)) }
+    func metric(_ name:String,_ amount:Int64,_ color:Color)->some View { FinamiMetric(title:name,value:masked || s.privacyPolicy.masksBalanceTotals ? "••••" : s.creditTotalsNeedRate ? Store.needsRateText : s.displayed(amount),tint:color).padding(dashboardSize == .small ? 5 : dashboardSize == .large ? 14 : 9).background(color.opacity(0.07),in:RoundedRectangle(cornerRadius:14)) }
 }
 struct FinamiField: View {
     var title:String; @Binding var text:String; var keyboard:UIKeyboardType
@@ -325,31 +323,6 @@ struct FinamiField: View {
 struct FinamiPrivacyNotice: View {
     @EnvironmentObject var s:Store
     var body:some View { VStack(spacing:16) { FinamiArt(icon:"eye.slash",tint:.teal,size:90); Text("Суми приховано").font(.title2.bold()); Text("Вимкни режим приватності, щоб переглянути звіти.").foregroundStyle(.secondary).multilineTextAlignment(.center); Button("Показати суми") { s.changeAppearance { p in p.hideAmounts=false } }.buttonStyle(.borderedProminent) }.padding().finamiPage().navigationTitle("Звіти") }
-}
-struct FinamiDesignPreview: View {
-    var design:FinamiDesign
-    var foreground:Color { design.scheme == .dark ? .white : Color(red:0.12,green:0.15,blue:0.19) }
-    var background:Color { design.isOriginalNext ? finamiOriginalBackground(design, scheme: design.scheme ?? .light) : design.scheme == .dark ? (design.monochrome ? Color(red:0.035,green:0.035,blue:0.045) : Color(red:0.08,green:0.10,blue:0.13)) : Color(red:0.97,green:0.97,blue:0.97) }
-    var body:some View {
-        VStack(alignment:.leading,spacing:10) {
-            HStack {Text("finami.").font(.headline);Spacer();Image(systemName:"eye").foregroundStyle(design.tint)}
-            if [.pure,.graphite,.nord,.cleanLight,.darkClassic,.blackTitanium,.compactPro,.whiteStudio].contains(design) { metric }
-            else { HStack(alignment:.center){metric;Spacer(minLength:4);FinamiArt(icon:design == .canvas || design == .rose ? "leaf.fill" : "wallet.pass.fill",tint:design.tint,size:48)} }
-            if design == .compactPro {
-                previewLine("ПУМБ кредит","Доступно");previewLine("ПУМБ дебет","Власні кошти")
-            } else if design == .digitalBank {
-                mini("Дебетова картка", "32 450 ₴", "creditcard.fill");mini("Кредитна картка", "65 000 ₴", "creditcard.fill")
-            } else if [.pulse,.nord,.graphite,.cleanLight,.darkClassic,.premiumNeon,.blackTitanium,.whiteStudio,.emeraldAnalytics,.liquidGlass].contains(design) {
-                HStack(spacing:8){ mini("Власні", "32 450 ₴", "wallet.pass.fill");mini("Кредитні", "65 000 ₴", "creditcard.fill") }
-            } else {
-                HStack{Image(systemName:"creditcard.fill").foregroundStyle(design.tint);Text("Мої рахунки");Spacer();Image(systemName:"chevron.right")}.font(.caption).padding(10).background(design.tint.opacity(0.09),in:RoundedRectangle(cornerRadius:design.corner/2))
-            }
-        }.environment(\.font,.system(.body,design:design.font)).padding(14).frame(maxWidth:.infinity,alignment:.leading).foregroundStyle(foreground)
-        .background { RoundedRectangle(cornerRadius:design.corner).fill(background);RoundedRectangle(cornerRadius:design.corner).fill(LinearGradient(colors:[design.tint.opacity(design == .pure ? 0.04 : 0.22),design.tint.opacity(0.02)],startPoint:.topLeading,endPoint:.bottomTrailing)) }
-    }
-    private func previewLine(_ name:String,_ detail:String)->some View { HStack { Image(systemName:"creditcard.fill").foregroundStyle(design.tint);VStack(alignment:.leading){Text(name).font(.subheadline);Text(detail).font(.caption2)};Spacer();Text("••••").font(.headline) }.padding(8).background(design.tint.opacity(0.08),in:RoundedRectangle(cornerRadius:8)) }
-    var metric:some View {VStack(alignment:.leading,spacing:4){Text("Власні кошти").font(.caption);Text("32 450 ₴").font(.title2.bold()).monospacedDigit();Text("Без кредитного ліміту").font(.caption2).foregroundStyle(foreground.opacity(0.75))}.frame(maxWidth:.infinity,alignment:.leading)}
-    func mini(_ title:String,_ value:String,_ icon:String)->some View { VStack(alignment:.leading,spacing:4){Image(systemName:icon).foregroundStyle(design.tint);Text(title).font(.caption2);Text(value).font(.caption.weight(.semibold)).minimumScaleFactor(0.7)}.frame(maxWidth:.infinity,alignment:.leading).padding(8).background(design.tint.opacity(0.12),in:RoundedRectangle(cornerRadius:design.corner/2)) }
 }
 
 struct FinamiHelp:View {

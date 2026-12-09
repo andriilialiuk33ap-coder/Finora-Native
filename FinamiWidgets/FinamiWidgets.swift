@@ -84,8 +84,9 @@ private struct FinamiWidgetView: View {
             Spacer(minLength: 2)
             Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             if kind == "balance", let snapshot = entry.summary {
-                Text(money(snapshot.ownUAH,"UAH")).font(.title2.bold()).minimumScaleFactor(0.5).lineLimit(1).privacySensitive()
-                Text("Видимі включені рахунки · UAH").font(.caption2).foregroundStyle(.secondary)
+                // 2026-12-09 · S1: the same sum as «Власні кошти» on Home, or «••••» when Home hides it.
+                Text(snapshot.ownMasked == true ? "••••" : money(snapshot.ownUAH,"UAH")).font(.title2.bold()).minimumScaleFactor(0.5).lineLimit(1).privacySensitive()
+                Text(snapshot.ownMasked == true ? "Відкрий Finami, щоб побачити суму" : "Як на головній · на сьогодні").font(.caption2).foregroundStyle(.secondary)
             } else if kind == "payments", let snapshot = entry.summary {
                 if let amount = snapshot.dueAmount, let currency = snapshot.dueCurrency, let date = snapshot.dueDate {
                     Text(money(amount,currency)).font(.title2.bold()).minimumScaleFactor(0.5).lineLimit(1).privacySensitive()

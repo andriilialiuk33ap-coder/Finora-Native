@@ -4,8 +4,10 @@ import SwiftUI
 struct FinamiDesignThumbnail: View {
     let design: FinamiDesign
     var width: CGFloat = 96
+    /// The theme chosen on the «Дизайн» page; nil keeps the design's own one.
+    var forcedScheme: ColorScheme? = nil
     private let canvas = CGSize(width: 156, height: 316)
-    private var scheme: ColorScheme { design.scheme ?? .light }
+    private var scheme: ColorScheme { forcedScheme ?? design.scheme ?? .light }
     private var ink: Color { scheme == .dark ? .white : finamiPaletteColor(0x1B1D22) }
     private var surface: Color { finamiDesignSurface(design, scheme: scheme) }
     private var preferences: AppearancePreferences {
@@ -145,10 +147,20 @@ struct FinamiDesignUndo {
     let charts: [String: String]?
 }
 
-/// A large preview of the chosen design, then the main designs. All others are in a section that can be opened.
+/// The «Світла / Темна / Авто» choice for all eight styles (T1). Stored in the existing `mode`; no new data.
+/// «За дизайном» (preset) shows as the theme the design itself uses.
+func finamiThemeChoice(_ p: AppearancePreferences, design: FinamiDesign) -> String {
+    switch p.mode {
+    case "light", "dark", "system": return p.mode
+    default: return design.scheme == .dark ? "dark" : design.scheme == .light ? "light" : "system"
+    }
+}
+
+/// P3: a card per family with its four styles side by side, then the chosen style and the theme switch.
 struct FinamiDesignGallery: View {
     @EnvironmentObject private var s: Store
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.colorScheme) private var systemScheme
     // nil until the user taps a design, so opening the screen never offers a change by itself.
     @Binding var chosen: FinamiDesign?
     @Binding var pro: Bool
@@ -180,51 +192,87 @@ struct FinamiDesignGallery: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Активний стиль: " + current.title).font(.headline).fixedSize(horizontal: false, vertical: true)
             if shown != current { Text("Обрано: " + shown.title + " · ще не застосовано").font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true) }
-            Label(shown == current ? "Використовується зараз" : shown.scheme == .dark ? "Темний" : "Світлий", systemImage: shown == current ? "checkmark.circle.fill" : shown.scheme == .dark ? "moon.stars" : "sun.max")
+            Label(shown == current ? "Використовується зараз" : shown.scheme == .dark ? "Темний" : shown.scheme == .light ? "Світлий" : "Як у системі", systemImage: shown == current ? "checkmark.circle.fill" : shown.scheme == .dark ? "moon.stars" : shown.scheme == .light ? "sun.max" : "circle.lefthalf.filled")
                 .font(.caption.weight(.medium)).foregroundStyle(.secondary)
             Text(caption(shown)).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine).accessibilityIdentifier("qa.design.chosen")
     }
+    private var preferences: AppearancePreferences { s.db.preferences ?? .init() }
+    private var theme: Binding<String> {
+        Binding(get: { finamiThemeChoice(preferences, design: shown) }, set: { value in
+            guard ["light", "dark", "system"].contains(value) else { return }
+            s.changeAppearance { $0.mode = value }
+        })
+    }
+    /// The thumbnails show the theme picked below; «За дизайном» keeps each design's own.
+    private var thumbnailScheme: ColorScheme? {
+        switch preferences.mode {
+        case "light": return .light
+        case "dark": return .dark
+        case "system": return systemScheme
+        default: return nil
+        }
+    }
+    private var themeSwitch: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Тема").font(.subheadline.weight(.semibold))
+            Picker("Тема", selection: theme) {
+                Label("Світла", systemImage: "sun.max").tag("light")
+                Label("Темна", systemImage: "moon.stars").tag("dark")
+                Label("Авто", systemImage: "circle.lefthalf.filled").tag("system")
+            }.pickerStyle(.segmented).accessibilityIdentifier("qa.design.theme")
+            Text("Діє для всіх восьми стилів. «Авто» — як у налаштуваннях iPhone.").font(.caption).foregroundStyle(.secondary)
+        }
+    }
     private func option(_ design: FinamiDesign) -> some View {
         let selected = shown == design
+        // Four 62 pt pictures with the card padding still fit a 375 pt screen inside a grouped form.
+        let width: CGFloat = typeSize >= .xxLarge ? 96 : 62
         return Button { chosen = design } label: {
-            VStack(spacing: 8) {
-                FinamiDesignThumbnail(design: design)
+            VStack(spacing: 6) {
+                FinamiDesignThumbnail(design: design, width: width, forcedScheme: thumbnailScheme)
                     .overlay(alignment: .topTrailing) {
-                        if current == design { Image(systemName: "checkmark.circle.fill").font(.title3).symbolRenderingMode(.palette).foregroundStyle(Color.white, Color.accentColor).padding(6) }
+                        if current == design { Image(systemName: "checkmark.circle.fill").font(.footnote).symbolRenderingMode(.palette).foregroundStyle(Color.white, Color.accentColor).padding(3) }
                     }
-                    .padding(4)
-                    .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(selected ? Color.accentColor : Color.clear, lineWidth: 2.5).allowsHitTesting(false) }
-                Text(design.title).font(.caption.weight(selected ? .semibold : .regular)).foregroundStyle(.primary)
-                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity)
+                    .padding(3)
+                    .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(selected ? Color.accentColor : Color.clear, lineWidth: 2).allowsHitTesting(false) }
+                Text(design.title).font(.caption2.weight(selected ? .semibold : .regular)).foregroundStyle(.primary)
+                    .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.8).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity)
             }.frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
         }.buttonStyle(.plain)
             .accessibilityLabel(design.title).accessibilityValue(current == design ? "Використовується зараз" : "")
             .accessibilityAddTraits(selected ? .isSelected : []).accessibilityIdentifier("qa.design.option." + design.rawValue)
     }
+    /// Four styles side by side and never scrolled sideways, so every option stays on screen for VoiceOver and the UI tests.
+    /// Large text gets two columns.
     private func row(_ designs: [FinamiDesign]) -> some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: typeSize >= .xxLarge ? 1 : 2), spacing: 12) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: typeSize >= .xxLarge ? 2 : 4), spacing: 12) {
             ForEach(designs) { option($0) }
         }
     }
+    private func family<Options: View>(_ title: String, _ detail: String, @ViewBuilder options: () -> Options) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+            Text(detail).font(.caption).foregroundStyle(.secondary)
+            options()
+        }
+        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    }
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 FinamiScreenIntro(title: "Обери свій стиль", detail: "Вісім дизайнів у двох напрямах. Зміна оформлення не змінює фінансові записи.", icon: "paintpalette")
-                Text("Мініатюри — схеми стандартних макетів, не скриншоти з твоїми даними. «Застосувати» відновить стандартні кольори, форму та стиль обраного дизайну. Видимість блоків і фінансові дані не змінюються.").font(.caption).foregroundStyle(.secondary)
+                Text("Мініатюри — схеми стандартних макетів, не скриншоти з твоїми даними. «Застосувати» відновить стандартні кольори, форму та стиль обраного дизайну, а обрана тема лишиться. Видимість блоків і фінансові дані не змінюються.").font(.caption).foregroundStyle(.secondary)
             }
-            information
-            VStack(alignment: .leading, spacing: 10) {
-                Text("1. Finami Clarity · Bento").font(.headline).accessibilityAddTraits(.isHeader)
-                Text("Спокійна типографіка, чіткі картки та журнал").font(.caption).foregroundStyle(.secondary)
-                row(FinamiDesign.clarity)
+            family("Finami Clarity", "Спокійний iOS: чіткі картки та журнал") { row(FinamiDesign.clarity) }
+            family("Finami Finance Studio", "Необанк: аналітика, прогноз, бюджет") { row(FinamiDesign.financeStudio) }
+            VStack(alignment: .leading, spacing: 14) {
+                information
+                themeSwitch
             }
-            VStack(alignment: .leading, spacing: 10) {
-                Text("2. Finami Finance Studio").font(.headline).accessibilityAddTraits(.isHeader)
-                Text("Аналітика, прогноз, бюджет та фінансові дії").font(.caption).foregroundStyle(.secondary)
-                row(FinamiDesign.financeStudio)
-            }
-
+            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         }.padding(.vertical, 6)
     }
 }
@@ -245,9 +293,13 @@ struct FinamiDesignApplyBar: View {
         guard design.isStudio else { return }
         let before = s.db.preferences ?? .init()
         let saved = FinamiDesignUndo(title: current.title, style: before.finamiStyleSnapshot, simpleHome: before.simpleHome, charts: before.designReportCharts)
+        let keepTheme = design != current && before.mode != "preset"
         let applied = s.changeAppearance { p in
             p.selectStudioLayout(design.rawValue)
             p.applyStudioBlueprint(design.rawValue)
+            // Redesign 2026-12 (T1): switching to another style keeps the theme picked on this page.
+            // «Відновити вигляд за дизайном» on the same style still resets it with the rest.
+            if keepTheme { p.mode = before.mode }
         }
         guard applied else { return }
         undo = FinamiDesignPolicy.activeDesigns.contains(saved.style["design"] ?? "") ? saved : nil

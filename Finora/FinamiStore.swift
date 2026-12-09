@@ -12,55 +12,61 @@ import UserNotifications
       mutationVersion &+= 1
       // Anything that is not only appearance counts as financial, so a new field can never leave an old forecast in the cache.
       if !assigningAppearanceOnly { financialRevision &+= 1 }
+      // Only revisions change here. Every cache names the revisions it was built from (FinamiStamped),
+      // so a cache added later cannot be forgotten in this list and return results for old data.
       let privacyChanged = oldValue.preferences?.hideAmounts != db.preferences?.hideAmounts || oldValue.preferences?.designHiddenSubscriptions != db.preferences?.designHiddenSubscriptions
-      if privacyChanged { cachedPrivacyPolicy = nil; historyCache.removeAll() }
+      if privacyChanged { privacyRevision &+= 1 }
       if assigningAppearanceOnly { return }
-      cachedCaptureIndex = nil
-      cachedPrivacyPolicy = nil
-      historyCache.removeAll() // payment links may change visibility
-      cachedPaymentLookup = nil
       paymentRevision &+= 1
       // An unchanged array shares its storage with the old one, so these comparisons end at once for untouched data.
       let operationsChanged = oldValue.operations != db.operations
-      if operationsChanged { cachedAttention = nil; cachedInsights = nil; cachedForecast = nil; cachedRecurring = nil; cachedCategoryHistory = nil; ledgerIndex = nil; reportCache.removeAll(); comparisonCache.removeAll(); activityCache.removeAll(); historyCache.removeAll(); dashboardMonthCache.removeAll(); dashboardMetricsCache.removeAll() }
+      if operationsChanged {
+        operationsRevision &+= 1
+        // check-61 pins this cache to FinamiBoundedCache with an explicit reset, as in its own harness.
+        dashboardMonthCache.removeAll()
+      }
       if oldValue.accounts != db.accounts { accountsChanged(from: oldValue.accounts) }
-      if oldValue.obligations != db.obligations || oldValue.subscriptions != db.subscriptions { cachedUpcoming = nil }
+      if oldValue.obligations != db.obligations || oldValue.subscriptions != db.subscriptions { scheduleRevision &+= 1 }
       let rulesChanged = oldValue.merchantRules != db.merchantRules
-      if rulesChanged { cachedRules = nil }
+      if rulesChanged { rulesRevision &+= 1 }
       if operationsChanged || rulesChanged || oldValue.expenseCategories != db.expenseCategories || oldValue.incomeCategories != db.incomeCategories
           || oldValue.hiddenExpenseCategories != db.hiddenExpenseCategories || oldValue.hiddenIncomeCategories != db.hiddenIncomeCategories { categoryRevision &+= 1 }
     }
   }
   private func accountsChanged(from old: [Account]) {
     let new = db.accounts, idsChanged = old.map(\.id) != new.map(\.id)
-    if idsChanged || old.map(\.code) != new.map(\.code) { cachedRecurring = nil }
-    if idsChanged || old.map(\.name) != new.map(\.name) || old.map(\.hideAmounts) != new.map(\.hideAmounts) { historyCache.removeAll() }
-    if idsChanged || old.map(\.reconciliationDate) != new.map(\.reconciliationDate) || old.map(\.reconciliationNet) != new.map(\.reconciliationNet) { ledgerIndex = nil }
+    if idsChanged || old.map(\.code) != new.map(\.code) { accountCodesRevision &+= 1 }
+    if idsChanged || old.map(\.reconciliationDate) != new.map(\.reconciliationDate) || old.map(\.reconciliationNet) != new.map(\.reconciliationNet) { accountLedgerRevision &+= 1 }
   }
+  // Revisions of the data behind the caches. Each one only grows.
+  /// Operations changed.
+  private var operationsRevision: UInt64 = 0
+  /// Account ids or currencies changed.
+  private var accountCodesRevision: UInt64 = 0
+  /// Account ids or reconciliation anchors changed.
+  private var accountLedgerRevision: UInt64 = 0
+  /// Obligations or subscriptions changed.
+  private var scheduleRevision: UInt64 = 0
+  /// Saved merchant rules changed.
+  private var rulesRevision: UInt64 = 0
+  /// Global hiding or hidden subscriptions changed (also as an appearance-only change).
+  private var privacyRevision: UInt64 = 0
   /// Changes only with the data behind category suggestions: operations, saved rules and available categories.
   private(set) var categoryRevision: UInt64 = 0
-  private var cachedUpcoming: [FinamiPayment]?
+  private var cachedUpcoming = FinamiStamped<[FinamiPayment]>()
   var upcomingPayments: [FinamiPayment] {
-    if let cachedUpcoming { return cachedUpcoming }
-    let value = makeUpcomingPayments()
-    cachedUpcoming = value
-    return value
+    cachedUpcoming.value(for: [scheduleRevision]) { makeUpcomingPayments() }
   }
-  private var cachedRules: FinamiMerchantRules?
+  private var cachedRules = FinamiStamped<FinamiMerchantRules>()
   var merchantRuleIndex: FinamiMerchantRules {
-    if let cachedRules { return cachedRules }
-    let value = FinamiMerchantRules(db.merchantRules ?? [:])
-    cachedRules = value
-    return value
+    let rules = db.merchantRules ?? [:]
+    return cachedRules.value(for: [rulesRevision]) { FinamiMerchantRules(rules) }
   }
-  private var cachedForecast: (day: Date, value: FinamiSpendingForecast?)?
+  private var cachedForecast = FinamiStamped<FinamiSpendingForecast?>()
   /// The assistant and its details use one forecast. It depends on the operations and the calendar day only.
   func spendingForecast(_ now: Date = Date()) -> FinamiSpendingForecast? {
-    let day = Calendar.current.startOfDay(for: now)
-    if let cachedForecast, cachedForecast.day == day { return cachedForecast.value }
-    let value = FinamiAssistant.forecast(db.operations, now: now)
-    cachedForecast = (day, value)
-    return value
+    let operations = db.operations
+    return cachedForecast.value(for: [operationsRevision, now.finamiDayStamp()]) { FinamiAssistant.forecast(operations, now: now) }
   }
   private var cachedCash: (revision: UInt64, day: Date, schedule: Bool, value: FinamiCashBase)?
   func knownCashBase(schedule: Bool, now: Date) -> FinamiCashBase? {
@@ -69,15 +75,69 @@ import UserNotifications
     return cachedCash.value
   }
   private var cachedOwnToday: (revision: UInt64, day: Date, value: Int64)?
-  /// At the end of today, the same moment as in Cash Flow. totalOwnFunds also has operations with a later date.
+  /// At the end of today, the same moment as in Cash Flow. 2026-12-09 · S1: totalOwnFunds is this same value.
   func ownFundsToday(_ now: Date = Date()) -> Int64 {
     let calendar = Calendar.current, day = calendar.startOfDay(for: now)
     if let cachedOwnToday, cachedOwnToday.revision == financialRevision, cachedOwnToday.day == day { return cachedOwnToday.value }
-    let moment = (calendar.date(byAdding: .day, value: 1, to: day) ?? day.addingTimeInterval(86_400)).addingTimeInterval(-0.001)
-    let ledger = indexedLedger
-    let value = includedAccounts.reduce(Int64(0)) { $0 + uah(max(0, ledger.balanceUntil($1, date: moment)), account: $1) }
+    let value = includedAccounts.reduce(Int64(0)) { $0 + uah(max(0, todayBalance($1, now: now)), account: $1) }
     cachedOwnToday = (financialRevision, day, value)
     return value
+  }
+  private var cachedTodayBalances = FinamiStamped<[String: Int64]>()
+  /// 2026-12-09 · S1 (owner-approved): the balance at the end of today, without operations dated later. Own funds, debt,
+  /// available credit and their totals all use it, so Home, Accounts, the account cards and the widget show the same moment.
+  /// nativeBalance keeps the whole ledger, with later operations, for reconciliation, editors and exports.
+  func todayBalance(_ a: Account, now: Date = Date()) -> Int64 {
+    let calendar = Calendar.current, day = calendar.startOfDay(for: now)
+    let stamp = [financialRevision, now.finamiDayStamp(calendar)]
+    // The key holds what balance(a) reads from the account itself, so a changed copy is never answered from the cache.
+    let key = ledgerKey(a)
+    if let known = cachedTodayBalances.update(for: stamp, fresh: { [:] }, { $0[key] }) { return known }
+    let moment = (calendar.date(byAdding: .day, value: 1, to: day) ?? day.addingTimeInterval(86_400)).addingTimeInterval(-0.001)
+    let value = indexedLedger.balanceUntil(a, date: moment)
+    cachedTodayBalances.update(for: stamp, fresh: { [:] }) { $0[key] = value }
+    return value
+  }
+  /// What balance(a) reads from the account itself, so a changed copy is never answered from a cache.
+  private func ledgerKey(_ a: Account) -> String {
+    [a.id, String(a.opening), a.reconciliationDate.map { String($0.timeIntervalSinceReferenceDate) } ?? "-", a.reconciliationNet.map { String($0) } ?? "-"].joined(separator: "|")
+  }
+  private var cachedPlanned = FinamiStamped<[String: FinamiPlanned]>()
+  /// 4 (2026-12-09, owner-approved): operations of the account dated after today. S1 leaves them out of every balance;
+  /// this keeps them visible. change: what they will do to the balance (native units), nil when it does not fit.
+  func plannedAfterToday(_ a: Account, now: Date = Date()) -> FinamiPlanned {
+    let calendar = Calendar.current, day = calendar.startOfDay(for: now)
+    let stamp = [financialRevision, now.finamiDayStamp(calendar)], key = ledgerKey(a)
+    if let known = cachedPlanned.update(for: stamp, fresh: { [:] }, { $0[key] }) { return known }
+    let moment = (calendar.date(byAdding: .day, value: 1, to: day) ?? day.addingTimeInterval(86_400)).addingTimeInterval(-0.001)
+    let count = indexedLedger.history(a.id).filter { $0.date > moment }.count
+    let (change, overflow) = nativeBalance(a).subtractingReportingOverflow(todayBalance(a, now: now))
+    let value = FinamiPlanned(count: count, change: overflow ? nil : change)
+    cachedPlanned.update(for: stamp, fresh: { [:] }) { $0[key] = value }
+    return value
+  }
+  /// The same for «Власні кошти»: the included accounts; change is what the planned operations will do to own funds
+  /// (each account counted as max(0, balance), as ownFundsToday does), in hryvnias. nil change when a USD account with
+  /// planned operations has no rate, or a sum does not fit.
+  func plannedOwnTotal(now: Date = Date()) -> FinamiPlanned {
+    var count = 0
+    var change: Int64? = 0
+    for a in includedAccounts {
+      let planned = plannedAfterToday(a, now: now)
+      guard planned.count > 0 else { continue }
+      count += planned.count
+      guard let known = change, a.code != "USD" || currentRate != nil else { change = nil; continue }
+      let (own, overflow) = uah(max(0, nativeBalance(a)), account: a).subtractingReportingOverflow(uah(max(0, todayBalance(a, now: now)), account: a))
+      let (sum, overflowSum) = known.addingReportingOverflow(own)
+      change = overflow || overflowSum ? nil : sum
+    }
+    return FinamiPlanned(count: count, change: change)
+  }
+  /// «Заплановано: 2 · −1 200,00 ₴», or nil when nothing is dated after today. The count is not an amount; the sum follows `masked`.
+  func plannedText(_ planned: FinamiPlanned, masked: Bool, code: String = "UAH") -> String? {
+    guard planned.count > 0 else { return nil }
+    let amount = masked || privateAmounts ? "••••" : planned.change.map { ($0 > 0 ? "+" : "") + currencyMoney($0, code) } ?? "—"
+    return "Заплановано: \(planned.count) · " + amount
   }
   private var cachedPlans: [(revision: UInt64, day: Date, settings: ForecastPreferences, plan: FinamiCashPlan)] = []
   /// The complete forecast of one scenario. Other financial data and other days are dropped, never reused.
@@ -94,22 +154,28 @@ import UserNotifications
     if cachedPlans.count >= 4 { cachedPlans.removeFirst() }
     cachedPlans.append((revision, day, settings, result.plan))
   }
-  private var cachedCaptureIndex: FinamiCaptureIdentityIndex?
+  private var cachedCaptureIndex = FinamiStamped<FinamiCaptureIdentityIndex>()
   /// Similar operations in the inbox. A screen asks for them many times, also while a person is typing.
   var captureIndex: FinamiCaptureIdentityIndex {
-    if let cachedCaptureIndex { return cachedCaptureIndex }
-    let value = FinamiCaptureBatch.index(db)
-    cachedCaptureIndex = value
-    return value
+    let database = db
+    return cachedCaptureIndex.value(for: [financialRevision]) { FinamiCaptureBatch.index(database) }
   }
-  private var cachedPrivacyPolicy: FinamiPrivacyPolicy?
+  private var cachedPrivacyPolicy = FinamiStamped<FinamiPrivacyPolicy>()
   // Every change, also of appearance only. Saving uses it to never overwrite anything newer.
   private var mutationVersion: UInt64 = 0
+  /// 10: the version the reminder date cache (FinamiReminderViews) is built for; any database change makes it stale.
+  var reminderDatesVersion: UInt64 { mutationVersion }
+  var cachedReminderDates: (version: UInt64, made: Date, until: Date, dates: [String: Date])?
   /// Every change except appearance only. For the results of calculations: a new color does not make them old. They must
   /// still check privacy themselves, because it belongs to appearance.
   private(set) var financialRevision: UInt64 = 0
   /// Notifications follow the saved reminders. Every write goes through it, so no screen has to remember them.
   private(set) lazy var reminderSync: FinamiReminderSync = makeReminderSync()
+  /// R2 (2026-12-09): active reminders that had no notification on this iPhone after the last pass of reminderSync.
+  /// Written only by trackMissingReminders, never by a view; Home and Reminders read it.
+  @Published var remindersWithoutNotification = 0
+  /// Set only by a successful restore that brought active reminders; the root alert clears it.
+  @Published var offerReminderActivation = false
   // How many commands wait for another save.
   @Published private(set) var waitingSaves = 0
   private var backgroundCommitInProgress = false
@@ -117,35 +183,42 @@ import UserNotifications
   private var assigningAppearanceOnly = false
   private var paymentRevision: UInt64 = 0
   // Derived from the whole journal and read many times while a screen is drawn.
-  private var cachedAttention: Int?
-  var savedAttentionCount: Int {
-    if let cachedAttention { return cachedAttention }
-    let value = db.operations.reduce(0) { $1.needsCaptureAttention ? $0 + 1 : $0 }
-    cachedAttention = value
-    return value
+  // Both lists depend only on operation fields, so they are rebuilt together when the journal changes.
+  private var cachedAttention = FinamiStamped<(attention: [String], review: [String])>()
+  private var attentionIndex: (attention: [String], review: [String]) {
+    let operations = db.operations
+    return cachedAttention.value(for: [operationsRevision]) {
+      var attention: [String] = [], review: [String] = []
+      for operation in operations {
+        if operation.needsCaptureAttention { attention.append(operation.id) }
+        if operation.requiresReview { review.append(operation.id) }
+      }
+      return (attention: attention, review: review)
+    }
   }
-  private var cachedInsights: (day: Date, budget: Int64, value: [FinamiInsight])?
+  /// Saved operations that need attention (journal order). Pending captured events are counted separately.
+  var attentionOperationIDs: [String] { attentionIndex.attention }
+  /// Saved operations whose type or receipt treatment still needs review (journal order).
+  var reviewOperationIDs: [String] { attentionIndex.review }
+  var savedAttentionCount: Int { attentionIndex.attention.count }
+  private var cachedInsights = FinamiStamped<[FinamiInsight]>()
   func assistantInsights(_ now: Date = Date()) -> [FinamiInsight] {
-    let day = Calendar.current.startOfDay(for: now)
-    if let cachedInsights, cachedInsights.day == day, cachedInsights.budget == db.budget { return cachedInsights.value }
-    let value = FinamiAssistant.insights(db.operations, budget: db.budget, now: now, money: { finamiShortMoney($0) })
-    cachedInsights = (day, db.budget, value)
-    return value
+    let operations = db.operations, budget = db.budget
+    return cachedInsights.value(for: [operationsRevision, now.finamiDayStamp(), UInt64(bitPattern: budget)]) {
+      FinamiAssistant.insights(operations, budget: budget, now: now, money: { finamiShortMoney($0) })
+    }
   }
-  private var cachedRecurring: (day: Date, value: [FinamiRecurringCandidate])?
+  private var cachedRecurring = FinamiStamped<[FinamiRecurringCandidate]>()
   var recurringCandidates: [FinamiRecurringCandidate] {
-    let day = Calendar.current.startOfDay(for: Date())
-    if let cachedRecurring, cachedRecurring.day == day { return cachedRecurring.value }
-    let value = finamiRecurringCandidates(operations: db.operations, accounts: db.accounts)
-    cachedRecurring = (day, value)
-    return value
+    let operations = db.operations, accounts = db.accounts
+    return cachedRecurring.value(for: [operationsRevision, accountCodesRevision, Date().finamiDayStamp()]) {
+      finamiRecurringCandidates(operations: operations, accounts: accounts)
+    }
   }
-  private var cachedCategoryHistory: FinamiCategoryHistory?
+  private var cachedCategoryHistory = FinamiStamped<FinamiCategoryHistory>()
   var categoryHistory: FinamiCategoryHistory {
-    if let cachedCategoryHistory { return cachedCategoryHistory }
-    let value = FinamiCategoryHistory(operations: db.operations)
-    cachedCategoryHistory = value
-    return value
+    let operations = db.operations
+    return cachedCategoryHistory.value(for: [operationsRevision]) { FinamiCategoryHistory(operations: operations) }
   }
   private var cachedPaymentLookup: (revision: UInt64, value: FinamiPaymentLookup)?
   var paymentLookup: FinamiPaymentLookup {
@@ -154,26 +227,30 @@ import UserNotifications
     cachedPaymentLookup = (paymentRevision, value)
     return value
   }
-  private var ledgerIndex: FinamiLedgerIndex?
+  private var ledgerIndex = FinamiStamped<FinamiLedgerIndex>()
   private var dashboardMonthCache: FinamiBoundedCache<DateInterval, [Operation]> = .init(limit: 12)
-  private var dashboardMetricsCache: FinamiBoundedCache<DateInterval, FinamiDashboardMetrics> = .init(limit: 12)
+  private var dashboardMetricsCache = FinamiStamped<FinamiBoundedCache<DateInterval, FinamiDashboardMetrics>>()
   func dashboardMetrics(_ date: Date) -> FinamiDashboardMetrics {
     guard let interval = Calendar.current.dateInterval(of: .month, for: date) else { return FinamiDashboardMetrics(operations: month(date)) }
-    if let cached = dashboardMetricsCache[interval] { return cached }
+    let stamp = [operationsRevision]
+    if let cached = dashboardMetricsCache.update(for: stamp, fresh: { .init(limit: 12) }, { $0[interval] }) { return cached }
     let metrics = FinamiDashboardMetrics(operations: month(date))
-    dashboardMetricsCache[interval] = metrics
+    dashboardMetricsCache.update(for: stamp, fresh: { .init(limit: 12) }) { $0[interval] = metrics }
     return metrics
   }
   private struct ActivityKey: Hashable { let account: String; let currency: String; let month: Date }
-  private var activityCache: FinamiBoundedCache<ActivityKey, AccountActivity> = .init(limit: 64)
-  private var historyCache: FinamiBoundedCache<FinamiHistoryQuery, [Operation]> = .init(limit: 32)
+  private var activityCache = FinamiStamped<FinamiBoundedCache<ActivityKey, AccountActivity>>()
+  private var historyCache = FinamiStamped<FinamiBoundedCache<FinamiHistoryQuery, [Operation]>>()
+  /// Every financial change (payment links, account names, hidden accounts) and every privacy change.
+  private var historyStamp: [UInt64] { [financialRevision, privacyRevision] }
   func queryHistory(_ query: FinamiHistoryQuery) -> [Operation] {
-    if let cached = historyCache[query] { return cached }
+    let stamp = historyStamp
+    if let cached = historyCache.update(for: stamp, fresh: { .init(limit: 32) }, { $0[query] }) { return cached }
     let source = query.account == "all" ? db.operations : historyForAccount(query.account)
     let names = Dictionary(db.accounts.map{($0.id,$0.name)},uniquingKeysWith:{first,_ in first})
     let privacy = privacyPolicy
     let results = query.apply(to:source, names:names, maskedAccounts:privacy.maskedAccounts, maskedOperations:privacy.maskedOperations, forceMask:privacy.global)
-    historyCache[query] = results
+    historyCache.update(for: stamp, fresh: { .init(limit: 32) }) { $0[query] = results }
     return results
   }
   // Snapshot immutable inputs on MainActor, filter/sort elsewhere. Never return
@@ -192,29 +269,52 @@ import UserNotifications
     guard expectedVersion == mutationVersion, masked == privateAmounts, !Task.isCancelled else { return nil }
     return result
   }
-  private var reportCache = FinamiReportCache()
-  private var comparisonCache = FinamiComparisonCache()
+  private var reportCache = FinamiStamped<FinamiReportCache>()
+  private var comparisonCache = FinamiStamped<FinamiComparisonCache>()
   func reportComparison(current: DateInterval, previous: DateInterval, account: String?, elapsed: Bool) -> (current: FinamiReportTotals, previous: FinamiReportTotals) {
-    comparisonCache.totals(operations:db.operations,current:current,previous:previous,account:account,elapsed:elapsed)
+    let operations = db.operations
+    return comparisonCache.update(for: [operationsRevision], fresh: { FinamiComparisonCache() }) {
+      $0.totals(operations:operations,current:current,previous:previous,account:account,elapsed:elapsed)
+    }
   }
   private var indexedLedger: FinamiLedgerIndex {
-    if let ledgerIndex { return ledgerIndex }
-    let index = FinamiLedgerIndex(operations: db.operations,accounts:db.accounts)
-    ledgerIndex = index
-    return index
+    let operations = db.operations, accounts = db.accounts
+    return ledgerIndex.value(for: [operationsRevision, accountLedgerRevision]) { FinamiLedgerIndex(operations: operations, accounts: accounts) }
   }
   /// For calculations outside the main thread. It shares its storage with the index of Store.
   var ledgerCopy: FinamiLedgerIndex { indexedLedger }
   func historyForAccount(_ id: String) -> [Operation] { indexedLedger.history(id) }
   func accountActivity(_ account: Account, month: Date) -> AccountActivity {
     let key = ActivityKey(account:account.id,currency:account.code,month:Calendar.current.dateInterval(of:.month,for:month)?.start ?? month)
-    if let cached = activityCache[key] { return cached }
+    let stamp = [operationsRevision]
+    if let cached = activityCache.update(for: stamp, fresh: { .init(limit: 64) }, { $0[key] }) { return cached }
     let result = AccountActivity(account: account, operations: indexedLedger.history(account.id), month: month)
-    activityCache[key] = result
+    activityCache.update(for: stamp, fresh: { .init(limit: 64) }) { $0[key] = result }
     return result
   }
   func reportSnapshot(date: Date, annual: Bool, account: String?) -> FinamiReportSnapshot {
-    reportCache.snapshot(operations: db.operations, date: date, annual: annual, account: account)
+    let operations = db.operations
+    return reportCache.update(for: [operationsRevision], fresh: { FinamiReportCache() }) {
+      $0.snapshot(operations: operations, date: date, annual: annual, account: account)
+    }
+  }
+  /// A week or a custom period of the Reports tab, through the same one-entry cache.
+  func reportSnapshot(interval: DateInterval, previous: DateInterval, bucket: Calendar.Component, account: String?) -> FinamiReportSnapshot {
+    let operations = db.operations
+    return reportCache.update(for: [operationsRevision], fresh: { FinamiReportCache() }) {
+      $0.snapshot(operations: operations, interval: interval, previous: previous, bucket: bucket, account: account)
+    }
+  }
+  private var insightsCache: (key: String, value: FinamiReportInsights)?
+  /// One entry, keyed like the comparison cache. The key includes the operations revision, so new data is never answered from it.
+  func reportInsights(_ snapshot: FinamiReportSnapshot, account: String?, elapsed: Bool) -> FinamiReportInsights {
+    guard snapshot.hasValidPeriod else { return FinamiReportInsights() }
+    let day = Calendar.current.startOfDay(for: Date())
+    let key = [snapshot.interval.start.timeIntervalSinceReferenceDate, snapshot.interval.end.timeIntervalSinceReferenceDate, day.timeIntervalSinceReferenceDate].map { String($0) }.joined(separator: "|") + "|" + (account ?? "all") + "|" + String(elapsed) + "|" + String(snapshot.totals.expense) + "|r" + String(operationsRevision)
+    if let insightsCache, insightsCache.key == key { return insightsCache.value }
+    let value = FinamiReportInsights(operations: db.operations, current: snapshot.interval, previous: snapshot.previousInterval, account: account, expense: snapshot.totals.expense, elapsed: elapsed)
+    insightsCache = (key, value)
+    return value
   }
   @Published var widgetRoute: String? = nil
   @Published var error: String? = nil
@@ -273,7 +373,9 @@ import UserNotifications
         #if DEBUG && targetEnvironment(simulator)
         try FinamiQAFixtures.persistIfMissing(loaded, file: file)
         #endif
-        let (migrated, migrationWarning) = FinamiScanStorage.migrateOnLoad(loaded, file: file)
+        let (scanMigrated, migrationWarning) = FinamiScanStorage.migrateOnLoad(loaded, file: file)
+        var migrated = scanMigrated
+        migrated.adoptAttentionBlock()
         let warnings = [warning, migrationWarning].compactMap { $0 }.joined(separator: " · ")
         return (migrated, warnings.isEmpty ? nil : warnings)
       }.value
@@ -287,6 +389,14 @@ import UserNotifications
     let saved = write(copy, forceSnapshot: forceSnapshot)
     if saved && newlyCaptured > 0 { FinamiSavedNotification.post(count: newlyCaptured) }
     return saved
+  }
+  /// Explicit action of a block's long-press menu on Home (size, «Прибрати з головної»); rendering never writes.
+  func updateDashboardBlock(_ kind: DashboardKind, _ update: (inout DashboardItem) -> Void) {
+      change { d in
+          var blocks = DashboardItem.merged(d.dashboard)
+          if let index = blocks.firstIndex(where: { $0.kind == kind }) { update(&blocks[index]) }
+          d.dashboard = blocks
+      }
   }
   /// Explicit dashboard configuration action; rendering never writes the database.
   func enableStudioIndicators() {
@@ -587,33 +697,40 @@ import UserNotifications
   }
   /// Operations with a later date are not part of it, unlike nativeBalance.
   func balance(_ a: Account, at date: Date) -> Int64 { indexedLedger.balanceAt(a, date: date) }
-  func cardPosition(_ a: Account) -> CardPosition { CardPosition(net:nativeBalance(a),limit:a.limit) }
+  /// S1: as of the end of today, like «Власні кошти» on Home.
+  func cardPosition(_ a: Account) -> CardPosition { CardPosition(net:todayBalance(a),limit:a.limit) }
   func ownFunds(_ a: Account) -> Int64 { cardPosition(a).own }
   func debt(_ a: Account) -> Int64 { cardPosition(a).used }
   func available(_ a: Account) -> Int64 { cardPosition(a).available }
   func unusedCredit(_ a: Account) -> Int64 { cardPosition(a).unused }
+  /// 6 (2026-12-09): a total over the included accounts counts a USD account as 0 while no rate is set. Then screens
+  /// show this text instead of the smaller sum; masking still comes first.
+  static let needsRateText = "Потрібен курс USD"
+  var allTotalsNeedRate: Bool { currentRate == nil && includedAccounts.contains { $0.code == "USD" } }
+  var creditTotalsNeedRate: Bool { currentRate == nil && includedAccounts.contains { $0.code == "USD" && $0.isCredit } }
   func uah(_ n: Int64, account a: Account) -> Int64 { a.code == "USD" ? currentRate.flatMap{fxMinor(n,rate:$0)} ?? 0 : n }
   var includedAccounts: [Account] { db.accounts.filter { $0.excludedFromTotals != true } }
   var totalCreditLimit: Int64 { includedAccounts.filter(\.isCredit).reduce(0) { $0 + uah($1.limit, account: $1) } }
   var totalCreditUsed: Int64 { includedAccounts.filter(\.isCredit).reduce(0) { $0 + uah(debt($1), account: $1) } }
-  var totalOwnFunds: Int64 { includedAccounts.reduce(0){$0+uah(ownFunds($1),account:$1)} }
+  /// S1: one value with Home's «Власні кошти».
+  var totalOwnFunds: Int64 { ownFundsToday() }
   var totalAvailableCredit: Int64 { includedAccounts.filter(\.isCredit).reduce(0){$0+uah(unusedCredit($1),account:$1)} }
   var totalAccountDebt: Int64 { includedAccounts.reduce(0){$0+uah(debt($1),account:$1)} }
   func balance(_ a: Account) -> Int64 {
-    let n=nativeBalance(a)
+    let n=todayBalance(a)
     guard a.code == "USD" else{return n}
     guard let rate=currentRate else{return 0}
     return fxMinor(n,rate:rate) ?? 0
   }
   var privacyPolicy: FinamiPrivacyPolicy {
-    if let cachedPrivacyPolicy { return cachedPrivacyPolicy }
-    let hidden = Set(db.preferences?.designHiddenSubscriptions ?? [])
-    let linked = hidden.isEmpty ? Set<String>() : Set((db.paidRecords ?? []).filter { hidden.contains($0.paymentID) }.compactMap(\.operationID))
-    let value = FinamiPrivacyPolicy(global: privateAmounts, maskedAccounts: Set(db.accounts.filter { $0.hideAmounts == true }.map(\.id)), maskedOperations: linked, hiddenSubscriptions: !hidden.isEmpty)
-    cachedPrivacyPolicy = value
-    return value
+    // Account hiding is a financial change (s.change), global hiding and hidden subscriptions are privacy changes.
+    let database = db, global = privateAmounts
+    return cachedPrivacyPolicy.value(for: [financialRevision, privacyRevision]) {
+      let hidden = Set(database.preferences?.designHiddenSubscriptions ?? [])
+      let linked = hidden.isEmpty ? Set<String>() : Set((database.paidRecords ?? []).filter { hidden.contains($0.paymentID) }.compactMap(\.operationID))
+      return FinamiPrivacyPolicy(global: global, maskedAccounts: Set(database.accounts.filter { $0.hideAmounts == true }.map(\.id)), maskedOperations: linked, hiddenSubscriptions: !hidden.isEmpty)
+    }
   }
-  var hiddenSubscriptionOperationIDs: Set<String> { privacyPolicy.maskedOperations }
   func operationAmountsMasked(_ o: Operation) -> Bool { privacyPolicy.masks(o) }
   /// For every value made from several operations, accounts or payments. Use it for charts, percentages, comparisons,
   /// rankings and warnings too: they can reveal a hidden amount without showing it. visibleMoney checks only the
@@ -621,7 +738,7 @@ import UserNotifications
   var aggregatesMasked: Bool { privacyPolicy.masksAggregates }
   func aggregateMoney(_ n: Int64, _ code: String = "UAH") -> String { aggregatesMasked ? "••••" : currencyMoney(n, code) }
   func accountMasked(_ id: String?) -> Bool { privateAmounts || (id.map { privacyPolicy.maskedAccounts.contains($0) } ?? false) }
-  func paymentMasked(_ id: String) -> Bool { privateAmounts || (db.preferences?.designHiddenSubscriptions ?? []).contains(id) }
+  func paymentMasked(_ id: String) -> Bool { privateAmounts || (db.preferences?.designHiddenSubscriptions ?? []).contains(id) } // finami-privacy-allow: the helper itself
   /// A suggestion repeats the amounts of its charges, so it is as private as its account, charges and subscription.
   func recurringMasked(_ candidate: FinamiRecurringCandidate) -> Bool {
     if accountMasked(candidate.account) || !privacyPolicy.maskedOperations.isDisjoint(with: candidate.operationIDs) { return true }
@@ -711,7 +828,12 @@ import UserNotifications
         catch { var safe = decoded.preferences ?? .init(); safe.hideAmounts = true; decoded.preferences = safe }
       }
       decoded = FinamiScanStorage.externalized(decoded, file: url)
-      if write(decoded, forceSnapshot: true, restored: true) { error = nil }
+      if write(decoded, forceSnapshot: true, restored: true) {
+        error = nil
+        // 8 (2026-12-09, owner-approved): a restored copy never sets its notifications by itself; ask once, right away.
+        let now = Date()
+        if !recovery, (decoded.reminders ?? []).contains(where: { finamiReminderNotifies($0, now: now) }) { offerReminderActivation = true }
+      }
     } catch { self.error = "Не вдалося відновити JSON: \(error.localizedDescription)" }
   }
   func importLegacy(_ data: Data) {

@@ -92,7 +92,7 @@ struct Root: View {
   }
   private var tabs: some View {
     TabView(selection: $tab) {
-      NavigationStack { Group { if store.db.preferences?.simpleHome == true { FinamiSimpleHome() } else { CustomDashboard() } }.finamiTabStack(0) }.toolbar(.hidden, for: .tabBar).tabItem { Label(store.db.preferences?.homeTitle ?? "Головна", systemImage: "house.fill") }.id("tab-0-\(tabResets[0])").tag(0)
+      NavigationStack { CustomDashboard().finamiTabStack(0) }.toolbar(.hidden, for: .tabBar).tabItem { Label("Головна", systemImage: "house.fill") }.id("tab-0-\(tabResets[0])").tag(0)
       NavigationStack { Operations().toolbar { NavigationLink { FinamiGlobalSearch() } label: { Image(systemName:"magnifyingglass") }.accessibilityLabel("Пошук Finami") }.finamiTabStack(1) }.toolbar(.hidden, for: .tabBar).tabItem {
         Label("Операції", systemImage: "arrow.left.arrow.right")
       }.id("tab-1-\(tabResets[1])").tag(1)
@@ -107,9 +107,9 @@ struct Root: View {
   }
   @ViewBuilder private var dock: some View {
     if let design = FinamiDesign(rawValue: store.db.preferences?.design ?? ""), design.usesConceptLayout {
-      FinamiConceptNavigation(selection: $tab, showingActions: $quickActions, homeTitle: store.db.preferences?.homeTitle ?? "Головна", accent: navigationAccent, onAdd: { widgetAdd = true }, onVoice: { conceptVoice = true }, onScan: { conceptScan = true }, onExtra: { conceptExtra = $0 }, onReselect: { reselect($0) })
+      FinamiConceptNavigation(selection: $tab, showingActions: $quickActions, homeTitle: "Головна", accent: navigationAccent, onAdd: { widgetAdd = true }, onVoice: { conceptVoice = true }, onScan: { conceptScan = true }, onExtra: { conceptExtra = $0 }, onReselect: { reselect($0) })
     } else {
-      FinamiFusionCrystal(selection: $tab, homeTitle: store.db.preferences?.homeTitle ?? "Головна", accent: navigationAccent, lowEffects: store.db.preferences?.designLowEffects == true, onReselect: { reselect($0) })
+      FinamiFusionCrystal(selection: $tab, homeTitle: "Головна", accent: navigationAccent, lowEffects: store.db.preferences?.designLowEffects == true, onReselect: { reselect($0) })
     }
   }
   var body: some View {
@@ -137,7 +137,8 @@ struct Root: View {
           do { try await Task.sleep(nanoseconds: 350_000_000) } catch { return }
           while !Task.isCancelled {
             await store.refreshCapturesInBackground()
-            do {try await Task.sleep(nanoseconds: store.capturePending.isEmpty ? 6_000_000_000 : 12_000_000_000)} catch {break}
+            // Activation already checks at once; while the app stays open a payment rarely arrives, so wake less often.
+            do {try await Task.sleep(nanoseconds: store.capturePending.isEmpty ? 15_000_000_000 : 30_000_000_000)} catch {break}
           }
         }
       }
@@ -153,6 +154,10 @@ struct Root: View {
       .onChange(of: lockEnabled) { enabled in if !enabled { cancelAuthentication(); unlocked = false }; updateWidgets() }
       .onChange(of: unlocked) { _ in routeWidget() }
       .onChange(of: store.widgetRoute) { _ in routeWidget() }
+      .alert("Встановити сповіщення нагадувань?", isPresented: $store.offerReminderActivation) {
+        Button("Встановити") { store.activateReminders() }
+        Button("Пізніше", role: .cancel) {}
+      } message: { Text("Копію відновлено. Нагадування з копії не сповіщають на цьому iPhone, доки ти їх не встановиш. Це можна зробити й пізніше в «Нагадуваннях».") }
       .sheet(isPresented: $widgetAdd) { OpEditor(.new(Operation(category: "Без категорії", account: store.db.accounts.first?.id ?? cash))).environmentObject(store) }
       .sheet(isPresented: $conceptVoice) { FinamiVoice().environmentObject(store) }
       .sheet(isPresented: $conceptScan) {

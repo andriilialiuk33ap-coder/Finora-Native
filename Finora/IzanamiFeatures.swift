@@ -25,9 +25,15 @@ struct AppearancePreferences: Codable {
     var homeAccountLayout: String? = nil
     var homeAccountRight: String? = nil
     var homeAccountFields: [String]? = nil
+    /// FinamiCardFace raw value for every account without its own; nil is the compact row.
+    var accountCardFace: String? = nil
     var operationsFilter: String? = nil
     var operationsSort: String? = nil
     var reportsShowChart: Bool? = nil
+    /// Expense and income cards with change, three figures and spending by day; shown unless switched off.
+    var reportsShowOverview: Bool? = nil
+    /// Income by category; off unless switched on.
+    var reportsShowIncomeSources: Bool? = nil
     var reportsShowMonths: Bool? = nil
     var reportsShowCategories: Bool? = nil
     var reportsHiddenSections: [String]? = nil
@@ -117,23 +123,6 @@ private struct FinamiFontChoice: ViewModifier {
         if #available(iOS 16.4, *) { content.fontDesign(design) } else { content }
     }
 }
-// A single visual vocabulary for menus and overview cards.
-struct IzanamiGlyph: View {
-    @EnvironmentObject var s: Store
-    var icon: String
-    var color: Color
-    var compact = false
-    var body: some View {
-        let p = s.db.preferences ?? .init()
-        let side: CGFloat = compact ? 30 : (p.largeIcons ? 42 : 34)
-        Image(systemName: icon)
-            .font(.system(size: side * 0.48, weight: .semibold))
-            .foregroundStyle(color)
-            .frame(width: side, height: side)
-            .background(color.opacity(p.glow ? 0.19 : 0.09), in: RoundedRectangle(cornerRadius: side * 0.28))
-            .accessibilityHidden(true)
-    }
-}
 struct IzanamiLabel: View {
     @EnvironmentObject var s: Store
     var title: String; var icon: String; var color: Color
@@ -152,7 +141,6 @@ struct AppearanceView: View {
     @State private var studioPro = false
     @State private var studioInitialized = false
     @State private var studioUndo: FinamiDesignUndo?
-    private var ownHome: Bool { FinamiDesign(rawValue: s.db.preferences?.design ?? "")?.hasOwnHome == true }
 
     func binding<T>(_ key: WritableKeyPath<AppearancePreferences,T>) -> Binding<T> {
         Binding(get: { (s.db.preferences ?? .init())[keyPath: key] }, set: { value in
@@ -169,7 +157,9 @@ struct AppearanceView: View {
     var body: some View {
         FinamiForm {
             Section {
+                // P3: the family cards draw their own surface, so the form row stays clear.
                 FinamiDesignGallery(chosen: $studioChosen, pro: $studioPro)
+                    .listRowBackground(Color.clear)
             }
             Section("Кольорові стилі") {
                 FinamiAccentPicker()
@@ -233,7 +223,7 @@ func ruleKey(_ note: String, kind: Kind) -> String { kind.rawValue + ":" + note.
 }
 
 enum DashboardKind: String, Codable, CaseIterable, Identifiable {
-    case balance, cashflow, categories, recent, accounts, budget, obligations, subscriptions, reminders, forecast, uncategorized, goals, debt, installments, recurring, statistics, fees, savings, ownFunds, creditDebt, availableCredit, review, creditLimit, creditPortfolio, allAvailable, monthlyPayments, paymentCalendar
+    case balance, cashflow, categories, recent, accounts, budget, obligations, subscriptions, reminders, forecast, uncategorized, goals, debt, installments, recurring, statistics, fees, savings, ownFunds, creditDebt, availableCredit, review, creditLimit, creditPortfolio, allAvailable, monthlyPayments, paymentCalendar, attention
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -264,6 +254,7 @@ enum DashboardKind: String, Codable, CaseIterable, Identifiable {
         case .allAvailable: return "Власні + доступний кредит"
         case .monthlyPayments: return "Платежі до кінця місяця"
         case .paymentCalendar: return "Календар платежів"
+        case .attention: return "Потребує уваги"
         }
     }
     var icon: String {
@@ -285,6 +276,7 @@ enum DashboardKind: String, Codable, CaseIterable, Identifiable {
         case .creditLimit,.creditPortfolio: return "creditcard.fill"
         case .allAvailable: return "wallet.pass.fill"
         case .monthlyPayments,.paymentCalendar: return "calendar"
+        case .attention: return "exclamationmark.circle.fill"
         }
     }
 }
@@ -293,7 +285,7 @@ extension DashboardKind {
         switch self {
         case .balance: return .red
         case .ownFunds,.savings,.goals: return .green
-        case .creditDebt,.fees,.debt,.review: return .orange
+        case .creditDebt,.fees,.debt,.review,.attention: return .orange
         case .accounts,.availableCredit,.creditLimit,.creditPortfolio,.allAvailable: return .blue
         case .subscriptions,.categories: return .purple
         case .obligations,.reminders,.recurring,.monthlyPayments,.paymentCalendar: return .cyan
@@ -321,19 +313,21 @@ struct DashboardItem: Codable, Identifiable {
     var showPaymentNames: Bool? = nil
     var hideAmounts: Bool? = nil
     static var defaults: [Self] { DashboardKind.allCases.map { k in
-        .init(kind: k, enabled: [.ownFunds,.categories,.obligations,.recent].contains(k), size: [.balance,.ownFunds,.categories,.obligations,.creditPortfolio,.recent].contains(k) ? .large : .medium)
+        .init(kind: k, enabled: [.ownFunds,.categories,.obligations,.recent,.attention].contains(k), size: [.balance,.ownFunds,.categories,.obligations,.creditPortfolio,.recent].contains(k) ? .large : .medium)
     } }
     static func resolved(_ id: String, in stored: [Self]?) -> Self? {
         if let item = stored?.first(where: { $0.id == id }) { return item }
         guard var item = defaults.first(where: { $0.id == id }) else { return nil }
-        if stored != nil { item.enabled = false }
+        // A block missing from a stored list is new to it and starts off, except «Потребує уваги»,
+        // which replaced the «Швидкі дії на головній» switch that was on by default (2026-12-09).
+        if stored != nil { item.enabled = item.kind == .attention }
         return item
     }
     static func merged(_ stored: [Self]?) -> [Self] {
         guard let stored else { return defaults }
         var seen=Set<String>()
         let clean=stored.filter{seen.insert($0.id).inserted}
-        return clean + defaults.filter{!seen.contains($0.id)}.map { var x=$0;x.enabled=false;return x }
+        return clean + defaults.filter{!seen.contains($0.id)}.map { var x=$0;x.enabled = x.kind == .attention;return x }
     }
 }
 struct DashboardSettings: View {
@@ -342,12 +336,9 @@ struct DashboardSettings: View {
     func modify(_ id: String, _ action: (inout DashboardItem)->Void) { s.change { d in var all = DashboardItem.merged(d.dashboard); if let i = all.firstIndex(where: { $0.id == id }) { action(&all[i]) }; d.dashboard = all } }
     var body: some View {
         FinamiList {
-            Picker("Вигляд головної", selection: Binding(get: { s.db.preferences?.simpleHome == true }, set: { v in s.changeAppearance { $0.simpleHome = v } })) {
-                Text("Поточна").tag(false); Text("Спрощена").tag(true)
-            }.pickerStyle(.segmented).accessibilityIdentifier("qa.home.layout")
-            NavigationLink("Мої конфігурації головної") { FinamiDashboardPresetsView() }
+            // 2026-12-09: the simplified home and the saved home configurations were removed at the owner's request.
+            // Stored values (simpleHome, dashboardLayoutPresets) stay readable and are ignored.
             NavigationLink("Змінити порядок видимих блоків") { FinamiOrderEditor(target: .dashboard, closeButton: false) }
-            Toggle("Швидкі дії на головній", isOn: Binding(get: { s.db.preferences?.qualityQuickActions != false }, set: { value in s.changeAppearance { $0.qualityQuickActions = value } }))
             Section("Увімкни потрібні блоки. Через «Редагувати» перетягни їх у новий порядок. Компактні блоки займають менше місця; рахунки, баланси та платежі залишаються на всю ширину для читабельності.") {
                 ForEach(items) { item in
                     VStack(alignment: .leading, spacing: 8) {
@@ -359,13 +350,23 @@ struct DashboardSettings: View {
                     }
                 }.onMove { from, to in s.change { d in var all = DashboardItem.merged(d.dashboard); all.move(fromOffsets: from, toOffset: to); d.dashboard = all } }
             }
-            Section("Назва вкладки") { Picker("Назва", selection: Binding(get: { s.db.preferences?.homeTitle ?? "Головна" }, set: { v in s.changeAppearance { p in p.homeTitle=v } })) { ForEach(["Головна","Огляд","Мої фінанси","Гаманець"],id:\.self){Text($0).tag($0)} } }
-            Button("Повернути стандартні блоки") { s.change { $0.dashboard = DashboardItem.defaults } }
+            Button("Блоки за замовчуванням") { s.change { $0.dashboard = DashboardItem.defaults } }
         }.finamiPage().navigationTitle("Блоки головної").toolbar { EditButton() }
     }
 }
+extension Database {
+    /// 2026-12-09: the card «Потребує уваги» became the block `.attention`, and the «Швидкі дії на головній» switch was removed.
+    /// Someone who had switched it off keeps the card hidden. Runs once at load, before anything is shown; nothing is written
+    /// until the next ordinary save.
+    mutating func adoptAttentionBlock() {
+        guard preferences?.qualityQuickActions == false, dashboard?.contains(where: { $0.kind == .attention }) != true else { return }
+        var blocks = DashboardItem.merged(dashboard)
+        guard let index = blocks.firstIndex(where: { $0.kind == .attention }) else { return }
+        blocks[index].enabled = false
+        dashboard = blocks
+    }
+}
 struct ForecastPreferences: Codable, Equatable { var expected: Int64 = 0; var planned: Int64 = 0; var reserve: Int64 = 0; var days: Int = 30; var daily: Int64? = nil; var incomeDate: Date? = nil; var includeSchedule: Bool? = nil; var incomes: [FinamiExpectedIncome]? = nil; var weekend: Int64? = nil; var spendingFromHistory: Bool? = nil }
-struct ForecastView: View { var body: some View { FinamiPlanningView() } }
 enum ReminderRepeat: String, Codable, CaseIterable { case once = "Один раз", daily = "Щодня", weekly = "Щотижня", monthly = "Щомісяця", yearly = "Щороку" }
 struct PersonalReminder: Codable, Identifiable, Equatable {
     var id = UUID().uuidString
@@ -391,7 +392,7 @@ struct SnapshotView: View {
         FinamiList {
             Text("Зберігаються до 12 останніх, щоденні за 14 днів, щотижневі за 4 календарні тижні та до 8 захищених точок перед важливими змінами. Частина копій збігається. Оформлення зберігається окремо до наступного запису бази. Вони не захищають від видалення застосунку. Для цього експортуй JSON у «Файли».").font(.caption)
             ForEach(s.snapshotURLs(), id: \.self) { u in
-                Button { selected = u; confirm = true } label: { Text((u.resourceValuesDate ?? Date.distantPast).formatted(Date.FormatStyle(date: .abbreviated, time: .standard, locale: Locale(identifier: "uk_UA")))) }
+                Button { selected = u; confirm = true } label: { Text((u.resourceValuesDate ?? Date.distantPast).formatted(FinamiDateText.dayTimeSeconds)) }
             }
         }.finamiPage().navigationTitle("Локальні копії").confirmationDialog("Замінити поточні дані попередньою копією?",isPresented:$confirm){Button("Відновити",role:.destructive){if let selected { s.restoreSnapshot(selected) } };Button("Скасувати",role:.cancel){} }
     }
@@ -419,7 +420,7 @@ struct CurrencySettings: View {
             Picker("Відображення огляду",selection:$display){Text("Гривня").tag("UAH");Text("Долар (еквівалент)").tag("USD");Text("Обидві").tag("dual")}
             Button("Зберегти"){s.change{$0.currencyPreferences=CurrencyPreferences(usdRate:rate,display:display)}}.disabled(fxRate(rate)==nil)
             Section("Операції цього місяця за оригінальною валютою") {ForEach(["UAH","USD"],id:\.self){code in let ops=s.month(Date()).filter{($0.originalCurrency ?? "UAH")==code}; LabeledContent("Дохід \(code)",value:s.aggregateMoney(ops.filter{$0.countsAsIncome}.reduce(0){$0+($1.originalAmount ?? $1.amount)},code)); LabeledContent("Витрати \(code)",value:s.aggregateMoney(ops.filter{$0.kind == .expense}.reduce(0){$0+($1.originalAmount ?? $1.amount)},code))}}
-            Section("Окремі залишки") {ForEach(["UAH","USD"],id:\.self){code in LabeledContent(code,value:s.aggregateMoney(s.db.accounts.filter{$0.code==code}.reduce(0){$0+s.nativeBalance($1)},code))}}
+            Section("Окремі залишки") {ForEach(["UAH","USD"],id:\.self){code in LabeledContent(code,value:s.aggregateMoney(s.db.accounts.filter{$0.code==code}.reduce(0){$0+s.todayBalance($1)},code))}}
             Text("Щоб записати доларовий дохід, створи рахунок USD або вибери USD при введенні операції на рахунку UAH. Для обміну обери переказ між рахунками різних валют і фактичний курс.").font(.caption)
         }.finamiPage().navigationTitle("Валюти та курси").onAppear {rate=s.db.currencyPreferences?.usdRate ?? "";display=s.db.currencyPreferences?.display ?? "dual"}
     }

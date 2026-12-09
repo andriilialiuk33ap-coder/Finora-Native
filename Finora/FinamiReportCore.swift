@@ -106,6 +106,11 @@ enum FinamiAccountReportField: String, CaseIterable, Identifiable {
         }
     }
 }
+/// The period kinds of the Reports tab. The stored preference keeps "month" and "year"; nil and unknown values mean a year.
+enum FinamiReportPeriodKind: String, CaseIterable {
+    case week, month, year, custom
+    init(stored: String?) { self = stored.flatMap(Self.init(rawValue:)) ?? .year }
+}
 struct FinamiReportSnapshot {
     var totals = FinamiReportTotals()
     var previous = FinamiReportTotals()
@@ -125,13 +130,44 @@ struct FinamiReportSnapshot {
               previous.end <= current.start else { return nil }
         return (current, previous)
     }
-    init(operations: [Operation], date: Date, annual: Bool, account: String?, calendar: Calendar = .current) {
-        guard let resolved = Self.periods(for: date, annual: annual, calendar: calendar) else {
-            let empty = DateInterval(start: Date(timeIntervalSinceReferenceDate: 0), duration: 0)
-            interval = empty; previousInterval = empty; hasValidPeriod = false
-            return
+    /// 2026-12-09 · Reports A: a week, a month or a year around `date`, or the whole days from `from` to `to`.
+    /// The previous period is the one just before, of the same calendar unit or of the same number of days.
+    /// nil for an unusable date or a custom period longer than ten years.
+    static func periods(_ kind: FinamiReportPeriodKind, date: Date, from: Date, to: Date, calendar: Calendar) -> (DateInterval, DateInterval)? {
+        switch kind {
+        case .month: return periods(for: date, annual: false, calendar: calendar)
+        case .year: return periods(for: date, annual: true, calendar: calendar)
+        case .week:
+            guard date.timeIntervalSinceReferenceDate.isFinite,
+                  let current = calendar.dateInterval(of: .weekOfYear, for: date), current.duration > 0,
+                  let prior = calendar.date(byAdding: .day, value: -1, to: current.start),
+                  let previous = calendar.dateInterval(of: .weekOfYear, for: prior), previous.duration > 0,
+                  previous.end <= current.start else { return nil }
+            return (current, previous)
+        case .custom:
+            guard from.timeIntervalSinceReferenceDate.isFinite, to.timeIntervalSinceReferenceDate.isFinite else { return nil }
+            let start = calendar.startOfDay(for: min(from, to))
+            guard let end = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: max(from, to))), end > start,
+                  let days = calendar.dateComponents([.day], from: start, to: end).day, days > 0, days <= 3660,
+                  let previousStart = calendar.date(byAdding: .day, value: -days, to: start), previousStart < start else { return nil }
+            return (DateInterval(start: start, end: end), DateInterval(start: previousStart, end: start))
         }
-        interval = resolved.0; previousInterval = resolved.1; hasValidPeriod = true
+    }
+    init(operations: [Operation], date: Date, annual: Bool, account: String?, calendar: Calendar = .current) {
+        if let resolved = Self.periods(for: date, annual: annual, calendar: calendar) {
+            self.init(operations: operations, interval: resolved.0, previous: resolved.1, bucket: annual ? .month : .day, account: account, calendar: calendar)
+        } else {
+            self.init(invalid: DateInterval(start: Date(timeIntervalSinceReferenceDate: 0), duration: 0))
+        }
+    }
+    private init(invalid empty: DateInterval) {
+        interval = empty; previousInterval = empty; hasValidPeriod = false
+    }
+    /// Any period with the one it is compared to; `bucket` is the step of `periods` (a day, or a month for a year).
+    init(operations: [Operation], interval: DateInterval, previous: DateInterval, bucket: Calendar.Component, account: String?, calendar: Calendar = .current) {
+        self.interval = interval; previousInterval = previous
+        hasValidPeriod = interval.duration > 0 && previous.duration > 0 && previous.end <= interval.start
+        guard hasValidPeriod else { return }
         // Half-open intervals prevent midnight at the start of the next period being counted twice.
         for o in operations {
             guard account == nil || o.account == account || (o.kind == .transfer && o.destination == account) else { continue }
@@ -145,10 +181,10 @@ struct FinamiReportSnapshot {
                 if o.kind == .transfer && !o.destination.isEmpty && o.destination != o.account && (account == nil || account == o.destination) {
                     accounts[o.destination, default: FinamiReportTotals()].add(o, account: o.destination)
                 }
-                if let key = calendar.dateInterval(of: annual ? .month : .day, for: o.date)?.start {
+                if let key = calendar.dateInterval(of: bucket, for: o.date)?.start {
                     periods[key, default: FinamiReportTotals()].add(o, account: account)
                 }
-            } else if o.date >= previousInterval.start && o.date < previousInterval.end { previous.add(o, account: account) }
+            } else if o.date >= previousInterval.start && o.date < previousInterval.end { self.previous.add(o, account: account) }
         }
     }
     var sortedCategories: [(key: String, value: Int64)] {
@@ -167,19 +203,23 @@ func finamiReorderSubset(_ all: [String], orderedSubset: [String]) -> [String] {
 struct FinamiReportCache {
     private struct Key: Equatable {
         let interval: DateInterval
-        let annual: Bool
+        let previous: DateInterval
+        let bucket: Calendar.Component
         let account: String?
         let calendar: Calendar
     }
     private var entry: (key: Key, value: FinamiReportSnapshot)?
     mutating func removeAll() { entry = nil }
     mutating func snapshot(operations: [Operation], date: Date, annual: Bool, account: String?, calendar: Calendar = .current) -> FinamiReportSnapshot {
-        guard let interval = FinamiReportSnapshot.periods(for: date, annual: annual, calendar: calendar)?.0 else {
+        guard let periods = FinamiReportSnapshot.periods(for: date, annual: annual, calendar: calendar) else {
             return FinamiReportSnapshot(operations: operations, date: date, annual: annual, account: account, calendar: calendar)
         }
-        let key = Key(interval: interval, annual: annual, account: account, calendar: calendar)
+        return snapshot(operations: operations, interval: periods.0, previous: periods.1, bucket: annual ? .month : .day, account: account, calendar: calendar)
+    }
+    mutating func snapshot(operations: [Operation], interval: DateInterval, previous: DateInterval, bucket: Calendar.Component, account: String?, calendar: Calendar = .current) -> FinamiReportSnapshot {
+        let key = Key(interval: interval, previous: previous, bucket: bucket, account: account, calendar: calendar)
         if let entry, entry.key == key { return entry.value }
-        let value = FinamiReportSnapshot(operations: operations, date: date, annual: annual, account: account, calendar: calendar)
+        let value = FinamiReportSnapshot(operations: operations, interval: interval, previous: previous, bucket: bucket, account: account, calendar: calendar)
         entry = (key, value)
         return value
     }
@@ -200,6 +240,57 @@ func finamiComparableTotals(operations: [Operation], current: DateInterval, prev
         if o.date >= previous.start && o.date < previousEnd { b.add(o, account: account) }
     }
     return (a,b)
+}
+
+/// Extra figures for the report overview, from the same ledger values and account rule as FinamiReportSnapshot.
+struct FinamiReportInsights: Equatable {
+    /// Expense per category in the previous period; cut to the same number of days while the current one is still running.
+    var previousCategories: [String: Int64] = [:]
+    /// Income per category in the current period.
+    var incomeSources: [String: Int64] = [:]
+    /// Net expense per day passed so far; nil when no day has passed.
+    var averagePerDay: Int64? = nil
+    /// Days the average is spread over.
+    var days = 0
+    init() {}
+    init(operations: [Operation], current: DateInterval, previous: DateInterval, account: String?, expense: Int64, now: Date = Date(), elapsed: Bool, calendar: Calendar = .current) {
+        guard current.duration > 0, previous.duration > 0 else { return }
+        var previousEnd = previous.end
+        var currentEnd = current.end
+        if current.start <= now && now < current.end {
+            let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now
+            currentEnd = min(current.end, tomorrow)
+            if elapsed {
+                let passed = calendar.dateComponents([.day], from: current.start, to: currentEnd).day ?? 0
+                previousEnd = min(previous.end, calendar.date(byAdding: .day, value: passed, to: previous.start) ?? previous.end)
+            }
+        } else if now < current.start { currentEnd = current.start }
+        days = max(0, calendar.dateComponents([.day], from: current.start, to: currentEnd).day ?? 0)
+        averagePerDay = days > 0 ? expense / Int64(days) : nil
+        for o in operations {
+            guard account == nil || o.account == account || (o.kind == .transfer && o.destination == account) else { continue }
+            if o.date >= previous.start && o.date < previousEnd && o.expenseValue != 0 {
+                previousCategories[o.expenseGroup, default: 0] += o.expenseValue
+            }
+            if o.date >= current.start && o.date < current.end && o.incomeValue != 0 && (account == nil || o.account == account) {
+                let name = o.category.trimmingCharacters(in: .whitespacesAndNewlines)
+                incomeSources[name.isEmpty ? "Без категорії" : name, default: 0] += o.incomeValue
+            }
+        }
+    }
+    /// Change of one category against the previous period, as a fraction; nil when there is nothing to compare with.
+    func change(_ category: String, current: Int64) -> Double? {
+        guard let before = previousCategories[category], before > 0, current >= 0 else { return nil }
+        return Double(current - before) / Double(before)
+    }
+    var sortedIncomeSources: [(key: String, value: Int64)] {
+        incomeSources.filter { $0.value != 0 }.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
+    }
+}
+/// Change of a total as a fraction; nil when the previous value is zero or negative.
+func finamiChange(current: Int64, previous: Int64) -> Double? {
+    guard previous > 0, current >= 0 else { return nil }
+    return Double(current - previous) / Double(previous)
 }
 
 struct FinamiComparisonCache {
