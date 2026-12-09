@@ -1,3 +1,38 @@
+# Statement import I1–I5 · 2026-12-09 (owner-approved plan; local candidate, not committed)
+
+- **I1: Excel and CSV from any bank.** `BankCore.swift` adds `bankCSVRows`, `bankTableColumns`, `bankGenericBatch` and `bankTableBatch`.
+  - The OTP template is tried first and is unchanged. Any other table is read by its header words: date (or date + time), amount (or debit/credit), account currency, original amount/currency, description, category, MCC, fee, status, type.
+  - CSV: UTF-8 or Windows-1251; `;`, `,` or tab.
+  - Never recorded: rows of a non-UAH account currency, and declined or pending rows. They count as skipped.
+  - A positive amount whose type says «Списання» becomes spending.
+  - The bank name is taken from the title above the table or from the file name.
+  - The first worksheet is read even when it is not named sheet1.
+  - `.csv` can be chosen. `.xls` shows «збережи як .xlsx чи CSV» (`BankFailure.oldExcel`).
+- **I3: one operation from two files.** `FinamiEarlierImportIndex` (`FinamiStatementMatch.swift`) finds a matching operation already imported to the account:
+  - inside the statement's dates;
+  - with a bank key this statement does not repeat;
+  - with the same amount within 36 hours.
+  
+  The row shows «вже імпортовано з іншої виписки» and is not recorded until the owner turns it on. Nothing is deleted or merged.
+- **I4: categories learn from the review.** Each spending/income row of «Перевірити імпорт» has a category picker. After the import is saved, the choices become merchant rules through the existing `finamiRememberMerchant`, so the next statement gets them automatically.
+- **I5: remove a statement and keep its operations.** «Історія імпорту» has two actions:
+  - «Прибрати виписку, операції залишити» stores the batch id in the new optional `Database.closedImportBatches`. Older copies decode it as nil. The operations, bank keys and batch ids stay, so a re-import adds nothing twice. «Прибрані виписки» can bring an entry back.
+  - «Видалити виписку разом з операціями» is the former «Скасувати імпорт», with the same confirmation.
+- New regression check `Tests/check-import-generic.sh`, registered in `run-regression.sh`.
+- Checks run: brackets, source assertions (ALL PASS), tabs checks.
+- Not run:
+  - Swift compilation, `check-import-generic.sh` and the UI tests (no Swift on this PC);
+  - real bank files: owner samples of ПУМБ, ПриватБанк and ОТП are still to come.
+# Fix 2026-12-09 — CI compile error; statement import one tap away (local candidate, not committed)
+
+- CI (commit fbe9aa4) failed with one error: `FinamiReportCore.swift:187` value of type 'DateInterval' has no member 'add'. The new `init(... previous: DateInterval ...)` parameter hid the stored totals `previous`; it now writes `self.previous`.
+- `.github/workflows/build.yml` and `quick-compile.yml` were stored with CRLF in the working folder, so the source check reported them CHANGED (a warning). Both are LF now; the manifest was rewritten (330 files).
+- The owner could not find the statement import. It was three steps deep: «Інструменти» → «Виписки та імпорт» → «Банківські виписки».
+  - «Інструменти» → «Щодня» now opens «Імпорт виписок PDF / Excel» (`BankCenter`) directly (`qa.statements.open`). It is the first default item of «Часто».
+  - The hub is «Імпорт, експорт та історія» (`qa.smart.hub` kept). Inside it, «Банківські виписки PDF / Excel» is the first row (`qa.hub.statements`).
+  - New UI test `testStatementImportOpensFromTools`.
+- What can be read is unchanged: Privat, PUMB, A-Bank PDF, OTP XLSX, UAH accounts. The plan for any bank (I1–I5) waits for approval.
+- Checks run: bracket balance, the Node port of the check-build131/132 source assertions (ALL PASS), tabs checks. Not run: Swift compilation, tests.
 # Cleanup 2026-12-09 — unused chart code removed (owner-approved: «Так, видаляй»)
 
 - Removed `Finora/FinamiInsightsChart.swift` (`CashFlowPoint`, `AnnualCashFlowChart`), `FinamiDesignPeriodChart` in `FinamiDesignCharts.swift` and `chartPoints` in `FinamiReports.swift`. Nothing named them after the Reports redesign (screens, tests, project). `FinamiDesignWaterfall` stays: Reports use it.

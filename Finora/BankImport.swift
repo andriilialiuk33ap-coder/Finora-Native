@@ -94,7 +94,8 @@ private enum StatementPDF {
         return try privatStatementBatch(header:header,pages:pages)
     }
 }
-private func readOTP(_ url: URL) throws -> BankBatch {
+/// I1: an Excel workbook of any bank. The first sheet is read (sheet1, or the first sheet file when it has another name).
+private func readXLSX(_ url: URL) throws -> BankBatch {
     let archive = try Archive(url:url,accessMode:.read)
     func entry(_ path: String, required: Bool) throws -> Data {
         guard let e = archive[path] else { if required { throw BankFailure.format }; return Data() }
@@ -104,8 +105,16 @@ private func readOTP(_ url: URL) throws -> BankBatch {
     let shared = BankXML(shared:true); let strings = try entry("xl/sharedStrings.xml",required:false)
     if !strings.isEmpty { try shared.parse(strings) }
     let sheet = BankXML(shared:false,strings:shared.shared)
-    try sheet.parse(entry("xl/worksheets/sheet1.xml",required:true))
-    return try otpBatch(sheet.rows)
+    let sheets = archive.map(\.path).filter { $0.hasPrefix("xl/worksheets/sheet") && $0.hasSuffix(".xml") }
+    let first = sheets.contains("xl/worksheets/sheet1.xml") ? "xl/worksheets/sheet1.xml" : (sheets.sorted().first ?? "xl/worksheets/sheet1.xml")
+    try sheet.parse(entry(first,required:true))
+    return try bankTableBatch(sheet.rows, format: "Excel", name: url.deletingPathExtension().lastPathComponent)
+}
+/// I1: a CSV export of any bank (UTF-8 or Windows-1251; ; , or tab).
+private func readCSV(_ url: URL) throws -> BankBatch {
+    let data = try Data(contentsOf: url)
+    guard let rows = bankCSVRows(data) else { throw BankFailure.format }
+    return try bankTableBatch(rows, format: "CSV", name: url.deletingPathExtension().lastPathComponent)
 }
 private enum MonoKeychain {
     static let base: [String:Any] = [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"ua.finora.personal.mono",kSecAttrAccount as String:"token"]
@@ -154,7 +163,7 @@ struct BankCenter: View {
         return start...now
     }
     private var importTypes: [UTType] {
-        [.pdf, UTType(filenameExtension: "xlsx") ?? .spreadsheet]
+        [.pdf, UTType(filenameExtension: "xlsx") ?? .spreadsheet, .commaSeparatedText, UTType(filenameExtension: "xls") ?? .spreadsheet]
     }
     var body: some View {
         FinamiList {
@@ -178,10 +187,10 @@ struct BankCenter: View {
     private var statementSection: some View {
         Section("Виписки") {
             Button { importing = true } label: {
-                IzanamiLabel(title: "Завантажити виписки PDF / XLSX", icon: "doc.badge.plus", color: .red)
+                IzanamiLabel(title: "Завантажити виписки PDF / Excel / CSV", icon: "doc.badge.plus", color: .red)
             }
             .disabled(busy)
-            Text("Можна вибрати до 10 файлів за раз. Для кожної виписки перевір рахунок і баланс, потім підтвердь імпорт. ПУМБ, А-БАНК, ПриватБанк PDF та ОТП XLSX. Лише гривневі рахунки; оригінальні суми в іншій валюті зберігаються. PDF monobank потребує шаблону.")
+            Text("Можна вибрати до 10 файлів за раз. Для кожної виписки перевір рахунок і баланс, потім підтвердь імпорт. PDF: ПУМБ, А-БАНК, ПриватБанк. Excel (.xlsx) і CSV будь-якого банку: колонки дати, суми й опису Finami знаходить сам. Повтори не записуються вдруге. Лише гривневі рахунки; оригінальні суми в іншій валюті зберігаються.")
                 .font(.caption)
             NavigationLink { AutomationCenter() } label: { IzanamiLabel(title: "Apple Pay / SMS — налаштування", icon: "bolt.fill", color: .orange) }
             NavigationLink { BankImportHistory() } label: {
@@ -318,8 +327,9 @@ struct BankCenter: View {
                         let bytes = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
                         guard bytes > 0, bytes <= 30_000_000 else { throw BankFailure.unsupported }
                         let ext = url.pathExtension.lowercased()
-                        guard ext == "pdf" || ext == "xlsx" else { throw BankFailure.unsupported }
-                        let parsed = try ext == "pdf" ? StatementPDF.read(url) : readOTP(url)
+                        if ext == "xls" { throw BankFailure.oldExcel }
+                        guard ["pdf", "xlsx", "csv"].contains(ext) else { throw BankFailure.unsupported }
+                        let parsed = try ext == "pdf" ? StatementPDF.read(url) : (ext == "csv" ? readCSV(url) : readXLSX(url))
                         guard !parsed.rows.isEmpty else { throw BankFailure.empty }
                         guard parsed.rows.count <= 20_000 else { throw BankFailure.unsupported }
                         return parsed
@@ -358,6 +368,8 @@ struct BankReview: View {
     @State private var excluded: Set<String> = []
     @State private var includedMatches: Set<String> = []
     @State private var linked: [String: String] = [:]
+    /// I4: categories the owner picked on this screen. They are used for the new operations and remembered for the merchant.
+    @State private var chosenCategories: [String: String] = [:]
     @State private var confirm = false
     @State private var saving = false
     @State private var repairAccounts = false
@@ -378,21 +390,31 @@ struct BankReview: View {
         if value { excluded.remove(row.id); includedMatches.insert(row.id); linked.removeValue(forKey:row.id) }
         else { excluded.insert(row.id); includedMatches.remove(row.id) }
     }
-    private func rowView(_ row: BankRow, matches: [Operation], otherKeys:Set<String>) -> some View {
+    private func rowView(_ row: BankRow, matches: [Operation], earlier: [Operation], otherKeys:Set<String>) -> some View {
         VStack(alignment:.leading,spacing:8) {
-            Toggle(isOn:Binding(get:{isSelected(row,matches:matches,otherKeys:otherKeys)},set:{setSelected(row,$0)})) {
+            Toggle(isOn:Binding(get:{isSelected(row,matches:matches+earlier,otherKeys:otherKeys)},set:{setSelected(row,$0)})) {
                 VStack(alignment:.leading,spacing:4) {
                     Text(row.note.isEmpty ? "Без опису":row.note)
                     Text(statementMoney(row.signed)).bold()
                     Text(row.date.formatted(FinamiDateText.dayTime)).font(.caption)
                     Text(kind(row).title).font(.caption).foregroundStyle(kind(row).needsReview ? Color.orange : Color.secondary)
-                    Text(category(row)).font(.caption)
+                    if !kind(row).isReportCategory { Text(category(row)).font(.caption) }
                     if otherKeys.contains(row.key) {Text("Цей ключ уже на іншому рахунку. Повторний запис заблоковано; перевір перенесення або звірку.").font(.caption).foregroundStyle(.orange)}
                     if row.postingKnown == true && row.postingDate == nil {Text("Дата постінгу відсутня — звірити з банком").font(.caption).foregroundStyle(.orange)}
                     if let warning=row.warning {Text(statementMasked ? "Рядок потребує перевірки." : warning).font(.caption).foregroundStyle(.orange)}
                     if row.fee>0 {Text("Комісія: "+statementMoney(row.fee)).font(.caption)}
                 }
             }.disabled(otherKeys.contains(row.key)).accessibilityIdentifier("qa.statement.new." + row.id)
+            // I4: the category can be fixed here; the choice is remembered for this merchant after the import is saved.
+            if kind(row).isReportCategory && !otherKeys.contains(row.key) {
+                Picker("Категорія", selection: Binding(get: { category(row) }, set: { chosenCategories[row.id] = $0 })) {
+                    ForEach(allowedCategories(row), id: \.self) { Text($0).tag($0) }
+                }.font(.caption).accessibilityIdentifier("qa.statement.category." + row.id)
+                if chosenCategories[row.id] != nil { Text("Finami запам’ятає цю категорію для «\(row.note.isEmpty ? "Без опису" : row.note)»").font(.caption2).foregroundStyle(.secondary) }
+            }
+            if let previous = earlier.first, !otherKeys.contains(row.key) {
+                Text("Схоже, цю операцію вже імпортовано з іншої виписки (\(previous.sourceBank ?? "виписка") · \(previous.date.formatted(FinamiDateText.dayTime))). Її не буде записано, доки ти не ввімкнеш її вручну.").font(.caption).foregroundStyle(.orange).accessibilityIdentifier("qa.statement.earlier." + row.id)
+            }
             if !matches.isEmpty && !otherKeys.contains(row.key) {
                 Text("Можливий дубль: запис із такою сумою вже є. Обери його або увімкни імпорт, якщо це інша операція.").font(.caption).foregroundStyle(.orange)
                 Picker("Пов’язати з операцією",selection:Binding(get:{linked[row.id] ?? ""},set:{ value in
@@ -412,13 +434,15 @@ struct BankReview: View {
         let index = FinamiStatementMatchIndex(operations:s.historyForAccount(account),account:account)
         let rows = index.newRows(batch.rows)
         let matches = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, index.candidates($0)) })
+        let earlierIndex = FinamiEarlierImportIndex(operations: s.historyForAccount(account), account: account, batch: batch)
+        let earlier = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, earlierIndex.matches($0)) })
         let otherKeys=otherAccountKeys
-        let selected = rows.filter { isSelected($0,matches:matches[$0.id] ?? [],otherKeys:otherKeys) }
+        let selected = rows.filter { isSelected($0,matches:(matches[$0.id] ?? []) + (earlier[$0.id] ?? []),otherKeys:otherKeys) }
         let linkedCount = rows.filter { linked[$0.id] != nil }.count
         let enrichCount=finamiEnrichStatementMetadata(batch,operations:s.db.operations,account:account).count
         let moves=reassignments
         let moveCount=repairAccounts ? moves.count:0
-        let needsReview = rows.filter { (!(matches[$0.id] ?? []).isEmpty || otherKeys.contains($0.key) || rowNeedsReview($0)) && linked[$0.id] == nil && !isSelected($0,matches:matches[$0.id] ?? [],otherKeys:otherKeys) }.count
+        let needsReview = rows.filter { (!(matches[$0.id] ?? []).isEmpty || !(earlier[$0.id] ?? []).isEmpty || otherKeys.contains($0.key) || rowNeedsReview($0)) && linked[$0.id] == nil && !isSelected($0,matches:(matches[$0.id] ?? []) + (earlier[$0.id] ?? []),otherKeys:otherKeys) }.count
         return FinamiList {
             balanceSection
             Section {
@@ -438,7 +462,7 @@ struct BankReview: View {
                 else {Text("Нові однозначні рядки вибрано автоматично. Схожі ручні, скановані та автоматичні операції й рядки з попередженнями потребують підтвердження.").font(.caption)}
             }
             if !moves.isEmpty { repairSection(moves) }
-            ForEach(rows) { row in rowView(row,matches:matches[row.id] ?? [],otherKeys:otherKeys) }
+            ForEach(rows) { row in rowView(row,matches:matches[row.id] ?? [],earlier:earlier[row.id] ?? [],otherKeys:otherKeys) }
         }.disabled(saving).overlay { if saving { ProgressView("Збереження…").padding().background(.regularMaterial,in:RoundedRectangle(cornerRadius:12)) } }.finamiPage().navigationTitle("Перевірити імпорт").toolbar{Button("Зберегти (\(selected.count + linkedCount + enrichCount + moveCount))"){confirmedVersion=s.databaseVersion;confirm=true}.disabled(saving || (selected.isEmpty && linkedCount==0 && enrichCount==0 && moveCount==0))}.confirmationDialog("Зберегти вибрані операції?",isPresented:$confirm){Button("Зберегти") { save() }}
             .onAppear { refreshReconciliation() }
             .onChange(of: reconciliationTrigger) { _ in refreshReconciliation() }
@@ -526,8 +550,14 @@ struct BankReview: View {
         let credit = s.db.accounts.first(where: {$0.id == account})?.isCredit ?? false
         return Kind(rawValue: bankKind(signed:row.signed,note:row.note,mcc:row.mcc,operationType:row.operationType,creditAccount:credit)) ?? (row.signed > 0 ? .unclassifiedCredit : .unclassifiedDebit)
     }
+    private func allowedCategories(_ row: BankRow) -> [String] {
+        let list = kind(row) == .income ? s.db.incomeCategories.filter { !(s.db.hiddenIncomeCategories ?? []).contains($0) } : s.db.expenseCategories.filter { !(s.db.hiddenExpenseCategories ?? []).contains($0) }
+        let current = category(row)
+        return list.contains(current) ? list : [current] + list
+    }
     func category(_ row: BankRow) -> String {
         let k = kind(row); guard k.isReportCategory else {return "Без категорії"}
+        if let chosen = chosenCategories[row.id] { return chosen }
         let byName = s.smartCategory(row.note, kind: k)
         if byName != "Без категорії" {return byName}
         let allowed = k == .income ? s.db.incomeCategories.filter { !(s.db.hiddenIncomeCategories ?? []).contains($0) } : s.db.expenseCategories.filter { !(s.db.hiddenExpenseCategories ?? []).contains($0) }
@@ -556,6 +586,7 @@ struct BankReview: View {
         var operations = enriched.operations
         let positions = Dictionary(operations.enumerated().map { ($0.element.id,$0.offset) },uniquingKeysWith:{first,_ in first})
         let otherKeys=otherAccountKeys
+        let earlierIndex = FinamiEarlierImportIndex(operations: s.historyForAccount(account), account: account, batch: batch)
         let batchID = UUID().uuidString
         var added = 0, matched = 0
         for row in rows {
@@ -563,7 +594,7 @@ struct BankReview: View {
             if let id = linked[row.id] {
                 guard let i = positions[id], finamiAttachStatement(row,to:&operations[i],account:account) else { return nil }
                 matched += 1
-            } else if isSelected(row,matches:index.candidates(row),otherKeys:otherKeys) {
+            } else if isSelected(row,matches:index.candidates(row) + earlierIndex.matches(row),otherKeys:otherKeys) {
                 guard row.signed != 0, row.signed >= -FinamiLedgerBounds.amountLimit, row.signed <= FinamiLedgerBounds.amountLimit else { return nil }
                 var o=Operation(kind:kind(row),amount:abs(row.signed),date:row.date,category:category(row),note:row.note,account:account)
                 o.importBatch=batchID; o.bankKey=row.key; o.sourceBank=row.source; o.originalAmount=row.original; o.originalCurrency=row.currency; o.bankFee=row.fee; o.bankMCC=row.mcc; o.bankType=row.operationType; o.statementIBAN=batch.statementIBAN; o.bankPostingDate=row.postingDate; o.bankPostingKnown=row.postingKnown; o.creditContractSuffix=row.creditContractSuffix
@@ -583,6 +614,18 @@ struct BankReview: View {
         Task { @MainActor in
             defer { saving = false }
             if await s.replaceOperationsForImport(proposal.operations, expectedVersion: version, recordUndo: proposal.moved > 0) {
+                // I4: after the import is saved, the owner's choices become merchant rules (a separate, small write).
+                let learned = batch.rows.compactMap { row -> (String, Kind, String)? in
+                    guard let chosen = chosenCategories[row.id], proposal.operations.contains(where: { $0.bankKey == row.key && $0.category == chosen }) else { return nil }
+                    return (row.note, kind(row), chosen)
+                }
+                if !learned.isEmpty {
+                    s.change { d in
+                        var rules = d.merchantRules ?? [:]
+                        for (note, k, chosen) in learned { finamiRememberMerchant(note, kind: k, category: chosen, rules: &rules) }
+                        d.merchantRules = rules
+                    }
+                }
                 let summary = "Додано: \(proposal.added). Звірено без зміни балансу: \(proposal.matched). Перенесено: \(proposal.moved). Оновлено реквізитів: \(proposal.updated)."
                 s.error = summary
                 onSaved?(summary)
@@ -612,16 +655,51 @@ struct BankImportHistory: View {
         guard !saving else {return}
         if s.startSaving({$0.operations.removeAll{$0.importBatch==id}},completion:{_ in saving=false}) {saving=true}
     }
+    /// I5: only the list entry goes; the operations, their bank keys and the batch id stay, so nothing is imported twice.
+    private func setClosed(_ id:String, _ closed:Bool) {
+        guard !saving else {return}
+        s.change { d in
+            var list = d.closedImportBatches ?? []
+            if closed { if !list.contains(id) { list.append(id) } } else { list.removeAll { $0 == id } }
+            d.closedImportBatches = list.isEmpty ? nil : list
+        }
+    }
     struct BatchGroup:Identifiable {let id:String;let operations:[Operation]}
-    var batches:[BatchGroup] { Dictionary(grouping:s.db.operations.filter{$0.importBatch != nil},by:{$0.importBatch ?? ""}).map{BatchGroup(id:$0.key,operations:$0.value)}.sorted{($0.operations.map(\.date).max() ?? .distantPast)>($1.operations.map(\.date).max() ?? .distantPast)} }
+    private var allBatches:[BatchGroup] { Dictionary(grouping:s.db.operations.filter{$0.importBatch != nil},by:{$0.importBatch ?? ""}).map{BatchGroup(id:$0.key,operations:$0.value)}.sorted{($0.operations.map(\.date).max() ?? .distantPast)>($1.operations.map(\.date).max() ?? .distantPast)} }
     var body:some View {
+        let closed = Set(s.db.closedImportBatches ?? [])
+        let all = allBatches
+        let batches = all.filter { !closed.contains($0.id) }
+        let hidden = all.filter { closed.contains($0.id) }
         FinamiList {
             if batches.isEmpty {Text("Немає імпортованих пакетів")}
             ForEach(batches) { batch in
                 let group=batch.operations
                 if let first=group.first,let id=first.importBatch {
-                    VStack(alignment:.leading,spacing:8){Text(first.sourceBank ?? first.captureSource ?? "Виписка").font(.headline);Text("\(group.count) операцій · \(s.accountName(first.account))").font(.caption);if let d=group.map(\.date).max(){Text("Остання операція: \(d.formatted(FinamiDateText.day))").font(.caption)};Button("Скасувати імпорт",role:.destructive){pending=id;confirm=true}}
+                    VStack(alignment:.leading,spacing:8){
+                        Text(first.sourceBank ?? first.captureSource ?? "Виписка").font(.headline);Text("\(group.count) операцій · \(s.accountName(first.account))").font(.caption);if let d=group.map(\.date).max(){Text("Остання операція: \(d.formatted(FinamiDateText.day))").font(.caption)}
+                        Button { setClosed(id, true) } label: { Label("Прибрати виписку, операції залишити", systemImage: "tray.and.arrow.up") }.frame(minHeight: 44).accessibilityIdentifier("qa.import.close." + id)
+                        Button("Видалити виписку разом з операціями",role:.destructive){pending=id;confirm=true}.frame(minHeight: 44)
+                    }
                 }
+            }
+            if !hidden.isEmpty {
+                Section {
+                    DisclosureGroup("Прибрані виписки: \(hidden.count)") {
+                        ForEach(hidden) { batch in
+                            if let first = batch.operations.first {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(first.sourceBank ?? first.captureSource ?? "Виписка").font(.subheadline.weight(.medium))
+                                        Text("\(batch.operations.count) операцій · \(s.accountName(first.account))").font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    Spacer(minLength: 8)
+                                    Button("Повернути") { setClosed(batch.id, false) }.buttonStyle(.borderless)
+                                }.frame(minHeight: 44)
+                            }
+                        }
+                    }
+                } footer: { Text("Операції прибраних виписок залишаються в обліку. Повторний імпорт тієї самої виписки їх не продублює.") }
             }
         }.finamiSaving(saving).finamiPage().navigationTitle("Історія імпорту").confirmationDialog("Видалити всі операції пакета, включно з відредагованими?",isPresented:$confirm){Button("Видалити пакет",role:.destructive){if let id=pending { if s.db.operations.contains(where:{($0.mergedImportBatches ?? []).contains(id)}) {s.error="Пакет містить звірений переказ. Щоб не видалити обидві сторони, віднови попередню копію або перевір операцію окремо."} else {removeBatch(id)} };pending=nil};Button("Скасувати",role:.cancel){pending=nil}}
     }

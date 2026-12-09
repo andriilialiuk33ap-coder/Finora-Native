@@ -89,6 +89,9 @@ struct Database: Codable {
   var exchangeDiary: [FinamiExchangeRecord]? = nil
   var partnerGroups: [FinamiPartnerGroup]? = nil
   var removedInstallments: [Obligation]? = nil
+  /// I5 (2026-12-09, owner-approved): imports taken out of «Історія імпорту». Their operations, bank keys and batch ids stay,
+  /// so a repeated import still finds them and nothing is recorded twice. Older copies decode it as nil.
+  var closedImportBatches: [String]? = nil
 }
 struct Legacy: Decodable {
   struct Entry: Decodable {

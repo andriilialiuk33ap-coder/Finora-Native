@@ -33,11 +33,11 @@ struct FinamiImportHub: View {
     var body: some View {
         FinamiList {
             Section("Додати дані") {
+                NavigationLink("Банківські виписки PDF / Excel") { BankCenter() }.accessibilityIdentifier("qa.hub.statements")
                 NavigationLink("Скриншоти операцій") { FinamiScanView(initialMode: .transactions) }
                 NavigationLink("Скриншоти розстрочок") { FinamiScanView(initialMode: .installment) }.accessibilityIdentifier("qa.smart.installments")
                 NavigationLink("Звірка залишків") { FinamiReconciliation() }
                 NavigationLink("Фото чека") { ReceiptScanView() }
-                NavigationLink("Банківські виписки") { BankCenter() }
                 Button("Голосовий запис") { voice = true }
                 NavigationLink("Автоматизація") { AutomationCenter() }
             }

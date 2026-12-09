@@ -184,7 +184,7 @@ struct FinamiReportSnapshot {
                 if let key = calendar.dateInterval(of: bucket, for: o.date)?.start {
                     periods[key, default: FinamiReportTotals()].add(o, account: account)
                 }
-            } else if o.date >= previousInterval.start && o.date < previousInterval.end { previous.add(o, account: account) }
+            } else if o.date >= previousInterval.start && o.date < previousInterval.end { self.previous.add(o, account: account) }
         }
     }
     var sortedCategories: [(key: String, value: Int64)] {

@@ -37,6 +37,27 @@ struct FinamiStatementMatchIndex {
         }.map(\.operation)
     }
 }
+/// I3 (2026-12-09, owner-approved): one purchase can come from two files of a bank (PDF and Excel, or the API) with
+/// different bank keys. An operation already imported to this account inside the statement's dates, whose key this
+/// statement does not repeat, with the same amount within 36 hours, is a possible duplicate. Nothing is deleted or
+/// merged: the row is not recorded until the owner turns it on.
+struct FinamiEarlierImportIndex {
+    private var bySigned: [Int64: [Operation]] = [:]
+    init(operations: [Operation], account: String, batch: BankBatch) {
+        guard let first = batch.rows.map(\.date).min(), let last = batch.rows.map(\.date).max() else { return }
+        let keys = Set(batch.rows.map(\.key))
+        for o in operations where o.account == account && o.groupedBankParts == nil && o.date >= first && o.date <= last {
+            guard let key = o.bankKey, !keys.contains(key) else { continue }
+            bySigned[o.signedNative, default: []].append(o)
+        }
+    }
+    func matches(_ row: BankRow) -> [Operation] {
+        (bySigned[row.signed] ?? []).filter { abs($0.date.timeIntervalSince(row.date)) <= 36 * 3600 }.sorted { lhs, rhs in
+            let l = abs(lhs.date.timeIntervalSince(row.date)), r = abs(rhs.date.timeIntervalSince(row.date))
+            return l != r ? l < r : lhs.id < rhs.id
+        }
+    }
+}
 func finamiAttachStatement(_ row: BankRow, to operation: inout Operation, account: String) -> Bool {
     guard abs(operation.date.timeIntervalSince(row.date)) <= 36 * 3600 else { return false }
     // Do not overwrite amounts, category, date, transfer destination or other metadata.

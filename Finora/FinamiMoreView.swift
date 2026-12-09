@@ -124,14 +124,15 @@ private struct FinamiStudioMenu: View {
         "rates": ("Курси", "dollarsign.circle", .blue),
         "reminders": ("Нагадування", "bell.badge", .red),
         "assistant": ("Помічник", "sparkles", .purple),
-        "import": ("Виписки", "doc.text", .indigo),
+        "import": ("Імпорт і експорт", "tray.full", .indigo),
+        "statements": ("Виписки", "doc.badge.plus", .red),
         "recurring": ("Регулярні", "repeat", .pink),
         "planning": ("Прогноз", "chart.line.uptrend.xyaxis", .blue),
         "calendar": ("Календар", "calendar", .red),
         "categories": ("Категорії", "tag", .purple),
         "accounts": ("Рахунки", "wallet.pass", .teal)
     ]
-    private static let defaultFrequent = ["inbox", "budgets", "reconcile", "rates"]
+    private static let defaultFrequent = ["statements", "inbox", "budgets", "reconcile"]
     /// Up to four tools: the last opened first, then the defaults.
     private var frequentKeys: [String] {
         var keys: [String] = []
@@ -155,6 +156,7 @@ private struct FinamiStudioMenu: View {
         case "reminders": ReminderList()
         case "assistant": Insights()
         case "import": FinamiImportHub()
+        case "statements": BankCenter()
         case "recurring": Obligations(kind: .recurring)
         case "planning": FinamiPlanningView()
         case "calendar": CalendarView()
@@ -261,7 +263,9 @@ private struct FinamiStudioMenu: View {
     private var daily: some View {
         section("Щодня", .green) {
             item("inbox", "Вхідні операції", "tray.and.arrow.down", .orange) { FinamiReportReviewList(ids: [], account: nil, maskAmounts: s.privateAmounts, inboxOnly: true) }.accessibilityIdentifier("qa.studio.inbox")
-            item("import", "Виписки та імпорт", "doc.text", .indigo) { FinamiImportHub() }.accessibilityIdentifier("qa.smart.hub")
+            // 2026-12-09: the statement import opens in one tap; it was two screens deep behind «Виписки та імпорт».
+            item("statements", "Імпорт виписок PDF / Excel", "doc.badge.plus", .red) { BankCenter() }.accessibilityIdentifier("qa.statements.open")
+            item("import", "Імпорт, експорт та історія", "tray.full", .indigo) { FinamiImportHub() }.accessibilityIdentifier("qa.smart.hub")
             NavigationLink { ReminderList().onAppear { remember("reminders") } } label: { tile("Нагадування", "bell.badge", .red) }.buttonStyle(.plain).accessibilityIdentifier("qa.reminders.open")
             NavigationLink { Budgets().onAppear { remember("budgets") } } label: { tile("Бюджети", "chart.pie", .green) }.buttonStyle(.plain)
             item("recurring", "Регулярні платежі", "repeat", .pink) { Obligations(kind: .recurring) }.accessibilityIdentifier("qa.recurring.open")

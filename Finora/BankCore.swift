@@ -49,13 +49,14 @@ func bankSummary(_ text:String,label:String)->Int64? {
     let match=String(clean[range]);let suffix=String(match.dropFirst(label.count)).trimmingCharacters(in:CharacterSet(charactersIn:": "));return bankMinor(suffix)
 }
 enum BankFailure: LocalizedError {
-    case format, unsupported, empty, network(Int), rate, invalidToken, statementMismatch
+    case format, unsupported, empty, network(Int), rate, invalidToken, statementMismatch, oldExcel
     var errorDescription: String? {
         switch self {
         case .format: return "Не вдалося прочитати формат. Перевірте файл."
         case .unsupported: return "Формат або валюта рахунку поки не підтримуються."
         case .empty: return "Не знайдено операцій. Перевірте банк, формат і період."
         case .statementMismatch: return "Рядки або залишки виписки не збігаються. Імпорт зупинено без зміни бази."
+        case .oldExcel: return "Старий формат .xls не читається. Відкрий файл в Excel або Numbers і збережи як .xlsx чи CSV."
         case .network(let code): return "Банк повернув помилку HTTP \(code)."
         case .rate: return "Ліміт API: повторіть запит через 60 секунд."
         case .invalidToken: return "Вкажіть персональний токен monobank."
@@ -247,4 +248,200 @@ func bankCreditContractSuffix(_ text:String)->String? {
     let pattern = #"(?i)(?:кред\.\s*договором|кредитним\s+договором|кредитного\s+договору)\s*№?\s*([0-9]{4,24})(?![0-9])"#
     guard let regex=try? NSRegularExpression(pattern:pattern),let m=regex.firstMatch(in:text,range:NSRange(text.startIndex...,in:text)),let range=Range(m.range(at:1),in:text) else{return nil}
     return String(text[range].suffix(4))
+}
+
+// MARK: - I1 (2026-12-09, owner-approved): Excel and CSV tables of any bank, read by their column names.
+// The OTP template is tried first and keeps its exact rules. Other tables are recognised by the header words
+// (date, amount or debit/credit, description...). Only the UAH movement of the account is recorded; rows in
+// another account currency, declined or pending rows are counted as skipped, never guessed.
+
+/// Rows of a CSV export. UTF-8 (with or without BOM) first, then Windows-1251, which older bank exports use.
+/// The separator (; , or tab) is the one used most in the first lines; quoted fields may hold separators and quotes.
+func bankCSVRows(_ data: Data) -> [[String]]? {
+    guard !data.isEmpty, data.count <= 5_000_000 else { return nil }
+    let body = data.starts(with: [0xEF, 0xBB, 0xBF]) ? data.dropFirst(3) : data
+    guard let text = String(data: body, encoding: .utf8) ?? String(data: body, encoding: .windowsCP1251) else { return nil }
+    let sample = text.split(whereSeparator: \.isNewline).prefix(30)
+    func uses(_ separator: Character) -> Int { sample.reduce(0) { total, line in total + line.filter { $0 == separator }.count } }
+    let separators: [Character] = [";", ",", "\t"]
+    guard let separator = separators.max(by: { uses($0) < uses($1) }), uses(separator) > 0 else { return nil }
+    let chars = Array(text)
+    var rows: [[String]] = [], row: [String] = [], field = "", quoted = false, i = 0
+    while i < chars.count {
+        let c = chars[i]
+        if quoted {
+            if c == "\"" {
+                if i + 1 < chars.count && chars[i + 1] == "\"" { field.append("\""); i += 1 } else { quoted = false }
+            } else { field.append(c) }
+        } else if c == "\"" && field.trimmingCharacters(in: .whitespaces).isEmpty {
+            quoted = true; field = ""
+        } else if c == separator {
+            row.append(field); field = ""
+        } else if c.isNewline {
+            row.append(field); field = ""; rows.append(row); row = []
+            guard rows.count <= 100_000 else { return nil }
+        } else { field.append(c) }
+        i += 1
+    }
+    if !field.isEmpty || !row.isEmpty { row.append(field); rows.append(row) }
+    return rows.map { $0.map(bankClean) }
+}
+
+/// Columns found in a table header. Indices are zero-based cells of the header row.
+struct BankTableColumns: Equatable {
+    var date: Int
+    var time: Int? = nil
+    var posting: Int? = nil
+    var amount: Int? = nil
+    var debit: Int? = nil
+    var credit: Int? = nil
+    var currency: Int? = nil
+    var original: Int? = nil
+    var originalCurrency: Int? = nil
+    var notes: [Int] = []
+    var category: Int? = nil
+    var mcc: Int? = nil
+    var fee: Int? = nil
+    var status: Int? = nil
+    var type: Int? = nil
+}
+
+func bankTableColumns(_ header: [String]) -> BankTableColumns? {
+    let h = header.map { bankClean($0).lowercased() }
+    func has(_ i: Int, _ words: [String]) -> Bool { words.contains { h[i].contains($0) } }
+    let cells = h.indices.filter { !h[$0].isEmpty }
+    let dates = cells.filter { has($0, ["дата", "date"]) && !has($0, ["народж", "birth"]) }
+    guard let date = dates.first(where: { has($0, ["операц", "транзакц", "transaction", "здійсн"]) }) ?? dates.first else { return nil }
+    var c = BankTableColumns(date: date)
+    c.posting = dates.first { $0 != date && has($0, ["обробк", "списан", "постинг", "posting", "проведен", "валютув"]) }
+    c.time = cells.first { $0 != date && (h[$0] == "час" || h[$0] == "time" || h[$0].hasPrefix("час операц")) }
+    let foreign = ["транзакц", "оригінал", "original", "валюті операції", "валюта операції"]
+    let money = cells.filter { has($0, ["сума", "сумма", "amount"]) && !has($0, ["залишок", "баланс", "balance", "кешбек", "cashback", "комісі", "fee", "ліміт"]) }
+    func score(_ i: Int) -> Int { (has(i, ["картк", "рахун", "card", "account", "грн", "uah"]) ? 2 : 0) - (has(i, foreign) ? 3 : 0) }
+    c.amount = money.filter { score($0) >= 0 }.max { score($0) < score($1) }
+    c.original = money.first { $0 != c.amount && has($0, foreign) }
+    if c.amount == nil {
+        c.debit = cells.first { !dates.contains($0) && has($0, ["дебет", "debit", "видаток", "витрати", "списан"]) }
+        c.credit = cells.first { !dates.contains($0) && $0 != c.debit && has($0, ["кредит", "credit", "надходж", "зарахув", "прихід"]) && !has($0, ["ліміт", "limit"]) }
+        guard c.debit != nil, c.credit != nil else { return nil }
+    }
+    let currencies = cells.filter { has($0, ["валюта", "currency"]) && !has($0, ["сума", "amount"]) }
+    c.currency = currencies.first { !has($0, foreign) }
+    c.originalCurrency = currencies.first { has($0, foreign) }
+    c.category = cells.first { has($0, ["категорія", "category"]) }
+    c.mcc = cells.first { has($0, ["mcc"]) }
+    c.fee = cells.first { has($0, ["комісі", "fee", "commission"]) && !has($0, ["валюта", "currency"]) }
+    c.status = cells.first { has($0, ["статус", "status"]) }
+    c.type = cells.first { has($0, ["тип", "type", "напрям", "direction"]) && !has($0, ["картк", "card", "рахун", "account"]) }
+    let used = Set([c.date, c.amount, c.debit, c.credit, c.category, c.mcc, c.fee, c.status, c.type].compactMap { $0 })
+    c.notes = cells.filter { !used.contains($0) && has($0, ["опис", "призначення", "деталі", "description", "details", "контрагент", "одержувач", "отримувач", "merchant", "торгов", "коментар", "назва"]) }
+    return c
+}
+
+/// An amount cell as minor units: "1 234,56", "-1234.56", "1,234.56", "(12.50)", "100.00 UAH".
+func bankLooseMinor(_ raw: String) -> Int64? {
+    var s = bankClean(raw).replacingOccurrences(of: "−", with: "-").replacingOccurrences(of: "–", with: "-")
+    var negative = false
+    if s.hasPrefix("(") && s.hasSuffix(")") { negative = true; s = String(s.dropFirst().dropLast()) }
+    s = s.filter { ("0"..."9").contains($0) || $0 == "," || $0 == "." || $0 == "-" || $0 == "+" }
+    if let comma = s.lastIndex(of: ","), let dot = s.lastIndex(of: ".") {
+        if comma < dot { s.removeAll { $0 == "," } } else { s.removeAll { $0 == "." } }
+    }
+    guard !s.isEmpty, let value = bankMinor(s) else { return nil }
+    return negative ? -abs(value) : value
+}
+
+/// A date cell, with an optional separate time cell: "02.01.2026 10:11", "2026-01-02T10:11:12", "02/01/2026", Excel serials.
+func bankLooseDate(_ raw: String, time: String? = nil) -> Date? {
+    var s = bankClean(raw)
+    if s.range(of: #"^\d{2}/\d{2}/\d{4}"#, options: .regularExpression) != nil { s = s.replacingOccurrences(of: "/", with: ".") }
+    if s.range(of: #"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}"#, options: .regularExpression) != nil {
+        s = String(s.replacingOccurrences(of: "T", with: " ").prefix(19))
+    }
+    if let serial = Double(s), serial.rounded() == serial, let fraction = time.flatMap({ Double(bankClean($0)) }), fraction > 0, fraction < 1 {
+        return excelBankDate(String(serial + fraction))
+    }
+    if s.count == 10, let clock = time.flatMap(bankClockText) {
+        if let d = bankDate(s + " " + clock) { return d }
+    }
+    return excelBankDate(s)
+}
+
+/// "9:05", "09:05:30" or an Excel time fraction (0.5 = 12:00:00) as "HH:mm" / "HH:mm:ss".
+func bankClockText(_ raw: String) -> String? {
+    let t = bankClean(raw)
+    if t.range(of: #"^\d{1,2}:\d{2}(:\d{2})?$"#, options: .regularExpression) != nil { return t.count == 4 || t.count == 7 ? "0" + t : t }
+    guard let fraction = Double(t), fraction.isFinite, fraction >= 0, fraction < 1 else { return nil }
+    let seconds = min(86_399, Int((fraction * 86_400).rounded()))
+    func two(_ n: Int) -> String { n < 10 ? "0" + String(n) : String(n) }
+    return two(seconds / 3600) + ":" + two(seconds / 60 % 60) + ":" + two(seconds % 60)
+}
+
+/// The bank named above the table or in the file name; a stable label keeps re-imports of one bank's files together.
+func bankTableSource(_ text: String, format: String) -> String {
+    let t = text.lowercased()
+    if t.contains("приват") || t.contains("privat") { return "ПриватБанк" }
+    if t.contains("пумб") || t.contains("pumb") { return "ПУМБ" }
+    if t.contains("отп") || t.contains("otp") { return "ОТП" }
+    if t.contains("акцент") || t.contains("a-bank") || t.contains("а-банк") { return "А-БАНК" }
+    if t.contains("monobank") || t.contains("монобанк") || t.contains("універсал") { return "monobank" }
+    return format
+}
+
+func bankGenericBatch(_ rows: [[String]], format: String, name: String = "") throws -> BankBatch {
+    guard let h = rows.prefix(60).firstIndex(where: { r in r.filter { !bankClean($0).isEmpty }.count >= 3 && bankTableColumns(r) != nil }),
+          let c = bankTableColumns(rows[h]) else { throw BankFailure.format }
+    let preamble = rows.prefix(h).flatMap { $0 }.joined(separator: " ")
+    let source = bankTableSource(preamble + " " + name, format: format)
+    let skipped = ["відхил", "скасов", "declined", "rejected", "cancel", "в обробці", "pending", "очіку", "заблок", "hold"]
+    let debitWords = ["списан", "витрат", "debit", "оплата", "покупка", "зняття"]
+    var batch = BankBatch()
+    for r in rows.dropFirst(h + 1) {
+        func cell(_ i: Int?) -> String { guard let i, r.indices.contains(i) else { return "" }; return bankClean(r[i]) }
+        guard r.contains(where: { !bankClean($0).isEmpty }) else { continue }
+        let dateText = cell(c.date)
+        guard let date = bankLooseDate(dateText, time: c.time.map { cell($0) }) else {
+            // Totals and notes under the table have no date; only a row that looks dated is counted as skipped.
+            if dateText.range(of: #"\d{2}[./-]\d{2}"#, options: .regularExpression) != nil { batch.rejected += 1 }
+            continue
+        }
+        let status = cell(c.status).lowercased()
+        if skipped.contains(where: { status.contains($0) }) { batch.rejected += 1; continue }
+        let currency = cell(c.currency).uppercased()
+        if !currency.isEmpty && !["UAH", "ГРН", "ГРН.", "980", "₴"].contains(currency) { batch.rejected += 1; continue }
+        var signed: Int64
+        if let amount = c.amount {
+            guard let value = bankLooseMinor(cell(amount)) else { batch.rejected += 1; continue }
+            signed = value
+        } else {
+            signed = abs(bankLooseMinor(cell(c.credit)) ?? 0) - abs(bankLooseMinor(cell(c.debit)) ?? 0)
+        }
+        let type = cell(c.type)
+        if signed > 0, debitWords.contains(where: { type.lowercased().contains($0) }) { signed = -signed }
+        guard signed != 0, signed >= -1_000_000_000_000, signed <= 1_000_000_000_000 else { batch.rejected += 1; continue }
+        var parts: [String] = []
+        for part in c.notes.map({ cell($0) }) where !part.isEmpty && !parts.contains(part) { parts.append(part) }
+        var row = BankRow(source: source, date: date, signed: signed, note: bankRedact(parts.joined(separator: " · ")))
+        row.mcc = bankMCC(cell(c.mcc))
+        if let original = c.original, let value = bankLooseMinor(cell(original)) { row.original = abs(value) }
+        let originalCurrency = cell(c.originalCurrency).uppercased()
+        if originalCurrency.count == 3 { row.currency = originalCurrency }
+        row.fee = abs(bankLooseMinor(cell(c.fee)) ?? 0)
+        if row.fee > 0 { row.warning = "Комісія окремо: перевір фактичне списання." }
+        if !type.isEmpty { row.operationType = type }
+        let category = cell(c.category)
+        if !category.isEmpty { row.categoryHint = category }
+        if let posting = c.posting, let day = bankLooseDate(cell(posting)) { row.postingKnown = true; row.postingDate = day }
+        batch.rows.append(row)
+        guard batch.rows.count <= 20_000 else { throw BankFailure.unsupported }
+    }
+    guard !batch.rows.isEmpty else { throw BankFailure.empty }
+    batch.statementIBAN = bankStatementIBAN(preamble)
+    batch.reconciliation = "Колонки визначено автоматично за назвами (" + source + "). Перевір кілька рядків перед записом; підсумків банку в таблиці не знайдено."
+    return batch
+}
+
+/// The OTP template first (exact rules, bank totals); any other table by its column names.
+func bankTableBatch(_ rows: [[String]], format: String, name: String = "") throws -> BankBatch {
+    do { return try otpBatch(rows) } catch BankFailure.format { return try bankGenericBatch(rows, format: format, name: name) }
 }

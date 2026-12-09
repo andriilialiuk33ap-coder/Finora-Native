@@ -1027,6 +1027,13 @@ final class FinamiUITests: XCTestCase {
         credit.tap(); visible(app.navigationBars["Операція"])
         capture("home-review-editor")
     }
+    // 2026-12-09: the statement import is one tap away in «Інструменти».
+    func testStatementImportOpensFromTools() {
+        tabButton("Ще").tap()
+        openMenuItem("qa.statements.open")
+        visible(app.navigationBars["Банки та імпорт"])
+        capture("statement-import")
+    }
     func testImportHubOpensAndShowsReview() {
         tabButton("Ще").tap()
         let hub = app.descendants(matching: .any).matching(identifier: "qa.smart.hub").firstMatch
