@@ -1,3 +1,29 @@
+# Step V: subscriptions in the statement review · 2026-12-09 (local candidate, not committed)
+
+The cards follow the approved step B mockup. The owner asked to go straight to code. Nothing is linked or created without a tap. All test data is invented.
+
+- **Payment of an existing subscription.** An expense row gets the card «Оплата підписки «…»» when:
+  - every word of the subscription name appears in the bank description, also glued together («YouTubePremium»);
+  - the price is the same;
+  - the date is 10 days before to 35 days after the next payment.
+  
+  «Зарахувати як оплату підписки» goes through the usual payment path (`finamiConfirmPayment` in `.existing` mode), and the next date moves on by one period. It is not offered:
+  - for a paused subscription;
+  - if a payment was already recorded within a week;
+  - for a USD subscription on a UAH account. The card then says to mark that payment in the subscription itself.
+- **New subscription.** «Схоже на підписку» appears for:
+  - a known service on its first charge: YouTube, Netflix, Spotify, Apple, iCloud, Google One, MEGOGO, SWEET.TV, ChatGPT, Claude and others;
+  - the same merchant and amount about a month apart, up to a year back, from earlier operations and this statement.
+  
+  «Створити підписку» asks for the name and the period. After the import is saved, the subscription is created, and this charge becomes its first payment. In UAH it is also linked to the operation. A foreign charge keeps its original USD price.
+- **Fixed in step B code (not yet compiled in CI):** `finamiPlainUAH` compared the non-optional `BankRow.currency` with nil. With `-warnings-as-errors` that would have stopped the build.
+- **Files:**
+  - new `Finora/FinamiStatementSubscriptions.swift`;
+  - `Finora/BankImport.swift`: subscription card, the «Нова підписка» form, linking after the save. Hints are worked out once per database version, not in the body;
+  - `Finora/FinamiStatementLinks.swift`: the fix above;
+  - new test `Tests/check-statement-subscriptions.sh`, registered in `run-regression.sh`.
+- **Checks run locally:** brackets, source checks and the whole-tree checks pass.
+- **Not run:** Swift compilation, the Swift tests and simulator checks.
 # Step B: transfers between own accounts and installment payments in the statement review · 2026-12-09 (local candidate, not committed)
 
 Built from the owner-approved mockup. Every suggestion waits for a tap; nothing is joined, linked or deleted automatically. All test data is invented.

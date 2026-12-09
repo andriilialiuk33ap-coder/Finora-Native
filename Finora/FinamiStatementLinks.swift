@@ -26,7 +26,7 @@ struct FinamiTransferSuggestion: Equatable {
 
 /// Only plain UAH legs without a fee or a currency conversion. Fees and rates are never guessed.
 private func finamiPlainUAH(_ row: BankRow) -> Bool {
-    row.signed != 0 && row.fee == 0 && (row.currency == nil || row.currency == "UAH") && (row.original == nil || row.original == abs(row.signed))
+    row.signed != 0 && row.fee == 0 && row.currency.uppercased() == "UAH" && (row.original == nil || row.original == abs(row.signed))
 }
 private func finamiPlainUAH(_ o: Operation) -> Bool {
     o.amount > 0 && (o.sourceMinor ?? o.amount) == o.amount && (o.destinationMinor ?? o.amount) == o.amount && (o.bankFee ?? 0) == 0 &&

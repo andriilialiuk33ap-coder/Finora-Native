@@ -80,6 +80,7 @@ bash Tests/check-focus-month.sh
 bash Tests/check-import-generic.sh
 bash Tests/check-import-statements.sh
 bash Tests/check-statement-links.sh
+bash Tests/check-statement-subscriptions.sh
 
 # B1: every UI test is in exactly one of the four CI parts.
 python3 Tests/ci-ui-shards.py --check

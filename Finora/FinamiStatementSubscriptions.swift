@@ -1,0 +1,102 @@
+import Foundation
+
+// Step V (2026-12-09): subscriptions found in a statement, in the style of the approved step B cards.
+// Pure suggestions. A payment is linked through the usual payment path, a new subscription is created, only after a tap.
+
+/// Services that are billed as subscriptions. A first charge from one of them is enough for a suggestion.
+let finamiKnownSubscriptionServices: [(match: String, name: String)] = [
+    ("youtube", "YouTube Premium"), ("netflix", "Netflix"), ("spotify", "Spotify"), ("apple com bill", "Apple"), ("itunes", "Apple"),
+    ("icloud", "iCloud+"), ("google one", "Google One"), ("megogo", "MEGOGO"), ("sweet tv", "SWEET.TV"), ("chatgpt", "ChatGPT"),
+    ("openai", "ChatGPT"), ("deezer", "Deezer"), ("disney", "Disney+"), ("adobe", "Adobe"), ("microsoft 365", "Microsoft 365"),
+    ("claude ai", "Claude"), ("anthropic", "Claude"), ("duolingo", "Duolingo"), ("telegram premium", "Telegram Premium")
+]
+
+/// The amount in the subscription's currency: the account amount for UAH, the original amount for a foreign charge.
+func finamiSubscriptionCharge(_ row: BankRow) -> (amount: Int64, currency: String)? {
+    guard row.signed < 0 else { return nil }
+    let currency = row.currency.uppercased()
+    if currency == "UAH" { return (abs(row.signed), "UAH") }
+    // Subscriptions are kept in UAH or USD, like accounts.
+    guard currency == "USD", let original = row.original, original > 0 else { return nil }
+    return (original, currency)
+}
+
+private func finamiWords(_ text: String) -> [String] {
+    finamiMerchantKey(text).split(separator: " ").map(String.init).filter { $0.count >= 3 && !$0.allSatisfy(\.isNumber) }
+}
+/// Every word of the subscription name appears in the bank description, also glued together («YouTubePremium»).
+private func finamiNameMatches(_ name: String, note: String) -> Bool {
+    let words = finamiWords(name), key = finamiMerchantKey(note).replacingOccurrences(of: " ", with: "")
+    return !words.isEmpty && !key.isEmpty && words.allSatisfy { key.contains($0) }
+}
+
+/// An active subscription with the same name words and the same price whose next payment is close to this charge.
+func finamiSubscriptionMatch(row: BankRow, subscriptions: [SubscriptionRecord], records: [FinamiPaidRecord]) -> SubscriptionRecord? {
+    guard let charge = finamiSubscriptionCharge(row) else { return nil }
+    return subscriptions.filter { r in
+        guard r.active, finamiNameMatches(r.name, note: row.note), r.amount == charge.amount, r.currency == charge.currency,
+              row.date >= r.next.addingTimeInterval(-10 * 86400), row.date <= r.next.addingTimeInterval(35 * 86400) else { return false }
+        // A charge already recorded for this subscription a week around it is history, not this payment.
+        return !records.contains { $0.paymentID == r.id && $0.currency == r.currency && $0.amount == r.amount && abs($0.paidDate.timeIntervalSince(row.date)) <= 7 * 86400 }
+    }.sorted { abs($0.next.timeIntervalSince(row.date)) < abs($1.next.timeIntervalSince(row.date)) }.first
+}
+
+/// Whether a payment of the subscription in its currency can be linked to an operation of this account.
+func finamiSubscriptionLinkable(_ r: SubscriptionRecord, accountCode: String) -> Bool { r.currency == accountCode }
+
+struct FinamiSubscriptionProposal: Equatable {
+    let name: String
+    let amount: Int64
+    let currency: String
+    /// Earlier charges of the same merchant and amount about a month apart, this statement included.
+    let repeats: Int
+    let known: Bool
+}
+
+struct FinamiCharge: Equatable { let date: Date; let amount: Int64; let currency: String }
+/// Earlier debits by merchant key, built once per screen: operations of every account and the rows of the statement.
+func finamiChargeHistory(operations: [Operation], rows: [BankRow]) -> [String: [FinamiCharge]] {
+    var result: [String: [FinamiCharge]] = [:]
+    for o in operations where o.kind == .expense && !o.note.isEmpty {
+        let usd = (o.originalCurrency ?? "UAH").uppercased() == "USD"
+        let value: Int64? = usd ? o.originalAmount.map { abs($0) } : (o.sourceMinor ?? o.amount)
+        guard let amount = value, amount > 0 else { continue }
+        result[finamiMerchantKey(o.note), default: []].append(FinamiCharge(date: o.date, amount: amount, currency: usd ? "USD" : "UAH"))
+    }
+    for row in rows {
+        guard let charge = finamiSubscriptionCharge(row) else { continue }
+        result[finamiMerchantKey(row.note), default: []].append(FinamiCharge(date: row.date, amount: charge.amount, currency: charge.currency))
+    }
+    return result
+}
+
+/// A new subscription for a charge that is a known service, or that repeats monthly with the same amount.
+func finamiSubscriptionProposal(row: BankRow, history: [String: [FinamiCharge]], subscriptions: [SubscriptionRecord]) -> FinamiSubscriptionProposal? {
+    guard let charge = finamiSubscriptionCharge(row) else { return nil }
+    let key = finamiMerchantKey(row.note)
+    guard !key.isEmpty, !finamiWords(row.note).isEmpty else { return nil }
+    // A subscription with this name already exists: its own card or its editor handles it.
+    guard !subscriptions.contains(where: { finamiNameMatches($0.name, note: row.note) }) else { return nil }
+    let known = finamiKnownSubscriptionServices.first { key.contains($0.match) }
+    let calendar = Calendar(identifier: .gregorian)
+    let repeats = (history[key] ?? []).filter { o in
+        guard o.amount == charge.amount, o.currency == charge.currency, o.date < row.date else { return false }
+        let days = calendar.dateComponents([.day], from: o.date, to: row.date).day ?? 0
+        // Monthly within a few days, up to a year back.
+        return (1...12).contains { months in abs(days - months * 30 - months / 2) <= 4 + months }
+    }.count
+    guard known != nil || repeats >= 1 else { return nil }
+    let name = known?.name ?? String(bankClean(row.note).prefix(40))
+    return FinamiSubscriptionProposal(name: name, amount: charge.amount, currency: charge.currency, repeats: repeats, known: known != nil)
+}
+
+/// The new subscription: this charge is its first recorded payment, the next one a period later.
+func finamiSubscriptionFromCharge(name: String, amount: Int64, currency: String, period: SubscriptionPeriod, date: Date, calendar: Calendar = .current) -> SubscriptionRecord? {
+    let title = bankClean(name)
+    guard !title.isEmpty, amount > 0, amount <= 1_000_000_000_000, ["UAH", "USD"].contains(currency),
+          let next = FinamiRecurrence.nextDue(after: date, adding: period.component, step: period.step, calendar: calendar) else { return nil }
+    var r = SubscriptionRecord(name: title, amount: amount, currency: currency, period: period, next: next)
+    r.billingDay = period == .week ? nil : FinamiRecurrence.dayToKeep(nil, for: date, calendar: calendar)
+    r.payments = [SubscriptionPayment(date: date, amount: amount, currency: currency, through: next)]
+    return r
+}

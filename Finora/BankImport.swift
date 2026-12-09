@@ -391,6 +391,13 @@ struct BankReview: View {
     @State private var newInstallments: [String: InstallmentDraft] = [:]
     @State private var installmentSheet: BankRow?
     struct InstallmentDraft: Equatable { var name: String; var total: Int; var paidCount: Int }
+    /// Step V: subscriptions. Hints are worked out once per database version, not in the body.
+    enum SubscriptionHint: Equatable { case match(SubscriptionRecord), proposal(FinamiSubscriptionProposal) }
+    struct SubscriptionDraft: Equatable { var name: String; var period: SubscriptionPeriod }
+    @State private var subscriptionHints: [String: SubscriptionHint] = [:]
+    @State private var subscriptionLinks: [String: String] = [:]
+    @State private var newSubscriptions: [String: SubscriptionDraft] = [:]
+    @State private var subscriptionSheet: BankRow?
     @State private var confirm = false
     @State private var saving = false
     @State private var repairAccounts = false
@@ -409,7 +416,57 @@ struct BankReview: View {
     }
     private func setSelected(_ row: BankRow, _ value: Bool) {
         if value { excluded.remove(row.id); includedMatches.insert(row.id); linked.removeValue(forKey:row.id); transferPairs.removeValue(forKey: row.id) }
-        else { excluded.insert(row.id); includedMatches.remove(row.id); pendingTransfers.removeValue(forKey: row.id); installmentLinks.removeValue(forKey: row.id); newInstallments.removeValue(forKey: row.id) }
+        else { excluded.insert(row.id); includedMatches.remove(row.id); pendingTransfers.removeValue(forKey: row.id); installmentLinks.removeValue(forKey: row.id); newInstallments.removeValue(forKey: row.id); subscriptionLinks.removeValue(forKey: row.id); newSubscriptions.removeValue(forKey: row.id) }
+    }
+    private func refreshSubscriptionHints() {
+        let history = finamiChargeHistory(operations: s.db.operations, rows: batch.rows)
+        let subscriptions = s.db.subscriptions ?? [], records = s.db.paidRecords ?? []
+        var hints: [String: SubscriptionHint] = [:]
+        for row in batch.rows where kind(row) == .expense {
+            if let r = finamiSubscriptionMatch(row: row, subscriptions: subscriptions, records: records) { hints[row.id] = .match(r) }
+            else if let p = finamiSubscriptionProposal(row: row, history: history, subscriptions: subscriptions) { hints[row.id] = .proposal(p) }
+        }
+        subscriptionHints = hints
+    }
+    private func subscriptionProposal(_ row: BankRow) -> FinamiSubscriptionProposal? {
+        if case .proposal(let p)? = subscriptionHints[row.id] { return p }
+        return nil
+    }
+    private func subscriptionDraftName(_ row: BankRow) -> String { subscriptionProposal(row)?.name ?? String(bankClean(row.note).prefix(40)) }
+    private func subscriptionDraftAmount(_ row: BankRow) -> String {
+        subscriptionProposal(row).map { subscriptionMoney($0.amount, $0.currency) } ?? statementMoney(abs(row.signed))
+    }
+    private func subscriptionMoney(_ amount: Int64, _ currency: String, id: String? = nil) -> String {
+        statementMasked || id.map { s.paymentMasked($0) } == true ? "••••" : s.visibleMoney(amount, currency)
+    }
+    @ViewBuilder private func subscriptionCard(_ row: BankRow, _ hint: SubscriptionHint) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            switch hint {
+            case .match(let r):
+                Label("Оплата підписки «\(r.name)»", systemImage: "repeat").font(.caption.weight(.semibold)).foregroundStyle(.blue)
+                if !finamiSubscriptionLinkable(r, accountCode: s.db.accounts.first(where: { $0.id == account })?.code ?? "UAH") {
+                    Text("Підписка в \(r.currency), а рахунок гривневий, тому тут оплату не прив’язати. Познач її в розділі підписок.").font(.caption).foregroundStyle(.secondary)
+                } else if subscriptionLinks[row.id] == r.id {
+                    Label("Буде зараховано як оплату; наступна дата зсунеться на період", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.green)
+                    Button("Скасувати") { subscriptionLinks.removeValue(forKey: row.id) }.font(.caption).buttonStyle(.borderless)
+                } else {
+                    Text("За графіком: \(subscriptionMoney(r.amount, r.currency, id: r.id)), \(r.next.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA")))).").font(.caption)
+                    Button("Зарахувати як оплату підписки") { subscriptionLinks[row.id] = r.id; setSelected(row, true) }
+                        .buttonStyle(.borderedProminent).font(.caption).accessibilityIdentifier("qa.statement.subscription." + row.id)
+                }
+            case .proposal(let p):
+                if let draft = newSubscriptions[row.id] {
+                    Label("Буде створено підписку «\(draft.name)», \(draft.period.rawValue.lowercased())", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.green)
+                    Button("Скасувати") { newSubscriptions.removeValue(forKey: row.id) }.font(.caption).buttonStyle(.borderless)
+                } else {
+                    Label("Схоже на підписку", systemImage: "repeat").font(.caption.weight(.semibold)).foregroundStyle(.blue)
+                    Text(p.repeats > 0 ? "Ця сума списується щомісяця: ще \(p.repeats) раз(и) раніше." : "«\(p.name)» зазвичай оплачується як підписка.").font(.caption)
+                    Button("Створити підписку · \(subscriptionMoney(p.amount, p.currency))") { subscriptionSheet = row }
+                        .buttonStyle(.bordered).font(.caption).accessibilityIdentifier("qa.statement.newSubscription." + row.id)
+                    Text("Без вибору це звичайна витрата.").font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+        }.padding(.top, 4)
     }
     // MARK: Step B cards
     private func otherMoney(_ value: Int64, account other: String) -> String {
@@ -531,6 +588,7 @@ struct BankReview: View {
             if matches.isEmpty && earlier.isEmpty && !otherKeys.contains(row.key) && linked[row.id] == nil {
                 if let transfer { transferCard(row, transfer) }
                 else if kind(row) == .creditRepayment && row.signed < 0 && row.fee == 0 { installmentCard(row, installments) }
+                else if kind(row) == .expense, let hint = subscriptionHints[row.id] { subscriptionCard(row, hint) }
             }
         }
     }
@@ -576,6 +634,15 @@ struct BankReview: View {
             .sheet(item: $installmentSheet) { row in
                 NavigationStack { InstallmentDraftForm(row: row, amount: statementMoney(abs(row.signed))) { draft in newInstallments[row.id] = draft; installmentLinks.removeValue(forKey: row.id); setSelected(row, true) } }
             }
+            .sheet(item: $subscriptionSheet) { row in
+                NavigationStack {
+                    SubscriptionDraftForm(name: subscriptionDraftName(row), amount: subscriptionDraftAmount(row)) { draft in
+                        newSubscriptions[row.id] = draft; setSelected(row, true)
+                    }
+                }
+            }
+            .onAppear { refreshSubscriptionHints() }
+            .onChange(of: s.databaseVersion) { _ in refreshSubscriptionHints() }
             .onAppear { refreshReconciliation() }
             .onChange(of: reconciliationTrigger) { _ in refreshReconciliation() }
             .onChange(of: periodStart) { _ in periodConfirmed = false }
@@ -751,6 +818,8 @@ struct BankReview: View {
         guard proposal.added + proposal.matched + proposal.paired + proposal.updated + proposal.moved > 0 else { s.error = "Немає нових або вибраних рядків."; return }
         let installmentRows = batch.rows.filter { installmentLinks[$0.id] != nil || newInstallments[$0.id] != nil }
         let links = installmentLinks, drafts = newInstallments
+        let subscriptionRows = batch.rows.filter { subscriptionLinks[$0.id] != nil || newSubscriptions[$0.id] != nil }
+        let subLinks = subscriptionLinks, subDrafts = newSubscriptions
         saving = true
         Task { @MainActor in
             defer { saving = false }
@@ -770,6 +839,7 @@ struct BankReview: View {
                 var summary = "Додано: \(proposal.added). Звірено без зміни балансу: \(proposal.matched). Перенесено: \(proposal.moved). Оновлено реквізитів: \(proposal.updated)."
                 if proposal.paired > 0 { summary += " Об’єднано в перекази: \(proposal.paired)." }
                 summary += linkInstallments(installmentRows, links: links, drafts: drafts)
+                summary += linkSubscriptions(subscriptionRows, links: subLinks, drafts: subDrafts)
                 s.error = summary
                 onSaved?(summary)
                 dismiss()
@@ -810,6 +880,64 @@ struct BankReview: View {
             }
         }
         return notes.isEmpty ? "" : " " + notes.joined(separator: " ")
+    }
+    /// Step V: the same after-save order as for installments. A failed link leaves an ordinary expense.
+    private func linkSubscriptions(_ rows: [BankRow], links: [String: String], drafts: [String: SubscriptionDraft]) -> String {
+        var notes: [String] = []
+        let code = s.db.accounts.first(where: { $0.id == account })?.code ?? "UAH"
+        for row in rows {
+            guard let op = s.db.operations.first(where: { $0.account == account && $0.bankKey == row.key && $0.kind == .expense }) else { continue }
+            if let draft = drafts[row.id] {
+                guard let charge = finamiSubscriptionCharge(row),
+                      let record = finamiSubscriptionFromCharge(name: draft.name, amount: charge.amount, currency: charge.currency, period: draft.period, date: op.date) else {
+                    notes.append("Підписку «\(draft.name)» не створено. Створи її вручну."); continue
+                }
+                // The charge is the first payment; it is linked to the operation only in the account currency.
+                let paid = record.currency == code && (op.sourceMinor ?? op.amount) == record.amount && !(s.db.paidRecords ?? []).contains(where: { $0.operationID == op.id })
+                    ? FinamiPaidRecord(paymentID: record.id, scheduledDate: op.date, paidDate: op.date, amount: record.amount, currency: code, accountID: account, operationID: op.id) : nil
+                guard s.change({ d in d.subscriptions = (d.subscriptions ?? []) + [record]; if let paid { d.paidRecords = (d.paidRecords ?? []) + [paid] } }) else {
+                    notes.append("Підписку «\(draft.name)» не створено. Створи її вручну."); continue
+                }
+                notes.append("Створено підписку «\(record.name)».")
+            } else if let id = links[row.id], let r = s.db.subscriptions?.first(where: { $0.id == id }), finamiSubscriptionLinkable(r, accountCode: code) {
+                guard let payment = finamiUpcomingPayments(s.db).first(where: { $0.id == id && $0.subscription }) else { notes.append("Оплату не прив’язано до «\(r.name)»."); continue }
+                let request = FinamiPaymentRequest(payment: payment, mode: .existing, paidDate: op.date, accountID: account, existing: op, kind: .expense)
+                let name = r.name
+                s.perform(.confirmPayment(request)) { saved in
+                    if !saved { s.error = "Оплату не зараховано до «\(name)». Познач її в підписці вручну." }
+                }
+                notes.append("Оплату зараховано до «\(name)».")
+            }
+        }
+        return notes.isEmpty ? "" : " " + notes.joined(separator: " ")
+    }
+}
+
+/// Step V: the name and period of a new subscription; the amount comes from the statement.
+private struct SubscriptionDraftForm: View {
+    @Environment(\.dismiss) private var dismiss
+    let amount: String
+    let done: (BankReview.SubscriptionDraft) -> Void
+    @State private var name: String
+    @State private var period = SubscriptionPeriod.month
+    init(name: String, amount: String, done: @escaping (BankReview.SubscriptionDraft) -> Void) {
+        self.amount = amount; self.done = done
+        _name = State(initialValue: name)
+    }
+    var body: some View {
+        FinamiForm {
+            TextField("Назва", text: $name).accessibilityIdentifier("qa.subscriptionDraft.name")
+            LabeledContent("Сума", value: amount)
+            Picker("Період", selection: $period) { ForEach(SubscriptionPeriod.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
+            Text("Цей платіж стане першою оплатою підписки. Наступну дату буде пораховано від нього.").font(.caption)
+        }.finamiPage().navigationTitle("Нова підписка")
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Скасувати") { dismiss() } }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Готово") { done(.init(name: bankClean(name), period: period)); dismiss() }
+                    .disabled(bankClean(name).isEmpty)
+            }
+        }
     }
 }
 
