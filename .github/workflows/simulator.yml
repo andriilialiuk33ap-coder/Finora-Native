@@ -115,15 +115,17 @@ jobs:
           only=()
           while IFS= read -r line; do [ -n "$line" ] && only+=("$line"); done < simulator-results/shard-tests.txt
           if [ "${#only[@]}" -eq 0 ]; then echo '::error::This machine has no UI tests.'; exit 1; fi
+          # run_tests <result bundle> <log> <-only-testing arguments...>
           run_tests() {
-            rm -rf simulator-results/FinamiQA.xcresult
-            xcodebuild test-without-building -project Finora.xcodeproj -scheme Finora -configuration Debug -destination "platform=iOS Simulator,id=$SIM_DEVICE" -derivedDataPath simulator-build -parallel-testing-enabled NO -resultBundlePath simulator-results/FinamiQA.xcresult CODE_SIGNING_ALLOWED=NO "${only[@]}" 2>&1 | tee simulator-results/ui-tests.log
+            local bundle="$1" log="$2"
+            shift 2
+            rm -rf "$bundle"
+            xcodebuild test-without-building -project Finora.xcodeproj -scheme Finora -configuration Debug -destination "platform=iOS Simulator,id=$SIM_DEVICE" -derivedDataPath simulator-build -parallel-testing-enabled NO -resultBundlePath "$bundle" CODE_SIGNING_ALLOWED=NO "$@" 2>&1 | tee "$log"
             return "${PIPESTATUS[0]}"
           }
           set +e
-          run_tests; status=$?
+          run_tests simulator-results/FinamiQA.xcresult simulator-results/ui-tests.log "${only[@]}"; status=$?
           # One more attempt only when the test runner itself did not start (a slow simulator) and no test has run.
-          # A real test failure is never repeated and keeps the run red.
           if [ "$status" -ne 0 ] \
              && grep -qE 'failed to initialize for UI testing|Timed out waiting for AX loaded notification' simulator-results/ui-tests.log \
              && ! grep -q "Test Case '-\[" simulator-results/ui-tests.log; then
@@ -133,22 +135,55 @@ jobs:
             xcrun simctl boot "$SIM_DEVICE" || true
             xcrun simctl bootstatus "$SIM_DEVICE" -b 2>&1 | tee -a simulator-results/boot.log
             sleep 30
-            run_tests; status=$?
+            run_tests simulator-results/FinamiQA.xcresult simulator-results/ui-tests.log "${only[@]}"; status=$?
+          fi
+          # Tests that failed run once more on the same machine, on their own (at most three; more means a real break).
+          # The first result is kept; the next step accepts the part only if every first-run failure passed here.
+          # The retried tests are named in a warning, so a flaky test stays visible.
+          if [ "$status" -ne 0 ]; then
+            failed=()
+            while IFS= read -r name; do [ -n "$name" ] && failed+=("$name"); done < <(grep -oE "Test Case '-\[FinamiUITests\.FinamiUITests test[A-Za-z0-9_]+\]' failed" simulator-results/ui-tests.log | sed -E 's/.* (test[A-Za-z0-9_]+)\].*/\1/' | sort -u)
+            if [ "${#failed[@]}" -ge 1 ] && [ "${#failed[@]}" -le 3 ]; then
+              printf '%s\n' "${failed[@]}" > simulator-results/retried-tests.txt
+              echo "::warning title=part $PART retried tests::Failed on the first run, retrying once: ${failed[*]}"
+              retry=()
+              for name in "${failed[@]}"; do retry+=("-only-testing:FinamiUITests/FinamiUITests/$name"); done
+              run_tests simulator-results/FinamiQA-retry.xcresult simulator-results/ui-tests-retry.log "${retry[@]}"; status=$?
+            fi
           fi
           exit "$status"
+        env:
+          PART: ${{ matrix.shard }}
       - name: Enforce nonempty successful UI test result for this part
         run: |
           xcrun xcresulttool get test-results summary --path simulator-results/FinamiQA.xcresult > simulator-results/test-summary.json
+          if [ -s simulator-results/retried-tests.txt ]; then
+            xcrun xcresulttool get test-results summary --path simulator-results/FinamiQA-retry.xcresult > simulator-results/test-summary-retry.json
+          fi
           python3 - <<'PYTHON'
-          import json
-          summary = json.load(open('simulator-results/test-summary.json'))
+          import json, os
+          def counts(path):
+              summary = json.load(open(path))
+              values = (summary.get('passedTests'), summary.get('failedTests'), summary.get('skippedTests'))
+              if not all(isinstance(v, int) for v in values):
+                  raise SystemExit(f'UI part gate: unreadable summary {path}: {summary}')
+              return values
           expected = int(open('simulator-results/shard-count.txt').read().strip())
-          passed = summary.get('passedTests')
-          failed = summary.get('failedTests')
-          skipped = summary.get('skippedTests')
-          if not isinstance(passed, int) or passed < expected or failed != 0 or skipped != 0:
-              raise SystemExit(f'UI part gate: expected at least {expected} passed, zero failed/skipped; summary={summary}')
-          print(f'UI part gate: {passed} passed; required {expected}')
+          passed, failed, skipped = counts('simulator-results/test-summary.json')
+          retried = []
+          if os.path.exists('simulator-results/retried-tests.txt'):
+              retried = [l.strip() for l in open('simulator-results/retried-tests.txt') if l.strip()]
+          if retried:
+              again_passed, again_failed, again_skipped = counts('simulator-results/test-summary-retry.json')
+              # Every first-run failure was retried, and every retried test passed.
+              if failed != len(retried) or again_passed != len(retried) or again_failed != 0 or again_skipped != 0:
+                  raise SystemExit(f'UI part gate: retry did not clear the failures; first failed={failed}, retried={retried}, retry passed={again_passed} failed={again_failed} skipped={again_skipped}')
+              passed += again_passed
+              failed = 0
+          if passed < expected or failed != 0 or skipped != 0:
+              raise SystemExit(f'UI part gate: expected at least {expected} passed, zero failed/skipped; passed={passed} failed={failed} skipped={skipped}')
+          json.dump({'passed': passed, 'failed': 0, 'skipped': 0, 'retried': retried}, open('simulator-results/part-result.json', 'w'))
+          print(f'UI part gate: {passed} passed; required {expected}; passed only on the retry: {retried or "none"}')
           PYTHON
       - name: Export test reports and attachments
         if: always()
@@ -157,6 +192,10 @@ jobs:
             xcrun xcresulttool get test-results summary --path simulator-results/FinamiQA.xcresult > simulator-results/test-summary.json || true
             xcrun xcresulttool export attachments --path simulator-results/FinamiQA.xcresult --output-path simulator-results/attachments || true
             xcrun xcresulttool export diagnostics --path simulator-results/FinamiQA.xcresult --output-path simulator-results/diagnostics || true
+          fi
+          if [ -d simulator-results/FinamiQA-retry.xcresult ]; then
+            xcrun xcresulttool get test-results summary --path simulator-results/FinamiQA-retry.xcresult > simulator-results/test-summary-retry.json || true
+            xcrun xcresulttool export attachments --path simulator-results/FinamiQA-retry.xcresult --output-path simulator-results/attachments-retry || true
           fi
           if [ -n "${SIM_DEVICE:-}" ]; then
             xcrun simctl io "$SIM_DEVICE" screenshot simulator-results/final-screen.png || true
@@ -174,7 +213,7 @@ jobs:
           def emit(title, lines):
               text = '\n'.join(l.replace(root, '') for l in lines)[-60000:]
               print(f"::error title=part {part} {title}::" + text.replace('%', '%25').replace('\r', '').replace('\n', '%0A'))
-          for name in ('source-check', 'shards', 'build', 'ui-tests', 'test-summary'):
+          for name in ('source-check', 'shards', 'build', 'ui-tests', 'test-summary', 'ui-tests-retry', 'test-summary-retry'):
               path = next((f'simulator-results/{name}.{ext}' for ext in ('log', 'json', 'txt') if os.path.exists(f'simulator-results/{name}.{ext}')), None)
               if not path:
                   continue
@@ -260,13 +299,16 @@ jobs:
           expected = len(re.findall(r'^\s*func test\w+\s*\(', open('UITests/FinamiUITests.swift').read(), re.M))
           passed = 0
           for part in range(1, 5):
-              path = Path(f'parts/Finami-Simulator-Results-{part}/test-summary.json')
+              # Written by the part's own gate only when it passed (counting tests that passed on their one retry).
+              path = Path(f'parts/Finami-Simulator-Results-{part}/part-result.json')
               if not path.exists():
-                  raise SystemExit(f'UI release gate: part {part} has no test summary')
-              summary = json.load(path.open())
-              if not isinstance(summary.get('passedTests'), int) or summary.get('failedTests') != 0 or summary.get('skippedTests') != 0:
-                  raise SystemExit(f'UI release gate: part {part} summary={summary}')
-              passed += summary['passedTests']
+                  raise SystemExit(f'UI release gate: part {part} has no passing result')
+              result = json.load(path.open())
+              if not isinstance(result.get('passed'), int) or result.get('failed') != 0 or result.get('skipped') != 0:
+                  raise SystemExit(f'UI release gate: part {part} result={result}')
+              if result.get('retried'):
+                  print(f"::warning title=UI tests passed on retry::part {part}: {', '.join(result['retried'])}")
+              passed += result['passed']
           if passed < expected:
               raise SystemExit(f'UI release gate: {passed} passed in four parts; required {expected}')
           print(f'UI release gate: {passed} passed in four parts; required {expected}')

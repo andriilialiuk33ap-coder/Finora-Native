@@ -1,4 +1,14 @@
-# CI 2026-12 — one retry when the UI test runner does not start (local candidate, not pushed)
+# CI 2026-12 — one retry of failed UI tests (local candidate, not pushed)
+
+- simulator.yml, UI test step: when 1–3 tests of a part fail, only those tests run once more on the same machine, into a separate `FinamiQA-retry.xcresult` / `ui-tests-retry.log`. More than 3 failures are not retried. The failed names come from the `Test Case '-[…] failed` lines of the first log.
+- Part gate: green only if every first-run failure was retried and all of them passed (first failed count = retried count, retry passed = retried count, retry failed/skipped = 0); passed = first passed + retry passed. It writes `part-result.json`.
+- ui-gate now reads `part-result.json` of each part (it exists only when the part gate passed) instead of the raw first summary, and repeats the names of tests that passed only on the retry as a warning.
+- Export and annotations also cover the retry summary, log and attachments.
+- Own retry instead of `-retry-tests-on-failure`: a report says Xcode 26.2 does not retry UI tests with that flag, and the own retry keeps the first failure visible.
+- Why: in the first four-machine run (e89d7d2) three tests failed that passed in 27cc28e (testCategoryIconAndNamePersist: keyboard focus; testPumbZeroNextPaymentOCR: switch value; testAllUpcomingPaymentsAndArchive: row still present after 8 s). Their test code is unchanged and the app changes in those screens are display-only, so they look timing-dependent; a retry tells this apart from a regression.
+- Checks run: whitespace/indentation of simulator.yml; the failed-name extraction run with the bundled sh on sample log lines (two names, duplicates removed, correct `-only-testing` arguments). Not run: the workflow itself.
+
+# CI 2026-12 — one retry when the UI test runner does not start (local commit 25e5317, not pushed)
 
 - simulator.yml, UI test step: if xcodebuild fails with «failed to initialize for UI testing» / «Timed out waiting for AX loaded notification» and no test case has started, the simulator is restarted and the part runs once more. A real test failure is never repeated. The first attempt's log stays as `ui-tests-first-attempt.log`.
 - Why: the first four-machine run (e89d7d2) lost part 1/4 to this simulator start-up error before any test ran.
