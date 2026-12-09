@@ -1,3 +1,14 @@
+# CI fix after ae39f98 · 2026-12-09 (local candidate, not committed)
+
+- Quick Compile #51: compilation and `check-load-database` now pass.
+- `check-build132` stopped on «unlocalized date in Finora/FinamiReports.swift». The week/custom period title (`intervalTitle`, from fbe9aa4) passed the locale through a variable. The check requires `Locale(identifier: "uk_UA")` on each formatting line, so it is written there now. The text shown is unchanged.
+- Checks run locally (Node ports, no Python or Swift on this PC):
+  - every Python assertion of `check-build132`;
+  - the whole-tree greps of `check-architecture-guards` and `check-build115…132`;
+  - `check-focus-month` greps.
+  
+  All pass.
+- Not run: Swift parts and `check-import-generic.sh`.
 # CI fixes after 9acd0ef · 2026-12-09 (local candidate, not committed)
 
 CI on 9acd0ef: the app and the UI tests compiled. One regression check and five UI tests failed. `testAllUpcomingPaymentsAndArchive` failed once and passed on retry.

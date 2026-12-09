@@ -65,9 +65,10 @@ struct Reports: View {
         switch periodKind {
         case .month, .year: return panelTitle(interval.start)
         case .week, .custom:
-            let locale = Locale(identifier: "uk_UA")
             let last = Calendar.current.date(byAdding: .day, value: -1, to: interval.end) ?? interval.start
-            return interval.start.formatted(.dateTime.day().month(.abbreviated).locale(locale)) + " – " + last.formatted(.dateTime.day().month(.abbreviated).year().locale(locale))
+            // check-build132 requires the Ukrainian locale written on each formatting line.
+            let first = interval.start.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA")))
+            return first + " – " + last.formatted(.dateTime.day().month(.abbreviated).year().locale(Locale(identifier: "uk_UA")))
         }
     }
     private func resetPeriod() {
