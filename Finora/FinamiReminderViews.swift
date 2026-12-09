@@ -126,6 +126,17 @@ import UIKit
         FinamiReminderCenter(allow: { try await allow(asking: $0) }, set: { try await set($0) }, clear: { cancel($0) },
                              shown: { Set(await UNUserNotificationCenter.current().pendingNotificationRequests().compactMap { finamiReminderID(request: $0.identifier) }) })
     }
+    /// R1 (2026-12-09): one notification in a minute, to check that this iPhone shows Finami notifications. It is not a
+    /// reminder: it is never saved and its identifier is not a reminder's, so FinamiReminderSync never touches it.
+    static func sendTest() async throws {
+        try await allow(asking: true)
+        let content = UNMutableNotificationContent()
+        content.title = "Finami · Перевірка сповіщень"
+        content.body = "Сповіщення працюють. Так само прийдуть і нагадування."
+        content.sound = .default
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 60, repeats: false)
+        try await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "finami-test-notification", content: content, trigger: trigger))
+    }
     enum ReminderFailure: LocalizedError { case denied,past; var errorDescription: String? { self == .denied ? "Дозволь сповіщення Finami в налаштуваннях iPhone." : "Вибери майбутню дату й час." } }
 }
 @MainActor extension Store {
@@ -150,7 +161,32 @@ import UIKit
         reminderSync.hold(ids, byPerson: !restored)
     }
     func releaseReminders(saved: Bool) {
-        if reminderSync.release(saved: saved) { reminderSync.start() }
+        if reminderSync.release(saved: saved) { trackMissingReminders(after: reminderSync.start()) }
+    }
+    /// R2: after a pass, counts the active reminders that still have no notification here. It reads iOS and the saved
+    /// reminders only; setting notifications stays with FinamiReminderSync.
+    func trackMissingReminders(after pass: Task<Void, Never>) {
+        Task { @MainActor [weak self] in
+            await pass.value
+            guard let self, self.storageHealthy, !self.loading else { return }
+            let shown = await ReminderScheduler.access.shown()
+            let now = Date()
+            let count = (self.db.reminders ?? []).filter { finamiReminderNotifies($0, now: now) && !shown.contains($0.id) }.count
+            if count != self.remindersWithoutNotification { self.remindersWithoutNotification = count }
+        }
+    }
+    /// 10 (2026-12-09, owner-approved): the next notification date of every reminder, computed once per database version
+    /// and kept until the earliest of them passes (at most an hour, for a clock or time-zone change). Screens read it
+    /// instead of computing nextDate for each row on every drawing. Only a cache: nothing is scheduled here.
+    func reminderNextDates(now: Date = Date()) -> [String: Date] {
+        if let known = cachedReminderDates, known.version == reminderDatesVersion, now < known.until, now >= known.made { return known.dates }
+        var dates: [String: Date] = [:]
+        for reminder in db.reminders ?? [] {
+            if let next = ReminderScheduler.nextDate(reminder, now: now) { dates[reminder.id] = next }
+        }
+        let hour = now.addingTimeInterval(3600)
+        cachedReminderDates = (reminderDatesVersion, now, min(dates.values.min() ?? hour, hour), dates)
+        return dates
     }
     /// Only a button calls it. Nothing else schedules the reminders of a copy from another iPhone.
     func activateReminders() {
@@ -161,7 +197,7 @@ import UIKit
     /// After the launch and each return to the app. It shows nothing and never asks for permission.
     func synchronizeReminders(_ first: (@MainActor () async -> Void)? = nil) {
         guard storageHealthy, !loading else { return }
-        reminderSync.start(first)
+        trackMissingReminders(after: reminderSync.start(first))
     }
 }
 struct ReminderList: View {
@@ -174,14 +210,38 @@ struct ReminderList: View {
     @State private var calendarMode = false
     @State private var calendarDay = Date()
     @State private var showInactive = false
+    @State private var testStatus: String?
+    @State private var settingMissing = false
     private var records: [PersonalReminder] { s.db.reminders ?? [] }
+    private var notificationsAllowed: Bool { authorization == .authorized || authorization == .provisional || authorization == .ephemeral }
+    /// R2: active reminders that iOS does not have, as the last check of this screen found.
+    private var missing: [PersonalReminder] { notificationsAllowed ? active.filter { !scheduled.contains($0.id) } : [] }
+    private func sendTest() async {
+        do {
+            try await ReminderScheduler.sendTest()
+            testStatus = "Тестове сповіщення прийде приблизно за хвилину. Можна закрити Finami."
+        } catch { testStatus = error.localizedDescription }
+        await refreshStatus()
+    }
+    private func setMissing() {
+        guard !settingMissing else { return }
+        settingMissing = true
+        s.activateReminders()
+        Task { @MainActor in
+            // Waits for the pass that activateReminders started, then reads iOS again.
+            await s.reminderSync.start().value
+            await refreshStatus()
+            settingMissing = false
+        }
+    }
     private var active: [PersonalReminder] {
         let now = Date()
         let enabled: [PersonalReminder] = records.filter { finamiReminderNotifies($0, now: now) }
-        // Compute the next occurrence once per reminder, outside the sorting closure.
+        // 10: the next occurrences come from the Store's cache, once per database version.
+        let nextDates = s.reminderNextDates(now: now)
         var dated: [(reminder: PersonalReminder, next: Date)] = []
         for reminder in enabled {
-            let next: Date = ReminderScheduler.nextDate(reminder, now: now) ?? Date.distantFuture
+            let next: Date = nextDates[reminder.id] ?? Date.distantFuture
             dated.append((reminder: reminder, next: next))
         }
         dated.sort { lhs, rhs in
@@ -207,7 +267,7 @@ struct ReminderList: View {
                 Image(systemName: r.enabled ? "bell.fill" : "bell.slash").foregroundStyle(r.enabled ? Color.accentColor : Color.secondary).frame(width: 28, height: 32)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(r.title).font(.headline).fixedSize(horizontal: false, vertical: true)
-                    Text((ReminderScheduler.nextDate(r) ?? r.date).formatted(FinamiDateText.dayTime))
+                    Text((s.reminderNextDates()[r.id] ?? r.date).formatted(FinamiDateText.dayTime))
                         .font(.subheadline).foregroundStyle(.secondary)
                     Text(r.recurrence.rawValue + (r.hideDetails ? " · Деталі приховано у сповіщенні" : "")).font(.caption).foregroundStyle(.secondary)
                     if !r.enabled { Text("Вимкнено").font(.caption).foregroundStyle(.secondary) }
@@ -222,6 +282,15 @@ struct ReminderList: View {
     var body: some View {
         FinamiList {
             FinamiScreenIntro(title: "Нагадування", detail: "Активних: \(active.count). Обери день у календарі або додай нове сповіщення.", icon: "bell.badge")
+            if !missing.isEmpty {
+                // R2 (2026-12-09): the reminders that are saved but would not come, with one button to set them.
+                Section {
+                    Label("Сповіщення не встановлено: \(missing.count)", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Text("Так буває після перевстановлення Finami або відновлення копії. Нагадування збережені, але iPhone про них не знає.").font(.caption).foregroundStyle(.secondary)
+                    Button { setMissing() } label: { Label(settingMissing ? "Встановлюю…" : "Встановити зараз", systemImage: "bell.badge") }
+                        .disabled(settingMissing).frame(minHeight: 44).accessibilityIdentifier("qa.reminders.missing.set")
+                }
+            }
             Section {
                 NavigationLink { ReminderEditor(.new(PersonalReminder(date: Date().addingTimeInterval(3600)))) } label: {
                     Label("Нове нагадування", systemImage: "plus.circle.fill").font(.headline).frame(minHeight: 44)
@@ -237,7 +306,8 @@ struct ReminderList: View {
                 }
             }
             if calendarMode {
-                let matches = active.filter { r in ReminderScheduler.nextDate(r).map { Calendar.current.isDate($0, inSameDayAs: calendarDay) } ?? false }
+                let nextDates = s.reminderNextDates()
+                let matches = active.filter { r in nextDates[r.id].map { Calendar.current.isDate($0, inSameDayAs: calendarDay) } ?? false }
                 Section("На обрану дату") {
                     if matches.isEmpty { Text("Немає найближчих сповіщень на цю дату").foregroundStyle(.secondary) }
                     ForEach(matches) { reminderRow($0) }
@@ -266,6 +336,10 @@ struct ReminderList: View {
                     Button { s.activateReminders() } label: { Label("Встановити сповіщення на цьому iPhone", systemImage: "bell.badge") }.accessibilityIdentifier("qa.reminders.activate")
                 }
                 Button("Оновити стан сповіщень") { Task { await refreshStatus() } }
+                // R1 (2026-12-09): checks the whole path (permission, Focus, sound) without a reminder.
+                Button { Task { await sendTest() } } label: { Label("Тестове сповіщення за 1 хвилину", systemImage: "bell.circle") }
+                    .frame(minHeight: 44).accessibilityIdentifier("qa.reminders.test")
+                if let testStatus { Text(testStatus).font(.caption).foregroundStyle(.secondary) }
                 Text("Нагадування локальні. Після відновлення бази на іншому iPhone встанови сповіщення на ньому. Якщо вони активні й на старому пристрої, надходитимуть на обидва.").font(.caption).foregroundStyle(.secondary)
             }
         }.finamiPage().navigationTitle("Нагадування")

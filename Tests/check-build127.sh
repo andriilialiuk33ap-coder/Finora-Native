@@ -49,9 +49,9 @@ for name, expected in {
 for file, token in [('FinamiOperations.swift', '"qa.editor.scroll"'), ('FinamiCashFlowView.swift', '"qa.cash.scroll"'), ('FinamiHealthView.swift', '"qa.health.scroll"'), ('FinamiOperationSelection.swift', 'identifier + ".scroll"')]:
     assert '.accessibilityIdentifier(' + token + ')' in (Path('Finora') / file).read_text(), file
     assert token in source or file == 'FinamiOperationSelection.swift', file
-body = source.split('func testAlternateHomeCanBeEnabledAndRestored()', 1)[1].split('func testAllFiveTabsOpen()', 1)[0]
-assert '?.isSelected == true' in body and body.count('app.terminate()') == 2 and 'XCTAssertFalse(summary.exists)' in body
-# 58 scenarios minus the five that only exercised the retired Daily Limit/Wallet, Flow, Test Main, Module and reference homes.
-assert len(re.findall(r'^\s*func test\w+\s*\(', source, re.M)) >= 53
-print('PASS: layout selection acknowledged and both directions checked after restart; all 53 UI scenarios retained (source checks)')
+# 2026-12-09: the simplified home and the home layout picker were removed at the owner's request, and with them
+# testAlternateHomeCanBeEnabledAndRestored. 58 scenarios minus the five retired homes and that one.
+assert 'func testAlternateHomeCanBeEnabledAndRestored()' not in source
+assert len(re.findall(r'^\s*func test\w+\s*\(', source, re.M)) >= 52
+print('PASS: all 52 UI scenarios retained (source checks)')
 PY

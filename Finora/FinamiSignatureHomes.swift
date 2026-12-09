@@ -194,7 +194,7 @@ struct FinamiSignatureHome: View {
         FinamiStudioHome(design: shown, items: items)
         .toolbar(.hidden, for: .navigationBar)
         // Names the back button of the screens opened from here.
-        .finamiPage().navigationTitle(s.db.preferences?.homeTitle ?? "Головна")
+        .finamiPage().navigationTitle("Головна")
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("qa.home.design." + shown.rawValue)
     }

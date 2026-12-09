@@ -75,15 +75,69 @@ import UserNotifications
     return cachedCash.value
   }
   private var cachedOwnToday: (revision: UInt64, day: Date, value: Int64)?
-  /// At the end of today, the same moment as in Cash Flow. totalOwnFunds also has operations with a later date.
+  /// At the end of today, the same moment as in Cash Flow. 2026-12-09 · S1: totalOwnFunds is this same value.
   func ownFundsToday(_ now: Date = Date()) -> Int64 {
     let calendar = Calendar.current, day = calendar.startOfDay(for: now)
     if let cachedOwnToday, cachedOwnToday.revision == financialRevision, cachedOwnToday.day == day { return cachedOwnToday.value }
-    let moment = (calendar.date(byAdding: .day, value: 1, to: day) ?? day.addingTimeInterval(86_400)).addingTimeInterval(-0.001)
-    let ledger = indexedLedger
-    let value = includedAccounts.reduce(Int64(0)) { $0 + uah(max(0, ledger.balanceUntil($1, date: moment)), account: $1) }
+    let value = includedAccounts.reduce(Int64(0)) { $0 + uah(max(0, todayBalance($1, now: now)), account: $1) }
     cachedOwnToday = (financialRevision, day, value)
     return value
+  }
+  private var cachedTodayBalances = FinamiStamped<[String: Int64]>()
+  /// 2026-12-09 · S1 (owner-approved): the balance at the end of today, without operations dated later. Own funds, debt,
+  /// available credit and their totals all use it, so Home, Accounts, the account cards and the widget show the same moment.
+  /// nativeBalance keeps the whole ledger, with later operations, for reconciliation, editors and exports.
+  func todayBalance(_ a: Account, now: Date = Date()) -> Int64 {
+    let calendar = Calendar.current, day = calendar.startOfDay(for: now)
+    let stamp = [financialRevision, now.finamiDayStamp(calendar)]
+    // The key holds what balance(a) reads from the account itself, so a changed copy is never answered from the cache.
+    let key = ledgerKey(a)
+    if let known = cachedTodayBalances.update(for: stamp, fresh: { [:] }, { $0[key] }) { return known }
+    let moment = (calendar.date(byAdding: .day, value: 1, to: day) ?? day.addingTimeInterval(86_400)).addingTimeInterval(-0.001)
+    let value = indexedLedger.balanceUntil(a, date: moment)
+    cachedTodayBalances.update(for: stamp, fresh: { [:] }) { $0[key] = value }
+    return value
+  }
+  /// What balance(a) reads from the account itself, so a changed copy is never answered from a cache.
+  private func ledgerKey(_ a: Account) -> String {
+    [a.id, String(a.opening), a.reconciliationDate.map { String($0.timeIntervalSinceReferenceDate) } ?? "-", a.reconciliationNet.map { String($0) } ?? "-"].joined(separator: "|")
+  }
+  private var cachedPlanned = FinamiStamped<[String: FinamiPlanned]>()
+  /// 4 (2026-12-09, owner-approved): operations of the account dated after today. S1 leaves them out of every balance;
+  /// this keeps them visible. change: what they will do to the balance (native units), nil when it does not fit.
+  func plannedAfterToday(_ a: Account, now: Date = Date()) -> FinamiPlanned {
+    let calendar = Calendar.current, day = calendar.startOfDay(for: now)
+    let stamp = [financialRevision, now.finamiDayStamp(calendar)], key = ledgerKey(a)
+    if let known = cachedPlanned.update(for: stamp, fresh: { [:] }, { $0[key] }) { return known }
+    let moment = (calendar.date(byAdding: .day, value: 1, to: day) ?? day.addingTimeInterval(86_400)).addingTimeInterval(-0.001)
+    let count = indexedLedger.history(a.id).filter { $0.date > moment }.count
+    let (change, overflow) = nativeBalance(a).subtractingReportingOverflow(todayBalance(a, now: now))
+    let value = FinamiPlanned(count: count, change: overflow ? nil : change)
+    cachedPlanned.update(for: stamp, fresh: { [:] }) { $0[key] = value }
+    return value
+  }
+  /// The same for «Власні кошти»: the included accounts; change is what the planned operations will do to own funds
+  /// (each account counted as max(0, balance), as ownFundsToday does), in hryvnias. nil change when a USD account with
+  /// planned operations has no rate, or a sum does not fit.
+  func plannedOwnTotal(now: Date = Date()) -> FinamiPlanned {
+    var count = 0
+    var change: Int64? = 0
+    for a in includedAccounts {
+      let planned = plannedAfterToday(a, now: now)
+      guard planned.count > 0 else { continue }
+      count += planned.count
+      guard let known = change, a.code != "USD" || currentRate != nil else { change = nil; continue }
+      let (own, overflow) = uah(max(0, nativeBalance(a)), account: a).subtractingReportingOverflow(uah(max(0, todayBalance(a, now: now)), account: a))
+      let (sum, overflowSum) = known.addingReportingOverflow(own)
+      change = overflow || overflowSum ? nil : sum
+    }
+    return FinamiPlanned(count: count, change: change)
+  }
+  /// «Заплановано: 2 · −1 200,00 ₴», or nil when nothing is dated after today. The count is not an amount; the sum follows `masked`.
+  func plannedText(_ planned: FinamiPlanned, masked: Bool, code: String = "UAH") -> String? {
+    guard planned.count > 0 else { return nil }
+    let amount = masked || privateAmounts ? "••••" : planned.change.map { ($0 > 0 ? "+" : "") + currencyMoney($0, code) } ?? "—"
+    return "Заплановано: \(planned.count) · " + amount
   }
   private var cachedPlans: [(revision: UInt64, day: Date, settings: ForecastPreferences, plan: FinamiCashPlan)] = []
   /// The complete forecast of one scenario. Other financial data and other days are dropped, never reused.
@@ -109,11 +163,19 @@ import UserNotifications
   private var cachedPrivacyPolicy = FinamiStamped<FinamiPrivacyPolicy>()
   // Every change, also of appearance only. Saving uses it to never overwrite anything newer.
   private var mutationVersion: UInt64 = 0
+  /// 10: the version the reminder date cache (FinamiReminderViews) is built for; any database change makes it stale.
+  var reminderDatesVersion: UInt64 { mutationVersion }
+  var cachedReminderDates: (version: UInt64, made: Date, until: Date, dates: [String: Date])?
   /// Every change except appearance only. For the results of calculations: a new color does not make them old. They must
   /// still check privacy themselves, because it belongs to appearance.
   private(set) var financialRevision: UInt64 = 0
   /// Notifications follow the saved reminders. Every write goes through it, so no screen has to remember them.
   private(set) lazy var reminderSync: FinamiReminderSync = makeReminderSync()
+  /// R2 (2026-12-09): active reminders that had no notification on this iPhone after the last pass of reminderSync.
+  /// Written only by trackMissingReminders, never by a view; Home and Reminders read it.
+  @Published var remindersWithoutNotification = 0
+  /// Set only by a successful restore that brought active reminders; the root alert clears it.
+  @Published var offerReminderActivation = false
   // How many commands wait for another save.
   @Published private(set) var waitingSaves = 0
   private var backgroundCommitInProgress = false
@@ -236,6 +298,13 @@ import UserNotifications
       $0.snapshot(operations: operations, date: date, annual: annual, account: account)
     }
   }
+  /// A week or a custom period of the Reports tab, through the same one-entry cache.
+  func reportSnapshot(interval: DateInterval, previous: DateInterval, bucket: Calendar.Component, account: String?) -> FinamiReportSnapshot {
+    let operations = db.operations
+    return reportCache.update(for: [operationsRevision], fresh: { FinamiReportCache() }) {
+      $0.snapshot(operations: operations, interval: interval, previous: previous, bucket: bucket, account: account)
+    }
+  }
   private var insightsCache: (key: String, value: FinamiReportInsights)?
   /// One entry, keyed like the comparison cache. The key includes the operations revision, so new data is never answered from it.
   func reportInsights(_ snapshot: FinamiReportSnapshot, account: String?, elapsed: Bool) -> FinamiReportInsights {
@@ -304,7 +373,9 @@ import UserNotifications
         #if DEBUG && targetEnvironment(simulator)
         try FinamiQAFixtures.persistIfMissing(loaded, file: file)
         #endif
-        let (migrated, migrationWarning) = FinamiScanStorage.migrateOnLoad(loaded, file: file)
+        let (scanMigrated, migrationWarning) = FinamiScanStorage.migrateOnLoad(loaded, file: file)
+        var migrated = scanMigrated
+        migrated.adoptAttentionBlock()
         let warnings = [warning, migrationWarning].compactMap { $0 }.joined(separator: " · ")
         return (migrated, warnings.isEmpty ? nil : warnings)
       }.value
@@ -318,6 +389,14 @@ import UserNotifications
     let saved = write(copy, forceSnapshot: forceSnapshot)
     if saved && newlyCaptured > 0 { FinamiSavedNotification.post(count: newlyCaptured) }
     return saved
+  }
+  /// Explicit action of a block's long-press menu on Home (size, «Прибрати з головної»); rendering never writes.
+  func updateDashboardBlock(_ kind: DashboardKind, _ update: (inout DashboardItem) -> Void) {
+      change { d in
+          var blocks = DashboardItem.merged(d.dashboard)
+          if let index = blocks.firstIndex(where: { $0.kind == kind }) { update(&blocks[index]) }
+          d.dashboard = blocks
+      }
   }
   /// Explicit dashboard configuration action; rendering never writes the database.
   func enableStudioIndicators() {
@@ -618,20 +697,27 @@ import UserNotifications
   }
   /// Operations with a later date are not part of it, unlike nativeBalance.
   func balance(_ a: Account, at date: Date) -> Int64 { indexedLedger.balanceAt(a, date: date) }
-  func cardPosition(_ a: Account) -> CardPosition { CardPosition(net:nativeBalance(a),limit:a.limit) }
+  /// S1: as of the end of today, like «Власні кошти» on Home.
+  func cardPosition(_ a: Account) -> CardPosition { CardPosition(net:todayBalance(a),limit:a.limit) }
   func ownFunds(_ a: Account) -> Int64 { cardPosition(a).own }
   func debt(_ a: Account) -> Int64 { cardPosition(a).used }
   func available(_ a: Account) -> Int64 { cardPosition(a).available }
   func unusedCredit(_ a: Account) -> Int64 { cardPosition(a).unused }
+  /// 6 (2026-12-09): a total over the included accounts counts a USD account as 0 while no rate is set. Then screens
+  /// show this text instead of the smaller sum; masking still comes first.
+  static let needsRateText = "Потрібен курс USD"
+  var allTotalsNeedRate: Bool { currentRate == nil && includedAccounts.contains { $0.code == "USD" } }
+  var creditTotalsNeedRate: Bool { currentRate == nil && includedAccounts.contains { $0.code == "USD" && $0.isCredit } }
   func uah(_ n: Int64, account a: Account) -> Int64 { a.code == "USD" ? currentRate.flatMap{fxMinor(n,rate:$0)} ?? 0 : n }
   var includedAccounts: [Account] { db.accounts.filter { $0.excludedFromTotals != true } }
   var totalCreditLimit: Int64 { includedAccounts.filter(\.isCredit).reduce(0) { $0 + uah($1.limit, account: $1) } }
   var totalCreditUsed: Int64 { includedAccounts.filter(\.isCredit).reduce(0) { $0 + uah(debt($1), account: $1) } }
-  var totalOwnFunds: Int64 { includedAccounts.reduce(0){$0+uah(ownFunds($1),account:$1)} }
+  /// S1: one value with Home's «Власні кошти».
+  var totalOwnFunds: Int64 { ownFundsToday() }
   var totalAvailableCredit: Int64 { includedAccounts.filter(\.isCredit).reduce(0){$0+uah(unusedCredit($1),account:$1)} }
   var totalAccountDebt: Int64 { includedAccounts.reduce(0){$0+uah(debt($1),account:$1)} }
   func balance(_ a: Account) -> Int64 {
-    let n=nativeBalance(a)
+    let n=todayBalance(a)
     guard a.code == "USD" else{return n}
     guard let rate=currentRate else{return 0}
     return fxMinor(n,rate:rate) ?? 0
@@ -742,7 +828,12 @@ import UserNotifications
         catch { var safe = decoded.preferences ?? .init(); safe.hideAmounts = true; decoded.preferences = safe }
       }
       decoded = FinamiScanStorage.externalized(decoded, file: url)
-      if write(decoded, forceSnapshot: true, restored: true) { error = nil }
+      if write(decoded, forceSnapshot: true, restored: true) {
+        error = nil
+        // 8 (2026-12-09, owner-approved): a restored copy never sets its notifications by itself; ask once, right away.
+        let now = Date()
+        if !recovery, (decoded.reminders ?? []).contains(where: { finamiReminderNotifies($0, now: now) }) { offerReminderActivation = true }
+      }
     } catch { self.error = "Не вдалося відновити JSON: \(error.localizedDescription)" }
   }
   func importLegacy(_ data: Data) {

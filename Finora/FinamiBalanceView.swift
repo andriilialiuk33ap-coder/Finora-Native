@@ -164,7 +164,7 @@ struct FinamiBalanceView: View {
             balanceReadout("Поточний чистий баланс Finami", amount: s.nativeBalance(a), account: a, identifier: "qa.reconcile.currentNet")
             if a.isCredit {
                 LabeledContent("Кредитний ліміт",value:a.hideAmounts == true ? "••••":s.visibleMoney(a.limit,a.code))
-                balanceReadout("Доступний кредит Finami", amount: s.unusedCredit(a), account: a, identifier: "qa.reconcile.currentAvailable")
+                balanceReadout("Доступний кредит Finami", amount: CardPosition(net: s.nativeBalance(a), limit: a.limit).unused, account: a, identifier: "qa.reconcile.currentAvailable")
             }
             // Read the persisted anchor, not the current editor draft.
             if let date = a.reconciliationDate, let net = a.reconciliationNet {

@@ -313,7 +313,7 @@ struct FinamiCreditSummary: View {
         if !showLimit && !showUsed && !showAvailable { Text("Усі показники приховано").font(.caption) }
         if dashboardSize != .small { Text("Кредит не входить до власних коштів.").font(.caption).foregroundStyle(.secondary) }
     }.padding(dashboardSize == .small ? 5 : dashboardSize == .large ? 20 : 14).frame(maxWidth:.infinity,alignment:.leading).modifier(FinamiCardStyle(tint:.blue)) }
-    func metric(_ name:String,_ amount:Int64,_ color:Color)->some View { FinamiMetric(title:name,value:masked || s.aggregatesMasked ? "••••" : s.displayed(amount),tint:color).padding(dashboardSize == .small ? 5 : dashboardSize == .large ? 14 : 9).background(color.opacity(0.07),in:RoundedRectangle(cornerRadius:14)) }
+    func metric(_ name:String,_ amount:Int64,_ color:Color)->some View { FinamiMetric(title:name,value:masked || s.privacyPolicy.masksBalanceTotals ? "••••" : s.creditTotalsNeedRate ? Store.needsRateText : s.displayed(amount),tint:color).padding(dashboardSize == .small ? 5 : dashboardSize == .large ? 14 : 9).background(color.opacity(0.07),in:RoundedRectangle(cornerRadius:14)) }
 }
 struct FinamiField: View {
     var title:String; @Binding var text:String; var keyboard:UIKeyboardType

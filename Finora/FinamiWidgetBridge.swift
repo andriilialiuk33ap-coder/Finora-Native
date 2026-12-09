@@ -6,20 +6,20 @@ import WidgetKit
         guard let url = FinamiWidgetSnapshot.url() else { return }
         let availability = FinamiWidgetAvailability.evaluate(hasContainer: true, locked: locked, privateAmounts: store.privateAmounts, storageHealthy: store.storageHealthy, loading: store.loading)
         guard enabled, availability == .ready else { invalidate(url); return }
-        var own: Int64 = 0
-        for account in store.includedAccounts where account.code == "UAH" && account.hideAmounts != true && account.hiddenInAccounts != true && account.hiddenInOverview != true {
-            let (sum, overflow) = own.addingReportingOverflow(store.ownFunds(account))
-            guard !overflow, sum >= 0 else { invalidate(url); return }
-            own = sum
-        }
+        // 2026-12-09 · S1 (owner-approved): the same sum as «Власні кошти» on Home — the included accounts at the end of
+        // today, USD at the current rate. When Home hides it, or the rate is missing, the widget shows «••••», never a smaller sum.
+        let ownMasked = store.privacyPolicy.masksBalanceTotals
+            || (store.currentRate == nil && store.includedAccounts.contains { $0.code == "USD" })
+        let own: Int64 = ownMasked ? 0 : store.ownFundsToday()
+        guard own >= 0 else { invalidate(url); return }
         // A hidden subscription is skipped, not shown as if there were no payments at all.
         let hiddenSubscriptions = store.db.preferences?.designHiddenSubscriptions ?? []
         let payment = store.upcomingPayments.first { item in
             FinamiWidgetPrivacyPolicy.showsPayment(subscription: item.subscription, id: item.id, hiddenSubscriptions: hiddenSubscriptions)
         }
         let prefs = store.db.preferences ?? .init()
-        let snapshot = FinamiWidgetSnapshot(ownUAH: own, dueAmount: payment?.amount, dueCurrency: payment?.currency, dueDate: payment?.date, updated: Date(), appearance: prefs.design, accent: prefs.designAccent)
-        if let old = FinamiWidgetSnapshot.read(), old.ownUAH == snapshot.ownUAH, old.dueAmount == snapshot.dueAmount, old.dueCurrency == snapshot.dueCurrency, old.dueDate == snapshot.dueDate, old.appearance == snapshot.appearance, old.accent == snapshot.accent, Date().timeIntervalSince(old.updated) < 3600 { return }
+        let snapshot = FinamiWidgetSnapshot(ownUAH: own, dueAmount: payment?.amount, dueCurrency: payment?.currency, dueDate: payment?.date, updated: Date(), appearance: prefs.design, accent: prefs.designAccent, ownMasked: ownMasked ? true : nil)
+        if let old = FinamiWidgetSnapshot.read(), old.ownUAH == snapshot.ownUAH, old.ownMasked == snapshot.ownMasked, old.dueAmount == snapshot.dueAmount, old.dueCurrency == snapshot.dueCurrency, old.dueDate == snapshot.dueDate, old.appearance == snapshot.appearance, old.accent == snapshot.accent, Date().timeIntervalSince(old.updated) < 3600 { return }
         do {
             try JSONEncoder().encode(snapshot).write(to: url, options: [.atomic, .completeFileProtection])
             WidgetCenter.shared.reloadAllTimelines()

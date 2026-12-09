@@ -7,6 +7,10 @@ struct FinamiPrivacyPolicy {
     let maskedOperations: Set<String>
     let hiddenSubscriptions: Bool
     var masksAggregates: Bool { global || !maskedAccounts.isEmpty || hiddenSubscriptions || !maskedOperations.isEmpty }
+    /// 9 (2026-12-09, owner-approved): a total of account balances or limits. Every included account that is not hidden
+    /// already shows its own balance, so their sum reveals nothing new, also with a hidden subscription or a hidden
+    /// operation. Only a hidden account (or the global switch) still hides it: the sum minus the shown rows would give it away.
+    var masksBalanceTotals: Bool { global || !maskedAccounts.isEmpty }
     func masks(_ operation: Operation) -> Bool {
         global || maskedOperations.contains(operation.id) || maskedAccounts.contains(operation.account)
             || (operation.kind == .transfer && maskedAccounts.contains(operation.destination))

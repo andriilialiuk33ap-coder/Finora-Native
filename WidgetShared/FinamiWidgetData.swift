@@ -14,6 +14,9 @@ struct FinamiWidgetSnapshot: Codable, Equatable {
     // Optional visual metadata; old snapshots decode without a migration.
     var appearance: String? = nil
     var accent: String? = nil
+    /// 2026-12-09 · S1: true when Home hides «Власні кошти» (a private account, a hidden subscription) or the USD rate is
+    /// missing; the widget then shows «••••» instead of a smaller sum. ownUAH is 0 then. Old snapshots decode as nil.
+    var ownMasked: Bool? = nil
     static func url() -> URL? {
         #if os(iOS)
         return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)?.appendingPathComponent(filename)

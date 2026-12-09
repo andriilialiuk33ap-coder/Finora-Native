@@ -112,9 +112,10 @@ struct FinamiExportView: View {
         func moneyCell(_ value: Int64) -> FinamiExportCell {
             amountsAllowed ? FinamiExportCell(minor: value) : FinamiExportCell("—")
         }
-        var accounts = [[text("Рахунок"), text("Валюта"), text("Баланс")]]
+        // 7 (2026-12-09, owner-approved): the balance as of the end of today, the same moment as the app's screens.
+        var accounts = [[text("Рахунок"), text("Валюта"), text("Баланс на сьогодні")]]
         for item in s.db.accounts {
-            accounts.append([text(accountNames[item.id] ?? "—"), text(item.code), moneyCell(s.nativeBalance(item))])
+            accounts.append([text(accountNames[item.id] ?? "—"), text(item.code), moneyCell(s.todayBalance(item))])
         }
         var obligations = [[text("Назва"), text("Тип"), text("Залишок UAH")]]
         for item in s.db.obligations {

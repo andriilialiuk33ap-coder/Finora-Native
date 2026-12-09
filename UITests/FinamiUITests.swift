@@ -181,6 +181,50 @@ final class FinamiUITests: XCTestCase {
             }
         }
     }
+    // 2026-12-09 · 2: the main flows on a Studio interface, the only kind that can be chosen now.
+    func testStudioTabsCoreFlows() {
+        launchConcept("studioOrbit")
+        tabButton("Операції").tap(); visible(app.navigationBars["Операції"])
+        visible(byID("qa.operations.search")); capture("studio-flow-operations")
+        tabButton("Звіти").tap(); visible(app.navigationBars["Звіти"])
+        visible(byID("qa.reports.period")); visible(byID("qa.reports.summary")); capture("studio-flow-reports")
+        tabButton("Ще").tap(); visible(app.navigationBars["Ще"])
+        openMenuItem("qa.reminders.open")
+        visible(app.buttons["qa.reminders.add"])
+        let test = byID("qa.reminders.test")
+        for _ in 0..<6 { if test.exists && test.isHittable { break }; app.swipeUp() }
+        visible(test); capture("studio-flow-reminders")
+    }
+    // 4 and S1: an income dated in ten days is not in «Власні кошти» yet, but it is listed as planned on Home and on its account.
+    func testStudioPlannedOperationsAreShown() {
+        launchConcept("studioOrbit", ["--finami-qa-cash-fixture"])
+        let planned = homeElement("qa.home.planned")
+        visible(planned); XCTAssertTrue(planned.label.contains("Заплановано: 1"), planned.label)
+        capture("studio-planned-home")
+        let accounts = app.buttons["qa.studio.accounts.open"]
+        visible(accounts); accounts.tap(); visible(app.navigationBars["Рахунки"])
+        let row = homeElement("qa.studio.account.planned.qa-concept-card")
+        for _ in 0..<6 { if row.exists { break }; app.swipeUp() }
+        visible(row); capture("studio-planned-account")
+    }
+    // A hidden account hides every total on Home and in Accounts.
+    func testStudioMaskedAccountHidesBalanceTotals() {
+        launchConcept("studioOrbit", ["--finami-qa-masked-account"])
+        let total = homeElement("qa.home.total")
+        visible(total); XCTAssertTrue(total.label.contains("••••"))
+        let accounts = app.buttons["qa.studio.accounts.open"]
+        visible(accounts); accounts.tap(); visible(app.navigationBars["Рахунки"])
+        let own = byID("qa.accounts.own.total")
+        visible(own); XCTAssertTrue(own.label.contains("••••"), own.label)
+        capture("studio-masked-account-totals")
+    }
+    // 9: a hidden subscription keeps its own amounts hidden, but every account still shows its balance, so their sum is shown too.
+    func testStudioHiddenSubscriptionKeepsBalanceTotals() {
+        launchConcept("studioOrbit", ["--finami-qa-hidden-concept-subscription"])
+        let total = homeElement("qa.home.total")
+        visible(total); XCTAssertFalse(total.label.contains("••••"), total.label)
+        capture("studio-hidden-subscription-home")
+    }
     // Titles about overspending reveal something about hidden amounts.
     private var revealingText: XCUIElement {
         let words = ["перевищ", "не вистачить", "більше, ніж отримано"]
@@ -692,47 +736,6 @@ final class FinamiUITests: XCTestCase {
             let button = control(kind)
             revealAppearanceControl(button); awaitValue(button, value)
         }
-    }
-    func testAlternateHomeCanBeEnabledAndRestored() {
-        let summary = app.staticTexts["qa.home.simple.summary"]
-        XCTAssertFalse(summary.exists)
-        func selectLayout(_ title: String) {
-            tabButton("Ще").tap()
-            let design = app.descendants(matching:.any).matching(identifier:"qa.more.dashboard.settings").firstMatch
-            for _ in 0..<12 { if design.exists && design.isHittable { break }; app.swipeUp() }
-            visible(design); design.tap()
-            let picker = app.segmentedControls["qa.home.layout"]
-            visible(picker)
-            let choice = picker.buttons[title]
-            visible(choice)
-            choice.tap()
-            let selected = NSPredicate { object, _ in (object as? XCUIElement)?.isSelected == true }
-            if XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selected, object: choice)], timeout: 5) != .completed {
-                // A tap can be lost while the collection settles. Do not hide a persistence alert.
-                XCTAssertFalse(app.alerts.firstMatch.exists, app.debugDescription)
-                capture("home-layout-unacknowledged-" + title)
-                print("FINAMI-HOME-LAYOUT-UNACKNOWLEDGED " + title + "\n" + app.debugDescription)
-                visible(choice)
-                choice.tap()
-            }
-            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selected, object: choice)], timeout: 15), .completed, app.debugDescription)
-            XCTAssertFalse(app.alerts.firstMatch.exists)
-            app.navigationBars["Блоки головної"].buttons.firstMatch.tap()
-            tabButton("Головна").tap()
-        }
-        selectLayout("Спрощена")
-        visible(summary)
-        app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch()
-        tabButton("Головна").tap(); visible(summary)
-        selectLayout("Поточна")
-        let gone = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: summary)], timeout: 30)
-        XCTAssertEqual(gone, .completed, app.debugDescription)
-        visible(app.buttons["qa.home.scan"])
-        // Restoration, just like enabling the alternate layout, must survive a genuine restart.
-        app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch()
-        visible(tabButton("Головна")); tabButton("Головна").tap()
-        visible(app.buttons["qa.home.scan"])
-        XCTAssertFalse(summary.exists)
     }
     func testAllFiveTabsOpen() {
         for title in ["Головна", "Операції", "Рахунки", "Звіти", "Ще"] {

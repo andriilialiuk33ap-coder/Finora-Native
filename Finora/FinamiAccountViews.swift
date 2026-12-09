@@ -26,6 +26,10 @@ struct Accounts: View {
       }.buttonStyle(.plain).accessibilityIdentifier("qa.studio.account." + a.id)
       if a.hiddenInAccounts == true { Label("Прихований рахунок", systemImage: "eye.slash").font(.caption).foregroundStyle(.secondary) }
       if a.excludedFromTotals == true { Text("Не враховується в загальних сумах").font(.caption).foregroundStyle(.secondary) }
+      // 4: the balance above is as of today; operations dated later are listed here so they are not lost.
+      if let planned = s.plannedText(s.plannedAfterToday(a), masked: s.accountMasked(a.id) || a.hideAmounts == true, code: a.code) {
+        Label(planned, systemImage: "calendar.badge.clock").font(.caption).monospacedDigit().foregroundStyle(.secondary).accessibilityIdentifier("qa.studio.account.planned." + a.id)
+      }
     }
   }
   @ViewBuilder private func studioAccounts(_ accounts: [Account], design: FinamiDesign) -> some View {
@@ -97,7 +101,7 @@ struct Accounts: View {
           FinamiHomeAccountCard(accountID: a.id, date: Date(), fallbackTint: .teal, mode: mode, onAccountsScreen: true)
           if a.hiddenInAccounts == true { Label("Прихований рахунок", systemImage: "eye.slash").font(.caption).foregroundStyle(.secondary) }
           if a.excludedFromTotals == true { Text("Не враховується в загальних сумах").font(.caption).foregroundStyle(.secondary) }
-          if s.nativeBalance(a) < 0 && !a.isCredit { Text("Чистий залишок: " + (a.hideAmounts == true || prefs.accountsHideOwn == true ? "••••" : s.visibleMoney(s.nativeBalance(a), a.code))).font(.caption).foregroundStyle(.secondary) }
+          if s.todayBalance(a) < 0 && !a.isCredit { Text("Чистий залишок: " + (a.hideAmounts == true || prefs.accountsHideOwn == true ? "••••" : s.visibleMoney(s.todayBalance(a), a.code))).font(.caption).foregroundStyle(.secondary) }
         }
       }
       }

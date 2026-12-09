@@ -172,6 +172,86 @@ struct Operations: View {
       .accessibilityIdentifier("qa.operations.inbox")
       .accessibilityValue(String(count))
   }
+  private var studio: Bool { FinamiDesign(rawValue: s.db.preferences?.design ?? "")?.isStudio == true }
+  private var searchField: some View {
+    HStack {
+      Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+      TextField("Магазин, категорія, сума", text: $search).accessibilityIdentifier("qa.operations.search")
+      if !search.isEmpty { Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain).accessibilityLabel("Очистити пошук") }
+    }.padding(12).modifier(FinamiCardStyle(tint: .teal))
+  }
+  /// Operations A: the main types as capsules; the other types stay in «Фільтри».
+  private var typeChips: some View {
+    let chips = ["all", Kind.expense.rawValue, Kind.income.rawValue, Kind.transfer.rawValue]
+    let titles = ["all": "Усі", Kind.expense.rawValue: "Витрати", Kind.income.rawValue: "Доходи", Kind.transfer.rawValue: "Перекази"]
+    return ScrollView(.horizontal, showsIndicators: false) {
+      HStack(spacing: 8) {
+        ForEach(chips, id: \.self) { tag in
+          let selected = filter == tag
+          Button { if !selected { filterBinding.wrappedValue = tag } } label: {
+            Text(titles[tag] ?? tag).font(.subheadline.weight(.medium)).padding(.horizontal, 14).frame(minHeight: 36)
+              .foregroundStyle(selected ? Color(uiColor: .systemBackground) : Color.primary)
+              .background(selected ? Color.primary : Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+          }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : []).accessibilityIdentifier("qa.operations.type." + tag)
+        }
+        // Another type chosen in «Фільтри» is shown as its own capsule, so the list never looks unfiltered.
+        if !chips.contains(filter) {
+          let title = filter == "cashWithdrawal" ? "Зняття готівки" : Kind(rawValue: filter)?.title ?? filter
+          Text(title).font(.subheadline.weight(.medium)).padding(.horizontal, 14).frame(minHeight: 36)
+            .foregroundStyle(Color(uiColor: .systemBackground)).background(Color.primary, in: Capsule())
+        }
+        Button { operationSettings = true } label: {
+          Label(activeFilters == 0 ? "Фільтри" : "Фільтри (\(activeFilters))", systemImage: "line.3.horizontal.decrease.circle")
+            .font(.subheadline.weight(.medium)).padding(.horizontal, 14).frame(minHeight: 36)
+            .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+        }.buttonStyle(.plain).accessibilityIdentifier("qa.operations.filters")
+      }
+    }
+  }
+  /// Operations A: the inbox as one strip with the same count and route as before.
+  private var studioInbox: some View {
+    let count = incomingCount
+    return NavigationLink {
+      FinamiReportReviewList(ids: [], account: nil, maskAmounts: s.privateAmounts, inboxOnly: true)
+    } label: {
+      HStack(spacing: 10) {
+        Image(systemName: "tray.and.arrow.down.fill").foregroundStyle(count == 0 ? Color.secondary : Color.orange).accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 2) {
+          Text("Вхідні: " + incomingSummary).font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+          if s.captureWarning != nil { Text("Є попередження черги").font(.caption).foregroundStyle(.orange) }
+        }
+        Spacer(minLength: 0)
+        Text(String(count)).font(.subheadline.monospacedDigit().weight(.semibold)).foregroundStyle(count == 0 ? Color.secondary : Color.orange)
+        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+      }.padding(.horizontal, 12).padding(.vertical, 8).frame(minHeight: 44).contentShape(Rectangle())
+        .background(Color.orange.opacity(count == 0 ? 0.06 : 0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }.buttonStyle(.plain)
+      .accessibilityElement(children: .combine)
+      .accessibilityIdentifier("qa.operations.inbox")
+      .accessibilityValue(String(count))
+  }
+  private func dayTitle(_ day: Date) -> String {
+    let calendar = Calendar.current
+    if calendar.isDateInToday(day) { return "Сьогодні" }
+    if calendar.isDateInYesterday(day) { return "Вчора" }
+    return day.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: "uk_UA")))
+  }
+  /// Income minus expense of the shown operations of one day, in hryvnias: `amount` is the hryvnia value also for a USD
+  /// account (the dollars are in sourceMinor), the same values as Reports. nil when a sum overflows; masked when any
+  /// record is private or aggregates are hidden.
+  private func daySum(_ rows: [Operation]) -> String? {
+    guard !rows.isEmpty else { return nil }
+    if s.privacyPolicy.masksAggregates || rows.contains(where: s.operationAmountsMasked) { return "••••" }
+    var net: Int64 = 0
+    for row in rows {
+      let (step, overflow) = row.incomeValue.subtractingReportingOverflow(row.expenseValue)
+      guard !overflow else { return nil }
+      let (sum, more) = net.addingReportingOverflow(step)
+      guard !more else { return nil }
+      net = sum
+    }
+    return (net > 0 ? "+" : "") + finamiShortMoney(net)
+  }
   var body: some View {
     let values: [Operation] = searchPending ? [] : filtered
     let displayedValues = Array(values.prefix(pageSize))
@@ -179,23 +259,12 @@ struct Operations: View {
     let days = grouped.keys.sorted { sort == .oldest ? $0 < $1 : $0 > $1 }
     ScrollView {
       LazyVStack(alignment: .leading, spacing: (s.db.preferences ?? .init()).finamiInterfaceSpacing) {
-        if FinamiDesign(rawValue: s.db.preferences?.design ?? "")?.isStudio == true {
-          FinamiScreenIntro(title: "Журнал", detail: searchPending ? "Пошук…" : "Записів за фільтрами: \(values.count)", icon: "list.bullet.rectangle")
-          HStack(spacing: 8) {
-            Text("Нова операція").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
-            Spacer(minLength: 4)
-            Menu {
-              Button { edit = .new(Operation(kind: .expense, account: s.db.accounts.first?.id ?? cash)) } label: { Label("Витрата", systemImage: "minus") }
-              Button { edit = .new(Operation(kind: .income, account: s.db.accounts.first?.id ?? cash)) } label: { Label("Дохід", systemImage: "plus") }
-              Button { edit = .new(Operation(kind: .transfer, account: s.db.accounts.first?.id ?? cash)) } label: { Label("Переказ", systemImage: "arrow.left.arrow.right") }
-              Button { voice = true } label: { Label("Голос", systemImage: "mic.fill") }
-              Button { scan = true } label: { Label("Скриншот", systemImage: "doc.viewfinder") }
-            } label: { Label("Додати", systemImage: "plus.circle").font(.subheadline.weight(.medium)).frame(minHeight: 44) }
-          }
-          ViewThatFits(in: .horizontal) {
-            HStack { action(.expense,"Витрата","minus",.orange); action(.income,"Дохід","plus",.green); action(.transfer,"Переказ","arrow.left.arrow.right",.blue) }
-            VStack { action(.expense,"Витрата","minus",.orange); action(.income,"Дохід","plus",.green); action(.transfer,"Переказ","arrow.left.arrow.right",.blue) }
-          }.padding(8).modifier(FinamiCardStyle(tint: .teal))
+        if studio {
+          // 2026-12-09 · Operations A: search first, type capsules, the inbox as one strip, days with their sums.
+          // The card «Журнал» with its add buttons was removed: the round «+» of the bottom menu adds (voice and screenshot too).
+          searchField
+          typeChips
+          studioInbox
         } else {
         VStack(alignment: .leading, spacing: 12) {
           FinamiSectionTitle(title: "Журнал операцій", subtitle: searchPending ? "Пошук…" : "\(values.count) записів за вибраними фільтрами", icon: "list.bullet.rectangle.portrait", tint: .teal)
@@ -205,17 +274,13 @@ struct Operations: View {
             Button { scan = true } label: { Label("Скриншот", systemImage: "doc.viewfinder").frame(maxWidth: .infinity).padding(.vertical, 5) }.buttonStyle(.bordered)
           }
         }.padding(16).modifier(FinamiCardStyle(tint: .teal))
-        }
-        HStack {
-          Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-          TextField("Магазин, категорія, сума", text: $search).accessibilityIdentifier("qa.operations.search")
-          if !search.isEmpty { Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain).accessibilityLabel("Очистити пошук") }
-        }.padding(12).modifier(FinamiCardStyle(tint: .teal))
+        searchField
         incomingSection
         HStack {
           Picker("Тип", selection: filterBinding) { Text("Усі типи").tag("all"); ForEach(Kind.allCases) { Text($0.title).tag($0.rawValue) }; Text("Зняття готівки").tag("cashWithdrawal") }.pickerStyle(.menu)
           Spacer(minLength: 0)
           Button { operationSettings = true } label: { Label(activeFilters == 0 ? "Фільтри" : "Фільтри (\(activeFilters))", systemImage: "line.3.horizontal.decrease.circle") }.buttonStyle(.bordered)
+        }
         }
         // C1: the account can come from Home or Reports, so say which one filters the list.
         if let chosen = s.db.accounts.first(where: { $0.id == accountFilter }) {
@@ -229,9 +294,17 @@ struct Operations: View {
         if searchPending { ProgressView("Пошук…").frame(maxWidth: .infinity).padding(.vertical, 24) }
         else if values.isEmpty { FinamiEmptyCard(title: "Немає операцій", detail: "Додай запис або зміни фільтри пошуку.", icon: "tray") }
         else if chronological {
+          // A day cut by «Показати ще» would show only part of its sum, so it shows none.
+          let cutDay = values.count > displayedValues.count ? Calendar.current.startOfDay(for: values[displayedValues.count].date) : nil
           ForEach(days, id: \.self) { day in
             VStack(alignment: .leading, spacing: 8) {
-              Text(day.formatted(.dateTime.day().month(.wide).year().locale(Locale(identifier: "uk_UA")))).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+              HStack(alignment: .firstTextBaseline) {
+                Text(studio ? dayTitle(day) : day.formatted(.dateTime.day().month(.wide).year().locale(Locale(identifier: "uk_UA")))).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                if studio, day != cutDay, let sum = daySum(grouped[day] ?? []) {
+                  Text(sum).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary).accessibilityLabel("Разом за день " + sum)
+                }
+              }
               operationList(grouped[day] ?? [])
             }
           }

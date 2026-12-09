@@ -1,6 +1,11 @@
 import SwiftUI
 
 /// The main amount of an account card, with the same field settings and privacy rules in every design.
+/// Operations dated after today (owner-approved 4, 2026-12-09): how many and what they will change, nil when unknown.
+struct FinamiPlanned: Equatable {
+    let count: Int
+    let change: Int64?
+}
 struct FinamiAccountFigure {
     let title: String
     let amount: Int64
@@ -15,7 +20,7 @@ struct FinamiAccountFigure {
         case "limit": return .init(title: "Кредитний ліміт", amount: account.limit, hidden: hidden)
         case "used": return .init(title: "Використано", amount: debt(account), hidden: hidden)
         case "available": return .init(title: "Доступний кредит", amount: unusedCredit(account), hidden: hidden)
-        default: return .init(title: account.isCredit ? "Власні кошти" : "Баланс", amount: account.isCredit ? ownFunds(account) : nativeBalance(account), hidden: hidden)
+        default: return .init(title: account.isCredit ? "Власні кошти" : "Баланс", amount: account.isCredit ? ownFunds(account) : todayBalance(account), hidden: hidden)
         }
     }
 }

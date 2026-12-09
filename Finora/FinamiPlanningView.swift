@@ -48,9 +48,9 @@ struct FinamiCreditCenter: View {
         FinamiList {
         FinamiScreenIntro(title: "Кредити", detail: "Ліміти, використані кошти та графіки погашення.", icon: "creditcard")
             Section("Кредитні рахунки") {
-                LabeledContent("Загальний ліміт",value:s.aggregateMoney(s.totalCreditLimit))
-                LabeledContent("Використано",value:s.aggregateMoney(s.totalCreditUsed))
-                LabeledContent("Невикористаний ліміт",value:s.aggregateMoney(s.totalAvailableCredit))
+                LabeledContent("Загальний ліміт",value:!s.aggregatesMasked && s.creditTotalsNeedRate ? Store.needsRateText : s.aggregateMoney(s.totalCreditLimit))
+                LabeledContent("Використано",value:!s.aggregatesMasked && s.creditTotalsNeedRate ? Store.needsRateText : s.aggregateMoney(s.totalCreditUsed))
+                LabeledContent("Невикористаний ліміт",value:!s.aggregatesMasked && s.creditTotalsNeedRate ? Store.needsRateText : s.aggregateMoney(s.totalAvailableCredit))
                 ForEach(s.includedAccounts.filter(\.isCredit)) { a in
                     VStack(alignment:.leading,spacing:6) {
                         creditTitle(a.name, icon: "creditcard.fill", subtitle: a.lastFour.map { "•••• " + $0 })

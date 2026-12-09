@@ -273,7 +273,7 @@ struct FinamiOperationAccountPicker: View {
         let hide = masked || s.privateAmounts || account.hideAmounts == true || account.hiddenInAccounts == true || (account.isCredit ? p.accountsHideCredit == true : p.accountsHideOwn == true)
         let fields = Set(account.cardOptions?.fields ?? p.homeAccountFields ?? ["own", "available"])
         let showBalance = fields.contains(account.isCredit ? "available" : "own")
-        let balance: String? = showsBalances && showBalance ? (hide ? "••••" : s.visibleMoney(account.isCredit ? s.unusedCredit(account) : s.nativeBalance(account), account.code)) : nil
+        let balance: String? = showsBalances && showBalance ? (hide ? "••••" : s.visibleMoney(account.isCredit ? s.unusedCredit(account) : s.todayBalance(account), account.code)) : nil
         let detail = ([account.typeName, account.code] + (account.lastFour.map { ["•• " + $0] } ?? [])).joined(separator: " · ")
         return FinamiSelectionOption(id: account.id, title: account.name, detail: detail, icon: account.accountType == "cash" || account.id == cash ? "banknote" : "creditcard.fill", tint: finamiResolvedAccent(p), amount: balance.map { (account.isCredit ? "Доступний кредит: " : "Баланс: ") + $0 }, cardThumbnail: true, searchText: ([account.bankName ?? ""] + (account.additionalCardMasks ?? [])).joined(separator: " "))
     }
