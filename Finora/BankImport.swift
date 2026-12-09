@@ -381,6 +381,16 @@ struct BankReview: View {
     @State private var linked: [String: String] = [:]
     /// I4: categories the owner picked on this screen. They are used for the new operations and remembered for the merchant.
     @State private var chosenCategories: [String: String] = [:]
+    /// Step B: rows the owner joined with a recorded leg on another own account (row → that operation).
+    @State private var transferPairs: [String: String] = [:]
+    /// Step B: rows recorded as a transfer whose other statement is not imported yet (row → the other account).
+    @State private var pendingTransfers: [String: String] = [:]
+    @State private var notTransfers: Set<String> = []
+    /// Step B: an installment payment linked after the import is saved (row → contract).
+    @State private var installmentLinks: [String: String] = [:]
+    @State private var newInstallments: [String: InstallmentDraft] = [:]
+    @State private var installmentSheet: BankRow?
+    struct InstallmentDraft: Equatable { var name: String; var total: Int; var paidCount: Int }
     @State private var confirm = false
     @State private var saving = false
     @State private var repairAccounts = false
@@ -392,16 +402,94 @@ struct BankReview: View {
     }
     private var otherAccountKeys:Set<String> {Set(s.db.operations.flatMap { o in [o.account != account ? o.bankKey : nil,o.destination != account ? o.destinationBankKey : nil].compactMap{$0} + (o.destination != account ? (o.groupedBankParts ?? []).map(\.key) : []) })}
     private func isSelected(_ row: BankRow, matches: [Operation], otherKeys:Set<String>) -> Bool {
-        !otherKeys.contains(row.key) && linked[row.id] == nil && !excluded.contains(row.id) && ((matches.isEmpty && !rowNeedsReview(row)) || includedMatches.contains(row.id))
+        !otherKeys.contains(row.key) && linked[row.id] == nil && transferPairs[row.id] == nil && !excluded.contains(row.id) && ((matches.isEmpty && !rowNeedsReview(row)) || includedMatches.contains(row.id))
     }
     private func rowNeedsReview(_ row: BankRow) -> Bool {
         row.warning != nil || (row.postingKnown == true && row.postingDate == nil)
     }
     private func setSelected(_ row: BankRow, _ value: Bool) {
-        if value { excluded.remove(row.id); includedMatches.insert(row.id); linked.removeValue(forKey:row.id) }
-        else { excluded.insert(row.id); includedMatches.remove(row.id) }
+        if value { excluded.remove(row.id); includedMatches.insert(row.id); linked.removeValue(forKey:row.id); transferPairs.removeValue(forKey: row.id) }
+        else { excluded.insert(row.id); includedMatches.remove(row.id); pendingTransfers.removeValue(forKey: row.id); installmentLinks.removeValue(forKey: row.id); newInstallments.removeValue(forKey: row.id) }
     }
-    private func rowView(_ row: BankRow, matches: [Operation], earlier: [Operation], otherKeys:Set<String>) -> some View {
+    // MARK: Step B cards
+    private func otherMoney(_ value: Int64, account other: String) -> String {
+        statementMasked || s.accountMasked(other) ? "••••" : s.visibleMoney(value)
+    }
+    @ViewBuilder private func transferCard(_ row: BankRow, _ t: FinamiTransferSuggestion) -> some View {
+        let name = s.accountName(t.otherAccount)
+        VStack(alignment: .leading, spacing: 6) {
+            Label(t.counterpart == nil ? (row.signed < 0 ? "Переказ на «\(name)»" : "Переказ з «\(name)»") : "Схоже на переказ", systemImage: "arrow.left.arrow.right").font(.caption.weight(.semibold)).foregroundStyle(.blue)
+            if let id = t.counterpart, let c = s.db.operations.first(where: { $0.id == id }) {
+                Text(t.cardMatched ? "Картка в описі — це ваш рахунок «\(name)»." : "На рахунку «\(name)» є операція з такою самою сумою.").font(.caption)
+                Text("На ньому вже є \(c.kind.incoming ? "зарахування" : "списання") \(otherMoney(c.signedNative, account: c.account)) від \(c.date.formatted(FinamiDateText.dayTime))\(c.sourceBank.map { " (з виписки \($0))" } ?? "").").font(.caption).foregroundStyle(.secondary)
+                if transferPairs[row.id] == id {
+                    Label("Буде записано як один переказ", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.green)
+                    Button("Скасувати") { transferPairs.removeValue(forKey: row.id) }.font(.caption).buttonStyle(.borderless)
+                } else if !notTransfers.contains(row.id) {
+                    Button("Записати як переказ") { transferPairs[row.id] = id; excluded.insert(row.id); includedMatches.remove(row.id); pendingTransfers.removeValue(forKey: row.id) }
+                        .buttonStyle(.borderedProminent).font(.caption).accessibilityIdentifier("qa.statement.transfer." + row.id)
+                    Button("Це різні операції") { notTransfers.insert(row.id) }.buttonStyle(.bordered).font(.caption)
+                }
+                Text("Два рядки стануть одним переказом. Баланси не зміняться, з витрат і доходів суми зникнуть. Нічого не видаляється.").font(.caption2).foregroundStyle(.secondary)
+            } else if t.counterpart == nil {
+                Text("Виписку цього рахунку ще не імпортовано. Пару буде знайдено, коли ви її завантажите.").font(.caption).foregroundStyle(.secondary)
+                if pendingTransfers[row.id] != nil {
+                    Label("Буде записано як переказ", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.green)
+                    Button("Не переказ") { pendingTransfers.removeValue(forKey: row.id) }.font(.caption).buttonStyle(.borderless)
+                } else if !notTransfers.contains(row.id) {
+                    Button("Записати як переказ") { pendingTransfers[row.id] = t.otherAccount; setSelected(row, true) }
+                        .buttonStyle(.bordered).font(.caption).accessibilityIdentifier("qa.statement.pendingTransfer." + row.id)
+                    Button("Не переказ") { notTransfers.insert(row.id) }.buttonStyle(.borderless).font(.caption)
+                }
+            }
+            if notTransfers.contains(row.id) {
+                Button("Повернути пропозицію переказу") { notTransfers.remove(row.id) }.font(.caption2).buttonStyle(.borderless)
+            }
+        }.padding(.top, 4)
+    }
+    private func installmentTracked(_ id: String) -> Int64 {
+        (s.db.paidRecords ?? []).filter { $0.paymentID == id }.reduce(Int64(0)) { $0 + $1.amount }
+    }
+    private func installmentButtonTitle(_ o: Obligation, row: BankRow) -> String? {
+        switch finamiInstallmentMode(o, amount: abs(row.signed), date: row.date, tracked: installmentTracked(o.id)) {
+        case .current?:
+            if let n = finamiPaymentCount(target: o.target, paid: o.paid, monthly: o.monthly, confirmedSchedule: o.confirmedSchedule != nil), n.paid < n.total { return "Зарахувати як платіж \(n.paid + 1) з \(n.total)" }
+            return "Зарахувати як платіж"
+        case .historical?: return "Позначити як уже врахований платіж"
+        case nil: return nil
+        }
+    }
+    @ViewBuilder private func installmentCard(_ row: BankRow, _ candidates: [Obligation]) -> some View {
+        let others = s.db.obligations.filter { o in o.kind == .installment && !candidates.contains(where: { $0.id == o.id }) && installmentButtonTitle(o, row: row) != nil }
+        VStack(alignment: .leading, spacing: 6) {
+            if let draft = newInstallments[row.id] {
+                Label("Буде створено розстрочку «\(draft.name)»: \(draft.total) платежів, сплачено \(draft.paidCount)", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.green)
+                Button("Скасувати") { newInstallments.removeValue(forKey: row.id) }.font(.caption).buttonStyle(.borderless)
+            } else if let id = installmentLinks[row.id], let o = s.db.obligations.first(where: { $0.id == id }) {
+                Label("«\(o.name)»: \(installmentButtonTitle(o, row: row)?.lowercased() ?? "платіж")", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.green)
+                Button("Скасувати") { installmentLinks.removeValue(forKey: row.id) }.font(.caption).buttonStyle(.borderless)
+            } else if let o = candidates.first, let title = installmentButtonTitle(o, row: row) {
+                Label("Платіж за розстрочкою", systemImage: "calendar.badge.clock").font(.caption.weight(.semibold)).foregroundStyle(.blue)
+                Text("Схоже на вашу розстрочку «\(o.name)» — \(statementMoney(o.monthly))/міс, платіж \(o.due.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA")))).").font(.caption)
+                Button(title) { installmentLinks[row.id] = o.id; setSelected(row, true) }.buttonStyle(.borderedProminent).font(.caption).accessibilityIdentifier("qa.statement.installment." + row.id)
+                if candidates.count + others.count > 1 { otherInstallmentMenu(row, Array(candidates.dropFirst()) + others) }
+            } else {
+                Label("Розстрочки не знайдено", systemImage: "calendar.badge.exclamationmark").font(.caption.weight(.semibold)).foregroundStyle(.orange)
+                Text("Створити розстрочку з цього платежу? \(statementMoney(abs(row.signed))) щомісяця, \(Calendar.current.component(.day, from: row.date)) числа. Кількість платежів і назву вкажете ви.").font(.caption)
+                Button("Створити розстрочку") { installmentSheet = row }.buttonStyle(.bordered).font(.caption).accessibilityIdentifier("qa.statement.newInstallment." + row.id)
+                if !others.isEmpty { otherInstallmentMenu(row, others) }
+            }
+            if installmentLinks[row.id] == nil && newInstallments[row.id] == nil {
+                Text("Без вибору платіж просто запишеться як погашення кредиту.").font(.caption2).foregroundStyle(.secondary)
+            }
+        }.padding(.top, 4)
+    }
+    private func otherInstallmentMenu(_ row: BankRow, _ list: [Obligation]) -> some View {
+        Menu("Інша розстрочка…") {
+            ForEach(list) { o in Button(o.name) { installmentLinks[row.id] = o.id; newInstallments.removeValue(forKey: row.id); setSelected(row, true) } }
+        }.font(.caption)
+    }
+    private func rowView(_ row: BankRow, matches: [Operation], earlier: [Operation], otherKeys:Set<String>, transfer: FinamiTransferSuggestion?, installments: [Obligation]) -> some View {
         VStack(alignment:.leading,spacing:8) {
             Toggle(isOn:Binding(get:{isSelected(row,matches:matches+earlier,otherKeys:otherKeys)},set:{setSelected(row,$0)})) {
                 VStack(alignment:.leading,spacing:4) {
@@ -439,6 +527,11 @@ struct BankReview: View {
                 }
                 if linked[row.id] != nil { Label("Буде звірено без зміни балансу",systemImage:"link").font(.caption).foregroundStyle(.green) }
             }
+            // Step B: only for rows without another match; each suggestion waits for the owner's tap.
+            if matches.isEmpty && earlier.isEmpty && !otherKeys.contains(row.key) && linked[row.id] == nil {
+                if let transfer { transferCard(row, transfer) }
+                else if kind(row) == .creditRepayment && row.signed < 0 && row.fee == 0 { installmentCard(row, installments) }
+            }
         }
     }
     var body: some View {
@@ -449,11 +542,15 @@ struct BankReview: View {
         let earlier = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, earlierIndex.matches($0)) })
         let otherKeys=otherAccountKeys
         let selected = rows.filter { isSelected($0,matches:(matches[$0.id] ?? []) + (earlier[$0.id] ?? []),otherKeys:otherKeys) }
+        let transfers = transferSuggestions(rows, matches: matches, earlier: earlier, otherKeys: otherKeys)
+        let records = s.db.paidRecords ?? []
+        let installments = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, finamiInstallmentCandidates(row: $0, kind: kind($0), obligations: s.db.obligations, records: records)) })
+        let pairCount = rows.filter { transferPairs[$0.id] != nil }.count
         let linkedCount = rows.filter { linked[$0.id] != nil }.count
         let enrichCount=finamiEnrichStatementMetadata(batch,operations:s.db.operations,account:account).count
         let moves=reassignments
         let moveCount=repairAccounts ? moves.count:0
-        let needsReview = rows.filter { (!(matches[$0.id] ?? []).isEmpty || !(earlier[$0.id] ?? []).isEmpty || otherKeys.contains($0.key) || rowNeedsReview($0)) && linked[$0.id] == nil && !isSelected($0,matches:(matches[$0.id] ?? []) + (earlier[$0.id] ?? []),otherKeys:otherKeys) }.count
+        let needsReview = rows.filter { (!(matches[$0.id] ?? []).isEmpty || !(earlier[$0.id] ?? []).isEmpty || otherKeys.contains($0.key) || rowNeedsReview($0)) && linked[$0.id] == nil && transferPairs[$0.id] == nil && !isSelected($0,matches:(matches[$0.id] ?? []) + (earlier[$0.id] ?? []),otherKeys:otherKeys) }.count
         return FinamiList {
             balanceSection
             Section {
@@ -464,6 +561,7 @@ struct BankReview: View {
                 LabeledContent("Потребують звірки",value:String(needsReview))
                 LabeledContent("Нових операцій до запису",value:String(selected.count))
                 LabeledContent("Звірити без списання",value:String(linkedCount))
+                if pairCount > 0 { LabeledContent("Об’єднати в перекази", value: String(pairCount)) }
                 if enrichCount>0 {LabeledContent("Оновити реквізити наявних",value:String(enrichCount))}
                 LabeledContent("Не розпізнано / не проведено",value:String(batch.rejected))
                 if let n=batch.opening {LabeledContent("Початковий баланс банку",value:statementMoney(n))}
@@ -473,8 +571,11 @@ struct BankReview: View {
                 else {Text("Нові однозначні рядки вибрано автоматично. Схожі ручні, скановані та автоматичні операції й рядки з попередженнями потребують підтвердження.").font(.caption)}
             }
             if !moves.isEmpty { repairSection(moves) }
-            ForEach(rows) { row in rowView(row,matches:matches[row.id] ?? [],earlier:earlier[row.id] ?? [],otherKeys:otherKeys) }
-        }.disabled(saving).overlay { if saving { ProgressView("Збереження…").padding().background(.regularMaterial,in:RoundedRectangle(cornerRadius:12)) } }.finamiPage().navigationTitle("Перевірити імпорт").toolbar{Button("Зберегти (\(selected.count + linkedCount + enrichCount + moveCount))"){confirmedVersion=s.databaseVersion;confirm=true}.disabled(saving || (selected.isEmpty && linkedCount==0 && enrichCount==0 && moveCount==0))}.confirmationDialog("Зберегти вибрані операції?",isPresented:$confirm){Button("Зберегти") { save() }}
+            ForEach(rows) { row in rowView(row,matches:matches[row.id] ?? [],earlier:earlier[row.id] ?? [],otherKeys:otherKeys,transfer:transfers[row.id],installments:installments[row.id] ?? []) }
+        }.disabled(saving).overlay { if saving { ProgressView("Збереження…").padding().background(.regularMaterial,in:RoundedRectangle(cornerRadius:12)) } }.finamiPage().navigationTitle("Перевірити імпорт").toolbar{Button("Зберегти (\(selected.count + linkedCount + pairCount + enrichCount + moveCount))"){confirmedVersion=s.databaseVersion;confirm=true}.disabled(saving || (selected.isEmpty && linkedCount==0 && pairCount==0 && enrichCount==0 && moveCount==0))}.confirmationDialog("Зберегти вибрані операції?",isPresented:$confirm){Button("Зберегти") { save() }}
+            .sheet(item: $installmentSheet) { row in
+                NavigationStack { InstallmentDraftForm(row: row, amount: statementMoney(abs(row.signed))) { draft in newInstallments[row.id] = draft; installmentLinks.removeValue(forKey: row.id); setSelected(row, true) } }
+            }
             .onAppear { refreshReconciliation() }
             .onChange(of: reconciliationTrigger) { _ in refreshReconciliation() }
             .onChange(of: periodStart) { _ in periodConfirmed = false }
@@ -485,13 +586,15 @@ struct BankReview: View {
         let excluded: Set<String>
         let included: Set<String>
         let linked: [String: String]
+        let pairs: [String: String]
+        let pending: [String: String]
         let repair: Bool
         let start: Date
         let end: Date
         let masked: Bool
     }
     private var reconciliationTrigger: ReconciliationTrigger {
-        .init(version: s.databaseVersion, excluded: excluded, included: includedMatches, linked: linked,
+        .init(version: s.databaseVersion, excluded: excluded, included: includedMatches, linked: linked, pairs: transferPairs, pending: pendingTransfers,
               repair: repairAccounts, start: periodStart, end: periodEnd, masked: statementMasked)
     }
     private var balanceSection: some View {
@@ -557,6 +660,17 @@ struct BankReview: View {
         let hidden=s.db.accounts.contains { ($0.id==o.account || $0.id==account) && $0.hideAmounts==true }
         return s.accountName(o.account)+" → "+s.accountName(account)+" · "+(statementMasked || hidden ? "••••":s.visibleMoney(o.signedNative))
     }
+    /// Step B: rows with a duplicate candidate, an earlier import or a key on another account keep their own warnings only.
+    private func transferSuggestions(_ rows: [BankRow], matches: [String: [Operation]], earlier: [String: [Operation]], otherKeys: Set<String>) -> [String: FinamiTransferSuggestion] {
+        let free = rows.filter { (matches[$0.id] ?? []).isEmpty && (earlier[$0.id] ?? []).isEmpty && !otherKeys.contains($0.key) && linked[$0.id] == nil }
+        return finamiTransferSuggestions(rows: free, kinds: Dictionary(uniqueKeysWithValues: free.map { ($0.id, kind($0)) }), account: account,
+                                         accounts: s.db.accounts, operations: s.db.operations, records: s.db.paidRecords ?? [])
+    }
+    private func importedOperation(_ row: BankRow, batchID: String) -> Operation {
+        var o=Operation(kind:kind(row),amount:abs(row.signed),date:row.date,category:category(row),note:row.note,account:account)
+        o.importBatch=batchID; o.bankKey=row.key; o.sourceBank=row.source; o.originalAmount=row.original; o.originalCurrency=row.currency; o.bankFee=row.fee; o.bankMCC=row.mcc; o.bankType=row.operationType; o.statementIBAN=batch.statementIBAN; o.bankPostingDate=row.postingDate; o.bankPostingKnown=row.postingKnown; o.creditContractSuffix=row.creditContractSuffix
+        return o
+    }
     func kind(_ row: BankRow) -> Kind {
         let credit = s.db.accounts.first(where: {$0.id == account})?.isCredit ?? false
         return Kind(rawValue: bankKind(signed:row.signed,note:row.note,mcc:row.mcc,operationType:row.operationType,creditAccount:credit)) ?? (row.signed > 0 ? .unclassifiedCredit : .unclassifiedDebit)
@@ -580,6 +694,7 @@ struct BankReview: View {
         let operations: [Operation]
         let added: Int
         let matched: Int
+        let paired: Int
         let updated: Int
         let moved: Int
         let unresolved: Int
@@ -599,28 +714,43 @@ struct BankReview: View {
         let otherKeys=otherAccountKeys
         let earlierIndex = FinamiEarlierImportIndex(operations: s.historyForAccount(account), account: account, batch: batch)
         let batchID = UUID().uuidString
-        var added = 0, matched = 0
+        var added = 0, matched = 0, paired = 0
+        var usedLegs = Set<String>()
         for row in rows {
             if otherKeys.contains(row.key) {continue}
-            if let id = linked[row.id] {
+            if let id = transferPairs[row.id] {
+                // Step B: the recorded leg must still be exactly what the screen showed; otherwise the whole import stops.
+                guard row.signed != 0, row.signed >= -FinamiLedgerBounds.amountLimit, row.signed <= FinamiLedgerBounds.amountLimit,
+                      usedLegs.insert(id).inserted, let i = positions[id], operations[i].account != account,
+                      !(s.db.paidRecords ?? []).contains(where: { $0.operationID == id }),
+                      let merged = finamiStatementTransfer(base: importedOperation(row, batchID: batchID), row: row, account: account, otherAccount: operations[i].account, counterpart: operations[i]) else { return nil }
+                operations[i] = merged
+                paired += 1
+            } else if let id = linked[row.id] {
                 guard let i = positions[id], finamiAttachStatement(row,to:&operations[i],account:account) else { return nil }
                 matched += 1
             } else if isSelected(row,matches:index.candidates(row) + earlierIndex.matches(row),otherKeys:otherKeys) {
                 guard row.signed != 0, row.signed >= -FinamiLedgerBounds.amountLimit, row.signed <= FinamiLedgerBounds.amountLimit else { return nil }
-                var o=Operation(kind:kind(row),amount:abs(row.signed),date:row.date,category:category(row),note:row.note,account:account)
-                o.importBatch=batchID; o.bankKey=row.key; o.sourceBank=row.source; o.originalAmount=row.original; o.originalCurrency=row.currency; o.bankFee=row.fee; o.bankMCC=row.mcc; o.bankType=row.operationType; o.statementIBAN=batch.statementIBAN; o.bankPostingDate=row.postingDate; o.bankPostingKnown=row.postingKnown; o.creditContractSuffix=row.creditContractSuffix
+                var o = importedOperation(row, batchID: batchID)
+                if let other = pendingTransfers[row.id] {
+                    guard s.db.accounts.contains(where: { $0.id == other && $0.code == "UAH" }),
+                          let transfer = finamiStatementTransfer(base: o, row: row, account: account, otherAccount: other, counterpart: nil) else { return nil }
+                    o = transfer
+                }
                 operations.append(o);added += 1
             }
         }
-        let unresolved = max(0, rows.count - added - matched - moves.count)
-        return ImportProposal(operations: operations, added: added, matched: matched, updated: enriched.count, moved: moveIDs.count, unresolved: unresolved)
+        let unresolved = max(0, rows.count - added - matched - paired - moves.count)
+        return ImportProposal(operations: operations, added: added, matched: matched, paired: paired, updated: enriched.count, moved: moveIDs.count, unresolved: unresolved)
     }
     func save() {
         guard !saving else { return }
         let version = s.databaseVersion
         guard confirmedVersion == version else { s.error = "Дані змінилися після перегляду. Підтвердь імпорт повторно."; return }
         guard let proposal = prepareImport() else { s.error = "Операції або рахунок змінилися. Перевір звірку ще раз."; return }
-        guard proposal.added + proposal.matched + proposal.updated + proposal.moved > 0 else { s.error = "Немає нових або вибраних рядків."; return }
+        guard proposal.added + proposal.matched + proposal.paired + proposal.updated + proposal.moved > 0 else { s.error = "Немає нових або вибраних рядків."; return }
+        let installmentRows = batch.rows.filter { installmentLinks[$0.id] != nil || newInstallments[$0.id] != nil }
+        let links = installmentLinks, drafts = newInstallments
         saving = true
         Task { @MainActor in
             defer { saving = false }
@@ -637,10 +767,79 @@ struct BankReview: View {
                         d.merchantRules = rules
                     }
                 }
-                let summary = "Додано: \(proposal.added). Звірено без зміни балансу: \(proposal.matched). Перенесено: \(proposal.moved). Оновлено реквізитів: \(proposal.updated)."
+                var summary = "Додано: \(proposal.added). Звірено без зміни балансу: \(proposal.matched). Перенесено: \(proposal.moved). Оновлено реквізитів: \(proposal.updated)."
+                if proposal.paired > 0 { summary += " Об’єднано в перекази: \(proposal.paired)." }
+                summary += linkInstallments(installmentRows, links: links, drafts: drafts)
                 s.error = summary
                 onSaved?(summary)
                 dismiss()
+            }
+        }
+    }
+    /// Step B: after the import is saved, each chosen payment is linked by the same rules as a payment confirmed by hand.
+    /// A payment that cannot be linked stays an ordinary credit repayment; the summary says so.
+    private func linkInstallments(_ rows: [BankRow], links: [String: String], drafts: [String: InstallmentDraft]) -> String {
+        var notes: [String] = []
+        for row in rows {
+            guard let op = s.db.operations.first(where: { $0.account == account && $0.bankKey == row.key && $0.kind == .creditRepayment }) else { continue }
+            if let draft = drafts[row.id] {
+                guard let contract = finamiInstallmentFromPayment(name: draft.name, amount: op.amount, date: op.date, total: draft.total, paidCount: draft.paidCount, row: row),
+                      let record = finamiHistoricalPaymentRecord(obligation: contract, operation: op, accounts: s.db.accounts, records: s.db.paidRecords ?? []),
+                      s.change({ d in d.obligations.append(contract); d.paidRecords = (d.paidRecords ?? []) + [record] }) else {
+                    notes.append("Розстрочку «\(draft.name)» не створено. Створи її вручну в розділі розстрочок."); continue
+                }
+                notes.append("Створено розстрочку «\(contract.name)».")
+            } else if let id = links[row.id], let contract = s.db.obligations.first(where: { $0.id == id }) {
+                let tracked = (s.db.paidRecords ?? []).filter { $0.paymentID == id }.reduce(Int64(0)) { $0 + $1.amount }
+                switch finamiInstallmentMode(contract, amount: op.amount, date: op.date, tracked: tracked) {
+                case .historical?:
+                    guard let record = finamiHistoricalPaymentRecord(obligation: contract, operation: op, accounts: s.db.accounts, records: s.db.paidRecords ?? []),
+                          s.change({ d in d.paidRecords = (d.paidRecords ?? []) + [record] }) else { notes.append("Платіж не прив’язано до «\(contract.name)»."); continue }
+                    notes.append("Платіж прив’язано до «\(contract.name)» як уже врахований.")
+                case .current?:
+                    guard let payment = finamiUpcomingPayments(s.db).first(where: { $0.id == id && !$0.subscription }) else { notes.append("Платіж не прив’язано до «\(contract.name)»."); continue }
+                    let request = FinamiPaymentRequest(payment: payment, mode: .existing, paidDate: op.date, accountID: account, existing: op, kind: .creditRepayment, amount: op.amount)
+                    let name = contract.name
+                    s.perform(.confirmPayment(request)) { saved in
+                        if !saved { s.error = "Платіж не зараховано до «\(name)». Прив’яжи його в розстрочці вручну." }
+                    }
+                    notes.append("Платіж зараховано до «\(name)».")
+                case nil:
+                    notes.append("Платіж не прив’язано до «\(contract.name)»: сума або дата не відповідають графіку.")
+                }
+            }
+        }
+        return notes.isEmpty ? "" : " " + notes.joined(separator: " ")
+    }
+}
+
+/// Step B: the two facts the statement does not know.
+private struct InstallmentDraftForm: View {
+    @Environment(\.dismiss) private var dismiss
+    let row: BankRow
+    let amount: String
+    let done: (BankReview.InstallmentDraft) -> Void
+    @State private var name: String
+    @State private var total = 12
+    @State private var paidCount = 1
+    init(row: BankRow, amount: String, done: @escaping (BankReview.InstallmentDraft) -> Void) {
+        self.row = row; self.amount = amount; self.done = done
+        let note = row.note.components(separatedBy: "·").first.map(bankClean) ?? ""
+        _name = State(initialValue: note.isEmpty ? "Розстрочка" : String(note.prefix(60)))
+    }
+    var body: some View {
+        FinamiForm {
+            TextField("Назва", text: $name).accessibilityIdentifier("qa.installmentDraft.name")
+            LabeledContent("Платіж щомісяця", value: amount)
+            Stepper("Усього платежів: \(total)", value: $total, in: 1...600).onChange(of: total) { value in paidCount = min(paidCount, value) }
+            Stepper("Сплачено разом із цим: \(paidCount)", value: $paidCount, in: 1...max(1, total))
+            Text("Ці дані не видно у виписці. Розстрочку буде створено після збереження імпорту, а цей платіж стане її історією.").font(.caption)
+        }.finamiPage().navigationTitle("Нова розстрочка")
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Скасувати") { dismiss() } }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Готово") { done(.init(name: bankClean(name), total: total, paidCount: paidCount)); dismiss() }
+                    .disabled(bankClean(name).isEmpty)
             }
         }
     }

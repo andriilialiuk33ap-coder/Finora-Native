@@ -1,3 +1,23 @@
+# Step B: transfers between own accounts and installment payments in the statement review · 2026-12-09 (local candidate, not committed)
+
+Built from the owner-approved mockup. Every suggestion waits for a tap; nothing is joined, linked or deleted automatically. All test data is invented.
+
+- **A transfer whose other side is already recorded.** On «Перевірити імпорт», a row the bank did not classify gets the card «Схоже на переказ». The pair is a recorded operation on another own UAH account with the same amount within 36 hours. A card number in either description must name that account; without one, the card appears only if there is exactly one such operation.
+  - «Записати як переказ» turns both into one transfer. It keeps the recorded id, both bank keys and both import batches.
+  - Balances don't change, and the amount leaves spending and income.
+  - «Це різні операції» leaves both as they are.
+  - Never offered for rows with a fee or a currency conversion, or for operations linked to a payment, a refund, a scan or a capture.
+- **A transfer whose other statement is missing.** If the card number names another own account, the row can be recorded as a transfer now. When that account's statement is imported, its row is offered to link to this transfer (the existing «Можливий дубль» flow), so nothing is counted twice.
+- **An installment payment.** A credit repayment row finds a contract by its contract digits; without digits it uses the planned amount. «Інша розстрочка…» lets the owner pick another contract.
+  - A payment near or after the due date moves the schedule through the usual payment path, `finamiConfirmPayment` in `.existing` mode («Зарахувати як платіж N з M»).
+  - An older payment is linked only as history, without moving the schedule («Позначити як уже врахований платіж»).
+- **A new installment from a payment.** When no contract fits, «Створити розстрочку» asks for a name, the number of payments and how many are paid. The contract is created after the import is saved, and this payment becomes its history.
+- **Files:**
+  - new `Finora/FinamiStatementLinks.swift`: pure suggestions and the transfer built from the owner's tap;
+  - `Finora/BankImport.swift`: cards, counts, the import proposal, linking after the save, and the small «Нова розстрочка» form;
+  - new test `Tests/check-statement-links.sh`, registered in `run-regression.sh`.
+- **Checks run locally:** brackets, source checks and the whole-tree checks pass.
+- **Not run:** Swift compilation, the Swift tests and UI or visual checks on a simulator. CI has to run them.
 # Step A: statements as the banks issue them · 2026-12-09 (local candidate, not committed)
 
 No UI changes. All test data is invented; no real statement is in the code, the tests or the archives.
