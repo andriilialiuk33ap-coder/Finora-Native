@@ -159,6 +159,8 @@ func otpBatch(_ rows: [[String]]) throws -> BankBatch {
     let debit=rows.first(where:{$0.first?.contains("оборотів по дебету") == true}).flatMap{$0.count>1 ? bankMoneyCell($0[1])?.0:nil}
     let credit=rows.first(where:{$0.first?.contains("оборотів по кредиту") == true}).flatMap{$0.count>1 ? bankMoneyCell($0[1])?.0:nil}
     batch.reconciliation=bankReconcile(batch,debit:debit,credit:credit)
+    // Step A: the labelled account number identifies the Finami account, as for PUMB and Privat statements.
+    batch.statementIBAN=rows.first(where:{bankClean($0.first ?? "") == "Номер рахунку"}).flatMap{$0.count>1 ? bankNormalizedIBAN($0[1]):nil}
     return batch
 }
 struct MonoAccount: Codable, Identifiable { var id: String; var currencyCode: Int; var type: String?; var maskedPan: [String]?; var balance: Int64; var creditLimit: Int64? = nil }
@@ -198,7 +200,8 @@ func bankKind(signed: Int64, note: String, mcc: Int?, operationType: String?, cr
         if transfer { return "unclassifiedCredit" }
         return "unclassifiedCredit"
     }
-    if has(["погашення кредиту", "погашення заборгованості", "loan repayment", "погаш. з-ті за кред. договором"]) { return "creditRepayment" }
+    // «Розстрочка (регулярний платіж)» is how OTP names an installment payment (step A, 2026-12-09).
+    if has(["погашення кредиту", "погашення заборгованості", "loan repayment", "погаш. з-ті за кред. договором", "розстрочка ("]) { return "creditRepayment" }
     if t.contains("покупка") || t == "оплата" { return "expense" }
     if transfer { return "unclassifiedDebit" }
     if t.contains("покупка") || mccCategory(mcc,incoming:false) != nil || has(["комісія", "відсотки за кредит", "fee", "uklon", "bolt.eu", "apteka", "thrash", "torba"]) { return "expense" }
@@ -444,4 +447,157 @@ func bankGenericBatch(_ rows: [[String]], format: String, name: String = "") thr
 /// The OTP template first (exact rules, bank totals); any other table by its column names.
 func bankTableBatch(_ rows: [[String]], format: String, name: String = "") throws -> BankBatch {
     do { return try otpBatch(rows) } catch BankFailure.format { return try bankGenericBatch(rows, format: format, name: name) }
+}
+
+// MARK: - Step A (2026-12-09, owner-approved): statements as the banks actually issue them.
+
+/// Приват24 issues the statement PDF inside a CMS (PKCS#7) signature file that keeps the .pdf name.
+/// The reader walks the BER structure and returns the octet string that holds the PDF. The signature itself is
+/// not checked: the Privat parser still validates every row against the statement's running balance.
+private struct BankBER {
+    let bytes: [UInt8]
+    var found: [UInt8]? = nil
+    static let magic: [UInt8] = Array("%PDF-".utf8)
+
+    /// Tag, start of the content and its length (nil for an indefinite-length constructed element).
+    func header(_ start: Int, _ limit: Int) -> (tag: UInt8, body: Int, length: Int?)? {
+        guard start >= 0, start + 2 <= limit, limit <= bytes.count else { return nil }
+        let tag = bytes[start]
+        guard tag & 0x1F != 0x1F else { return nil } // multi-byte tags are not used by CMS
+        let first = bytes[start + 1]
+        if first < 0x80 { return (tag, start + 2, Int(first)) }
+        if first == 0x80 {
+            guard tag & 0x20 != 0 else { return nil }
+            return (tag: tag, body: start + 2, length: nil)
+        }
+        let count = Int(first & 0x7F)
+        guard count <= 4, start + 2 + count <= limit else { return nil }
+        var length = 0
+        for k in 0..<count { length = length << 8 | Int(bytes[start + 2 + k]) }
+        return (tag, start + 2 + count, length)
+    }
+
+    /// Walks one element and returns the index after it. Inside a constructed octet string the chunks are collected.
+    mutating func walk(_ start: Int, _ limit: Int, _ depth: Int, _ octets: inout [UInt8]?) -> Int? {
+        guard depth < 40, found == nil, let h = header(start, limit) else { return nil }
+        var end: Int? = nil
+        if let length = h.length {
+            guard length <= limit - h.body else { return nil }
+            end = h.body + length
+        }
+        if h.tag == 0x04 {
+            guard let end else { return nil }
+            if octets != nil { octets?.append(contentsOf: bytes[h.body..<end]) }
+            else if bytes[h.body..<end].starts(with: Self.magic) { found = Array(bytes[h.body..<end]) }
+            return end
+        }
+        guard h.tag & 0x20 != 0 else { return end }
+        if h.tag == 0x24 && octets == nil {
+            var chunks: [UInt8]? = []
+            let after = children(h.body, end, limit, depth, &chunks)
+            if let chunks, chunks.starts(with: Self.magic) { found = chunks }
+            return after
+        }
+        return children(h.body, end, limit, depth, &octets)
+    }
+
+    mutating func children(_ body: Int, _ end: Int?, _ limit: Int, _ depth: Int, _ octets: inout [UInt8]?) -> Int? {
+        var p = body
+        while true {
+            if let end {
+                if p == end { return end }
+                guard p < end else { return nil }
+            } else {
+                guard p + 2 <= limit else { return nil }
+                if bytes[p] == 0 && bytes[p + 1] == 0 { return p + 2 }
+            }
+            guard let next = walk(p, end ?? limit, depth + 1, &octets), next > p else { return nil }
+            p = next
+        }
+    }
+}
+
+/// The PDF inside a signed statement file, or nil when the data is not such a container.
+func bankUnwrapSignedPDF(_ data: Data) -> Data? {
+    guard data.count > 16, data.count <= 60_000_000, data.first == 0x30 else { return nil }
+    let count = data.count
+    var reader = BankBER(bytes: [UInt8](data))
+    var none: [UInt8]? = nil
+    _ = reader.walk(0, count, 0, &none)
+    return reader.found.map { Data($0) }
+}
+
+/// A signed PDF unwrapped; a plain PDF as it is; anything else nil. The signature file is tried first: its PDF header
+/// sits in the first bytes too, but the file itself starts with a DER sequence, which a PDF never does.
+func bankPDFData(_ data: Data) -> Data? {
+    if let inner = bankUnwrapSignedPDF(data) { return inner }
+    if data.first != 0x30, data.prefix(1024).range(of: Data(BankBER.magic)) != nil { return data }
+    return nil
+}
+
+/// «з 01.11.2026 р. по 30.11.2026 р.» in a PUMB header: the first instant and the instant after the last day (Kyiv time).
+func pumbStatementPeriod(_ header: String) -> (start: Date, end: Date)? {
+    let clean = bankClean(header.components(separatedBy: "Інформація про рух коштів").first ?? header)
+    guard let re = try? NSRegularExpression(pattern: #"(?i)період\s*:?\s*з\s+(\d{2}\.\d{2}\.\d{4})\s*(?:р\.)?\s+по\s+(\d{2}\.\d{2}\.\d{4})"#),
+          let m = re.firstMatch(in: clean, range: NSRange(clean.startIndex..., in: clean)),
+          let a = Range(m.range(at: 1), in: clean), let b = Range(m.range(at: 2), in: clean),
+          let start = bankDate(String(clean[a])), let last = bankDate(String(clean[b])) else { return nil }
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "Europe/Kyiv") ?? .current
+    guard let end = calendar.date(byAdding: .day, value: 1, to: last), start < end else { return nil }
+    return (start, end)
+}
+
+/// The text of the last PUMB page that carries the totals (the last page may hold only the deposit notice).
+func pumbSummaryPage(_ pages: [String]) -> String {
+    pages.last(where: { bankClean($0).contains("Баланс рахунку на кінець періоду") }) ?? pages.last ?? ""
+}
+
+/// A PUMB row whose «Опис операції» is empty. The bank gives no direction, so the amount is kept as a magnitude
+/// and only pumbFinishBatch may decide it, from the bank's own totals. Never a guess from the merchant name.
+func pumbUntypedRow(_ c: [String]) -> BankRow? {
+    guard c.count == 7, bankClean(c[6]).isEmpty, let d = bankDate(bankClean(c[0])), let original = bankMoneyCell(c[1]),
+          let amount = bankMoneyCell(c[2]), amount.1 == "UAH", amount.0 != 0, let commission = bankMoneyCell(c[3]),
+          commission.1 == "UAH", commission.0 == 0 else { return nil }
+    return BankRow(source: "ПУМБ", date: d, signed: abs(amount.0), note: bankRedact(c[5]), original: abs(original.0), currency: original.1,
+                   warning: "Банк не вказав тип операції.", creditContractSuffix: bankCreditContractSuffix(c[5]))
+}
+
+/// PUMB totals count only operations whose operation date lies inside the statement period. Rows dated earlier but
+/// posted inside it are listed and imported, yet not totalled: the previous statement counted them.
+/// Untyped rows get a direction only when together they close exactly one gap to the bank's totals while the other
+/// gap is already zero; otherwise they are skipped and the difference stays visible.
+func pumbFinishBatch(rows: [BankRow], untyped: Set<String>, rejected: Int, period: (start: Date, end: Date)?, debit: Int64?, credit: Int64?) -> (rows: [BankRow], rejected: Int, reconciliation: String) {
+    func inside(_ row: BankRow) -> Bool { period.map { row.date >= $0.start && row.date < $0.end } ?? true }
+    var skipped = rejected
+    var resolved: [String: BankRow] = [:]
+    let pending = rows.filter { untyped.contains($0.id) && inside($0) }
+    skipped += rows.filter { untyped.contains($0.id) && !inside($0) }.count
+    if !pending.isEmpty {
+        var out = Decimal.zero, incoming = Decimal.zero, unknown = Decimal.zero
+        for row in rows where !untyped.contains(row.id) && inside(row) {
+            if row.signed < 0 { out -= Decimal(row.signed) } else { incoming += Decimal(row.signed) }
+        }
+        for row in pending { unknown += abs(Decimal(row.signed)) }
+        var direction: Int64 = 0
+        if let debit, let credit {
+            let gapOut = abs(Decimal(debit)) - out, gapIn = abs(Decimal(credit)) - incoming
+            if gapOut == 0 && gapIn == unknown { direction = 1 } else if gapIn == 0 && gapOut == unknown { direction = -1 }
+        }
+        if direction == 0 { skipped += pending.count }
+        else {
+            for row in pending {
+                var r = row
+                r.signed = direction * abs(row.signed)
+                r.warning = direction > 0 ? "Банк не вказав тип операції; за підсумками виписки це зарахування. Перевір." : "Банк не вказав тип операції; за підсумками виписки це списання. Перевір."
+                resolved[row.id] = r
+            }
+        }
+    }
+    let kept = rows.compactMap { row -> BankRow? in untyped.contains(row.id) ? resolved[row.id] : row }
+    let outside = kept.filter { !inside($0) }.count
+    var message = bankReconcile(BankBatch(rows: kept.filter { inside($0) }, rejected: skipped), debit: debit, credit: credit)
+    if outside > 0 { message += " Рядків з датою операції до початку періоду: \(outside). Банк не включає їх у підсумки; якщо попередню виписку вже імпортовано, повтор не додасться." }
+    if !resolved.isEmpty { message += " Рядків без типу від банку: \(resolved.count). Напрям визначено за підсумками, перевір їх." }
+    return (kept, skipped, message)
 }

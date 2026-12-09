@@ -1,3 +1,19 @@
+# Step A: statements as the banks issue them · 2026-12-09 (local candidate, not committed)
+
+No UI changes. All test data is invented; no real statement is in the code, the tests or the archives.
+
+- **Privat, signed PDF.** Приват24 issues the statement as a signature file (CMS/PKCS#7) that keeps the `.pdf` name. `StatementPDF.read` now reads the bytes and takes the PDF from inside the signature (`bankPDFData` / `bankUnwrapSignedPDF` in `BankCore.swift`). Both cases are handled: the whole PDF in one block and the PDF split into chunks (BER). The signature itself is not verified. The Privat parser still checks every row against the running balance and the totals.
+- **PUMB, statement totals.** The bank totals count only operations whose operation date is inside the period «За період з … по …». Rows dated earlier but posted inside the period are still listed and imported, but the totals comparison leaves them out (`pumbStatementPeriod`, `pumbFinishBatch`). The import note says how many such rows there are; if the previous statement was already imported, they are not added again.
+- **PUMB, rows without an operation type.** Before, these were rejected. Now `pumbUntypedRow` reads them, and the direction comes only from the bank's totals. The rows must close exactly one gap (credits or debits) while the other gap is already zero. Otherwise the row is skipped and the difference stays visible. `pumbRow` still never guesses a direction.
+- **PUMB, totals page.** The totals are read from the last page that has them, not blindly from the last page (`pumbSummaryPage`).
+- **OTP.**
+  - The account is identified by «Номер рахунку» in the header (`statementIBAN`).
+  - «Розстрочка (регулярний платіж)» is classified as an installment payment (`creditRepayment`), not an unclassified debit.
+- **New test:** `Tests/check-import-statements.sh`, registered in `run-regression.sh`.
+- **Checks run locally:**
+  - The signed-PDF unwrap algorithm was ported 1:1 to Node and run on the owner's real Privat file, locally only. The PDF inside matches the earlier manual extraction byte for byte, plus the final newline.
+  - Brackets, source checks and the whole-tree checks pass.
+- **Not run:** Swift compilation and every Swift test, including the new one. There is no Swift on this PC; CI will run them.
 # CI fix after ae39f98 · 2026-12-09 (local candidate, not committed)
 
 - Quick Compile #51: compilation and `check-load-database` now pass.

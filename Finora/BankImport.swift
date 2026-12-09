@@ -9,7 +9,9 @@ import Security
 // The PDF templates are coordinate-based, so date/posting date and account/operation amounts never get mixed up.
 private enum StatementPDF {
     static func read(_ url: URL) throws -> BankBatch {
-        guard let doc = PDFDocument(url: url), !doc.isLocked, doc.pageCount <= 500, let first = doc.page(at: 0)?.string else { throw BankFailure.format }
+        // Step A: Приват24 hands out a signed file (CMS) that keeps the .pdf name; the PDF inside it is read.
+        let raw = try Data(contentsOf: url)
+        guard let pdfData = bankPDFData(raw), let doc = PDFDocument(data: pdfData), !doc.isLocked, doc.pageCount <= 500, let first = doc.page(at: 0)?.string else { throw BankFailure.format }
         let pumb = first.localizedCaseInsensitiveContains("ПУМБ") && first.localizedCaseInsensitiveContains("Інформація про рух коштів")
         let abank = first.localizedCaseInsensitiveContains("АКЦЕНТ-БАНК") && first.localizedCaseInsensitiveContains("Виписка по картці")
         if first.localizedCaseInsensitiveContains("ПриватБанк") && first.localizedCaseInsensitiveContains("Виписка по картці") {
@@ -20,6 +22,7 @@ private enum StatementPDF {
         let width: CGFloat = pumb ? 595.304 : 841.889
         let pattern = pumb ? #"^\d{4}-\d{2}-\d{2}$"# : #"^\d{2}\.\d{2}\.\d{4}$"#
         var result = BankBatch()
+        var untyped = Set<String>()
         result.statementLastFour = bankStatementLastFour(String(first.prefix(1800)))
         if pumb { result.statementIBAN = bankStatementIBAN(first) }
         for i in 0..<doc.pageCount {
@@ -55,7 +58,9 @@ private enum StatementPDF {
                     if let match = head.range(of:timePattern,options:.regularExpression) { time = String(head[match]) }
                 }
                 cells[0] = date + (time.map { " " + $0 } ?? "")
-                if var row = pumb ? pumbRow(cells) : abankRow(cells) {
+                var parsed = pumb ? pumbRow(cells) : abankRow(cells)
+                if parsed == nil && pumb, let blank = pumbUntypedRow(cells) { parsed = blank; untyped.insert(blank.id) }
+                if var row = parsed {
                     if pumb {
                         row.postingKnown = true
                         row.postingDate = bankDate(column((150,201),top,bottom))
@@ -65,13 +70,19 @@ private enum StatementPDF {
                 } else { result.rejected += 1 }
             }
         }
-        let summary = pumb ? (doc.page(at:doc.pageCount-1)?.string ?? "") : first
+        // Step A: PUMB can put its totals on the second-to-last page and only the deposit notice on the last one.
+        let summary = pumb ? pumbSummaryPage((0..<doc.pageCount).map { doc.page(at:$0)?.string ?? "" }) : first
         if pumb {
             result.opening=bankSummary(summary,label:"Баланс рахунку на початок періоду")
             result.closing=bankSummary(summary,label:"Баланс рахунку на кінець періоду")
+            // Step A: bank totals by operation date inside the period; untyped rows decided only by those totals.
+            let finished = pumbFinishBatch(rows: result.rows, untyped: untyped, rejected: result.rejected, period: pumbStatementPeriod(first),
+                                           debit: bankSummary(summary,label:"Всього списань за період"), credit: bankSummary(summary,label:"Всього зарахувань за період"))
+            result.rows = finished.rows; result.rejected = finished.rejected; result.reconciliation = finished.reconciliation
             result.statementMasks=Array(Set(result.rows.compactMap(\.cardLastFour))).sorted()
+        } else {
+            result.reconciliation = bankReconcile(result,debit:bankSummary(summary,label:"Сума витрат за період"),credit:bankSummary(summary,label:"Сума зарахувань за період"))
         }
-        result.reconciliation = bankReconcile(result,debit:bankSummary(summary,label:pumb ? "Всього списань за період" : "Сума витрат за період"),credit:bankSummary(summary,label:pumb ? "Всього зарахувань за період" : "Сума зарахувань за період"))
         guard !result.rows.isEmpty else { throw BankFailure.empty }
         return result
     }
