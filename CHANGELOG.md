@@ -16,7 +16,12 @@ The cards follow the approved step B mockup. The owner asked to go straight to c
   - the same merchant and amount about a month apart, up to a year back, from earlier operations and this statement.
   
   «Створити підписку» asks for the name and the period. After the import is saved, the subscription is created, and this charge becomes its first payment. In UAH it is also linked to the operation. A foreign charge keeps its original USD price.
-- **Fixed in step B code (not yet compiled in CI):** `finamiPlainUAH` compared the non-optional `BankRow.currency` with nil. With `-warnings-as-errors` that would have stopped the build.
+- **Fixed after a second review of steps A, B and V (same day):**
+  - **Links after the save could be refused.** A payment confirmation goes into the store's queue, and while it is saving a direct change is refused («база зайнята»). So after the first «Зарахувати як платіж» in a save, a new installment, a historical link or a new subscription from a later row was refused. Now every direct change is written first, and the confirmations are queued after them.
+  - **The same payment could be chosen from two rows.** Only one row can now be the current payment of an installment or the payment of a subscription. Other rows say that it is already chosen; older payments of a contract can still be linked as history.
+  - The installment card masks the monthly amount for a hidden payment too.
+  - A charge that is both a recorded operation and a row of this statement counts once among the monthly repeats.
+  - The test builds the new subscription with a Kyiv calendar, so the date check does not depend on the runner's time zone.- **Fixed in step B code (not yet compiled in CI):** `finamiPlainUAH` compared the non-optional `BankRow.currency` with nil. With `-warnings-as-errors` that would have stopped the build.
 - **Files:**
   - new `Finora/FinamiStatementSubscriptions.swift`;
   - `Finora/BankImport.swift`: subscription card, the «Нова підписка» form, linking after the save. Hints are worked out once per database version, not in the body;

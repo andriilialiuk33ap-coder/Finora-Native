@@ -42,6 +42,9 @@ earlier.bankKey = "k"
 let history = finamiChargeHistory(operations: [earlier], rows: [shop])
 let monthly = finamiSubscriptionProposal(row: shop, history: history, subscriptions: [])
 check(monthly?.repeats == 1 && monthly?.known == false && monthly?.name == "TEST SHOP CLUB", "the same amount a month earlier")
+let lastMonthRow = row(-5000, "TEST SHOP CLUB", "2026-11-05 11:00:00")
+let twice = finamiSubscriptionProposal(row: shop, history: finamiChargeHistory(operations: [earlier], rows: [lastMonthRow, shop]), subscriptions: [])
+check(twice?.repeats == 1, "a charge both recorded and in the statement counts once")
 var differentAmount = earlier; differentAmount.amount = 5100
 check(finamiSubscriptionProposal(row: shop, history: finamiChargeHistory(operations: [differentAmount], rows: []), subscriptions: []) == nil, "another amount is not a subscription")
 var nextDay = earlier; nextDay.date = bankDate("2026-12-04 11:00:00")!
@@ -49,10 +52,11 @@ check(finamiSubscriptionProposal(row: shop, history: finamiChargeHistory(operati
 check(finamiSubscriptionProposal(row: charge, history: none, subscriptions: [SubscriptionRecord(name: "YouTube Premium", amount: 9900)]) == nil, "an existing subscription with this name is not created again")
 
 // The new subscription: this charge is its first payment.
-let made = finamiSubscriptionFromCharge(name: " Apple ", amount: 119, currency: "USD", period: .month, date: apple.date)!
+var kyiv = Calendar(identifier: .gregorian); kyiv.timeZone = TimeZone(identifier: "Europe/Kyiv")!
+let made = finamiSubscriptionFromCharge(name: " Apple ", amount: 119, currency: "USD", period: .month, date: apple.date, calendar: kyiv)!
 check(made.name == "Apple" && made.amount == 119 && made.currency == "USD" && made.period == .month && made.active, "fields of the new subscription")
 check(made.payments.count == 1 && made.payments[0].amount == 119 && made.payments[0].through == made.next, "the charge is its first payment")
-let next = Calendar.current.dateComponents([.month, .day], from: made.next)
+let next = kyiv.dateComponents([.month, .day], from: made.next)
 check(next.month == 1 && next.day == 2, "the next payment a month later")
 check(finamiSubscriptionFromCharge(name: "", amount: 119, currency: "USD", period: .month, date: apple.date) == nil, "a name is required")
 check(finamiSubscriptionFromCharge(name: "X", amount: 119, currency: "EUR", period: .month, date: apple.date) == nil, "UAH or USD only")

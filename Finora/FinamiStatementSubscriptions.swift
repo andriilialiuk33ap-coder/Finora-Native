@@ -79,12 +79,14 @@ func finamiSubscriptionProposal(row: BankRow, history: [String: [FinamiCharge]],
     guard !subscriptions.contains(where: { finamiNameMatches($0.name, note: row.note) }) else { return nil }
     let known = finamiKnownSubscriptionServices.first { key.contains($0.match) }
     let calendar = Calendar(identifier: .gregorian)
-    let repeats = (history[key] ?? []).filter { o in
+    let earlier = (history[key] ?? []).filter { o in
         guard o.amount == charge.amount, o.currency == charge.currency, o.date < row.date else { return false }
         let days = calendar.dateComponents([.day], from: o.date, to: row.date).day ?? 0
         // Monthly within a few days, up to a year back.
         return (1...12).contains { months in abs(days - months * 30 - months / 2) <= 4 + months }
-    }.count
+    }
+    // The same charge can be both a recorded operation and a row of this statement: it counts once.
+    let repeats = Set(earlier.map { calendar.startOfDay(for: $0.date) }).count
     guard known != nil || repeats >= 1 else { return nil }
     let name = known?.name ?? String(bankClean(row.note).prefix(40))
     return FinamiSubscriptionProposal(name: name, amount: charge.amount, currency: charge.currency, repeats: repeats, known: known != nil)

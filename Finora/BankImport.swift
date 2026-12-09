@@ -449,6 +449,9 @@ struct BankReview: View {
                 } else if subscriptionLinks[row.id] == r.id {
                     Label("Буде зараховано як оплату; наступна дата зсунеться на період", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.green)
                     Button("Скасувати") { subscriptionLinks.removeValue(forKey: row.id) }.font(.caption).buttonStyle(.borderless)
+                } else if subscriptionLinks.contains(where: { $0.key != row.id && $0.value == r.id }) {
+                    // One payment date of a subscription takes one charge.
+                    Text("Цю оплату вже вибрано в іншому рядку. Цей рядок запишеться як звичайна витрата.").font(.caption).foregroundStyle(.secondary)
                 } else {
                     Text("За графіком: \(subscriptionMoney(r.amount, r.currency, id: r.id)), \(r.next.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA")))).").font(.caption)
                     Button("Зарахувати як оплату підписки") { subscriptionLinks[row.id] = r.id; setSelected(row, true) }
@@ -456,11 +459,11 @@ struct BankReview: View {
                 }
             case .proposal(let p):
                 if let draft = newSubscriptions[row.id] {
-                    Label("Буде створено підписку «\(draft.name)», \(draft.period.rawValue.lowercased())", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.green)
+                    Label("Буде створено підписку «\(draft.name)», оплата \(draft.period == .week ? "щотижня" : draft.period == .month ? "щомісяця" : "щороку")", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.green)
                     Button("Скасувати") { newSubscriptions.removeValue(forKey: row.id) }.font(.caption).buttonStyle(.borderless)
                 } else {
                     Label("Схоже на підписку", systemImage: "repeat").font(.caption.weight(.semibold)).foregroundStyle(.blue)
-                    Text(p.repeats > 0 ? "Ця сума списується щомісяця: ще \(p.repeats) раз(и) раніше." : "«\(p.name)» зазвичай оплачується як підписка.").font(.caption)
+                    Text(p.repeats > 0 ? "Така сама сума в цього продавця списувалася раніше приблизно раз на місяць (знайдено: \(p.repeats))." : "«\(p.name)» зазвичай оплачується як підписка.").font(.caption)
                     Button("Створити підписку · \(subscriptionMoney(p.amount, p.currency))") { subscriptionSheet = row }
                         .buttonStyle(.bordered).font(.caption).accessibilityIdentifier("qa.statement.newSubscription." + row.id)
                     Text("Без вибору це звичайна витрата.").font(.caption2).foregroundStyle(.secondary)
@@ -507,17 +510,28 @@ struct BankReview: View {
     private func installmentTracked(_ id: String) -> Int64 {
         (s.db.paidRecords ?? []).filter { $0.paymentID == id }.reduce(Int64(0)) { $0 + $1.amount }
     }
+    /// Only one row can be the payment due now; older payments of the same contract stay history.
+    private func currentTaken(_ o: Obligation, except row: BankRow) -> Bool {
+        let tracked = installmentTracked(o.id)
+        return batch.rows.contains { other in
+            other.id != row.id && installmentLinks[other.id] == o.id &&
+            finamiInstallmentMode(o, amount: abs(other.signed), date: other.date, tracked: tracked) == .current
+        }
+    }
     private func installmentButtonTitle(_ o: Obligation, row: BankRow) -> String? {
         switch finamiInstallmentMode(o, amount: abs(row.signed), date: row.date, tracked: installmentTracked(o.id)) {
         case .current?:
+            if currentTaken(o, except: row) { return nil }
             if let n = finamiPaymentCount(target: o.target, paid: o.paid, monthly: o.monthly, confirmedSchedule: o.confirmedSchedule != nil), n.paid < n.total { return "Зарахувати як платіж \(n.paid + 1) з \(n.total)" }
             return "Зарахувати як платіж"
         case .historical?: return "Позначити як уже врахований платіж"
         case nil: return nil
         }
     }
-    @ViewBuilder private func installmentCard(_ row: BankRow, _ candidates: [Obligation]) -> some View {
-        let others = s.db.obligations.filter { o in o.kind == .installment && !candidates.contains(where: { $0.id == o.id }) && installmentButtonTitle(o, row: row) != nil }
+    @ViewBuilder private func installmentCard(_ row: BankRow, _ found: [Obligation]) -> some View {
+        // A contract whose current payment is already chosen in another row is not offered again.
+        let candidates = found.filter { installmentButtonTitle($0, row: row) != nil }
+        let others = s.db.obligations.filter { o in o.kind == .installment && !found.contains(where: { $0.id == o.id }) && installmentButtonTitle(o, row: row) != nil }
         VStack(alignment: .leading, spacing: 6) {
             if let draft = newInstallments[row.id] {
                 Label("Буде створено розстрочку «\(draft.name)»: \(draft.total) платежів, сплачено \(draft.paidCount)", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.green)
@@ -527,9 +541,13 @@ struct BankReview: View {
                 Button("Скасувати") { installmentLinks.removeValue(forKey: row.id) }.font(.caption).buttonStyle(.borderless)
             } else if let o = candidates.first, let title = installmentButtonTitle(o, row: row) {
                 Label("Платіж за розстрочкою", systemImage: "calendar.badge.clock").font(.caption.weight(.semibold)).foregroundStyle(.blue)
-                Text("Схоже на вашу розстрочку «\(o.name)» — \(statementMoney(o.monthly))/міс, платіж \(o.due.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA")))).").font(.caption)
+                Text("Схоже на вашу розстрочку «\(o.name)» — \(subscriptionMoney(o.monthly, "UAH", id: o.id))/міс, платіж \(o.due.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA")))).").font(.caption)
                 Button(title) { installmentLinks[row.id] = o.id; setSelected(row, true) }.buttonStyle(.borderedProminent).font(.caption).accessibilityIdentifier("qa.statement.installment." + row.id)
                 if candidates.count + others.count > 1 { otherInstallmentMenu(row, Array(candidates.dropFirst()) + others) }
+            } else if let o = found.first {
+                Label("Платіж за розстрочкою «\(o.name)»", systemImage: "calendar.badge.clock").font(.caption.weight(.semibold)).foregroundStyle(.blue)
+                Text("Поточний платіж цієї розстрочки вже вибрано в іншому рядку. Цей рядок запишеться як погашення кредиту.").font(.caption).foregroundStyle(.secondary)
+                if !others.isEmpty { otherInstallmentMenu(row, others) }
             } else {
                 Label("Розстрочки не знайдено", systemImage: "calendar.badge.exclamationmark").font(.caption.weight(.semibold)).foregroundStyle(.orange)
                 Text("Створити розстрочку з цього платежу? \(statementMoney(abs(row.signed))) щомісяця, \(Calendar.current.component(.day, from: row.date)) числа. Кількість платежів і назву вкажете ви.").font(.caption)
@@ -838,8 +856,17 @@ struct BankReview: View {
                 }
                 var summary = "Додано: \(proposal.added). Звірено без зміни балансу: \(proposal.matched). Перенесено: \(proposal.moved). Оновлено реквізитів: \(proposal.updated)."
                 if proposal.paired > 0 { summary += " Об’єднано в перекази: \(proposal.paired)." }
-                summary += linkInstallments(installmentRows, links: links, drafts: drafts)
-                summary += linkSubscriptions(subscriptionRows, links: subLinks, drafts: subDrafts)
+                // A confirmation waits in the store's queue, and while it is saving a direct change is refused.
+                // So every direct change (new contracts, history, new subscriptions) is written first, the queue only after.
+                var queue: [QueuedPayment] = []
+                summary += linkInstallments(installmentRows, links: links, drafts: drafts, queue: &queue)
+                summary += linkSubscriptions(subscriptionRows, links: subLinks, drafts: subDrafts, queue: &queue)
+                for item in queue {
+                    let failure = item.failure
+                    s.perform(.confirmPayment(item.request)) { saved in
+                        if !saved { s.error = failure }
+                    }
+                }
                 s.error = summary
                 onSaved?(summary)
                 dismiss()
@@ -848,7 +875,8 @@ struct BankReview: View {
     }
     /// Step B: after the import is saved, each chosen payment is linked by the same rules as a payment confirmed by hand.
     /// A payment that cannot be linked stays an ordinary credit repayment; the summary says so.
-    private func linkInstallments(_ rows: [BankRow], links: [String: String], drafts: [String: InstallmentDraft]) -> String {
+    private struct QueuedPayment { let request: FinamiPaymentRequest; let failure: String }
+    private func linkInstallments(_ rows: [BankRow], links: [String: String], drafts: [String: InstallmentDraft], queue: inout [QueuedPayment]) -> String {
         var notes: [String] = []
         for row in rows {
             guard let op = s.db.operations.first(where: { $0.account == account && $0.bankKey == row.key && $0.kind == .creditRepayment }) else { continue }
@@ -869,11 +897,8 @@ struct BankReview: View {
                 case .current?:
                     guard let payment = finamiUpcomingPayments(s.db).first(where: { $0.id == id && !$0.subscription }) else { notes.append("Платіж не прив’язано до «\(contract.name)»."); continue }
                     let request = FinamiPaymentRequest(payment: payment, mode: .existing, paidDate: op.date, accountID: account, existing: op, kind: .creditRepayment, amount: op.amount)
-                    let name = contract.name
-                    s.perform(.confirmPayment(request)) { saved in
-                        if !saved { s.error = "Платіж не зараховано до «\(name)». Прив’яжи його в розстрочці вручну." }
-                    }
-                    notes.append("Платіж зараховано до «\(name)».")
+                    queue.append(QueuedPayment(request: request, failure: "Платіж не зараховано до «\(contract.name)». Прив’яжи його в розстрочці вручну."))
+                    notes.append("Платіж зараховано до «\(contract.name)».")
                 case nil:
                     notes.append("Платіж не прив’язано до «\(contract.name)»: сума або дата не відповідають графіку.")
                 }
@@ -882,7 +907,7 @@ struct BankReview: View {
         return notes.isEmpty ? "" : " " + notes.joined(separator: " ")
     }
     /// Step V: the same after-save order as for installments. A failed link leaves an ordinary expense.
-    private func linkSubscriptions(_ rows: [BankRow], links: [String: String], drafts: [String: SubscriptionDraft]) -> String {
+    private func linkSubscriptions(_ rows: [BankRow], links: [String: String], drafts: [String: SubscriptionDraft], queue: inout [QueuedPayment]) -> String {
         var notes: [String] = []
         let code = s.db.accounts.first(where: { $0.id == account })?.code ?? "UAH"
         for row in rows {
@@ -902,11 +927,8 @@ struct BankReview: View {
             } else if let id = links[row.id], let r = s.db.subscriptions?.first(where: { $0.id == id }), finamiSubscriptionLinkable(r, accountCode: code) {
                 guard let payment = finamiUpcomingPayments(s.db).first(where: { $0.id == id && $0.subscription }) else { notes.append("Оплату не прив’язано до «\(r.name)»."); continue }
                 let request = FinamiPaymentRequest(payment: payment, mode: .existing, paidDate: op.date, accountID: account, existing: op, kind: .expense)
-                let name = r.name
-                s.perform(.confirmPayment(request)) { saved in
-                    if !saved { s.error = "Оплату не зараховано до «\(name)». Познач її в підписці вручну." }
-                }
-                notes.append("Оплату зараховано до «\(name)».")
+                queue.append(QueuedPayment(request: request, failure: "Оплату не зараховано до «\(r.name)». Познач її в підписці вручну."))
+                notes.append("Оплату зараховано до «\(r.name)».")
             }
         }
         return notes.isEmpty ? "" : " " + notes.joined(separator: " ")
