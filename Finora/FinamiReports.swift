@@ -207,7 +207,7 @@ struct Reports: View {
             }
             overviewFigures(x, extra)
             if chartsAllowed && !amountsMasked { spendingBars(x, extra) }
-        }.accessibilityIdentifier("qa.reports.overview")
+        }.accessibilityElement(children: .contain).accessibilityIdentifier("qa.reports.overview") // keeps qa.reports.summary inside
     }
     @ViewBuilder private func overviewCards(_ x: FinamiReportSnapshot, _ comparable: (current: FinamiReportTotals, previous: FinamiReportTotals)) -> some View {
         totalCard("Витрати", icon: "arrow.up.right", amount: x.totals.expense, change: finamiChange(current: comparable.current.expense, previous: comparable.previous.expense), riseIsGood: false)

@@ -283,9 +283,8 @@ final class FinamiUITests: XCTestCase {
     }
     private func openDesignGallery() {
         tabButton("Ще").tap()
-        let link = app.descendants(matching: .any).matching(identifier: "qa.quick.design").firstMatch
-        for _ in 0..<8 { if link.exists && link.isHittable { break }; app.swipeDown() }
-        visible(link); link.tap()
+        // «Інструменти» draws its sections lazily: «Finami Design» exists only once scrolled near it.
+        openMenuItem("qa.quick.design")
         visible(app.navigationBars["Finami Design"])
     }
     func testOnlyEightStudioDesignsAvailable() {
@@ -695,9 +694,7 @@ final class FinamiUITests: XCTestCase {
         launchConcept("ivoryLedger")
         func openDesign() {
             tabButton("Ще").tap()
-            let link = app.descendants(matching: .any).matching(identifier: "qa.quick.design").firstMatch
-            for _ in 0..<8 { if link.exists && link.isHittable { break }; app.swipeDown() }
-            visible(link); link.tap()
+            openMenuItem("qa.quick.design")
             visible(app.navigationBars["Finami Design"])
         }
         func control(_ kind: String) -> XCUIElement { app.buttons["qa.design." + kind] }
@@ -745,8 +742,26 @@ final class FinamiUITests: XCTestCase {
     }
     func testCollapsedDashboardPreviewPersistsAndRespectsPrivacy() {
         let open = app.buttons["Згорнути Найближчі платежі"]
-        for _ in 0..<8 { if open.exists && open.isHittable { break }; app.swipeUp() }
-        visible(open); open.tap()
+        // The home's bottom bar («Додати операцію») lies under the scroll view: a header behind it still reports
+        // isHittable, but the tap lands on the bar. Move in small steps until the control is between the bars.
+        func reveal(_ element: XCUIElement) {
+            let window = app.windows.firstMatch
+            func nudge(_ up: Bool) {
+                let from = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? 0.62 : 0.38))
+                let to = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? 0.38 : 0.62))
+                from.press(forDuration: 0.05, thenDragTo: to)
+            }
+            for _ in 0..<16 {
+                let bar = app.buttons["Додати операцію"]
+                let top = app.navigationBars.firstMatch.frame.maxY + 8
+                let bottom = (bar.exists ? bar.frame.minY : window.frame.maxY - 120) - 8
+                if element.exists && !element.frame.isEmpty {
+                    if element.frame.minY >= top && element.frame.maxY <= bottom && element.isHittable { return }
+                    nudge(element.frame.minY >= top)
+                } else { nudge(true) }
+            }
+        }
+        reveal(open); visible(open); open.tap()
         let collapsed = app.buttons["qa.dashboard.collapsed.obligations"]
         visible(collapsed)
         XCTAssertEqual(collapsed.value as? String,"Немає активних платежів")
@@ -754,10 +769,10 @@ final class FinamiUITests: XCTestCase {
         app.buttons["Приховати або показати суми"].tap()
         awaitValue(collapsed,"Суми приховано")
         app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch()
-        for _ in 0..<8 { if collapsed.exists && collapsed.isHittable { break }; app.swipeUp() }
+        reveal(collapsed)
         visible(collapsed); awaitValue(collapsed,"Суми приховано")
         capture("collapsed-dashboard-privacy")
-        collapsed.tap();visible(open)
+        reveal(collapsed); collapsed.tap();visible(open)
     }
     func testDashboardSizeChangesAndPersists() {
         let tile = app.descendants(matching: .any).matching(identifier: "qa.dashboard.tile.ownFunds").firstMatch
@@ -1029,6 +1044,7 @@ final class FinamiUITests: XCTestCase {
     }
     // 2026-12-09: the statement import is one tap away in «Інструменти».
     func testStatementImportOpensFromTools() {
+        launchConcept("studioOrbit")
         tabButton("Ще").tap()
         openMenuItem("qa.statements.open")
         visible(app.navigationBars["Банки та імпорт"])

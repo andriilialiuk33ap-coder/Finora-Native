@@ -1,3 +1,17 @@
+# CI fixes after 9acd0ef · 2026-12-09 (local candidate, not committed)
+
+CI on 9acd0ef: the app and the UI tests compiled. One regression check and five UI tests failed. `testAllUpcomingPaymentsAndArchive` failed once and passed on retry.
+
+- **Regression `check-load-database.sh`.** It compiles the real `loadDatabase` with stub models. The new call `adoptAttentionBlock()` (from fbe9aa4) needs the full `DashboardItem`.
+  - The harness now has a no-op stub.
+  - Two `grep` checks keep the real call and its definition.
+- **`testOnlyEightStudioDesignsAvailable`, `testAppearanceSheetsSelectionAndPersistence`** (missing `qa.quick.design`). The «Інструменти» menu (fbe9aa4) builds its sections with `LazyVGrid`, so «Finami Design» exists only near the viewport. The tests swiped down only. Both now use `openMenuItem`, which scrolls both ways.
+- **`testStudioTabsCoreFlows`** (missing `qa.reports.summary`). The overview stack's `accessibilityIdentifier("qa.reports.overview")` overrode the inner card's identifier. The stack is now `.accessibilityElement(children: .contain)`, so both identifiers exist. `FinamiReports.swift` changed.
+- **`testStatementImportOpensFromTools`.** The test opened the legacy menu, which the default QA launch shows (no design set), and the new entry was not there.
+  - The test now launches a Studio interface.
+  - The legacy menu also gets «Імпорт виписок PDF / Excel» (`qa.statements.open`), so a database without a design shows it too.
+- **`testCollapsedDashboardPreviewPersistsAndRespectsPrivacy`** (likely cause, not confirmed: logs need a GitHub sign-in). With the new «Потребує уваги» block the page is longer. The header found by swiping can sit behind the «Додати операцію» bar: it reports `isHittable`, but the tap lands on the bar. The test now moves in small steps until the control is between the navigation bar and the bottom bar.
+- Checks run: brackets, source assertions (ALL PASS), tabs checks. Not run: Swift and UI tests (CI will run them).
 # Statement import I1–I5 · 2026-12-09 (owner-approved plan; local candidate, not committed)
 
 - **I1: Excel and CSV from any bank.** `BankCore.swift` adds `bankCSVRows`, `bankTableColumns`, `bankGenericBatch` and `bankTableBatch`.

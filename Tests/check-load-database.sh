@@ -4,8 +4,13 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 source Tests/model-safety-fixture.sh
 finami_safety_models > "$tmp/Models.swift"
+# 2026-12-09: loadDatabase calls Database.adoptAttentionBlock (IzanamiFeatures.swift). It needs the full DashboardItem and
+# AppearancePreferences, which this fixture replaces with stubs, so the harness gets a no-op; the call itself is checked below.
+grep -Fq 'migrated.adoptAttentionBlock()' Finora/FinamiStore.swift
+grep -Fq 'mutating func adoptAttentionBlock()' Finora/IzanamiFeatures.swift
 cat > "$tmp/Load.swift" <<'SWIFT'
 import Foundation
+extension Database { mutating func adoptAttentionBlock() {} }
 @MainActor final class Store {
   var db = Database()
   var error: String?

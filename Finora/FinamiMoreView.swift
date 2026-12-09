@@ -80,7 +80,8 @@ struct More: View {
         }.accessibilityIdentifier("qa.assistant.open")
       }
       FinamiMenuGroup("Банки") {
-        NavigationLink { FinamiImportHub() } label: { FinamiMenuLabel(title: "Імпорт, експорт та перевірка", icon: "tray.full.fill", color: .indigo) }.accessibilityIdentifier("qa.smart.hub")
+        NavigationLink { BankCenter() } label: { FinamiMenuLabel(title: "Імпорт виписок PDF / Excel", icon: "doc.badge.plus", color: .red) }.accessibilityIdentifier("qa.statements.open")
+      NavigationLink { FinamiImportHub() } label: { FinamiMenuLabel(title: "Імпорт, експорт та перевірка", icon: "tray.full.fill", color: .indigo) }.accessibilityIdentifier("qa.smart.hub")
         NavigationLink { AutomationCenter() } label: { FinamiMenuLabel(title: "Автоматизація · Apple Pay / SMS", icon: "bolt.fill", color: .orange) }
       }
       FinamiMenuGroup("Система") {
