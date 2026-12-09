@@ -60,6 +60,20 @@ final class FinamiUITests: XCTestCase {
         } while ProcessInfo.processInfo.systemUptime < deadline
         XCTFail("Expected \(value), got \(String(describing: observed))", file: file, line: line)
     }
+    /// Types only after the field really has keyboard focus. On a slow simulator the first tap can land
+    /// before the field is ready, and typeText then fails with "no keyboard focus".
+    private func typeInto(_ field: XCUIElement, _ text: String, file: StaticString = #filePath, line: UInt = #line) {
+        visible(field, file: file, line: line)
+        for _ in 0..<3 {
+            field.tap()
+            let deadline = ProcessInfo.processInfo.systemUptime + 5
+            while ProcessInfo.processInfo.systemUptime < deadline {
+                if (field.value(forKey: "hasKeyboardFocus") as? Bool) == true { field.typeText(text); return }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            }
+        }
+        XCTFail("No keyboard focus: \(field)", file: file, line: line)
+    }
     private func capture(_ name: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot()); attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
     }
@@ -1168,7 +1182,7 @@ final class FinamiUITests: XCTestCase {
         let categories = app.descendants(matching:.any).matching(identifier:"qa.quick.categories").firstMatch
         visible(categories); categories.tap()
         let add = app.buttons["qa.category.add"]; visible(add); add.tap()
-        let name = app.textFields["Іконка та назва"]; visible(name); name.tap(); name.typeText("QA Fitness")
+        let name = app.textFields["Іконка та назва"]; typeInto(name, "QA Fitness")
         let icons = app.descendants(matching:.any).matching(identifier:"qa.category.icons").firstMatch
         visible(icons); icons.tap(); visible(app.navigationBars["Іконки категорій"])
         let search = app.searchFields.firstMatch; visible(search); search.tap(); search.typeText("sport")

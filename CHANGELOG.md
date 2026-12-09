@@ -1,4 +1,11 @@
-# CI 2026-12 — one retry of failed UI tests (local candidate, not pushed)
+# CI 2026-12 — stronger UI test retry, re-runnable artifacts, category test focus (local candidate, not pushed)
+
+- simulator.yml, retry of failed tests: up to 5 failed tests are retried (was 3), and the simulator is restarted (shutdown, boot, bootstatus, 30 s) before the retry. Why: in manual run 48250157389 part 2/4 lost 5 tests at once to a slowed-down simulator (screenshot, UI query and terminate timeouts), so the retry did not start; parts 1, 3, 4 and regression passed.
+- simulator.yml, every `upload-artifact` step has `overwrite: true`, so «Re-run failed jobs» replaces the part's earlier result instead of failing on the same artifact name.
+- UITests: new `typeInto(_:_:)` taps the field and types only after it reports keyboard focus (up to 3 taps, 5 s each); `testCategoryIconAndNamePersist` uses it. Why: it failed with «Neither element nor any descendant has keyboard focus» in 2 of the last 3 runs. Test-only change; no app code.
+- Checks run: whitespace/indentation of simulator.yml; bracket balance of UITests/FinamiUITests.swift; the four-part split previewed with the Node mirror (53 tests, 13/14/13/13, unchanged). Not run: Swift compilation of the test and the workflow; `hasKeyboardFocus` is read through key-value coding on XCUIElement, verified only on CI.
+
+# CI 2026-12 — one retry of failed UI tests (pushed to finami-ci-shards as 27ef347)
 
 - simulator.yml, UI test step: when 1–3 tests of a part fail, only those tests run once more on the same machine, into a separate `FinamiQA-retry.xcresult` / `ui-tests-retry.log`. More than 3 failures are not retried. The failed names come from the `Test Case '-[…] failed` lines of the first log.
 - Part gate: green only if every first-run failure was retried and all of them passed (first failed count = retried count, retry passed = retried count, retry failed/skipped = 0); passed = first passed + retry passed. It writes `part-result.json`.
@@ -8,7 +15,7 @@
 - Why: in the first four-machine run (e89d7d2) three tests failed that passed in 27cc28e (testCategoryIconAndNamePersist: keyboard focus; testPumbZeroNextPaymentOCR: switch value; testAllUpcomingPaymentsAndArchive: row still present after 8 s). Their test code is unchanged and the app changes in those screens are display-only, so they look timing-dependent; a retry tells this apart from a regression.
 - Checks run: whitespace/indentation of simulator.yml; the failed-name extraction run with the bundled sh on sample log lines (two names, duplicates removed, correct `-only-testing` arguments). Not run: the workflow itself.
 
-# CI 2026-12 — one retry when the UI test runner does not start (local commit 25e5317, not pushed)
+# CI 2026-12 — one retry when the UI test runner does not start (pushed to finami-ci-shards as 25e5317)
 
 - simulator.yml, UI test step: if xcodebuild fails with «failed to initialize for UI testing» / «Timed out waiting for AX loaded notification» and no test case has started, the simulator is restarted and the part runs once more. A real test failure is never repeated. The first attempt's log stays as `ui-tests-first-attempt.log`.
 - Why: the first four-machine run (e89d7d2) lost part 1/4 to this simulator start-up error before any test ran.
