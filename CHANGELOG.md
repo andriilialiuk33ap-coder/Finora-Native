@@ -13,6 +13,7 @@ The owner approved the mock-up. Studio homes only; the ledger, privacy and the s
 - **No links card.** «Рахунки · Операції · Майбутні платежі» was removed from «Класичний». The same places are in the bottom menu, the «Рахунки» button at the top and «Майбутні платежі».
 - **One write for switching a block.** «Блоки головної» and the new mode share `Store.setDashboardBlock`, which clears the collapsed mark in the same write.
 - **Tests.** `check-home-redesign.sh` covers the mode and the two removals. `check-studio-hidden-blocks.sh` follows the shared helper.
+- **Flaky UI test.** Build `2b443c6` compiled and passed the regression and three UI parts. `testCompactAccountGridAlignmentAndDetails` measured the account cards before they had moved from the grid to the list (16 against 206 points), and its retry could not start the simulator. The test now waits up to 5 seconds for the cards to settle. The Accounts screen itself was not changed.
 
 # Review fixes on the redesign branch · 2026-12-10
 

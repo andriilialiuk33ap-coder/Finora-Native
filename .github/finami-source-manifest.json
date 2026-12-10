@@ -350,7 +350,7 @@
     "Tests/main.swift": "749e7d8be5e7df1be038a83c7f10a916df67969c8cb94ce7b9995d66a0446728",
     "Tests/model-safety-fixture.sh": "a48ea74ec70ac0ef3e5086a5ba803e817dec67124935e08c2719ac0124e79869",
     "Tests/run-regression.sh": "2966e6ed681b2b02ce1816a5c059dd06962b6cbf999171ceba5a9893d490f162",
-    "UITests/FinamiUITests.swift": "aa62bec64695083af26d638f68652c42798d27dff7482855993e165abaa0daa8",
+    "UITests/FinamiUITests.swift": "df9fdc4c92beedc013adafda551ff4ca4c7ec3d4647e6217b63f79da68eb5871",
     "WidgetShared/FinamiStudioTokens.swift": "06b7e8d06beb7a210921a74d7cb9ead3bbda4d1595f539e80b902fe72821a433",
     "WidgetShared/FinamiWidgetData.swift": "b3a3e4e080d3fd08e22de1d74e2c87e53750b5f946d46b1817f582ab25363133",
     "project-widget-groups.yml": "2a0f5cccf0fa89c56ac42f6cc4904d044964c8e2b9b40eafd1711e4aaad20d4f",

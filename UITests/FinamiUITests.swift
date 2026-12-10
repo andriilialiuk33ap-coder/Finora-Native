@@ -632,6 +632,9 @@ final class FinamiUITests: XCTestCase {
         for _ in 0..<8 { if layout.exists && layout.isHittable { break }; app.swipeDown() }
         visible(layout);layout.buttons["Список"].tap()
         visible(credit);visible(debit)
+        // The cards move from the grid to the list with an animation; measure once they have settled (up to 5 s).
+        let settled = Date().addingTimeInterval(5)
+        while abs(credit.frame.minX - debit.frame.minX) > 2 && Date() < settled { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
         XCTAssertEqual(credit.frame.minX,debit.frame.minX,accuracy:2)
         XCTAssertGreaterThan(debit.frame.minY,credit.frame.minY)
         capture("design-list")
