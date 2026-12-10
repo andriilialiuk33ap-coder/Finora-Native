@@ -113,4 +113,12 @@ print('PASS: «Ще» — search first, four sections, every destination and ide
 dock = Path('Finora/FinamiFusionCrystal.swift').read_text()
 assert 'if index > 0 { Divider().padding(.leading, 46) }' in dock and 'side: 32)' in dock
 print('PASS: «Швидка дія» — one grouped card with lower rows')
+edit = home.split('private func block<Content: View>(')[1].split('private func compactRow(')[0]
+assert 'if editing {' in edit and '.allowsHitTesting(false)' in edit and 'hideButton(kind)' in edit
+assert "storedHeroFigure == .hidden" in edit and 'DashboardItem.retiredOnStudio.contains(item.kind)' in edit
+assert 'FinamiSignatureMenu(editHome: { editing = true })' in home and '.onDisappear { editing = false }' in home
+print('PASS: «Змінити головну» — a minus on every block, hidden ones come back with a plus, the mode ends with the page')
+assert 'ivoryLinks' not in home
+assert 'active(.review) && !active(.attention)' in home
+print('PASS: no links card on «Класичний», one attention card')
 PY

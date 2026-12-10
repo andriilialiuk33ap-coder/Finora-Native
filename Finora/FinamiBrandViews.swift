@@ -70,7 +70,11 @@ struct FinamiSubscriptionPhotoRow: View {
     var body: some View {
         HStack(spacing: 12) {
             FinamiSubscriptionTile(id: id, name: name, tint: .accentColor, side: 40)
-            Text(imageData.isEmpty ? "Своє фото" : "Фото підписки")
+            VStack(alignment: .leading, spacing: 2) {
+                Text(imageData.isEmpty ? "Своє фото" : "Фото підписки")
+                // The photo is not part of the backup, so the row says so.
+                Text("Лише на цьому iPhone, без резервної копії").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             Spacer()
             PhotosPicker(selection: $selection, matching: .images) { Image(systemName: "photo").frame(minWidth: 44, minHeight: 44) }
                 .accessibilityLabel("Обрати фото підписки").accessibilityIdentifier("qa.subscription.photo")

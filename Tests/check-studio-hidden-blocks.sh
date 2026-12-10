@@ -50,8 +50,11 @@ assert 'else { reminderAccess(p, limit: 3) }' not in reminders and reminders.cou
 print('PASS: the reminders card follows its switch')
 assert 'DashboardItem.studioOthers(items, collapsed: collapsed' in home
 print('PASS: the Studio home uses the pure selector')
-settings = Path('Finora/IzanamiFeatures.swift').read_text().split('struct DashboardSettings: View {')[1].split('\nfunc finamiStudioHomeShown')[0]
-assert 'setShown(item.id, v)' in settings and 'preferences.collapsedDashboard = ids.filter' in settings and 'DashboardItem.reordering(' in settings
+features = Path('Finora/IzanamiFeatures.swift').read_text()
+settings = features.split('struct DashboardSettings: View {')[1].split('\nfunc finamiStudioHomeShown')[0]
+helper = features.split('func setDashboardBlock(')[1].split('\n    }\n')[0]
+assert 'setShown(item.id, v)' in settings and 's.setDashboardBlock(id, shown: value, clearCollapsed: studio && value)' in settings and 'DashboardItem.reordering(' in settings
+assert 'preferences.collapsedDashboard = ids.filter' in helper
 print('PASS: switching a block on clears its collapsed mark in the same write')
 calendar = Path('Finora/FinamiIntelligence.swift').read_text()
 assert calendar.index('Text("Прострочено: \\(overdue.count)")') < calendar.index('"Немає платежів на цей день"')

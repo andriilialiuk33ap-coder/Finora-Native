@@ -401,7 +401,8 @@ struct Reports: View {
         let top = values.max() ?? 0
         let peakIndex = top > 0 ? values.firstIndex(of: top) : nil
         let accent = finamiResolvedAccent(prefs)
-        let columns = byMonth ? 12 : 16
+        // A week is one row of seven wide cells instead of seven cells in a row of sixteen.
+        let columns = byMonth ? 12 : keys.count <= 7 ? max(1, keys.count) : 16
         let format: Date.FormatStyle = byMonth ? .dateTime.month(.wide).locale(Locale(identifier: "uk_UA")) : .dateTime.day().month(.wide).locale(Locale(identifier: "uk_UA"))
         return VStack(alignment: .leading, spacing: 8) {
             Text(byMonth ? "Витрати по місяцях" : "Витрати по днях").font(.subheadline.weight(.semibold))

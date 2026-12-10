@@ -1,3 +1,29 @@
+# «Змінити головну», one attention card, no links card · 2026-12-10
+
+The owner approved the mock-up. Studio homes only; the ledger, privacy and the stored block settings are unchanged. Not built yet.
+
+- **«Змінити головну».** The «…» menu of the home opens it.
+  - Every block on the page gets a red minus that hides it, «Власні кошти сьогодні» included. While editing, the blocks do not open anything.
+  - Below them, «Інші блоки» lists the blocks drawn by the shared view, each with a minus.
+  - «Приховані» lists the switched-off and collapsed blocks with a green plus that brings each back. «Без головного числа» shows there as «Власні кошти сьогодні». A retired block is never offered.
+  - «Порядок блоків» and «Розміри й налаштування блоків» are at the bottom of the mode, so they left the «…» menu.
+  - «Готово» at the top ends the mode, and so does leaving the page.
+  - The long-press menu of a block still works outside the mode.
+- **One attention card.** The line «Потребують уточнення: N» shows only when the «Потребує уваги» card is off, so the same number is not shown twice.
+- **No links card.** «Рахунки · Операції · Майбутні платежі» was removed from «Класичний». The same places are in the bottom menu, the «Рахунки» button at the top and «Майбутні платежі».
+- **One write for switching a block.** «Блоки головної» and the new mode share `Store.setDashboardBlock`, which clears the collapsed mark in the same write.
+- **Tests.** `check-home-redesign.sh` covers the mode and the two removals. `check-studio-hidden-blocks.sh` follows the shared helper.
+
+# Review fixes on the redesign branch · 2026-12-10
+
+Branch `finami-home-redesign`. Build `fce42d2` compiled and passed the regression and all four UI test parts; the changes below have not been built yet.
+
+- **Build fix.** Two declarations had ended up on one line in `FinamiMoreView.swift`; the source manifest is refreshed.
+- **Subscriptions, monthly sum.** A yearly or weekly price is rounded to the nearest kopiyka without adding first, so even the largest amount cannot overflow. The results for ordinary amounts are unchanged.
+- **Reports, strip of days.** A week is one row of seven wide cells instead of seven cells in a row of sixteen.
+- **Subscription photo.** The row says that the photo stays on this iPhone and is not in the backup.
+- **Whole-code scan.** Force unwraps, index access, `abs` of amounts and the `[0]` reads were checked; every one has a guard or bounded input. Encoding is UTF-8 without BOM and LF everywhere.
+
 # Operations, Reports, «Ще», «Швидка дія»: the approved mock-up · 2026-12-10 (local candidate, not committed)
 
 The owner approved the mock-up with one change: «Витрати / Доходи / Перекази» go into «Фільтри». In «Звітах», «Витрати по днях» becomes a strip of days. These are Studio pages only. The classic layouts, the ledger and every identifier are unchanged.

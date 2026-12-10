@@ -386,19 +386,7 @@ struct DashboardSettings: View {
         guard let item = items.first(where: { $0.id == id }) else { return false }
         return item.enabled && !(studio && (s.db.preferences?.collapsedDashboard ?? []).contains(id))
     }
-    private func setShown(_ id: String, _ value: Bool) {
-        let clearCollapsed = studio && value
-        s.change { d in
-            var all = DashboardItem.merged(d.dashboard)
-            if let i = all.firstIndex(where: { $0.id == id }) { all[i].enabled = value }
-            d.dashboard = all
-            if clearCollapsed, let ids = d.preferences?.collapsedDashboard, ids.contains(id) {
-                var preferences = d.preferences ?? .init()
-                preferences.collapsedDashboard = ids.filter { $0 != id }
-                d.preferences = preferences
-            }
-        }
-    }
+    private func setShown(_ id: String, _ value: Bool) { s.setDashboardBlock(id, shown: value, clearCollapsed: studio && value) }
     var body: some View {
         FinamiList {
             // 2026-12-09: the simplified home and the saved home configurations were removed at the owner's request.
@@ -438,6 +426,20 @@ func finamiStudioHomeShown(_ preferences: AppearancePreferences?) -> Bool {
 extension Store {
     /// 2026-12-10: the choice of the main figure; the default is stored as nil, as before the choice existed.
     func setHomeHeroFigure(_ figure: FinamiHeroFigure) { changeAppearance { $0.homeHeroFigure = figure == .ownFunds ? nil : figure.rawValue } }
+    /// One write that switches a home block on or off. Switching it on can also clear its collapsed mark, which the
+    /// Studio homes treat as hidden. Used by «Блоки головної» and by the minus and plus of «Змінити головну».
+    func setDashboardBlock(_ id: String, shown: Bool, clearCollapsed: Bool) {
+        change { d in
+            var all = DashboardItem.merged(d.dashboard)
+            if let i = all.firstIndex(where: { $0.id == id }) { all[i].enabled = shown }
+            d.dashboard = all
+            if clearCollapsed, let ids = d.preferences?.collapsedDashboard, ids.contains(id) {
+                var preferences = d.preferences ?? .init()
+                preferences.collapsedDashboard = ids.filter { $0 != id }
+                d.preferences = preferences
+            }
+        }
+    }
 }
 extension Database {
     /// 2026-12-09: the card «Потребує уваги» became the block `.attention`, and the «Швидкі дії на головній» switch was removed.
