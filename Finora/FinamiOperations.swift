@@ -274,7 +274,8 @@ struct Operations: View {
           ToolbarItem(placement: .confirmationAction) { Button("Готово") { pageSize = 150; operationSettings = false } }
         }
     }.presentationDetents([.medium, .large])
-  }  /// Operations A: the inbox as one strip with the same count and route as before.
+  }
+  /// Operations A: the inbox as one strip with the same count and route as before.
   private var studioInbox: some View {
     let count = incomingCount
     return NavigationLink {

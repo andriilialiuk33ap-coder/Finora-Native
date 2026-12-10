@@ -480,11 +480,12 @@ extension SubscriptionRecord {
             let monthly: Int64
             switch record.period {
             case .month: monthly = record.amount
-            case .year: monthly = (record.amount + 6) / 12
+            // Rounded to the nearest kopiyka without adding first, so the largest valid amount cannot overflow.
+            case .year: monthly = record.amount / 12 + (record.amount % 12 >= 6 ? 1 : 0)
             case .week:
-                let (weeks, overflow) = record.amount.multipliedReportingOverflow(by: 52)
-                guard !overflow else { return nil }
-                monthly = (weeks + 6) / 12
+                let weeks = record.amount.multipliedReportingOverflow(by: 52)
+                guard !weeks.overflow else { return nil }
+                monthly = weeks.partialValue / 12 + (weeks.partialValue % 12 >= 6 ? 1 : 0)
             }
             let (sum, overflow) = total.addingReportingOverflow(monthly)
             guard !overflow else { return nil }
