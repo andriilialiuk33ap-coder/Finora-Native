@@ -459,17 +459,17 @@ struct Reports: View {
     /// The bar shows a ratio, so it hides with the amounts.
     @ViewBuilder private func studioFlow(_ x: FinamiReportSnapshot) -> some View {
         let income = max(0, x.totals.income), expense = max(0, x.totals.expense)
-        let (sum, overflow) = income.addingReportingOverflow(expense)
+        let added = income.addingReportingOverflow(expense)
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) { Text("Доходи").font(.caption).foregroundStyle(.secondary); Text(amountsMasked ? "••••" : "+" + s.visibleMoney(x.totals.income)).font(.headline).monospacedDigit().foregroundStyle(.green).lineLimit(1).minimumScaleFactor(0.7) }
                 .frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) { Text("Витрати").font(.caption).foregroundStyle(.secondary); Text(amountsMasked ? "••••" : "−" + s.visibleMoney(x.totals.expense)).font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7) }
                 .frame(maxWidth: .infinity, alignment: .leading)
         }.accessibilityElement(children: .combine)
-        if !amountsMasked && chartsAllowed && !overflow && sum > 0 {
+        if !amountsMasked && chartsAllowed && !added.overflow && added.partialValue > 0 {
             GeometryReader { box in
                 HStack(spacing: 2) {
-                    Rectangle().fill(Color.green).frame(width: max(0, (box.size.width - 2) * CGFloat(Double(income) / Double(sum))))
+                    Rectangle().fill(Color.green).frame(width: max(0, (box.size.width - 2) * CGFloat(Double(income) / Double(added.partialValue))))
                     Rectangle().fill(Color.orange)
                 }
             }.frame(height: 8).clipShape(Capsule()).accessibilityHidden(true)

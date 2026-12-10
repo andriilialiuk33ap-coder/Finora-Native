@@ -98,7 +98,7 @@ print('PASS: Operations — types inside «Фільтри», one filter sheet, s
 rep = Path('Finora/FinamiReports.swift').read_text()
 assert 'if studio { studioControls(snapshot) } else { controls(snapshot) }' in rep and 'explainRates' in rep
 assert 'if studio { dayStrip(x) } else { spendingBars(x, extra) }' in rep and 'top > 0 ? Double(values[i]) / Double(top) : 0' in rep
-assert 'func studioGroups(' in rep and 'group.categories.count == 1' in rep and 'func studioFlow(' in rep and '!overflow && sum > 0' in rep
+assert 'func studioGroups(' in rep and 'group.categories.count == 1' in rep and 'func studioFlow(' in rep and '!added.overflow && added.partialValue > 0' in rep
 assert 'if !studio { Text("Повернення зменшують' in rep
 print('PASS: Reports — period capsules, day strip, groups like categories, income and expense card')
 more = Path('Finora/FinamiMoreView.swift').read_text()

@@ -194,7 +194,8 @@ private struct FinamiStudioMenu: View {
                 }.frame(maxWidth: .infinity, minHeight: compact ? 64 : 80, alignment: .top)
             }
         }.contentShape(Rectangle()).accessibilityElement(children: .combine)
-    }    private func item<Destination: View>(_ key: String?, _ title: String, _ icon: String, _ tint: Color, @ViewBuilder destination: @escaping () -> Destination) -> some View {
+    }
+    private func item<Destination: View>(_ key: String?, _ title: String, _ icon: String, _ tint: Color, @ViewBuilder destination: @escaping () -> Destination) -> some View {
         NavigationLink { destination().onAppear { if let key { remember(key) } } } label: { tile(title, icon, tint) }.buttonStyle(.plain)
     }
     private func section<Content: View>(_ title: String, _ tint: Color, @ViewBuilder content: () -> Content) -> some View {
@@ -303,7 +304,8 @@ private struct FinamiStudioMenu: View {
             item(nil, "Діагностика", "stethoscope", .teal) { FinamiDiagnostics() }.accessibilityIdentifier("qa.smart.diagnostics")
             item(nil, "Допомога", "book", .gray) { FinamiHelp() }
         }
-    }    var body: some View {
+    }
+    var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 // 2026-12-10 (owner): no «Інструменти» card; the search is at the very top and the version only at the bottom.
