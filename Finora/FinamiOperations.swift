@@ -9,13 +9,24 @@ struct OperationRow: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   private var style: String { s.db.preferences?.designStyle(for: "operations") ?? (FinamiDesignPolicy.activeDesigns.contains(s.db.preferences?.design ?? "") ? "compactLedger" : "classicPremium") }
   private var size: String { s.db.preferences?.designSize(for: "operations") ?? "M" }
-  private var tint: Color { (o.kind == .income || o.kind == .receipt) ? .green : o.kind == .expense ? .orange : .blue }
+  private var tint: Color {
+    // 2026-12-10 (approved mock-up): on a Studio page an expense keeps its category colour.
+    if studioRow && o.kind == .expense { return finamiCategoryTint(o.category) }
+    return (o.kind == .income || o.kind == .receipt) ? .green : o.kind == .expense ? .orange : .blue
+  }
+  private var studioRow: Bool { FinamiDesign(rawValue: s.db.preferences?.design ?? "")?.isStudio == true }
+  /// The day is the section title and the sign is in the amount, so a Studio row says only the category and the account.
+  private var subtitle: String {
+    studioRow ? (o.kind == .transfer ? "Переказ" : o.category) + " · " + s.accountName(o.account)
+      : "\(o.displayKindTitle) · \(s.accountName(o.account)) · \(o.date.formatted(.dateTime.day().month(.abbreviated).year().locale(Locale(identifier: "uk_UA"))))"
+  }
+  private var emoji: String? { studioRow && o.kind == .expense ? finamiLeadingEmoji(o.category) : nil }
   private var details: some View {
     VStack(alignment:.leading,spacing:3) {
       Text(o.note.isEmpty ? (o.kind == .transfer ? "Переказ" : o.category) : finamiMerchantDisplay(o.note)).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
-      Text("\(o.displayKindTitle) · \(s.accountName(o.account)) · \(o.date.formatted(.dateTime.day().month(.abbreviated).year().locale(Locale(identifier: "uk_UA"))))")
+      Text(subtitle)
         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-      if style != "compactLedger" && size != "S" { Text(o.sourceLabel).font(.caption2).foregroundStyle(.secondary) }
+      if !studioRow && style != "compactLedger" && size != "S" { Text(o.sourceLabel).font(.caption2).foregroundStyle(.secondary) }
     }.frame(maxWidth:.infinity,alignment:.leading)
   }
   private var amounts: some View {
@@ -33,7 +44,7 @@ struct OperationRow: View {
   }
   private var standard: some View {
     HStack(alignment: .center, spacing: style == "compactLedger" ? 7 : 10) {
-      FinamiBrandTile(name: o.note, icon: finamiOperationIcon(o), tint: tint, side: tileSize, merchantsOnly: true)
+      FinamiBrandTile(name: o.note, icon: finamiOperationIcon(o), tint: tint, side: tileSize, merchantsOnly: true, emoji: emoji)
       if dynamicTypeSize >= .xxLarge {
         VStack(alignment: .leading, spacing: 8) { details; amounts.frame(maxWidth: .infinity, alignment: .leading) }
       } else {
@@ -151,6 +162,14 @@ struct Operations: View {
     return parts.isEmpty ? "Усе перевірено" : parts.joined(separator: " · ")
   }
   private var incomingCount: Int { s.attentionCount }
+  /// 2026-12-10: «25 нових, 3 уточнити» under «Вхідні · 28».
+  private var incomingShort: String {
+    let saved = s.savedAttentionCount
+    var parts: [String] = []
+    if !s.capturePending.isEmpty { parts.append("\(s.capturePending.count) нових") }
+    if saved > 0 { parts.append("\(saved) уточнити") }
+    return parts.isEmpty ? "Усе перевірено" : parts.joined(separator: ", ")
+  }
   private var incomingSection: some View {
     let count = incomingCount
     return NavigationLink {
@@ -180,35 +199,82 @@ struct Operations: View {
       if !search.isEmpty { Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain).accessibilityLabel("Очистити пошук") }
     }.padding(12).modifier(FinamiCardStyle(tint: .teal))
   }
-  /// Operations A: the main types as capsules; the other types stay in «Фільтри».
+  private static let typeTags = ["all", Kind.expense.rawValue, Kind.income.rawValue, Kind.transfer.rawValue]
+  private static let typeTitles = ["all": "Усі", Kind.expense.rawValue: "Витрати", Kind.income.rawValue: "Доходи", Kind.transfer.rawValue: "Перекази"]
+  private var typeTitle: String { filter == "cashWithdrawal" ? "Зняття готівки" : Self.typeTitles[filter] ?? Kind(rawValue: filter)?.title ?? filter }
+  private func capsule(_ title: String, selected: Bool) -> some View {
+    Text(title).font(.subheadline.weight(.medium)).padding(.horizontal, 14).frame(minHeight: 36)
+      .foregroundStyle(selected ? Color(uiColor: .systemBackground) : Color.primary)
+      .background(selected ? Color.primary : Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+  }
+  /// 2026-12-10 (owner): «Витрати», «Доходи», «Перекази» moved into «Фільтри». The page keeps one «Фільтри» capsule
+  /// and shows the chosen type as its own capsule with ✕, so the list never looks unfiltered.
   private var typeChips: some View {
-    let chips = ["all", Kind.expense.rawValue, Kind.income.rawValue, Kind.transfer.rawValue]
-    let titles = ["all": "Усі", Kind.expense.rawValue: "Витрати", Kind.income.rawValue: "Доходи", Kind.transfer.rawValue: "Перекази"]
-    return ScrollView(.horizontal, showsIndicators: false) {
+    ScrollView(.horizontal, showsIndicators: false) {
       HStack(spacing: 8) {
-        ForEach(chips, id: \.self) { tag in
-          let selected = filter == tag
-          Button { if !selected { filterBinding.wrappedValue = tag } } label: {
-            Text(titles[tag] ?? tag).font(.subheadline.weight(.medium)).padding(.horizontal, 14).frame(minHeight: 36)
-              .foregroundStyle(selected ? Color(uiColor: .systemBackground) : Color.primary)
-              .background(selected ? Color.primary : Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
-          }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : []).accessibilityIdentifier("qa.operations.type." + tag)
-        }
-        // Another type chosen in «Фільтри» is shown as its own capsule, so the list never looks unfiltered.
-        if !chips.contains(filter) {
-          let title = filter == "cashWithdrawal" ? "Зняття готівки" : Kind(rawValue: filter)?.title ?? filter
-          Text(title).font(.subheadline.weight(.medium)).padding(.horizontal, 14).frame(minHeight: 36)
-            .foregroundStyle(Color(uiColor: .systemBackground)).background(Color.primary, in: Capsule())
-        }
         Button { operationSettings = true } label: {
-          Label(activeFilters == 0 ? "Фільтри" : "Фільтри (\(activeFilters))", systemImage: "line.3.horizontal.decrease.circle")
+          Label(activeFilters == 0 ? "Фільтри" : "Фільтри · \(activeFilters)", systemImage: "line.3.horizontal.decrease.circle")
             .font(.subheadline.weight(.medium)).padding(.horizontal, 14).frame(minHeight: 36)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+            .foregroundStyle(activeFilters == 0 ? Color.primary : Color(uiColor: .systemBackground))
+            .background(activeFilters == 0 ? Color(uiColor: .secondarySystemGroupedBackground) : Color.accentColor, in: Capsule())
         }.buttonStyle(.plain).accessibilityIdentifier("qa.operations.filters")
+        if filter != "all" {
+          Button { filterBinding.wrappedValue = "all" } label: {
+            HStack(spacing: 6) { Text(typeTitle); Image(systemName: "xmark").font(.caption2.weight(.bold)) }
+              .font(.subheadline.weight(.medium)).padding(.horizontal, 14).frame(minHeight: 36)
+              .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+          }.buttonStyle(.plain).accessibilityLabel("Прибрати фільтр " + typeTitle).accessibilityIdentifier("qa.operations.type.clear")
+        }
       }
     }
   }
-  /// Operations A: the inbox as one strip with the same count and route as before.
+  /// 2026-12-10 (approved mock-up): every filter on one sheet — type, period, account, category, «лише непереглянуті».
+  private var studioFilters: some View {
+    NavigationStack {
+      FinamiForm {
+        Section("Тип") {
+          ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+              ForEach(Self.typeTags, id: \.self) { tag in
+                Button { if filter != tag { filterBinding.wrappedValue = tag } } label: { capsule(Self.typeTitles[tag] ?? tag, selected: filter == tag) }
+                  .buttonStyle(.plain).accessibilityAddTraits(filter == tag ? .isSelected : []).accessibilityIdentifier("qa.operations.type." + tag)
+              }
+              Menu {
+                ForEach(Kind.allCases.filter { !Self.typeTags.contains($0.rawValue) }) { kind in Button(kind.title) { filterBinding.wrappedValue = kind.rawValue } }
+                Button("Зняття готівки") { filterBinding.wrappedValue = "cashWithdrawal" }
+              } label: { capsule(Self.typeTags.contains(filter) ? "Інші" : typeTitle, selected: !Self.typeTags.contains(filter)) }
+            }.padding(.vertical, 2)
+          }
+        }
+        Section("Період") {
+          Picker("Період", selection: $usePeriod) { Text("Увесь час").tag(false); Text("Обрати дати").tag(true) }.pickerStyle(.segmented)
+          if usePeriod {
+            DatePicker("Від", selection: $dateFrom, displayedComponents: .date)
+            DatePicker("До", selection: $dateTo, displayedComponents: .date)
+            Text("Спочатку — місяць зі Звітів: " + finamiMonthName(FinamiFocusMonth.resolve(focusMonth)) + ".").font(.caption).foregroundStyle(.secondary)
+          }
+        }
+        Section {
+          Picker("Рахунок", selection: accountBinding) { Text("Усі").tag("all"); ForEach(s.db.accounts) { Text($0.name).tag($0.id) } }
+          Picker("Категорія", selection: $categoryFilter) { Text("Усі").tag("all"); ForEach(Array(Set(s.db.operations.map(\.category))).sorted(), id: \.self) { Text($0).tag($0) } }
+          Toggle("Лише непереглянуті", isOn: $reviewOnly)
+        }
+        Section("Більше") {
+          Picker("Сортування", selection: sortBinding) { ForEach(OperationSort.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
+          Picker("Банк джерела", selection: $bankFilter) { Text("Усі").tag("all"); ForEach(Array(Set(s.db.operations.compactMap(\.sourceBank))).sorted(), id: \.self) { Text($0).tag($0) } }
+          if !s.privateAmounts { FinamiField("Сума від, ₴", text: $minimum, keyboard: .decimalPad); FinamiField("Сума до, ₴", text: $maximum, keyboard: .decimalPad) }
+          FinamiComponentStylePicker(component: "operations", title: "Стиль операцій")
+        }
+        Button { pageSize = 150; operationSettings = false } label: {
+          Text(searchPending ? "Показати" : "Показати операції: \(filtered.count)").font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+        }.buttonStyle(.borderedProminent).accessibilityIdentifier("qa.operations.filters.apply")
+      }.finamiPage().navigationTitle("Фільтри").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) { Button("Скинути") { resetFilters() }.disabled(activeFilters == 0 && sort == .newest) }
+          ToolbarItem(placement: .confirmationAction) { Button("Готово") { pageSize = 150; operationSettings = false } }
+        }
+    }.presentationDetents([.medium, .large])
+  }  /// Operations A: the inbox as one strip with the same count and route as before.
   private var studioInbox: some View {
     let count = incomingCount
     return NavigationLink {
@@ -217,11 +283,11 @@ struct Operations: View {
       HStack(spacing: 10) {
         Image(systemName: "tray.and.arrow.down.fill").foregroundStyle(count == 0 ? Color.secondary : Color.orange).accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 2) {
-          Text("Вхідні: " + incomingSummary).font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+          Text("Вхідні · \(count)").font(.subheadline.weight(.semibold))
+          Text(incomingShort).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
           if s.captureWarning != nil { Text("Є попередження черги").font(.caption).foregroundStyle(.orange) }
         }
         Spacer(minLength: 0)
-        Text(String(count)).font(.subheadline.monospacedDigit().weight(.semibold)).foregroundStyle(count == 0 ? Color.secondary : Color.orange)
         Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
       }.padding(.horizontal, 12).padding(.vertical, 8).frame(minHeight: 44).contentShape(Rectangle())
         .background(Color.orange.opacity(count == 0 ? 0.06 : 0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -250,7 +316,9 @@ struct Operations: View {
       guard !more else { return nil }
       net = sum
     }
-    return (net > 0 ? "+" : "") + finamiShortMoney(net)
+    // 2026-12-10: the same «−» and kopecks as the rows.
+    guard net != Int64.min else { return nil }
+    return (net > 0 ? "+" : net < 0 ? "−" : "") + finamiExactMoney(abs(net))
   }
   var body: some View {
     let values: [Operation] = searchPending ? [] : filtered
@@ -337,13 +405,17 @@ struct Operations: View {
       .onChange(of: bankFilter) { _ in pageSize = 150 }
       .toolbar {
         Button { batchCategories = true } label: { Image(systemName: "checklist") }.accessibilityLabel("Масове уточнення")
-        Button { operationSettings = true } label: { Image(systemName: "slider.horizontal.3") }.accessibilityLabel("Налаштування операцій")
-        Button { edit = .new(Operation(account: s.db.accounts.first?.id ?? cash)) } label: { Image(systemName: "plus.circle.fill") }.accessibilityLabel("Додати операцію")
+        // 2026-12-10: on a Studio page «Фільтри» is the capsule and «+» is the round button of the bottom menu.
+        if !studio {
+          Button { operationSettings = true } label: { Image(systemName: "slider.horizontal.3") }.accessibilityLabel("Налаштування операцій")
+          Button { edit = .new(Operation(account: s.db.accounts.first?.id ?? cash)) } label: { Image(systemName: "plus.circle.fill") }.accessibilityLabel("Додати операцію")
+        }
       }.sheet(item: $edit) { OpEditor($0) }
       .sheet(isPresented: $batchCategories) { FinamiBatchCategoriesView() }
       .sheet(isPresented: $voice) { FinamiVoice() }
       .sheet(isPresented: $scan) { FinamiScanView().finamiInSheet("Закрити") { scan = false } }
       .sheet(isPresented: $operationSettings) {
+        if studio { studioFilters } else {
         NavigationStack { FinamiForm {
           FinamiComponentStylePicker(component: "operations", title: "Стиль операцій")
           Picker("Тип", selection: filterBinding) { Text("Усі").tag("all"); ForEach(Kind.allCases) { Text($0.title).tag($0.rawValue) }; Text("Зняття готівки").tag("cashWithdrawal") }
@@ -358,6 +430,7 @@ struct Operations: View {
           Picker("Сортування", selection: sortBinding) { ForEach(OperationSort.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
           Button("Скинути фільтри") { resetFilters() }
         }.finamiPage().navigationTitle("Фільтри операцій").toolbar { Button("Готово") { pageSize=150;operationSettings = false } } }
+        }
       }
   }
 }

@@ -4,6 +4,8 @@ import Foundation
 enum FinamiBrand: String, CaseIterable, Identifiable {
     case pumb, mono, privat, abank, spotify, netflix, silpo, atb, youtube, icloud
     case sense, otp, raif, oschad, ukrsib, izibank, appleMusic, appleTV, disney, megogo, sweettv, googleOne, googlePlay, chatgpt, microsoft365, dropbox, adobe, prime, steam, playstation, xbox, kyivstar, vodafone, lifecell, bolt, boltFood, uklon, uber, novaPoshta, rozetka, epicentr, wog, okko, glovo
+    // 2026-12-10: popular subscriptions that were missing. Original letter tiles, not official logos.
+    case appleServices, claude, telegram, duolingo, canva, notion, deezer, gemini
     var id: String { rawValue }
     var name: String {
         switch self {
@@ -51,6 +53,14 @@ enum FinamiBrand: String, CaseIterable, Identifiable {
         case .wog: return "WOG"
         case .okko: return "OKKO"
         case .glovo: return "Glovo"
+        case .appleServices: return "Apple"
+        case .claude: return "Claude"
+        case .telegram: return "Telegram Premium"
+        case .duolingo: return "Duolingo"
+        case .canva: return "Canva"
+        case .notion: return "Notion"
+        case .deezer: return "Deezer"
+        case .gemini: return "Gemini"
         }
     }
     enum Group: String, CaseIterable { case bank = "Банки", digital = "Цифрові сервіси", daily = "Щоденні покупки та послуги" }
@@ -108,6 +118,15 @@ enum FinamiBrand: String, CaseIterable, Identifiable {
         case .wog: return ["wog", "вог"]
         case .okko: return ["okko", "окко"]
         case .glovo: return ["glovo", "глово"]
+        // APPLE.COM/BILL is how Apple's own subscriptions appear on a statement; Apple Pay is a way to pay, not a service.
+        case .appleServices: return ["apple com bill", "apple one", "app store", "itunes"]
+        case .claude: return ["claude ai", "claude", "anthropic"]
+        case .telegram: return ["telegram premium", "telegram", "телеграм"]
+        case .duolingo: return ["duolingo", "дуолінго"]
+        case .canva: return ["canva"]
+        case .notion: return ["notion so", "notion"]
+        case .deezer: return ["deezer"]
+        case .gemini: return ["gemini", "google ai pro"]
         }
     }
     private static func normalized(_ value: String) -> String {

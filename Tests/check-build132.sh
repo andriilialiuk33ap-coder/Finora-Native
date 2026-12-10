@@ -160,8 +160,10 @@ PYTEST
 python3 - <<'PYTEST'
 from pathlib import Path
 r=lambda p: Path(p).read_text()
-for name in ['FinamiAccountViews','FinamiReports','FinamiBudgetViews','FinamiReminderViews','FinamiUpcomingPaymentsView','FinamiObligationViews','FinamiSubscriptionViews','FinamiPlanningViews','FinamiCommitmentsView','FinamiCashFlowView','FinamiMoreView','FinamiApprovedDesignStudio','FinamiSettingsView','FinamiHealthView','AutomationView','FinamiSmart','FinamiPlanningView','FinamiUI']:
+for name in ['FinamiAccountViews','FinamiReports','FinamiBudgetViews','FinamiReminderViews','FinamiUpcomingPaymentsView','FinamiObligationViews','FinamiSubscriptionViews','FinamiPlanningViews','FinamiCommitmentsView','FinamiCashFlowView','FinamiApprovedDesignStudio','FinamiSettingsView','FinamiHealthView','AutomationView','FinamiSmart','FinamiPlanningView','FinamiUI']:
     assert 'FinamiScreenIntro(' in r('Finora/'+name+'.swift'), name
+# 2026-12-10 (owner): «Ще» has no «Інструменти» title card any more; the search is at the very top.
+assert 'FinamiScreenIntro(' not in r('Finora/FinamiMoreView.swift')
 # 2026-12-09 · Operations A (owner-approved): the Studio page starts with the search instead of the «Журнал» card.
 ops=r('Finora/FinamiOperations.swift')
 assert 'FinamiScreenIntro(' not in ops and 'searchField' in ops and 'typeChips' in ops and 'qa.operations.inbox' in ops

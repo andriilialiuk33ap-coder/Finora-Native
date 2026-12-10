@@ -5,10 +5,10 @@ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 cat > "$tmp/main.swift" <<'SWIFT'
 import Foundation
 func check(_ value: @autoclosure () -> Bool, _ label: String) { precondition(value(), label); print("PASS: " + label) }
-check(FinamiBrand.allCases.count == 44, "44 stable brand identifiers")
-check(Set(FinamiBrand.allCases.map(\.rawValue)).count == 44, "unique raw ids")
+check(FinamiBrand.allCases.count == 52, "52 stable brand identifiers (8 subscriptions added 2026-12-10)")
+check(Set(FinamiBrand.allCases.map(\.rawValue)).count == 52, "unique raw ids")
 check(FinamiBrand.allCases.filter(\.isBank).count == 10, "bank classification")
-for (text, expected): (String, FinamiBrand) in [("Sense SuperApp",.sense),("Райффайзен",.raif),("Apple Music",.appleMusic),("Apple TV+",.appleTV),("Google One",.googleOne),("Google Play",.googlePlay),("ChatGPT Plus",.chatgpt),("Нова пошта",.novaPoshta),("Bolt Food",.boltFood),("Bolt trip",.bolt),("MEGOGO",.megogo),("SWEET.TV",.sweettv),("Uklon",.uklon),("PlayStation",.playstation)] { check(FinamiBrand.match(text) == expected,"recognize " + text) }
+for (text, expected): (String, FinamiBrand) in [("Sense SuperApp",.sense),("Райффайзен",.raif),("Apple Music",.appleMusic),("Apple TV+",.appleTV),("Google One",.googleOne),("Google Play",.googlePlay),("ChatGPT Plus",.chatgpt),("Нова пошта",.novaPoshta),("Bolt Food",.boltFood),("Bolt trip",.bolt),("MEGOGO",.megogo),("SWEET.TV",.sweettv),("Uklon",.uklon),("PlayStation",.playstation),("APPLE.COM/BILL",.appleServices),("Claude.ai subscription",.claude),("Telegram Premium",.telegram),("DUOLINGO",.duolingo),("Canva Pro",.canva),("NOTION.SO",.notion),("Deezer",.deezer),("Google AI Pro",.gemini)] { check(FinamiBrand.match(text) == expected,"recognize " + text) }
 check(FinamiBrand.match("Apple Music Apple TV") == nil, "ambiguous brands not guessed")
 check(FinamiBrand.match("Bolt Bolt Food") == nil, "two independent services ambiguous")
 check(FinamiBrand.match("ubermensch") == nil, "no substring false match")
@@ -38,13 +38,13 @@ p=Path('Finora/FinamiBrandCore.swift').read_text()
 ids=[]
 for line in p.splitlines():
     if line.startswith('    case '): ids.extend(x.strip() for x in line[9:].split(','))
-assert len(ids)==44
+assert len(ids)==52
 for brand in ids:
     folder=Path('Finora/Assets.xcassets')/('Brand-'+brand+'.imageset')
     meta=json.loads((folder/'Contents.json').read_text())
     data=(folder/meta['images'][0]['filename']).read_bytes()
     assert data[:8]==b'\x89PNG\r\n\x1a\n' and struct.unpack('>II',data[16:24])==(192,192),brand
-print('PASS: all 44 original local graphic assets available')
+print('PASS: all 52 original local graphic assets available')
 more=Path('Finora/FinamiMoreView.swift').read_text(); ob=Path('Finora/FinamiObligationViews.swift').read_text()
 assert 'Obligations(kind: .recurring)' in more and '$0 != .recurring' in more and 'qa.recurring.suggestions' in ob
 print('PASS: unified recurring navigation and preserved discovery')

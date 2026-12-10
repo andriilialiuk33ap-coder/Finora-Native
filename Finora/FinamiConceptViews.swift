@@ -63,12 +63,37 @@ struct FinamiConceptJournalRow: View {
     let operation: Operation
     let design: FinamiDesign
     let pro: Bool
+    /// 2026-12-10 (approved mock-up): the Studio homes show the category's emoji or symbol and one line «категорія · коли».
+    var studio = false
     private var accent: Color { finamiResolvedAccent(s.db.preferences ?? .init()) }
     private var amount: String {
         if masked || s.operationAmountsMasked(operation) { return "••••" }
         return (operation.kind == .transfer ? "" : operation.kind.incoming ? "+" : "−") + money(operation.amount)
     }
-    private var merchant: some View {
+    private var categoryEmoji: String? { operation.kind == .expense ? finamiLeadingEmoji(operation.category) : nil }
+    private var categoryName: String {
+        guard let emoji = finamiLeadingEmoji(operation.category) else { return operation.category }
+        let rest = operation.category.trimmingCharacters(in: .whitespaces).dropFirst(emoji.count).trimmingCharacters(in: .whitespaces)
+        return rest.isEmpty ? operation.category : rest
+    }
+    private var when: String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(operation.date) { return operation.date.formatted(.dateTime.hour().minute().locale(Locale(identifier: "uk_UA"))) }
+        if calendar.isDateInYesterday(operation.date) { return "вчора" }
+        return operation.date.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA")))
+    }
+    @ViewBuilder private var merchant: some View {
+        if studio {
+            HStack(spacing: 10) {
+                FinamiBrandTile(name: operation.note, icon: finamiOperationIcon(operation), tint: operation.kind == .expense ? finamiCategoryTint(categoryName) : accent, side: 34, merchantsOnly: true, emoji: categoryEmoji)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(operation.note.isEmpty ? categoryName : finamiMerchantDisplay(operation.note)).font(.subheadline.weight(.medium)).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                    Text(categoryName + " · " + when).font(.caption).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        } else { legacyMerchant }
+    }
+    private var legacyMerchant: some View {
         HStack(spacing: 7) {
             FinamiBrandTile(name:operation.note,icon:finamiOperationIcon(operation),tint:accent,side:32,merchantsOnly:true)
             VStack(alignment:.leading,spacing:3) {

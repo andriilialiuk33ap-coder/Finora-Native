@@ -72,7 +72,8 @@ struct SubscriptionEditor: View {
         guard !saving else { return }
         saving = s.perform(.removeSubscription(r.id, conflicts)) { removed in
             saving = false
-            if removed { dismiss() }
+            // The photo is kept on the device only; it goes with the subscription.
+            if removed { UserDefaults.standard.removeObject(forKey: finamiSubscriptionPhotoKey(r.id)); dismiss() }
         }
     }
     // The same rule as a payment confirmed from the calendar: one payment closes one period.
@@ -88,6 +89,7 @@ struct SubscriptionEditor: View {
         NavigationStack {
             FinamiForm {
                 TextField("Назва сервісу",text:$r.name)
+                FinamiSubscriptionPhotoRow(id: r.id, name: r.name)
                 FinamiField("Тариф", text: $amount, keyboard: .decimalPad)
                 FinamiStringSelection(title: "Валюта", identifier: "qa.subscription.currency", options: [FinamiSelectionOption(id: "UAH", title: "Гривня · UAH", icon: "hryvniasign.circle"), FinamiSelectionOption(id: "USD", title: "Долар · USD", icon: "dollarsign.circle")], selection: $r.currency)
                 FinamiOperationSelection(title: "Період", identifier: "qa.subscription.period", groups: [FinamiSelectionGroup(id: "periods", title: "", options: SubscriptionPeriod.allCases.map { FinamiSelectionOption(id: $0, title: $0.rawValue, icon: "calendar") })], selection: $r.period)

@@ -207,17 +207,19 @@ struct FinamiCalendarGrid: View {
                 Text("\(selected.formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "uk_UA"))))").font(.headline)
             }
             let shown = isCompact ? Array(events.filter { !$0.paid }.prefix(3)) : isAgenda ? events : events.filter { cal.isDate($0.date, inSameDayAs: selected) }
+            // 2026-12-10: overdue payments come first, and the empty list names the chosen day,
+            // so «Немає платежів» no longer reads as a contradiction of «Прострочено» under it.
+            if !overdue.isEmpty {
+                Text("Прострочено: \(overdue.count)").font(.caption.weight(.medium)).foregroundStyle(.orange)
+                ForEach(Array(overdue.prefix(compact ? 1 : 3))) { p in Button { payment = p } label: { HStack { Text(p.name).lineLimit(1); Spacer(); Text(hiddenSubscriptions.contains(p.id) ? "••••" : show(p.amount,p.currency)) }.font(.caption) }.buttonStyle(.plain) }
+            }
             Button { s.changeAppearance { $0.designCalendarListCollapsed = !(p.designCalendarListCollapsed ?? false) } } label: { Label(p.designCalendarListCollapsed == true ? "Розгорнути платежі" : "Згорнути платежі", systemImage: p.designCalendarListCollapsed == true ? "chevron.down" : "chevron.up").font(.caption) }.buttonStyle(.plain)
             if p.designCalendarListCollapsed != true {
-            if shown.isEmpty { Text("Немає платежів").font(.caption).foregroundStyle(.secondary) }
+            if shown.isEmpty { Text(isCompact || isAgenda ? "Немає платежів" : "Немає платежів на цей день").font(.caption).foregroundStyle(.secondary) }
             ForEach(shown) { event in
                 if let p = event.payment { Button { payment = p } label: { eventRow(event) }.buttonStyle(.plain) }
                 else { eventRow(event) }
             }
-            }
-            if !overdue.isEmpty {
-                Text("Прострочено: \(overdue.count)").font(.caption.weight(.medium)).foregroundStyle(.orange)
-                ForEach(Array(overdue.prefix(compact ? 1 : 3))) { p in Button { payment = p } label: { HStack { Text(p.name).lineLimit(1); Spacer(); Text(hiddenSubscriptions.contains(p.id) ? "••••" : show(p.amount,p.currency)) }.font(.caption) }.buttonStyle(.plain) }
             }
             if !compact { Text("Майбутні повторення — прогноз, не операції. Сплатити можна найближчий платіж договору.").font(.caption2).foregroundStyle(.secondary) }
         }.sheet(item: $payment) { FinamiPaymentDetails(payment: $0).environment(\.finamiMask, masked || s.paymentMasked($0.id)) }.accessibilityIdentifier("qa.calendar.grid")

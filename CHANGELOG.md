@@ -1,3 +1,67 @@
+# Operations, Reports, «Ще», «Швидка дія»: the approved mock-up · 2026-12-10 (local candidate, not committed)
+
+The owner approved the mock-up with one change: «Витрати / Доходи / Перекази» go into «Фільтри». In «Звітах», «Витрати по днях» becomes a strip of days. These are Studio pages only. The classic layouts, the ledger and every identifier are unchanged.
+
+- **Operations.**
+  - One «Фільтри · N» capsule on the page. The chosen type shows as its own capsule with ✕.
+  - Everything else is on one sheet: type, period, account, category, «Лише непереглянуті», plus «Більше» (sort, bank, amounts, style). The sheet has «Скинути» and «Показати операції: N».
+  - The toolbar no longer has «+» or the sliders.
+  - A row shows the category emoji or icon in its colour and «категорія · рахунок». The kind and the date, which repeated the day title, are gone.
+  - The inbox reads «Вхідні · 28» with «25 нових, 3 уточнити» under it.
+  - The day sum uses the same «−» and kopecks as the rows, and a sum that would overflow is left out.
+- **Reports.**
+  - There is no title card.
+  - The account and the period kind are capsule menus, with the month and its arrows under them. «Поточний» shows only when another period is chosen. The note about rates is under ⓘ.
+  - «Витрати по днях» is a strip of days, brighter for a larger expense, with the largest marked. With a year selected, the strip shows months.
+  - «Категорії витрат» has a new icon and colour, and no note under the list.
+  - In «Групи», each group has a colour, its first category's emoji, a share, a bar and its amount in the text colour. A group of one category is an ordinary row, and an opened group lists its categories.
+  - «Доходи та витрати» shows income and expense side by side, one bar of their proportion and the difference. Shares and bars hide with the amounts.
+- **«Ще».**
+  - The «Інструменти» card, the two big cards and «Щодня» are gone. The search is at the very top, and the version appears only at the bottom.
+  - There are four sections: «Планування», «Гроші й банки», «Налаштування», «Допомога і перевірка». Each tool has its own icon, and the English titles are now Ukrainian.
+  - «Захист та резервні копії» is only the ⚙︎ button now, so there is one entry for it.
+  - «Компактні ілюстрації» is now «Дрібні іконки», next to the design row in one card. Both of its states were redrawn.
+  - Every destination and identifier is kept exactly once.
+- **«Швидка дія».** The actions are in one grouped card with thin dividers. The rows are lower but still at least 48 points, and the titles wrap with large text instead of being cut.
+- **Tests.** `check-home-redesign.sh` now checks the four screens. `check-build132.sh` expects no title card on «Ще».
+- **Validation.** Local bracket and source checks only. The code has not compiled yet: compilation and the tests run in iOS CI. Not checked on a simulator or a device, so there are no screenshots yet.
+
+# Home redesign: the approved mock-up · 2026-12-10 (local candidate, not committed)
+
+The owner approved the home mock-up («Синій», dark) with three changes: a choice of the main figure, subscriptions with logos, and category icons. Same ledger, same privacy rules. Nothing is recalculated in a view's body beyond the display helpers.
+
+- **Main figure.** The figure at the top can show:
+  - «Власні кошти сьогодні» (as before, the default);
+  - «Витрати за місяць»;
+  - «Доступно сьогодні за бюджетом»;
+  - «Прогноз на кінець місяця»;
+  - «Без головного числа».
+  
+  It is chosen in the long-press menu of the block and in «Блоки головної». Each figure follows its own block's privacy. A chosen account still shows its own figure. A new, optional preference `homeHeroFigure` is used; an unknown value reads as the default.
+- **Subscriptions.** The block is drawn in the Studio style, no longer by the old concept view. Each row has a logo (or a coloured letter tile), «через N днів» and the price. The monthly sum is in the title only when every active subscription is in UAH, none is hidden, and nothing overflows, so no hidden price follows from it.
+- **Logos.** Eight popular subscriptions were added as original letter tiles, not official logos: Apple (APPLE.COM/BILL, Apple One), Claude, Telegram Premium, Duolingo, Canva, Notion, Deezer, Gemini. There are now 52 brands.
+- **Categories of expenses.** The block is drawn in the Studio style, with a share in % and a bar against the largest category. The privacy rule is unchanged: if amounts are hidden, the list is not shown.
+- **Operations.** On the home, a row shows the category's emoji or symbol and one line «категорія · коли». The legacy rows are unchanged. The symbol table now covers restaurants, alcohol, tobacco, discounters, communications and more, and reads every apostrophe form (ʼ ’ '). «Без категорії» is a question mark.
+- **Reminders.** «+» and «Усі» are in the title row. Each reminder has an icon by what it is for and «через N днів» on the right, and the nearest one is highlighted.
+- **Budget.** With no budget, the block is an invitation «Задати бюджет» instead of an empty card.
+- **Own photo for a subscription.** The subscription editor has a «Своє фото» row. The photo is kept on this device only, like a brand photo, and is removed together with the subscription. Without a photo, the home shows the logo or the letter tile.
+- **Category colours.** On the home, an expense tile has one stable colour per category, and «Без категорії» is grey.
+- **«Порядок блоків».** On a Studio home it no longer lists «Загальний баланс» or the blocks hidden there.
+- **Gallery thumbnails.** Rows have coloured tiles, as on the redesigned home.
+- **Tests.** New `Tests/check-home-redesign.sh`. `check-build130.sh` now expects 52 brands and recognises the new ones.
+- **Validation.** Local bracket and source checks only. Swift compilation and the tests have not run yet; they run in iOS CI. Not checked on a simulator or a device, so there are no screenshots yet.
+# Home: hidden blocks, «Загальний баланс», payment calendar · 2026-12-10 (local candidate, not committed)
+
+The first fixes from the owner's screenshot notes. No layout redesign yet; the new look of the blocks waits for an approved mockup.
+
+- **A hidden block is gone from the home.** On the Studio homes, a collapsed block is no longer drawn as a one-line row in the old style. It is hidden. The reminders card no longer stays on the page while its block is switched off. Reminders stay reachable from «Потребує уваги» and «Ще».
+- **«Блоки головної».** On the Studio homes, the switch of a collapsed block reads off. Switching a block on also clears its collapsed mark, in the same write. Reordering keeps every block in place, including a block the list leaves out. The legacy homes are unchanged.
+- **«Загальний баланс» is retired from the Studio homes** at the owner's request. It is neither drawn nor offered in «Блоки головної». A stored block and its settings stay readable, and the legacy QA fixtures keep it.
+- **«Власні кошти» without the one-line duplicate.** On the Studio homes the block no longer has the «Компактний» row that repeated the sum of «Рахунки»; a stored «Компактний» shows «Середній», and «Блоки головної» offers only «Середній» and «Великий» there. The block can still be switched off in «Блоки головної» or with «Прибрати з головної». The widget is unchanged.
+- **No nagging after a removal.** The offer «Налаштувати показники · Увімкнути основні показники» shows only when the home has none of its main blocks left, not after one was removed on purpose.
+- **Payment calendar.** Overdue payments come first. An empty list under a chosen day says «Немає платежів на цей день», so it no longer reads as a contradiction of «Прострочено» under it.
+- **Tests.** New `Tests/check-studio-hidden-blocks.sh` (pure selector and reorder, plus source checks), registered in `run-regression.sh`.
+- **Validation.** Local bracket and source checks only. Swift compilation and the tests have not run yet; they run in iOS CI. Not checked on a simulator or a device.
 # Step V: subscriptions in the statement review · 2026-12-09 (local candidate, not committed)
 
 The cards follow the approved step B mockup. The owner asked to go straight to code. Nothing is linked or created without a tap. All test data is invented.

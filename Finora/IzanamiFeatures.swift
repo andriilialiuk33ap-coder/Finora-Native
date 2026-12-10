@@ -91,6 +91,25 @@ struct AppearancePreferences: Codable {
     var designEditorFavorites: [String]? = nil
     var designReportOrder: [String]? = nil
     var designReportBlockStyles: [String: String]? = nil
+    /// 2026-12-10: what the main figure of a Studio home shows (`FinamiHeroFigure`). nil = «Власні кошти сьогодні».
+    var homeHeroFigure: String? = nil
+}
+/// 2026-12-10 (owner's request): the main figure at the top of a Studio home can be replaced or left out.
+/// Display only: every choice reads the same ledger and follows its own block's privacy.
+enum FinamiHeroFigure: String, CaseIterable, Identifiable {
+    case ownFunds, monthExpense, budgetToday, forecast, hidden
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .ownFunds: return "Власні кошти сьогодні"
+        case .monthExpense: return "Витрати за місяць"
+        case .budgetToday: return "Доступно сьогодні за бюджетом"
+        case .forecast: return "Прогноз на кінець місяця"
+        case .hidden: return "Без головного числа"
+        }
+    }
+    /// An unknown stored value reads as the default, so a newer backup never empties the top of the page.
+    static func stored(_ raw: String?) -> FinamiHeroFigure { raw.flatMap(FinamiHeroFigure.init(rawValue:)) ?? .ownFunds }
 }
 struct IzanamiTheme: Identifiable {
     var id: String { name }
@@ -330,10 +349,56 @@ struct DashboardItem: Codable, Identifiable {
         return clean + defaults.filter{!seen.contains($0.id)}.map { var x=$0;x.enabled = x.kind == .attention;return x }
     }
 }
+extension DashboardItem {
+    /// 2026-12-10 (owner's request): blocks the Studio homes neither draw nor offer. The kind and its stored settings
+    /// stay readable for migration and the legacy QA fixtures; only the Studio pages leave them out.
+    static let retiredOnStudio: Set<DashboardKind> = [.balance]
+    /// Pure: the enabled blocks a Studio home hands to the shared block view — those it does not draw itself (or whose
+    /// payment options it does not draw), never a collapsed or retired one. Order is kept.
+    static func studioOthers(_ items: [Self], collapsed: Set<String>, drawnByStudio: Set<DashboardKind>, customized: (Self) -> Bool) -> [Self] {
+        items.filter { item in
+            item.enabled && !collapsed.contains(item.id) && !retiredOnStudio.contains(item.kind)
+                && (!drawnByStudio.contains(item.kind) || customized(item))
+        }
+    }
+    /// Pure: puts the shown blocks in `newOrder` within the places they hold in `all`; every other block keeps its place.
+    /// A `newOrder` that is not a permutation of `shown` leaves `all` unchanged.
+    static func reordering(_ all: [Self], shown: [String], to newOrder: [String]) -> [Self] {
+        guard shown.count == newOrder.count, Set(shown) == Set(newOrder), Set(shown).count == shown.count else { return all }
+        let byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        guard shown.allSatisfy({ byID[$0] != nil }) else { return all }
+        let places = Set(shown)
+        var next = newOrder.makeIterator()
+        return all.map { item in
+            guard places.contains(item.id), let id = next.next(), let moved = byID[id] else { return item }
+            return moved
+        }
+    }
+}
 struct DashboardSettings: View {
     @EnvironmentObject var s: Store
-    var items: [DashboardItem] { DashboardItem.merged(s.db.dashboard) }
+    private var studio: Bool { finamiStudioHomeShown(s.db.preferences) }
+    var items: [DashboardItem] { DashboardItem.merged(s.db.dashboard).filter { !studio || !DashboardItem.retiredOnStudio.contains($0.kind) } }
     func modify(_ id: String, _ action: (inout DashboardItem)->Void) { s.change { d in var all = DashboardItem.merged(d.dashboard); if let i = all.firstIndex(where: { $0.id == id }) { action(&all[i]) }; d.dashboard = all } }
+    /// 2026-12-10: the Studio homes hide a collapsed block, so its switch reads off there; switching it on clears the
+    /// collapsed mark in the same write. The legacy homes still draw a collapsed block as a row and keep the plain switch.
+    private func shown(_ id: String) -> Bool {
+        guard let item = items.first(where: { $0.id == id }) else { return false }
+        return item.enabled && !(studio && (s.db.preferences?.collapsedDashboard ?? []).contains(id))
+    }
+    private func setShown(_ id: String, _ value: Bool) {
+        let clearCollapsed = studio && value
+        s.change { d in
+            var all = DashboardItem.merged(d.dashboard)
+            if let i = all.firstIndex(where: { $0.id == id }) { all[i].enabled = value }
+            d.dashboard = all
+            if clearCollapsed, let ids = d.preferences?.collapsedDashboard, ids.contains(id) {
+                var preferences = d.preferences ?? .init()
+                preferences.collapsedDashboard = ids.filter { $0 != id }
+                d.preferences = preferences
+            }
+        }
+    }
     var body: some View {
         FinamiList {
             // 2026-12-09: the simplified home and the saved home configurations were removed at the owner's request.
@@ -342,17 +407,37 @@ struct DashboardSettings: View {
             Section("Увімкни потрібні блоки. Через «Редагувати» перетягни їх у новий порядок. Компактні блоки займають менше місця; рахунки, баланси та платежі залишаються на всю ширину для читабельності.") {
                 ForEach(items) { item in
                     VStack(alignment: .leading, spacing: 8) {
-                        Toggle(isOn: Binding(get: { items.first(where: { $0.id == item.id })?.enabled ?? false }, set: { v in modify(item.id) { $0.enabled = v } })) { Label(item.kind.title, systemImage: item.kind.icon) }
+                        Toggle(isOn: Binding(get: { shown(item.id) }, set: { v in setShown(item.id, v) })) { Label(item.kind.title, systemImage: item.kind.icon) }
                         if item.enabled {
                             NavigationLink("Оформлення та показники") { FinamiBlockSettings(id:item.id) }
-                            Picker("Розмір", selection: Binding(get: { items.first(where: { $0.id == item.id })?.size ?? .medium }, set: { v in modify(item.id) { $0.size = v } })) { ForEach(DashboardSize.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented).accessibilityIdentifier("qa.dashboard.size." + item.id)
+                            Picker("Розмір", selection: Binding(get: { let size = items.first(where: { $0.id == item.id })?.size ?? .medium; return studio && item.kind == .ownFunds && size == .small ? .medium : size }, set: { v in modify(item.id) { $0.size = v } })) { ForEach(DashboardSize.allCases.filter { !(studio && item.kind == .ownFunds && $0 == .small) }, id: \.self) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented).accessibilityIdentifier("qa.dashboard.size." + item.id)
+                            if studio && item.kind == .ownFunds {
+                                Picker("Головне число", selection: Binding(get: { FinamiHeroFigure.stored(s.db.preferences?.homeHeroFigure) }, set: { s.setHomeHeroFigure($0) })) {
+                                    ForEach(FinamiHeroFigure.allCases) { Text($0.title).tag($0) }
+                                }.accessibilityIdentifier("qa.dashboard.hero")
+                            }
                         }
                     }
-                }.onMove { from, to in s.change { d in var all = DashboardItem.merged(d.dashboard); all.move(fromOffsets: from, toOffset: to); d.dashboard = all } }
+                }.onMove { from, to in
+                    // The list may leave retired blocks out, so the offsets reorder the shown blocks
+                    // within the places they hold in the whole stored list.
+                    let visible = items.map(\.id)
+                    var reordered = visible
+                    reordered.move(fromOffsets: from, toOffset: to)
+                    s.change { d in d.dashboard = DashboardItem.reordering(DashboardItem.merged(d.dashboard), shown: visible, to: reordered) }
+                }
             }
             Button("Блоки за замовчуванням") { s.change { $0.dashboard = DashboardItem.defaults } }
         }.finamiPage().navigationTitle("Блоки головної").toolbar { EditButton() }
     }
+}
+/// True when the home is one of the Studio homes (a stored retired name opens the nearest Studio home too).
+func finamiStudioHomeShown(_ preferences: AppearancePreferences?) -> Bool {
+    FinamiDesign(rawValue: preferences?.design ?? "")?.hasOwnHome == true
+}
+extension Store {
+    /// 2026-12-10: the choice of the main figure; the default is stored as nil, as before the choice existed.
+    func setHomeHeroFigure(_ figure: FinamiHeroFigure) { changeAppearance { $0.homeHeroFigure = figure == .ownFunds ? nil : figure.rawValue } }
 }
 extension Database {
     /// 2026-12-09: the card «Потребує уваги» became the block `.attention`, and the «Швидкі дії на головній» switch was removed.
@@ -380,6 +465,80 @@ struct SubscriptionRecord: Codable, Identifiable, Equatable {
     var id = UUID().uuidString; var name = ""; var amount: Int64 = 0; var currency = "UAH"; var period: SubscriptionPeriod = .month; var next = Date(); var active = true; var automatic = false; var notes = ""; var payments: [SubscriptionPayment] = []
     // Agreed billing day (29...31) while a shorter month shows an earlier date. nil = the day of next.
     var billingDay: Int? = nil
+}
+// MARK: 2026-12-10 · home redesign (approved mock-up): pure display helpers, no state.
+extension SubscriptionRecord {
+    /// The monthly sum of the active subscriptions in minor units, or nil when it cannot be shown honestly:
+    /// a currency other than UAH, a hidden subscription (its price would follow from the total), a negative price or an overflow.
+    /// A weekly price counts 52 weeks a year and a yearly one a twelfth, rounded to the nearest kopiyka.
+    static func monthlyUAH(_ records: [SubscriptionRecord], hidden: Set<String>) -> Int64? {
+        let active = records.filter(\.active)
+        guard !active.isEmpty else { return 0 }
+        var total: Int64 = 0
+        for record in active {
+            guard record.currency == "UAH", !hidden.contains(record.id), record.amount >= 0 else { return nil }
+            let monthly: Int64
+            switch record.period {
+            case .month: monthly = record.amount
+            case .year: monthly = (record.amount + 6) / 12
+            case .week:
+                let (weeks, overflow) = record.amount.multipliedReportingOverflow(by: 52)
+                guard !overflow else { return nil }
+                monthly = (weeks + 6) / 12
+            }
+            let (sum, overflow) = total.addingReportingOverflow(monthly)
+            guard !overflow else { return nil }
+            total = sum
+        }
+        return total
+    }
+}
+/// «сьогодні», «завтра», «через 3 дні», «через 22 дні», «через 5 днів»; a past date is «прострочено».
+func finamiDaysUntilText(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
+    let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day ?? 0
+    if days < 0 { return "прострочено" }
+    if days == 0 { return "сьогодні" }
+    if days == 1 { return "завтра" }
+    let tens = days % 100, ones = days % 10
+    let word = ones == 1 && tens != 11 ? "день" : (2...4).contains(ones) && !(12...14).contains(tens) ? "дні" : "днів"
+    return "через \(days) \(word)"
+}
+/// The leading emoji of a category name such as «🍽️ Ресторани», or nil.
+func finamiLeadingEmoji(_ text: String) -> String? {
+    guard let first = text.trimmingCharacters(in: .whitespaces).first,
+          let scalar = first.unicodeScalars.first,
+          scalar.properties.isEmojiPresentation || (scalar.properties.isEmoji && scalar.value > 0x238C) else { return nil }
+    return String(first)
+}
+/// The SF Symbol of an expense category by its words, or nil. Apostrophes are compared in one form (’ ʼ ' `).
+func finamiCategorySymbol(_ category: String) -> String? {
+    var name = category.lowercased()
+    for mark in ["ʼ", "'", "`", "‘"] { name = name.replacingOccurrences(of: mark, with: "’") }
+    if name.contains("без категор") { return "questionmark" }
+    let icons: [(String, String)] = [
+        ("продукт", "cart"), ("супермаркет", "cart"), ("дискаунт", "cart"), ("кава", "cup.and.saucer"), ("кафе", "cup.and.saucer"),
+        ("ресторан", "fork.knife"), ("харч", "fork.knife"), ("їжа", "fork.knife"), ("доставк", "takeoutbag.and.cup.and.straw"),
+        ("алкогол", "wineglass"), ("тютюн", "smoke"), ("транспорт", "bus"), ("таксі", "car"), ("пальн", "fuelpump"), ("авто", "car"),
+        ("парков", "parkingsign"), ("здоров", "cross.case"), ("аптек", "pills"), ("лік", "pills"), ("спорт", "figure.run"),
+        ("краса", "sparkles"), ("одяг", "tshirt"), ("взутт", "shoeprint.fill"), ("житл", "house"), ("оренд", "house"), ("комунал", "house"),
+        ("підпис", "repeat"), ("покуп", "bag"), ("маркетплейс", "shippingbox"), ("зв’яз", "iphone"), ("мобіл", "iphone"), ("інтернет", "wifi"),
+        ("телеком", "iphone"), ("техні", "desktopcomputer"), ("електрон", "desktopcomputer"), ("подорож", "airplane"), ("готел", "bed.double"),
+        ("подар", "gift"), ("освіт", "book"), ("книг", "book"), ("розваг", "gamecontroller"), ("кіно", "film"), ("ігри", "gamecontroller"),
+        ("тварин", "pawprint"), ("діт", "figure.and.child.holdinghands"), ("комісі", "building.columns"), ("банк", "building.columns"),
+        ("кредит", "creditcard"), ("благод", "heart"), ("донат", "heart"), ("податк", "doc.text"), ("страхув", "shield")
+    ]
+    return icons.first(where: { name.contains($0.0) })?.1
+}
+/// The first letter of a name for a tile without a logo, and a stable colour slot (the same name, the same colour, on every launch).
+func finamiNameInitial(_ name: String) -> String {
+    let letters = name.unicodeScalars.filter { CharacterSet.letters.contains($0) }
+    return letters.first.map { String(Character($0)).uppercased() } ?? "•"
+}
+func finamiStableSlot(_ name: String, count: Int) -> Int {
+    guard count > 0 else { return 0 }
+    var sum = 0
+    for scalar in name.lowercased().unicodeScalars { sum = (sum &* 31 &+ Int(scalar.value)) % 1_000_003 }
+    return sum % count
 }
 func currencyMoney(_ amount: Int64, _ currency: String) -> String { (Decimal(amount)/100).formatted(.currency(code: currency).locale(Locale(identifier:"uk_UA"))) }
 extension URL {
