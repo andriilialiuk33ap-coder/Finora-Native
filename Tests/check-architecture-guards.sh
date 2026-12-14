@@ -22,3 +22,21 @@ if grep -nE '\bcached\w+ *= *nil\b|\b(historyCache|activityCache|reportCache|com
 fi
 grep -q 'struct FinamiStamped<Value>' Finora/FinamiStamped.swift || { echo "FAIL: FinamiStamped missing"; exit 1; }
 echo "PASS: Store caches are keyed by data revisions"
+
+# A dialog with "presenting:" gives its record to the message too. Without the parameter Swift reports
+# "unable to type-check this expression in reasonable time" in some other line of the same body.
+python3 - <<'PY'
+import re
+from pathlib import Path
+bad = []
+for path in sorted(Path('Finora').rglob('*.swift')):
+    text = path.read_text(encoding='utf-8')
+    for match in re.finditer(r'\bpresenting:', text):
+        tail = re.split(r'\.(?:confirmationDialog|alert)\(', text[match.end():], maxsplit=1)[0]
+        message = re.search(r'\bmessage:\s*\{\s*', tail)
+        if message and not re.match(r'\w+\s+in\b', tail[message.end():]):
+            bad.append(f'{path}:{text.count(chr(10), 0, match.start()) + 1}')
+if bad:
+    raise SystemExit('FAIL: message of a presenting dialog needs a parameter: ' + ', '.join(bad))
+PY
+echo "PASS: dialogs with a record pass it to their message"

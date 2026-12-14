@@ -82,7 +82,7 @@ struct FinamiAllUpcomingPayments: View {
                 s.perform(.removeObligation(contract.id, FinamiEditConflictGuard(saved: contract)))
             }
             Button("Скасувати", role: .cancel) { removing = nil }
-        } message: { Text("Майбутні платежі буде прибрано. Банківські операції та історія оплат залишаться.") }
+        } message: { _ in Text("Майбутні платежі буде прибрано. Банківські операції та історія оплат залишаться.") }
     }
 }
 struct FinamiAllPaymentsLink: View {

@@ -1,3 +1,22 @@
+# ChatGPT update reviewed, build errors fixed · 2026-12-14
+
+Base: the files uploaded to `main` on 2026-12-14 (`7ad0820`). Build `7ad0820` did not compile and its regression failed. The fixes below have not been built yet.
+
+**Came with the upload**
+
+- **Duplicate purchases.** A new manual expense that looks like a saved one on the same account is shown for review before saving. An incoming event can be linked to a saved expense; the balance does not change and no record is removed.
+- **«Вхідні операції».** A filter by source and reason, and the page «Журнали та звірка».
+- **Payments.** The amount left after a payment, «Підставити всю суму боргу», and using an existing debit instead of a new one. A subscription paid twice on one day asks first. Reminders keep their local hour across a clock change.
+- **Privacy.** More amounts in contracts, payment history and reconciliation follow the masking rules. A card number in groups of four is redacted.
+
+**Fixed**
+
+- **Compilation.** In «Усі платежі» the message of the delete dialog had no parameter for the record, so the compiler gave up on the whole page.
+- **Regression.** `check-51.sh` cut the payment code up to a marker, but a second `extension Store` after the marker started the cut again and pulled in the screens. The cut now ends at the marker.
+- **Editor.** The long condition of «Повторити» is split into short steps with the same rules, so it cannot hit the same compiler limit.
+- **Guard.** `check-architecture-guards.sh` refuses a `presenting:` dialog whose message has no parameter.
+- **Repository.** `finami-proposals.html`, a local mock-up page, is removed from the repository and ignored.
+
 # «Змінити головну», one attention card, no links card · 2026-12-10
 
 The owner approved the mock-up. Studio homes only; the ledger, privacy and the stored block settings are unchanged. Not built yet.

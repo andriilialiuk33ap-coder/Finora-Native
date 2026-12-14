@@ -462,14 +462,18 @@ struct OpEditor: View {
   private var repeatCandidate: Operation? {
     let privacy = s.privacyPolicy
     let payments = s.paymentLookup
-    return s.historyForAccount(o.account).lazy.filter { row in
-      row.kind == self.o.kind && row.account == self.o.account && (row.kind == .expense || row.kind == .income)
-        && row.captureSource == nil && row.sourceBank == nil && row.bankKey == nil
-        && row.matchedCaptureSources?.isEmpty != false && row.importBatch == nil
-        && row.scanImageID == nil && row.scanFingerprint == nil && row.groupedBankParts == nil
-        && row.entryCurrency != "USD" && row.originalCurrency != "USD" && row.amount > 0 && !privacy.masks(row)
-        && row.refundOriginalID == nil && row.bankFee == nil && payments.record(for: row.id) == nil
-    }.max { $0.date < $1.date }
+    let kind = o.kind, account = o.account
+    // Short steps: one long condition is too slow for the compiler to type-check.
+    func repeatable(_ row: Operation) -> Bool {
+      guard row.kind == kind, row.account == account, row.kind == .expense || row.kind == .income else { return false }
+      guard row.captureSource == nil, row.sourceBank == nil, row.bankKey == nil, row.importBatch == nil else { return false }
+      guard row.matchedCaptureSources?.isEmpty != false, row.groupedBankParts == nil else { return false }
+      guard row.scanImageID == nil, row.scanFingerprint == nil else { return false }
+      guard row.entryCurrency != "USD", row.originalCurrency != "USD", row.amount > 0 else { return false }
+      guard row.refundOriginalID == nil, row.bankFee == nil else { return false }
+      return !privacy.masks(row) && payments.record(for: row.id) == nil
+    }
+    return s.historyForAccount(account).filter(repeatable).max { $0.date < $1.date }
   }
 
   @State private var matchingExpenses: [Operation] = []
