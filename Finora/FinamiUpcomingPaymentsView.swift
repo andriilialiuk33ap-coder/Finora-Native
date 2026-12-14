@@ -7,7 +7,7 @@ struct FinamiAllUpcomingPayments: View {
     var filter: String = "all"
     var maskAmounts = false
     @State private var selected: FinamiPayment?
-    @State private var removing: FinamiPayment?
+    @State private var removing: Obligation?
     @State private var search = ""
     @State private var selectedDay = Date()
     @State private var calendarMode = false
@@ -56,7 +56,11 @@ struct FinamiAllUpcomingPayments: View {
                     }.buttonStyle(.plain).accessibilityIdentifier("qa.upcoming.row." + p.id)
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         if !p.subscription && p.kind == ObligationKind.installment.title {
-                            Button(role: .destructive) { removing = p } label: { Label("Видалити", systemImage: "trash") }
+                            Button(role: .destructive) {
+                                removing = s.db.obligations.first { $0.id == p.id && $0.kind == .installment }
+                            } label: {
+                                Label("Видалити", systemImage: "trash")
+                            }
                         }
                     }
                 }
@@ -68,12 +72,14 @@ struct FinamiAllUpcomingPayments: View {
             NavigationLink("Календар платежів") { CalendarView().environment(\.finamiMask, maskAmounts) }
         }.finamiPage().navigationTitle("Усі платежі").searchable(text: $search, prompt: "Назва або тип платежу")
         .sheet(item: $selected) { p in FinamiPaymentDetails(payment: p).environment(\.finamiMask, maskAmounts || s.paymentMasked(p.id)) }
-        .confirmationDialog("Видалити розстрочку з активного плану?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
+        .confirmationDialog(
+            "Видалити розстрочку з активного плану?",
+            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+            titleVisibility: .visible,
+            presenting: removing
+        ) { contract in
             Button("Видалити в архів", role: .destructive) {
-                if let p = removing, let contract = s.db.obligations.first(where: { $0.id == p.id }) {
-                    s.perform(.removeObligation(contract.id, FinamiEditConflictGuard(saved: contract)))
-                }
-                removing = nil
+                s.perform(.removeObligation(contract.id, FinamiEditConflictGuard(saved: contract)))
             }
             Button("Скасувати", role: .cancel) { removing = nil }
         } message: { Text("Майбутні платежі буде прибрано. Банківські операції та історія оплат залишаться.") }

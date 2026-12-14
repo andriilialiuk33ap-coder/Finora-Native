@@ -68,12 +68,30 @@ struct FinamiCaptureIdentityIndex {
             }
         }
     }
+    /// A new manual expense is checked against the same account and native amount as an incoming event.
+    func manualMatches(_ draft: Operation) -> [Operation] {
+        guard draft.kind == .expense, draft.captureSource == nil, draft.sourceBank == nil,
+              draft.bankKey == nil, let currency = currencies[draft.account] else { return [] }
+        let key = Key(currency: currency, amount: draft.sourceMinor ?? draft.amount, incoming: false)
+        return (buckets[key] ?? []).compactMap { leg -> Operation? in
+            let saved = leg.operation
+            guard leg.account == draft.account, saved.id != draft.id else { return nil }
+            let window: TimeInterval = leg.bank || saved.captureSource != nil || saved.matchedCaptureSources?.isEmpty == false ? 36 * 3600 : 600
+            return abs(leg.date.timeIntervalSince(draft.date)) <= window ? saved : nil
+        }.sorted { abs($0.date.timeIntervalSince(draft.date)) < abs($1.date.timeIntervalSince(draft.date)) }
+    }
+
     func candidates(_ event: CapturedPayment) -> [Operation] {
         let key = Key(currency: event.currency, amount: event.minor, incoming: event.incoming)
         var seen = Set<String>()
         return (buckets[key] ?? []).compactMap { leg in
             let o = leg.operation
-            let matches = finamiCaptureAccountConflict(event, otherAccount: leg.account, otherCurrency: key.currency, otherAmount: key.amount, otherIncoming: key.incoming, otherDate: leg.date, otherSource: o.captureSource, otherMerchant: o.note) || capturePossibleDuplicate(event, otherAccount: leg.account, otherCurrency: key.currency, otherAmount: key.amount, otherIncoming: key.incoming, otherDate: leg.date, otherSource: o.captureSource, isBank: leg.bank)
+            // A delayed replay from the same source needs a merchant match beyond the short window.
+            let sameShop = o.captureSource == event.source && leg.account == event.account &&
+                abs(leg.date.timeIntervalSince(event.date)) <= 2 * 3600 &&
+                event.merchant.count >= 4 && !event.merchant.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                event.merchant.caseInsensitiveCompare(o.note) == .orderedSame
+            let matches = sameShop || finamiCaptureAccountConflict(event, otherAccount: leg.account, otherCurrency: key.currency, otherAmount: key.amount, otherIncoming: key.incoming, otherDate: leg.date, otherSource: o.captureSource, otherMerchant: o.note) || capturePossibleDuplicate(event, otherAccount: leg.account, otherCurrency: key.currency, otherAmount: key.amount, otherIncoming: key.incoming, otherDate: leg.date, otherSource: o.captureSource, isBank: leg.bank)
             return matches && seen.insert(o.id).inserted ? o : nil
         }
     }
@@ -102,7 +120,8 @@ struct FinamiCaptureBatch {
         let accounts = Self.accounts(database)
         let preferences = database.capturePreferences ?? .init()
         var identity: FinamiCaptureIdentityIndex?
-        for original in scan.events {
+        var seen = Set<String>()
+        for original in scan.events where seen.insert(original.id).inserted {
             let e = Self.routed(original, in: database, accounts: accounts)
             if handled.contains(e.id) || existing.contains(e.id) { finished.append(e); continue }
             let enabled = e.source == "Apple Pay" ? preferences.walletAuto : preferences.messageAuto
@@ -179,6 +198,15 @@ struct FinamiCaptureBatch {
         if let learned = hint.category { result.category = learned }
         return .init(event: event, operation: result, confirmations: hint.confirmations)
     }
+    static func recordBalance(_ e: CapturedPayment, for account: String, in d: inout Database) {
+        guard let amount = e.reportedAvailable, e.balanceAccount == account,
+              d.accounts.contains(where: { $0.id == account && $0.code == e.currency }) else { return }
+        var observations = d.balanceObservations ?? [:]
+        if let last = observations[account], last.date > e.date { return }
+        observations[account] = FinamiBalanceObservation(accountID: account, date: e.date, available: amount, currency: e.currency)
+        d.balanceObservations = observations
+    }
+
     static func record(_ e: CapturedPayment, operation: Operation?, learn: Bool, answer: Bool = false, bindCard: Bool = false, in d: inout Database) {
         guard !(d.captureHandled ?? []).contains(e.id) else { return }
         if let operation, !d.operations.contains(where: { $0.id == e.id }) {
@@ -199,13 +227,7 @@ struct FinamiCaptureBatch {
             if learn && (operation.kind == .expense || operation.kind == .income || operation.kind == .receipt) && operation.category != "Без категорії" && !e.merchant.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 var rules = d.merchantRules ?? [:]; finamiRememberMerchant(e.merchant, kind: operation.kind, category: operation.category, rules: &rules); d.merchantRules = rules
             }
-            // Checked here, in the one place that writes it, so no screen can attach the balance to another account.
-            if let available = e.reportedAvailable, e.balanceAccount == operation.account,
-               d.accounts.contains(where: { $0.id == operation.account && $0.code == e.currency }) {
-                var observations = d.balanceObservations ?? [:]
-                if observations[operation.account].map({ $0.date <= e.date }) ?? true { observations[operation.account] = FinamiBalanceObservation(accountID: operation.account, date: e.date, available: available, currency: e.currency) }
-                d.balanceObservations = observations
-            }
+            recordBalance(e, for: operation.account, in: &d)
         }
         var handled = d.captureHandled ?? []; handled.append(e.id); d.captureHandled = handled
         d.captureMessageFingerprints = captureRememberMessage(e, handled: d.captureMessageFingerprints ?? [])
@@ -235,6 +257,13 @@ struct FinamiCaptureAnswer {
     var learn = false
     var remember = false
     var bindCard = false
+    var matched: Operation? = nil
+
+    static func canMatch(_ event: CapturedPayment, to operation: Operation) -> Bool {
+        !event.incoming && event.directionUnknown != true && event.amountMissing != true &&
+        event.minor > 0 && operation.kind == .expense && operation.account == event.account &&
+        (operation.sourceMinor ?? operation.amount) == event.minor && operation.id != event.id
+    }
     /// One tap without a review: the received event and what was shown.
     var suggestion: (received: CapturedPayment, shown: FinamiCaptureState.Ready)? = nil
 
@@ -242,6 +271,21 @@ struct FinamiCaptureAnswer {
     func apply(to d: inout Database) throws {
         guard !(d.captureHandled ?? []).contains(event.id), !d.operations.contains(where: { $0.id == event.id }) else {
             throw FinamiEditConflict.related("Цю подію вже записано або відхилено. Перевір журнал операцій.")
+        }
+        if let matched {
+            guard operation == nil, Self.canMatch(event, to: matched),
+                  d.accounts.contains(where: { $0.id == matched.account && $0.code == event.currency }),
+                  let index = d.operations.firstIndex(where: { $0.id == matched.id }),
+                  d.operations[index] == matched,
+                  FinamiCaptureBatch.index(d).candidates(event).contains(matched) else {
+                throw FinamiEditConflict.related("Збіг змінився. Відкрий подію й обери списання ще раз.")
+            }
+            var sources = matched.matchedCaptureSources ?? [:]
+            sources[event.id] = event.source
+            d.operations[index].matchedCaptureSources = sources
+            FinamiCaptureBatch.record(event, operation: nil, learn: false, in: &d)
+            FinamiCaptureBatch.recordBalance(event, for: matched.account, in: &d)
+            return
         }
         guard let operation else {
             FinamiCaptureBatch.record(event, operation: nil, learn: false, in: &d)

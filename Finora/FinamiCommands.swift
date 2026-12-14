@@ -22,6 +22,7 @@ enum FinamiCommand {
     case removeObligation(String, FinamiEditConflictGuard<Obligation>)
     /// currencies: the accounts of the operation and the currencies its amounts were calculated for.
     case saveOperation(Operation, currencies: [String: String], learn: Bool, FinamiEditConflictGuard<Operation>)
+    case saveManualExpense(Operation, currency: String, learn: Bool, separate: Set<FinamiSimilarRecord>)
     case removeOperation(String, FinamiEditConflictGuard<Operation>)
     case saveReminder(PersonalReminder, FinamiEditConflictGuard<PersonalReminder>)
     case removeReminders([PersonalReminder])
@@ -52,6 +53,16 @@ enum FinamiCommand {
         case .saveSubscription(let record, let conflicts):
             var list = d.subscriptions ?? []
             try conflicts.save(record, in: &list)
+            if let old = conflicts.opened, record.payments.count > old.payments.count,
+               record.next > old.next, record.payments.last?.through == record.next {
+                // Manual history entries do not book a debit, but they advance the same reminders.
+                d.reminders = d.reminders?.map { reminder in
+                    guard reminder.linkedID == record.id else { return reminder }
+                    var copy = reminder
+                    copy.date = finamiRenewedReminder(reminder.date, from: old.next, to: record.next)
+                    return copy
+                }
+            }
             d.subscriptions = list
         case .removeSubscription(let id, let conflicts):
             var list = d.subscriptions ?? []
@@ -78,6 +89,13 @@ enum FinamiCommand {
             }
         case .saveOperation(let operation, let currencies, let learn, let conflicts):
             try Self.save(operation, currencies: currencies, learn: learn, conflicts, in: &d)
+        case .saveManualExpense(let draft, let currency, let learn, let separate):
+            let similar = FinamiCaptureBatch.index(d).manualMatches(draft)
+            guard draft.kind == .expense, similar.allSatisfy({ separate.contains(FinamiSimilarRecord($0)) }) else {
+                throw FinamiEditConflict.related("З’явилося схоже списання. Перевір його перед збереженням.")
+            }
+            try Self.save(draft, currencies: [draft.account: currency], learn: learn,
+                          FinamiEditConflictGuard<Operation>(.new(draft)), in: &d)
         case .removeOperation(let id, let conflicts):
             try conflicts.remove(id, from: &d.operations)
         case .saveReminder(let reminder, let conflicts):

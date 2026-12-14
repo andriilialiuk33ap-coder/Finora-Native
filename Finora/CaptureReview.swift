@@ -13,6 +13,7 @@ struct CaptureReview: View {
     @State private var rememberAnswer = true
     @State private var bindCard = true
     @State private var prepared = false
+    @State private var matchToConfirm: Operation?
     @State private var enteredAmount = ""
     @State private var chosenIncoming: Bool?
     private var needsAmount: Bool { event.amountMissing == true }
@@ -139,6 +140,18 @@ struct CaptureReview: View {
             groups: [FinamiSelectionGroup(id: "categories", title: "", options: options)],
             selection: $category, searchable: true, navigate: true, compactGrid: true)
     }
+    private func matchRow(_ candidate: Operation) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(candidate.note.isEmpty ? candidate.category : candidate.note).font(.subheadline.weight(.medium))
+            Text(candidate.date.formatted(FinamiDateText.dayTime) + " · " + candidate.sourceLabel)
+                .font(.caption).foregroundStyle(.secondary)
+            Text(s.accountName(candidate.account)).font(.caption)
+            if complete && kind == .expense && FinamiCaptureAnswer.canMatch(selectedEvent, to: candidate) {
+                Button("Це та сама покупка") { matchToConfirm = candidate }
+                    .buttonStyle(.bordered).accessibilityIdentifier("qa.capture.match." + candidate.id)
+            }
+        }
+    }
     var body: some View {
         let reviewCandidates = s.captureReviewCandidates(selectedEvent)
         let similar = Set(reviewCandidates.map { FinamiSimilarRecord($0) })
@@ -159,14 +172,11 @@ struct CaptureReview: View {
                 if event.incoming && event.incomeHint == true { Text("Явний тип доходу розпізнано. Підтвердьте, що це не переказ власних коштів.").font(.caption).foregroundStyle(.secondary) }
                 Picker("Тип",selection:$kind){ForEach(allowed){k in Text(k.title).tag(k)}}
                 if duplicate {
-                    Text(repeated ? "Такий самий текст повідомлення вже оброблено. Повтор не змінить баланс автоматично." : "Схожа операція вже є. Якщо це та сама покупка, відхиліть подію.").foregroundStyle(.orange)
+                    Text(repeated ? "Такий самий текст повідомлення вже оброблено. Повтор не змінить баланс автоматично." : "Перевір схожі записи. Ту саму витрату можна пов’язати зі списанням на цьому рахунку.").foregroundStyle(.orange)
                     if !captureMasked {
-                        ForEach(reviewCandidates) { candidate in
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(candidate.note.isEmpty ? candidate.category : candidate.note).font(.subheadline.weight(.medium))
-                                Text(candidate.date.formatted(FinamiDateText.dayTime) + " · " + candidate.sourceLabel).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
+                        ForEach(reviewCandidates) { candidate in matchRow(candidate) }
+                    } else if !reviewCandidates.isEmpty {
+                        Text("Приховано деталі схожих списань. Щоб зіставити покупку, відкрий суми в налаштуваннях приватності.").font(.caption)
                     }
                     Toggle("Це інша, окрема покупка", isOn: Binding(get: { separate }, set: { value in
                         accepted = value ? similar : []
@@ -190,6 +200,16 @@ struct CaptureReview: View {
                 .toolbar{ToolbarItem(placement:.cancellationAction){Button("Закрити"){dismiss()}.disabled(saving)}}
                 .interactiveDismissDisabled(saving)
                 .onAppear(perform: prepare).onChange(of: kind) { value in category = hint?.kind == value ? hint?.category ?? "" : ""; receiptTreatment = .pending }.onChange(of: category) { value in if kind == .receipt { receiptTreatment = FinamiReceiptTreatment.suggestion(value) } }.onChange(of: accountID) { _ in clearAccepted() }
+                .confirmationDialog("Пов’язати з наявною витратою?", isPresented: Binding(
+                    get: { matchToConfirm != nil }, set: { if !$0 { matchToConfirm = nil } }
+                ), titleVisibility: .visible, presenting: matchToConfirm) { saved in
+                    Button("Пов’язати без нового списання") {
+                        finish(FinamiCaptureAnswer(event: selectedEvent, operation: nil, matched: saved))
+                    }
+                    Button("Скасувати", role: .cancel) {}
+                } message: { saved in
+                    Text(saved.date.formatted(FinamiDateText.dayTime) + " · " + saved.sourceLabel + ". Подія зникне з Вхідних. Баланс залишиться тим самим.")
+                }
                 .confirmationDialog("Зберегти платіж?",isPresented:$confirm){Button("Зберегти", action: save)}
                 .confirmationDialog("Відхилити без запису?",isPresented:$discard){Button("Відхилити",role:.destructive){finish(FinamiCaptureAnswer(event:event,operation:nil))}}
         }

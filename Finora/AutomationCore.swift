@@ -36,7 +36,7 @@ struct CapturedPayment: Codable, Identifiable, Equatable, Sendable {
     // The unresolved Wallet card key. Set only while the event is being reviewed, never written to the queue.
     var walletKey: String? = nil
     // Which rules marked this event. Events queued by an older build decode as nil and always need a person.
-    static let currentRules = 108
+    static let currentRules = 109
     var rules: Int? = CapturedPayment.currentRules
     // The balance reported by the bank is in the old currency, so it cannot follow the event into another one.
     mutating func changeCurrency(to code: String) {
@@ -238,6 +238,13 @@ func finamiWalletAmount(_ raw: String) -> (minor: Int64?, currency: String?) {
     if token.contains(where: { $0.isWhitespace || $0 == "'" || $0 == "’" }) {
         // Only genuine three-digit grouping; "1 2" must not become 12.
         guard captureHas(#"^\d{1,3}(?:[ '’]\d{3})+(?:[.,]\d{1,2})?$"#, in: token) else { return (nil, currencies.first) }
+    }
+    // The Wallet field must describe exact cents. Accept padded zeros, never round a purchase.
+    if let separator = token.lastIndex(where: { $0 == "," || $0 == "." }) {
+        let fraction = token[token.index(after: separator)...]
+        if fraction.count > 3 && fraction.dropFirst(2).contains(where: { $0 != "0" }) {
+            return (nil, currencies.first)
+        }
     }
     guard !signed, let minor = finamiAmountMinor(token), minor > 0 else { return (nil, currencies.first) }
     return (minor, currencies.first)
@@ -546,7 +553,7 @@ func captureRememberMessage(_ event: CapturedPayment, handled: [String]) -> [Str
 func capturePossibleDuplicate(_ e: CapturedPayment, otherAccount: String, otherCurrency: String, otherAmount: Int64, otherIncoming: Bool, otherDate: Date, otherSource: String?, isBank: Bool) -> Bool {
     guard e.currency == otherCurrency else {return false}
     // Delayed delivery from a different source or posted bank statement gets a wider review window.
-    let window: TimeInterval = isBank || (otherSource != nil && otherSource != e.source) ? 36*3600 : 600
+    let window: TimeInterval = isBank || otherSource != e.source ? 36 * 3600 : 600
     return captureSimilar(account:e.account,amount:e.minor,incoming:e.incoming,date:e.date,otherAccount:otherAccount,otherAmount:otherAmount,otherIncoming:otherIncoming,otherDate:otherDate,window:window)
 }
 func captureSimilar(account: String, amount: Int64, incoming: Bool, date: Date, otherAccount: String, otherAmount: Int64, otherIncoming: Bool, otherDate: Date, window: TimeInterval = 600) -> Bool {

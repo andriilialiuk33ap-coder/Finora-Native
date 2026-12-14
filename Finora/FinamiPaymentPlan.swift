@@ -3,6 +3,16 @@ import Foundation
 // Unpaid payments, their confirmation and its undo. Everything uses one copy of the database and never Store, so a
 // command checks it with the newest data.
 
+// Move by local calendar days so a clock change does not shift the reminder by an hour.
+func finamiRenewedReminder(_ reminder: Date, from payment: Date, to next: Date, calendar: Calendar = .current) -> Date {
+    if next == payment { return reminder }
+    if let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: payment), to: calendar.startOfDay(for: next)).day,
+       let shifted = calendar.date(byAdding: .day, value: days, to: reminder) {
+        return shifted
+    }
+    return next.addingTimeInterval(reminder.timeIntervalSince(payment))
+}
+
 struct FinamiPayment: Identifiable {
     var id:String; var name:String; var kind:String; var date:Date; var amount:Int64; var currency:String; var remaining:Int64?; var subscription:Bool; var recurringAmount:Int64? = nil
     var confirmedSchedule: [FinamiScheduleRow]? = nil
@@ -190,7 +200,7 @@ func finamiConfirmPayment(_ request: FinamiPaymentRequest, in d: inout Database)
     if let next {
         for reminder in previous {
             var copy = reminder
-            copy.date = next.addingTimeInterval(reminder.date.timeIntervalSince(payment.date))
+            copy.date = finamiRenewedReminder(reminder.date, from: payment.date, to: next)
             if copy.date > Date() || next == payment.date { renewed.append(copy) }
         }
         d.reminders = (d.reminders ?? []) + renewed

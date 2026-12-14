@@ -15,7 +15,30 @@ struct Obligations: View {
   @State private var remove: Obligation?
   @State private var archiveExpanded = false
   @State private var purge: Obligation?
-  private func visibleMoney(_ amount: Int64) -> String { masked ? "••••" : s.visibleMoney(amount) }
+  private func visibleMoney(_ amount: Int64, for id: String) -> String {
+    masked || s.paymentMasked(id) ? "••••" : s.visibleMoney(amount)
+  }
+  private func archiveActions(_ o: Obligation) -> some View {
+    Group {
+      Button("Відновити") { s.perform(.restoreInstallment(o)) }.buttonStyle(.borderless).frame(minHeight: 44)
+      Button("Видалити назавжди", role: .destructive) { purge = o }.buttonStyle(.borderless).frame(minHeight: 44)
+    }
+  }
+  private func agreementTitle(_ o: Obligation) -> some View {
+    let remaining = visibleMoney(o.remaining, for: o.id)
+    return ViewThatFits(in: .horizontal) {
+      HStack {
+        if kind == .installment { FinamiBrandTile(name: o.name, icon: "creditcard.fill", tint: .indigo, side: 30, paymentStyle: true) }
+        Text(o.name).bold().fixedSize(horizontal: true, vertical: false)
+        Spacer(minLength: 8)
+        Text(remaining).monospacedDigit().fixedSize(horizontal: true, vertical: false)
+      }
+      VStack(alignment: .leading, spacing: 4) {
+        Text(o.name).bold().fixedSize(horizontal: false, vertical: true)
+        Text(remaining).monospacedDigit().fixedSize(horizontal: false, vertical: true)
+      }
+    }
+  }
   private func moveToArchive(_ o: Obligation) {
     s.perform(.removeObligation(o.id, FinamiEditConflictGuard(saved: o)))
   }
@@ -31,7 +54,9 @@ struct Obligations: View {
         }
       }
       Section("Загальний залишок") {
-        Text(visibleMoney(s.db.obligations.filter { $0.kind == kind }.reduce(0) { $0 + $1.remaining }))
+        let contracts = s.db.obligations.filter { $0.kind == kind }
+        let hideTotal = masked || contracts.contains { s.paymentMasked($0.id) }
+        Text(hideTotal ? "••••" : s.visibleMoney(contracts.reduce(0) { $0 + $1.remaining }))
           .font(.title.bold())
       }
       ForEach(s.db.obligations.filter { $0.kind == kind }) { o in
@@ -42,17 +67,12 @@ struct Obligations: View {
           else { edit = .saved(o) }
         } label: {
           VStack(alignment: .leading, spacing: 8) {
-            HStack {
-              if kind == .installment { FinamiBrandTile(name: o.name, icon: "creditcard.fill", tint: .indigo, side: 30, paymentStyle: true) }
-              Text(o.name).bold()
-              Spacer()
-              Text(visibleMoney(o.remaining))
-            }
+            agreementTitle(o)
             if !collapsed {
-              if kind == .installment { FinamiInstallmentDesign(obligation: o) }
-              else if !s.privateAmounts && !masked { ProgressView(value: finamiSafeProgressFraction(paid: o.paid, target: o.target, masked: false)) }
+              if kind == .installment { FinamiInstallmentDesign(obligation: o).environment(\.finamiMask, masked || s.paymentMasked(o.id)) }
+              else if !s.paymentMasked(o.id) && !masked { ProgressView(value: finamiSafeProgressFraction(paid: o.paid, target: o.target, masked: false)) }
               Text(
-                "\(visibleMoney(o.paid)) із \(visibleMoney(o.target)) · \(o.due.formatted(FinamiDateText.day))"
+                "\(visibleMoney(o.paid, for: o.id)) із \(visibleMoney(o.target, for: o.id)) · \(o.due.formatted(FinamiDateText.day))"
               ).font(.caption).foregroundStyle(.secondary)
             }
           }
@@ -71,11 +91,10 @@ struct Obligations: View {
           DisclosureGroup("Архів розстрочок · \(archived.count)", isExpanded: $archiveExpanded) {
             ForEach(archived) { o in
               VStack(alignment: .leading, spacing: 6) {
-                Text(o.name).font(.headline); Text(visibleMoney(o.remaining)).font(.caption).foregroundStyle(.secondary)
-                HStack {
-                    Button("Відновити") { s.perform(.restoreInstallment(o)) }.buttonStyle(.borderless)
-                    Spacer()
-                    Button("Видалити назавжди", role: .destructive) { purge = o }.buttonStyle(.borderless)
+                Text(o.name).font(.headline); Text(visibleMoney(o.remaining, for: o.id)).font(.caption).foregroundStyle(.secondary)
+                ViewThatFits(in: .horizontal) {
+                  HStack(spacing: 20) { archiveActions(o) }.fixedSize(horizontal: true, vertical: false)
+                  VStack(alignment: .leading, spacing: 0) { archiveActions(o) }
                 }
                 Text("Проведені операції та історія оплат залишаться.").font(.caption).foregroundStyle(.secondary)
               }
@@ -84,28 +103,30 @@ struct Obligations: View {
           }
         }
       }
-    }.modifier(FinamiOriginalListSurface()).confirmationDialog("Прибрати розстрочку з активного плану?", isPresented: Binding(get: { remove != nil }, set: { if !$0 { remove = nil } }), titleVisibility: .visible) {
-      Button("Видалити в архів", role: .destructive) { if let o = remove { moveToArchive(o) }; remove = nil }
+    }.modifier(FinamiOriginalListSurface()).confirmationDialog("Прибрати розстрочку з активного плану?", isPresented: Binding(get: { remove != nil }, set: { if !$0 { remove = nil } }), titleVisibility: .visible, presenting: remove) { o in
+      Button("Видалити в архів", role: .destructive) { moveToArchive(o); remove = nil }
       Button("Скасувати", role: .cancel) { remove = nil }
-    } message: { Text("Банківські операції та історія сплати залишаться. Майбутні платежі й нагадування буде прибрано. Розстрочку можна відновити з архіву.") }
-    .alert("Видалити запис з архіву назавжди?", isPresented: Binding(get: { purge != nil }, set: { if !$0 { purge = nil } })) {
+    } message: { _ in Text("Банківські операції та історія сплати залишаться. Майбутні платежі й нагадування буде прибрано. Розстрочку можна відновити з архіву.") }
+    .alert("Видалити запис з архіву назавжди?", isPresented: Binding(get: { purge != nil }, set: { if !$0 { purge = nil } }), presenting: purge) { record in
         Button("Видалити назавжди", role: .destructive) {
-            if let record = purge { s.perform(.purgeInstallment(record), forceSnapshot: true) }
+            s.perform(.purgeInstallment(record), forceSnapshot: true)
             purge = nil
         }
         Button("Скасувати", role: .cancel) { purge = nil }
-    } message: { Text("Буде видалено архівний договір і можливість його відновлення. Проведені операції, історія оплат та баланси не змінюються. Скасувати оплату через видалений графік більше не можна.") }
+    } message: { _ in Text("Буде видалено архівний договір і можливість його відновлення. Проведені операції, історія оплат та баланси не змінюються. Скасувати оплату через видалений графік більше не можна.") }
     .finamiPage().navigationTitle(kind == .recurring ? "Регулярні платежі" : kind.title).toolbar {
       Button {
         edit = .new(Obligation(kind: kind))
       } label: {
         Image(systemName: "plus")
       }
-    }.sheet(item: $edit) { ObligationEditor($0) }
+    }.sheet(item: $edit) { ObligationEditor($0).environment(\.finamiMask, masked) }
       .sheet(item: $paymentDetails) { FinamiPaymentDetails(payment: $0).environment(\.finamiMask, masked) }
   }
 }
 struct ObligationEditor: View {
+  @Environment(\.finamiMask) private var masked
+  private var hideContract: Bool { masked || s.paymentMasked(o.id) }
   @EnvironmentObject var s: Store
   @Environment(\.dismiss) var dismiss
   @State var o: Obligation
@@ -191,8 +212,8 @@ struct ObligationEditor: View {
       if removed { dismiss() }
     }
   }
-  private func undoPayment() {
-    guard !saving, let id = undoRecord else { return }
+  private func undoPayment(_ id: String) {
+    guard !saving else { return }
     undoRecord = nil
     saving = s.perform(.undoPayment(id)) { undone in
       saving = false
@@ -204,14 +225,14 @@ struct ObligationEditor: View {
       FinamiForm {
       if let rows = o.confirmedSchedule {
         Section("Підтверджений залишок графіка") {
-          ForEach(rows) { row in LabeledContent(row.date.formatted(FinamiDateText.day), value: s.visibleMoney(row.amount)) }
+          ForEach(rows) { row in LabeledContent(row.date.formatted(FinamiDateText.day), value: hideContract ? "••••" : s.visibleMoney(row.amount)) }
           Text("Для зміни фінансових параметрів спочатку вимкни графік або імпортуй оновлений договір. Історія списань не змінюється.").font(.caption)
           Button("Вимкнути підтверджений графік", role: .destructive) { o.confirmedSchedule = nil }
         }
       }
       if let rows = o.importedSchedule, !rows.isEmpty {
         Section("Графік з банківського скриншота") {
-          ForEach(rows) { row in LabeledContent(row.date.formatted(FinamiDateText.day), value: s.visibleMoney(row.amount)) }
+          ForEach(rows) { row in LabeledContent(row.date.formatted(FinamiDateText.day), value: hideContract ? "••••" : s.visibleMoney(row.amount)) }
           Text("Довідкові дані імпорту; можуть застаріти після зміни договору.").font(.caption)
           Button("Видалити довідковий графік", role: .destructive) { o.importedSchedule = nil }
         }
@@ -237,7 +258,7 @@ struct ObligationEditor: View {
           }
         }
         if !(s.db.paidRecords ?? []).filter({$0.paymentID == o.id}).isEmpty {
-          Section("Історія оплат") { ForEach((s.db.paidRecords ?? []).filter{$0.paymentID==o.id}.sorted{$0.paidDate>$1.paidDate}) { record in VStack(alignment:.leading) { LabeledContent(record.paidDate.formatted(FinamiDateText.day) + " · " + (record.accountID.map{s.accountName($0)} ?? "Без списання"),value:s.visibleMoney(record.amount,record.currency)); if s.canUndoObligationPayment(record.id) { Button("Скасувати зв’язок оплати",role:.destructive) { undoRecord=record.id }.font(.caption) } } } }
+          Section("Історія оплат") { ForEach((s.db.paidRecords ?? []).filter{$0.paymentID==o.id}.sorted{$0.paidDate>$1.paidDate}) { record in VStack(alignment:.leading) { LabeledContent(record.paidDate.formatted(FinamiDateText.day) + " · " + (record.accountID.map{s.accountName($0)} ?? "Без списання"),value:s.paidRecordAmount(record, masked: hideContract)); if s.canUndoObligationPayment(record.id) { Button("Скасувати зв’язок оплати",role:.destructive) { undoRecord=record.id }.font(.caption) } } } }
         }
         if o.kind == .installment, s.db.obligations.contains(where: { $0.id == o.id }) {
           Section("Оплата") { Text("Для часткової або дострокової оплати відкрий розстрочку та натисни «Сплатив з картки / рахунку».").font(.caption) }
@@ -263,7 +284,7 @@ struct ObligationEditor: View {
         }
       }
       .finamiEditor(draft, saving: saving) { dismiss() }
-      .confirmationDialog("Скасувати лише зв’язок? Банківська операція залишиться в обліку.",isPresented:Binding(get:{undoRecord != nil},set:{if !$0 {undoRecord=nil}})) { Button("Відновити графік",role:.destructive,action:undoPayment) }
+      .confirmationDialog("Скасувати лише зв’язок? Банківська операція залишиться в обліку.",isPresented:Binding(get:{undoRecord != nil},set:{if !$0 {undoRecord=nil}}),presenting:undoRecord) { id in Button("Відновити графік",role:.destructive) { undoPayment(id) } }
       .confirmationDialog("Видалити запис?", isPresented: $confirm) {
         Button("Видалити", role: .destructive, action: remove)
       }

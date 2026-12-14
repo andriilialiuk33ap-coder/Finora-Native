@@ -72,13 +72,21 @@ struct SubscriptionEditor: View {
         guard !saving else { return }
         saving = s.perform(.removeSubscription(r.id, conflicts)) { removed in
             saving = false
-            if removed { dismiss() }
+            // The photo is kept on the device only; it goes with the subscription.
+            if removed { UserDefaults.standard.removeObject(forKey: finamiSubscriptionPhotoKey(r.id)); dismiss() }
         }
     }
     // The same rule as a payment confirmed from the calendar: one payment closes one period.
-    private func recordPayment() {
-        guard let n = cents(payment.isEmpty ? amount : payment), n > 0,
+    @State private var confirmAnotherPeriod = false
+    private func recordPayment(anotherPeriod: Bool = false) {
+        guard !saving, paidDate <= Date(), let n = cents(payment.isEmpty ? amount : payment), n > 0,
               let end = FinamiRecurrence.nextDue(after: r.next, adding: r.period.component, step: r.period.step, day: r.billingDay) else { return }
+        if !anotherPeriod && r.payments.contains(where: {
+            $0.amount == n && $0.currency == r.currency && Calendar.current.isDate($0.date, inSameDayAs: paidDate)
+        }) {
+            confirmAnotherPeriod = true
+            return
+        }
         r.billingDay = FinamiRecurrence.dayToKeep(r.billingDay, for: r.next)
         r.payments.append(.init(date: paidDate, amount: n, currency: r.currency, through: end))
         r.next = end
@@ -88,6 +96,7 @@ struct SubscriptionEditor: View {
         NavigationStack {
             FinamiForm {
                 TextField("Назва сервісу",text:$r.name)
+                FinamiSubscriptionPhotoRow(id: r.id, name: r.name)
                 FinamiField("Тариф", text: $amount, keyboard: .decimalPad)
                 FinamiStringSelection(title: "Валюта", identifier: "qa.subscription.currency", options: [FinamiSelectionOption(id: "UAH", title: "Гривня · UAH", icon: "hryvniasign.circle"), FinamiSelectionOption(id: "USD", title: "Долар · USD", icon: "dollarsign.circle")], selection: $r.currency)
                 FinamiOperationSelection(title: "Період", identifier: "qa.subscription.period", groups: [FinamiSelectionGroup(id: "periods", title: "", options: SubscriptionPeriod.allCases.map { FinamiSelectionOption(id: $0, title: $0.rawValue, icon: "calendar") })], selection: $r.period)
@@ -105,8 +114,9 @@ struct SubscriptionEditor: View {
                     }
                 }
                 Section("Історія оплат") {
-                    ForEach(r.payments.sorted{$0.date > $1.date}) { p in VStack(alignment:.leading){Text(masked || s.paymentMasked(r.id) ? "••••" : s.visibleMoney(p.amount,p.currency)).bold();Text("Сплачено: \(p.date.formatted(FinamiDateText.day)) · До: \(p.through.formatted(FinamiDateText.day))").font(.caption)} }
-                    DatePicker("Дата фактичної оплати",selection:$paidDate,displayedComponents:.date)
+                    let hiddenDates = Set((s.db.paidRecords ?? []).filter { $0.paymentID == r.id && s.paidRecordMasked($0) }.map(\.paidDate))
+                    ForEach(r.payments.sorted{$0.date > $1.date}) { p in VStack(alignment:.leading){Text(masked || s.paymentMasked(r.id) || hiddenDates.contains(p.date) ? "••••" : s.visibleMoney(p.amount,p.currency)).bold();Text("Сплачено: \(p.date.formatted(FinamiDateText.day)) · До: \(p.through.formatted(FinamiDateText.day))").font(.caption)} }
+                    DatePicker("Дата фактичної оплати",selection:$paidDate,in:...Date(),displayedComponents:.date)
                     FinamiField("Фактична сума (необов’язково)", text: $payment, keyboard: .decimalPad)
                     Button("Записати оплату") { recordPayment() }.disabled(!valid || (!payment.isEmpty && (cents(payment) ?? 0)<=0))
                     if overduePeriods == nil {
@@ -114,7 +124,7 @@ struct SubscriptionEditor: View {
                     } else if let count = overduePeriods, count > 0 {
                         Text("Прострочено періодів: \(count). Кожна оплата закриває один період. Якщо за пропущені періоди ти не платив, зміни дату наступної оплати.").font(.caption).foregroundStyle(.orange).accessibilityIdentifier("qa.subscription.overdue")
                     }
-                    Text("Історія підписки не додає витрати в рахунок автоматично, щоб не подвоїти банківську операцію.").font(.caption)
+                    Text("Натисни «Зберегти», щоб оновити історію підписки й дату. Баланс рахунку не зміниться. Щоб прив’язати списання, відкрий деталі платежу.").font(.caption)
                 }
                 if s.db.subscriptions?.contains(where:{$0.id == r.id}) == true {
                     NavigationLink("Додати нагадування") { ReminderEditor(.new(.init(title:r.name,date:r.next,linkedID:r.id))) }
@@ -124,6 +134,10 @@ struct SubscriptionEditor: View {
                 ToolbarItem(placement:.confirmationAction){Button("Зберегти", action: save).disabled(!valid || saving)}
             }
             .finamiEditor(draft, saving: saving) { dismiss() }
+            .confirmationDialog("Така сума вже є за цей день. Закрити ще один період?", isPresented: $confirmAnotherPeriod, titleVisibility: .visible) {
+                Button("Так, це інша оплата") { recordPayment(anotherPeriod: true) }
+                Button("Скасувати", role: .cancel) {}
+            }
             .confirmationDialog("Видалити підписку?",isPresented:$confirm){Button("Видалити",role:.destructive,action:remove)}
         }
     }

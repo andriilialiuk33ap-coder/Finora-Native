@@ -60,6 +60,77 @@ var ambiguous = bankFirst.staged; var duplicate = ambiguous.operations[0]; dupli
 check(FinamiCaptureBatch.possibleBankMatch(missing, in: ambiguous) == nil, "two possible bank records never choose one")
 check(batch([bank], bankFirst.staged).finished.count == 1, "same event cannot be posted again")
 var disabled = db; disabled.capturePreferences = .init(); check(batch([bank,valid], disabled).staged.operations.isEmpty, "auto settings remain opt-in")
+
+// One physical purchase may be reported by a person, Wallet and the bank, in any order.
+check(finamiAmountMinor("1,234,567") == 123456700 && wallet("1.234").amountMissing == true, "grouping and ambiguous decimals stay distinct")
+check(wallet("25.0099").amountMissing == true, "never round fractional cents to a debit")
+check(bankRedact("TEST 1111 2222 3333 4444") == "TEST [картка]", "grouped PAN is redacted")
+check(bankRedact("1111-2222-3333-4444-555") == "[картка]", "long grouped PAN is redacted")
+let single = batch([valid, valid])
+check(single.accepted.count == 1 && single.pending.isEmpty && single.staged.operations.count == 1, "one queue id is handled once per scan")
+var oldRules = wallet("25.00"); oldRules.rules = CapturedPayment.currentRules - 1
+check(batch([oldRules]).pending.count == 1, "older queued events still need review")
+let manual = Operation(id: "test-manual", kind: .expense, amount: 2500, date: valid.date.addingTimeInterval(-900), note: "Other label", account: a.id)
+var beforeWallet = db; beforeWallet.operations = [manual]
+let delayed = batch([valid], beforeWallet)
+check(delayed.staged.operations == [manual] && delayed.pending.count == 1, "manual before delayed Wallet is reviewed")
+let link = FinamiCaptureAnswer(event: valid, operation: nil, matched: manual)
+var linked = beforeWallet
+try link.apply(to: &linked)
+check(linked.operations.count == 1 && linked.operations[0].amount == manual.amount && linked.operations[0].id == manual.id && linked.operations[0].matchedCaptureSources?[valid.id] == "Apple Pay", "link without inserting or changing money")
+check(batch([valid], linked).finished.count == 1, "linked event is not requeued")
+let encodedLinked = try JSONEncoder().encode(linked.operations)
+let decodedLinked = try JSONDecoder().decode([Operation].self, from: encodedLinked)
+check(decodedLinked == linked.operations, "linked sources survive reopening")
+func refusesLink(_ input: Database) -> Bool {
+    var copy = input
+    do { try link.apply(to: &copy); return false }
+    catch { return copy.operations == input.operations && copy.captureHandled == input.captureHandled }
+}
+var changed = beforeWallet; changed.operations[0].note = "Edited"
+check(refusesLink(changed) && refusesLink(linked) && refusesLink(db), "changed, replayed and removed records are protected")
+var anotherCard = valid; anotherCard.account = b.id
+check(!FinamiCaptureAnswer.canMatch(anotherCard, to: manual) && batch([anotherCard], beforeWallet).accepted.count == 1, "same sum on another card stays independent")
+var afterWallet = single.staged
+let collision = FinamiCommand.saveManualExpense(manual, currency: "UAH", learn: false, separate: [])
+var stopped = false
+do { try collision.apply(to: &afterWallet) } catch { stopped = true }
+check(stopped && afterWallet.operations.count == 1, "Wallet before a manual purchase requires review at commit")
+let acceptedExpense = FinamiSimilarRecord(afterWallet.operations[0])
+let separately = FinamiCommand.saveManualExpense(manual, currency: "UAH", learn: false, separate: [acceptedExpense])
+var stale = afterWallet; stale.operations[0].note = "Different merchant"
+do { try separately.apply(to: &stale); preconditionFailure("stale approval") } catch {}
+try separately.apply(to: &afterWallet)
+check(afterWallet.operations.count == 2, "an explicitly different purchase remains allowed")
+var replay = wallet("25.00"); replay.date = valid.date.addingTimeInterval(3600)
+check(batch([replay], single.staged).pending.count == 1, "same seller delayed replay waits for review")
+var clock = Calendar(identifier: .gregorian)
+clock.timeZone = TimeZone(identifier: "America/New_York")!
+func local(_ month: Int, _ day: Int, _ hour: Int) -> Date {
+    clock.date(from: DateComponents(year: 2026, month: month, day: day, hour: hour))!
+}
+check(finamiRenewedReminder(local(3, 7, 9), from: local(3, 8, 12), to: local(4, 8, 12), calendar: clock) == local(4, 7, 9), "keep local reminder hour across spring clock change")
+check(finamiRenewedReminder(local(10, 31, 9), from: local(11, 1, 12), to: local(12, 1, 12), calendar: clock) == local(11, 30, 9), "keep local reminder hour across autumn clock change")
+let monthlyPlan = SubscriptionRecord(id: "test-plan", name: "Plan", amount: 2500, next: local(3, 8, 12))
+var subscriptionDB = db
+subscriptionDB.subscriptions = [monthlyPlan]
+subscriptionDB.reminders = [PersonalReminder(title: "Plan", date: monthlyPlan.next, linkedID: monthlyPlan.id), PersonalReminder(title: "Unrelated", date: monthlyPlan.next)]
+var nextPlan = monthlyPlan
+nextPlan.next = local(4, 8, 12)
+nextPlan.payments.append(SubscriptionPayment(date: monthlyPlan.next, amount: 2500, currency: "UAH", through: nextPlan.next))
+let manualHistory = FinamiCommand.saveSubscription(nextPlan, FinamiEditConflictGuard(saved: monthlyPlan))
+try manualHistory.apply(to: &subscriptionDB)
+check(subscriptionDB.operations.isEmpty && subscriptionDB.subscriptions == [nextPlan], "manual history never creates a debit")
+let movedNotice = finamiRenewedReminder(monthlyPlan.next, from: monthlyPlan.next, to: nextPlan.next)
+check(subscriptionDB.reminders?[0].date == movedNotice && subscriptionDB.reminders?[1].date == monthlyPlan.next, "only linked subscription reminder moves")
+do { try manualHistory.apply(to: &subscriptionDB); preconditionFailure("stale plan replay") } catch {}
+check(subscriptionDB.subscriptions?[0].payments.count == 1, "stale save cannot advance two periods")
+var bankAfterWallet = single.staged
+let bankNotice = FinamiCaptureBatch.routed(bank, in: bankAfterWallet, accounts: FinamiCaptureBatch.accounts(bankAfterWallet))
+let pair = FinamiCaptureAnswer(event: bankNotice, operation: nil, matched: bankAfterWallet.operations[0])
+try pair.apply(to: &bankAfterWallet)
+check(bankAfterWallet.operations.count == 1 && bankAfterWallet.operations[0].matchedCaptureSources?[bank.id] == "Bank message", "bank notice linked to Wallet without another debit")
+check(batch([valid, bank], bankAfterWallet).finished.count == 2, "both sources remain handled after reopening")
 SWIFT
 swiftc -swift-version 5 "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiScanCore.swift Finora/AutomationCore.swift Finora/FinamiDatabaseSafety.swift Finora/FinamiRecurrence.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiPaymentCore.swift Finora/FinamiBalanceCore.swift Finora/FinamiNextCore.swift Finora/FinamiCaptureLearning.swift Finora/FinamiEditConflict.swift Finora/FinamiSimilarRecord.swift Finora/FinamiCategoryRule.swift Finora/FinamiCaptureCore.swift Finora/FinamiPaymentPlan.swift Finora/FinamiCommands.swift "$tmp/main.swift" -o "$tmp/commands"
 "$tmp/commands"

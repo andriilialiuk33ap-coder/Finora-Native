@@ -206,14 +206,21 @@ struct FinamiReconciliation: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(account.name).font(.headline)
                             Text(observation.date.formatted(FinamiDateText.dayTime)).font(.caption)
-                            LabeledContent("Доступно за даними банку", value: account.hideAmounts == true ? "••••" : s.visibleMoney(observation.available, account.code))
-                            let result = finamiReconcile(account: account, operations: s.historyForAccount(account.id), observedAt: observation.date, reported: observation.available)
-                            LabeledContent("Finami на час сповіщення", value: account.hideAmounts == true ? "••••" : s.visibleMoney(result.computedAtObservation, account.code))
-                            LabeledContent("Різниця на ту дату", value: account.hideAmounts == true ? "••••" : s.visibleMoney(result.difference, account.code))
-                            if result.laterOperations > 0 { Text("Після сповіщення: \(result.laterOperations) нових операцій. Вони не включені в історичну звірку.").font(.caption).foregroundStyle(.secondary) }
-                            if result.possibleUnclassified > 0 { Text("Неуточнені операції до цієї дати: \(result.possibleUnclassified)").font(.caption) }
-                            // With hidden amounts the links are always shown, so they do not reveal whether the balances differ.
-                            if s.accountMasked(account.id) || result.difference != 0 {
+                            let masked = s.accountMasked(account.id)
+                            let result = masked ? nil : finamiReconcile(account: account, operations: s.historyForAccount(account.id), observedAt: observation.date, reported: observation.available)
+                            LabeledContent("Доступно за даними банку", value: masked ? "••••" : s.visibleMoney(observation.available, account.code))
+                            LabeledContent("Finami на час сповіщення", value: result.map { s.visibleMoney($0.computedAtObservation, account.code) } ?? "••••")
+                            LabeledContent("Різниця на ту дату", value: result.map { s.visibleMoney($0.difference, account.code) } ?? "••••")
+                            if let result {
+                                if result.difference == 0 {
+                                    Label("Залишки збігаються", systemImage: "checkmark.circle").foregroundStyle(.green)
+                                } else {
+                                    Label(result.difference > 0 ? "У банку більше, ніж у Finami" : "У банку менше, ніж у Finami", systemImage: "exclamationmark.circle").foregroundStyle(.orange)
+                                }
+                                if result.laterOperations > 0 { Text("Після сповіщення: \(result.laterOperations) нових операцій. Вони не включені в історичну звірку.").font(.caption).foregroundStyle(.secondary) }
+                                if result.possibleUnclassified > 0 { Text("Неуточнені операції до цієї дати: \(result.possibleUnclassified)").font(.caption) }
+                            }
+                            if masked || result?.difference != 0 {
                                 NavigationLink("Перевірити банківську виписку") { BankCenter() }
                                 NavigationLink("Переглянути неуточнені операції") { FinamiImportHub() }
                             }
@@ -221,7 +228,7 @@ struct FinamiReconciliation: View {
                         }.padding(.vertical, 4)
                     }
                 }
-                if (s.db.balanceObservations ?? [:]).isEmpty { Text("Ще немає підтверджених повідомлень із доступним залишком.").foregroundStyle(.secondary) }
+                if !s.db.accounts.contains(where: { s.db.balanceObservations?[$0.id]?.currency == $0.code }) { Text("Ще немає підтверджених повідомлень із доступним залишком.").foregroundStyle(.secondary) }
             }
         }.finamiPage().navigationTitle("Звірка залишків")
     }

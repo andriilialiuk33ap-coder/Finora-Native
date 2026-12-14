@@ -96,6 +96,9 @@ struct FinamiStudioHome: View {
     @State private var payment: FinamiPayment?
     /// The block whose settings were opened from its long-press menu.
     @State private var blockSettings: DashboardKind?
+    /// 2026-12-10 (approved mock-up): «Змінити головну» — a minus on every block hides it, a plus brings it back.
+    /// Transient: it ends with «Готово» or when the page goes away.
+    @State private var editing = false
     private var accent: Color { finamiResolvedAccent(s.db.preferences ?? .init()) }
     private var privateTotals: Bool { s.privacyPolicy.masksAggregates }
     private var charts: Bool { s.db.preferences?.noCharts == false }
@@ -110,9 +113,13 @@ struct FinamiStudioHome: View {
     /// The sizes this home draws for a block; a block with one look offers none.
     private func sizes(_ kind: DashboardKind) -> [DashboardSize] {
         switch kind {
-        case .ownFunds, .cashflow, .accounts, .obligations, .recent, .reminders: return DashboardSize.allCases
+        // 2026-12-10 (owner's request): «Власні кошти» has no one-line «Компактний» look, which repeated the sum of «Рахунки»;
+        // a stored «Компактний» shows «Середній». The block is switched off in «Блоки головної» or with «Прибрати з головної».
+        case .ownFunds: return [.medium, .large]
+        case .cashflow, .accounts, .obligations, .recent, .reminders: return DashboardSize.allCases
         case .budget: return neobank ? [] : DashboardSize.allCases // B shows the budget as a column of the facts card.
         case .attention: return [.small, .medium]
+        case .subscriptions, .categories: return [.medium, .large] // 2026-12-10: three rows, or more
         default: return []
         }
     }
@@ -130,14 +137,90 @@ struct FinamiStudioHome: View {
                 ForEach(choices, id: \.self) { Text($0.rawValue).tag($0) }
             }
         }
+        if kind == .ownFunds {
+            Picker("Головне число", selection: Binding(get: { storedHeroFigure }, set: { s.setHomeHeroFigure($0) })) {
+                ForEach(FinamiHeroFigure.allCases) { Text($0.title).tag($0) }
+            }
+        }
         Button { blockSettings = kind } label: { Label("Налаштувати блок", systemImage: "slider.horizontal.3") }
         Button(role: .destructive) { s.updateDashboardBlock(kind) { $0.enabled = false } } label: { Label("Прибрати з головної", systemImage: "eye.slash") }
     }
     /// One block of the page: shown while it is switched on and not collapsed, with its long-press menu.
     @ViewBuilder private func block<Content: View>(_ kind: DashboardKind, when shown: Bool = true, @ViewBuilder _ content: () -> Content) -> some View {
         if shown && active(kind) {
-            VStack(alignment: .leading, spacing: compact ? 8 : 16, content: content)
-                .contextMenu { blockMenu(kind) }
+            if editing {
+                // In «Змінити головну» the block is a preview: its links do nothing and the minus hides it.
+                VStack(alignment: .leading, spacing: compact ? 8 : 16, content: content)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+                    .overlay(alignment: .topLeading) { hideButton(kind) }
+            } else {
+                VStack(alignment: .leading, spacing: compact ? 8 : 16, content: content)
+                    .contextMenu { blockMenu(kind) }
+            }
+        }
+    }
+    private func hideButton(_ kind: DashboardKind) -> some View {
+        Button { hide(kind) } label: {
+            Image(systemName: "minus.circle.fill").font(.title2).symbolRenderingMode(.palette).foregroundStyle(Color.white, Color.red)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain).offset(x: -14, y: -14)
+            .accessibilityLabel("Сховати: " + title(kind)).accessibilityIdentifier("qa.studio.edit.hide." + kind.rawValue)
+    }
+    private func title(_ kind: DashboardKind) -> String { kind == .ownFunds ? "Власні кошти сьогодні" : kind.title }
+    private func hide(_ kind: DashboardKind) {
+        guard let item = items.first(where: { $0.kind == kind }) else { return }
+        s.setDashboardBlock(item.id, shown: false, clearCollapsed: false)
+    }
+    /// The blocks this page can show but does not: switched off, collapsed, or «Без головного числа». Retired ones never.
+    private var hiddenBlocks: [DashboardItem] {
+        DashboardItem.merged(s.db.dashboard).filter { item in
+            !DashboardItem.retiredOnStudio.contains(item.kind)
+                && (!item.enabled || collapsed.contains(item.id) || (item.kind == .ownFunds && focusAccount == nil && storedHeroFigure == .hidden))
+        }
+    }
+    private func show(_ item: DashboardItem) {
+        if item.kind == .ownFunds && storedHeroFigure == .hidden { s.setHomeHeroFigure(.ownFunds) }
+        if !item.enabled || collapsed.contains(item.id) { s.setDashboardBlock(item.id, shown: true, clearCollapsed: true) }
+    }
+    /// The bottom of «Змінити головну»: the hidden blocks with a plus, the other blocks with a minus, then order and settings.
+    private func editPanel(_ p: FinamiHomePalette) -> some View {
+        let others = otherItems.filter { $0.kind != .reminders }
+        let hiddenList = hiddenBlocks
+        return VStack(alignment: .leading, spacing: compact ? 8 : 16) {
+            if !others.isEmpty {
+                FinamiStudioCard(palette: p) {
+                    heading("Інші блоки", p)
+                    ForEach(others) { item in
+                        HStack(spacing: 10) {
+                            Button { s.setDashboardBlock(item.id, shown: false, clearCollapsed: false) } label: {
+                                Image(systemName: "minus.circle.fill").font(.title3).symbolRenderingMode(.palette).foregroundStyle(Color.white, Color.red).frame(width: 44, height: 44)
+                            }.buttonStyle(.plain).accessibilityLabel("Сховати: " + title(item.kind)).accessibilityIdentifier("qa.studio.edit.hide." + item.id)
+                            Label(title(item.kind), systemImage: item.kind.icon).font(.subheadline)
+                            Spacer(minLength: 0)
+                        }.frame(minHeight: 44)
+                    }
+                }
+            }
+            FinamiStudioCard(palette: p) {
+                heading("Приховані", p)
+                if hiddenList.isEmpty { Text("Усі блоки на головній").font(.subheadline).foregroundStyle(p.muted) }
+                ForEach(hiddenList) { item in
+                    Button { show(item) } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "plus.circle.fill").font(.title3).symbolRenderingMode(.palette).foregroundStyle(Color.white, Color.green).frame(width: 44, height: 44)
+                            Label(title(item.kind), systemImage: item.kind.icon).font(.subheadline)
+                            Spacer(minLength: 0)
+                        }.frame(minHeight: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityLabel("Показати: " + title(item.kind)).accessibilityIdentifier("qa.studio.edit.show." + item.id)
+                }
+            }
+            FinamiStudioCard(palette: p) {
+                NavigationLink { FinamiOrderEditor(target: .dashboard, closeButton: false) } label: { Label("Порядок блоків", systemImage: "arrow.up.arrow.down").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading) }
+                    .accessibilityIdentifier("qa.studio.edit.order")
+                Divider()
+                NavigationLink { DashboardSettings() } label: { Label("Розміри й налаштування блоків", systemImage: "slider.horizontal.3").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading) }
+                    .accessibilityIdentifier("qa.studio.edit.settings")
+            }.buttonStyle(.plain)
         }
     }
     /// «Компактний»: one line with the name and the main figure.
@@ -184,13 +267,15 @@ struct FinamiStudioHome: View {
         guard let month, let interval = Calendar.current.dateInterval(of: .month, for: today) else { return 0 }
         return s.historyForAccount(item.id).filter { $0.date >= interval.start && $0.date < month.tomorrow }.count
     }
-    private var customKinds: Set<DashboardKind> { [.ownFunds, .cashflow, .forecast, .budget, .accounts, .recent, .obligations, .review, .reminders, .attention] }
+    private var customKinds: Set<DashboardKind> { [.ownFunds, .cashflow, .forecast, .budget, .accounts, .recent, .obligations, .review, .reminders, .attention, .subscriptions, .categories] }
     private func customizesPayment(_ item: DashboardItem) -> Bool {
         item.kind == .obligations && (item.showPaymentNames != nil || item.showPaymentDate != nil || item.showPaymentTotal != nil || item.showPaymentImage != nil || item.showPaymentRemaining != nil || s.db.preferences?.designUpcomingFields != nil || s.db.preferences?.designUpcomingCount != nil)
     }
     private var otherItems: [DashboardItem] {
-        // Retain all other enabled blocks, including collapsed blocks and user-specified options.
-        items.filter { !customKinds.contains($0.kind) || collapsed.contains($0.id) || customizesPayment($0) }
+        // The other enabled blocks and user-specified payment options.
+        // 2026-12-10 (owner's request): a collapsed block is hidden here instead of drawn as a row,
+        // and the blocks retired from the Studio homes are left out.
+        DashboardItem.studioOthers(items, collapsed: collapsed, drawnByStudio: customKinds, customized: customizesPayment)
     }
     private var positive: Color { finamiPaletteColor(scheme == .dark ? 0x8DE6AC : 0x176B40) }
     private var columns: [GridItem] { Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: typeSize.isAccessibilitySize ? 1 : 2) }
@@ -239,11 +324,15 @@ struct FinamiStudioHome: View {
             // The style name is no longer printed on the page; the identifier stays for the UI tests.
             .accessibilityElement(children: .contain).accessibilityIdentifier("qa.studio.blueprint." + design.rawValue)
             Spacer(minLength: 4)
-            // Both interfaces add from the round button in the middle of the bottom menu, so «Рахунки» takes this place.
-            Button { shell.selectTab(2) } label: { headerButton("wallet.pass", p) }
-                .buttonStyle(.plain).accessibilityLabel("Рахунки").accessibilityIdentifier("qa.studio.accounts.open")
-            FinamiHideAmountsButton()
-            FinamiSignatureMenu()
+            if editing {
+                Button("Готово") { editing = false }.font(.headline).frame(minWidth: 44, minHeight: 44).accessibilityIdentifier("qa.studio.edit.done")
+            } else {
+                // Both interfaces add from the round button in the middle of the bottom menu, so «Рахунки» takes this place.
+                Button { shell.selectTab(2) } label: { headerButton("wallet.pass", p) }
+                    .buttonStyle(.plain).accessibilityLabel("Рахунки").accessibilityIdentifier("qa.studio.accounts.open")
+                FinamiHideAmountsButton()
+                FinamiSignatureMenu(editHome: { editing = true })
+            }
         }.padding(.horizontal, 16).padding(.top, neobank ? 4 : 2).frame(minHeight: neobank ? 52 : 64).foregroundStyle(p.ink)
     }
     /// 9: «Власні кошти» sums account balances, so a hidden subscription no longer hides it (masksBalanceTotals).
@@ -290,31 +379,55 @@ struct FinamiStudioHome: View {
         if let item = focusAccount { return s.plannedText(s.plannedAfterToday(item, now: today), masked: hidden(.ownFunds) || s.accountMasked(item.id) || item.hideAmounts == true, code: item.code) }
         return s.plannedText(s.plannedOwnTotal(now: today), masked: ownTotalHidden)
     }
-    private var heroTitle: String { focusAccount.map { accountHero($0).title } ?? (neobank ? "Власні кошти" : "Власні кошти сьогодні") }
-    private var heroValue: String { focusAccount.map { accountHero($0).value } ?? capitalValue }
+    /// 2026-12-10 (owner's request): the main figure can show something else or nothing. A chosen account keeps its own figure.
+    private var storedHeroFigure: FinamiHeroFigure { FinamiHeroFigure.stored(s.db.preferences?.homeHeroFigure) }
+    private var heroFigure: FinamiHeroFigure { focusAccount == nil ? storedHeroFigure : .ownFunds }
+    private var heroTitle: String {
+        if let item = focusAccount { return accountHero(item).title }
+        switch heroFigure {
+        case .ownFunds: return neobank ? "Власні кошти" : "Власні кошти сьогодні"
+        case .monthExpense: return "Витрати · " + finamiMonthName(today)
+        default: return heroFigure.title
+        }
+    }
+    private var heroValue: String {
+        if let item = focusAccount { return accountHero(item).value }
+        switch heroFigure {
+        case .monthExpense:
+            let flow = homeFlow()
+            return flow.masked ? "••••" : finamiExactMoney(flow.expense)
+        case .budgetToday:
+            if hidden(.budget) { return "••••" }
+            return s.dailyLimit(today).map { finamiExactMoney($0.left) } ?? "Бюджет не задано"
+        case .ownFunds, .forecast, .hidden: return capitalValue
+        }
+    }
+    /// The forecast is worked out in the background, so it has its own loader; it follows the forecast block's privacy.
+    @ViewBuilder private func forecastHeroValue() -> some View {
+        if hidden(.forecast) { moneyText("••••", font: heroFont).accessibilityIdentifier("qa.home.total") }
+        else if let month {
+            FinamiTimelineLoader(month: month) { timeline in
+                let plan = timeline.updating ? nil : timeline.plan
+                let text = plan.flatMap { $0.isComplete ? finamiShortMoney($0.closing) : nil } ?? "—"
+                moneyText(text, font: heroFont).accessibilityIdentifier("qa.home.total")
+            }
+        } else { moneyText("—", font: heroFont) }
+    }
     /// «Великий» adds the month line (days, forecast, bar) under the figure; «Середній» shows the figure alone.
     private func heroContents(_ p: FinamiHomePalette, quiet: Color) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(heroTitle).font(.subheadline.weight(neobank ? .regular : .medium)).foregroundStyle(quiet)
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-            moneyText(heroValue, font: heroFont).accessibilityIdentifier("qa.home.total")
-            if let planned = plannedLine {
+            if heroFigure == .forecast { forecastHeroValue() }
+            else { moneyText(heroValue, font: heroFont).accessibilityIdentifier("qa.home.total") }
+            if heroFigure == .ownFunds, let planned = plannedLine {
                 Text(planned).font(.footnote).monospacedDigit().foregroundStyle(quiet).accessibilityIdentifier("qa.home.planned")
             }
             if size(.ownFunds) == .large { monthLine(p, quiet: quiet).padding(.top, 4) }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
     @ViewBuilder private func capital(_ p: FinamiHomePalette) -> some View {
-        block(.ownFunds) {
-            if size(.ownFunds) == .small {
-                FinamiStudioCard(palette: p) {
-                    HStack(spacing: 8) {
-                        Text(heroTitle).font(.subheadline).foregroundStyle(p.muted).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-                        Spacer(minLength: 6)
-                        moneyText(heroValue, font: .headline).accessibilityIdentifier("qa.home.total")
-                    }.frame(minHeight: 32)
-                }
-            } else {
+        block(.ownFunds, when: heroFigure != .hidden) {
             switch design {
             case .studioOrbit:
                 // Нічний: the number on the page itself.
@@ -338,13 +451,14 @@ struct FinamiStudioHome: View {
                 // A: one card, the way Wallet and Health show their main figure.
                 FinamiStudioCard(palette: p) { heroContents(p, quiet: p.muted).padding(4) }
             }
-            }
         }
     }
     // A missing/disabled block is not permission to expose its balance. Offer the existing editor instead.
     // The page no longer prints the interface and style name (it is on the «Дизайн» page). Only missing blocks are offered here.
+    /// 2026-12-10 (owner's request): a block removed on purpose is not nagged about; the offer shows only when the page
+    /// has none of its main blocks left.
     @ViewBuilder private func introduction(_ p: FinamiHomePalette) -> some View {
-        if !active(.ownFunds) || !active(.cashflow) || (design == .studioPulse && !active(.budget)) || (design == .studioOrbit && !active(.forecast)) {
+        if ![DashboardKind.ownFunds, .cashflow, .accounts, .obligations, .recent].contains(where: active) {
             VStack(alignment: .leading, spacing: 4) {
                 NavigationLink { DashboardSettings() } label: {
                     Label("Налаштувати показники", systemImage: "slider.horizontal.3").font(.subheadline).foregroundStyle(accent).frame(minHeight: 44)
@@ -377,23 +491,8 @@ struct FinamiStudioHome: View {
             }.buttonStyle(.plain)
         }
     }
-    private func ivoryLink(_ title: String, icon: String) -> some View {
-        HStack(spacing: 9) {
-            Image(systemName: icon).font(.subheadline).foregroundStyle(accent).frame(width: 24)
-            Text(title).font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 4)
-            Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
-        }.frame(minHeight: 44).contentShape(Rectangle())
-    }
-    private func ivoryLinks(_ p: FinamiHomePalette) -> some View {
-        FinamiStudioCard(palette: p) {
-            Button { shell.selectTab(2) } label: { ivoryLink("Рахунки", icon: "wallet.pass") }
-            Divider()
-            Button { shell.selectTab(1) } label: { ivoryLink("Операції", icon: "list.bullet.rectangle") }
-            Divider()
-            NavigationLink { FinamiCommitmentsView() } label: { ivoryLink("Майбутні платежі", icon: "calendar") }
-        }.buttonStyle(.plain)
-    }
+    // 2026-12-10 (owner): the «Рахунки · Операції · Майбутні платежі» card of «Класичний» was removed; the same
+    // places are in the bottom menu, the «Рахунки» button at the top and «Майбутні платежі».
     /// The change of this month against the same days of the previous one. nil when either side is unknown,
     /// and also when the comparison does not count the same operations as the tiles, so a tile never shows a percentage of another sum.
     private func monthTotals(account: String?) -> (current: FinamiReportTotals, previous: FinamiReportTotals)? {
@@ -462,8 +561,23 @@ struct FinamiStudioHome: View {
         block(.budget) {
             if size(.budget) == .small {
                 NavigationLink { Budgets() } label: {
-                    compactRow("Доступно сьогодні", hidden(.budget) ? "••••" : s.dailyLimit(today).map { finamiExactMoney($0.left) } ?? "—", icon: "target", p, chevron: true)
+                    compactRow("Доступно сьогодні", hidden(.budget) ? "••••" : s.dailyLimit(today).map { finamiExactMoney($0.left) } ?? "задати бюджет", icon: "target", p, chevron: true)
                 }.buttonStyle(.plain)
+            } else if !hidden(.budget) && s.dailyLimit(today) == nil {
+                // 2026-12-10 (approved mock-up): no budget yet is an invitation, not an empty card.
+                NavigationLink { Budgets() } label: {
+                    FinamiStudioCard(palette: p) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "target").font(.body.weight(.medium)).foregroundStyle(accent).frame(width: 28).accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Задати бюджет").font(.subheadline.weight(.semibold))
+                                Text("і бачити, скільки можна витратити сьогодні").font(.caption).foregroundStyle(p.muted).fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(p.muted).accessibilityHidden(true)
+                        }.frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                }.buttonStyle(.plain).accessibilityIdentifier("qa.studio.budget.set")
             } else {
             FinamiStudioCard(palette: p, filled: design == .studioPulse) {
                 NavigationLink { Budgets() } label: { HStack { Text("Доступно сьогодні за бюджетом").font(.subheadline.weight(.semibold)); Spacer(minLength: 4); Image(systemName: "chevron.right").font(.caption) }.frame(minHeight: 44).contentShape(Rectangle()) }.buttonStyle(.plain)
@@ -552,7 +666,7 @@ struct FinamiStudioHome: View {
                 ForEach(rows) { row in
                     Button { edit = .saved(row) } label: {
                         VStack(alignment: .leading, spacing: telemetryRows ? 2 : 0) {
-                            FinamiConceptJournalRow(operation: row, design: design, pro: false).environment(\.finamiMask, hidden(.recent)).frame(minHeight: 48).contentShape(Rectangle())
+                            FinamiConceptJournalRow(operation: row, design: design, pro: false, studio: true).environment(\.finamiMask, hidden(.recent)).frame(minHeight: 48).contentShape(Rectangle())
                             if telemetryRows && !hidden(.recent) && !s.operationAmountsMasked(row) {
                                 Text("\(s.accountName(row.account)) · \(row.date.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA"))))")
                                     .font(.caption2).foregroundStyle(p.muted).fixedSize(horizontal: false, vertical: true)
@@ -590,6 +704,79 @@ struct FinamiStudioHome: View {
             }
         }
     }
+    // MARK: 2026-12-10 · approved mock-up: subscriptions and categories drawn by the Studio home itself.
+    /// Subscriptions with their logo (or a letter tile), «через N днів» and the monthly sum when it can be shown honestly.
+    @ViewBuilder private func subscriptionsBlock(_ p: FinamiHomePalette) -> some View {
+        block(.subscriptions) {
+            let all = s.upcomingPayments.filter(\.subscription)
+            let item = items.first { $0.kind == .subscriptions }
+            let rows = Array(all.prefix(max(1, min(20, item?.categoryCount ?? (size(.subscriptions) == .large ? 6 : 3)))))
+            let blockHidden = hidden(.subscriptions)
+            // A hidden subscription or another currency leaves the sum out, so no price follows from it.
+            let monthly = blockHidden ? nil : SubscriptionRecord.monthlyUAH(s.db.subscriptions ?? [], hidden: Set(s.db.preferences?.designHiddenSubscriptions ?? []))
+            FinamiStudioCard(palette: p) {
+                HStack(spacing: 6) {
+                    heading("Підписки", p)
+                    if let monthly, monthly > 0 { Text(finamiShortMoney(monthly) + " на місяць").font(.caption).foregroundStyle(p.muted).lineLimit(1).minimumScaleFactor(0.8) }
+                    Spacer(minLength: 4)
+                    NavigationLink("Усі") { SubscriptionsView() }.font(.subheadline).frame(minHeight: 44).accessibilityIdentifier("qa.studio.subscriptions.all")
+                }
+                if all.isEmpty { Text("Немає активних підписок").foregroundStyle(p.muted) }
+                ForEach(rows) { row in
+                    let hide = blockHidden || s.paymentMasked(row.id)
+                    Button { payment = row } label: {
+                        HStack(spacing: 10) {
+                            FinamiSubscriptionTile(id: row.id, name: row.name, tint: accent, side: 34)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(row.name).font(.subheadline.weight(.medium)).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                                // As on the approved mock-up: «через 6 днів · 16 груд.».
+                                Text(finamiDaysUntilText(row.date, now: today) + " · " + row.date.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA")))).font(.caption).foregroundStyle(row.overdue ? Color.orange : p.muted)
+                            }
+                            Spacer(minLength: 6)
+                            moneyText(hide ? "••••" : s.visibleMoney(row.amount, row.currency), font: .subheadline.weight(.semibold))
+                        }.frame(minHeight: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityIdentifier("qa.studio.subscription." + row.id)
+                    if row.id != rows.last?.id { Divider() }
+                }
+            }
+        }
+    }
+    /// The largest expense categories of the month, with the share and a bar against the largest one.
+    @ViewBuilder private func categoriesBlock(_ p: FinamiHomePalette) -> some View {
+        block(.categories) {
+            let item = items.first { $0.kind == .categories }
+            let blockHidden = hidden(.categories)
+            // Even the order of the categories would reveal something about hidden amounts.
+            let groups = blockHidden ? [] : FinamiDashboardMetrics(operations: actual).categories.filter { item?.categorySelection?.contains($0.key) ?? true }
+            let visible = Array(groups.prefix(max(1, min(30, item?.categoryCount ?? (size(.categories) == .large ? 6 : 3)))))
+            let total = groups.reduce(Int64(0)) { $0 &+ max(0, $1.value) }
+            let largest = max(Int64(1), visible.first?.value ?? 1)
+            FinamiStudioCard(palette: p) {
+                HStack {
+                    heading("Категорії витрат", p); Spacer()
+                    NavigationLink("Звіт") { if s.privateAmounts { FinamiPrivacyNotice() } else { Reports() } }.font(.subheadline).frame(minHeight: 44)
+                }
+                if blockHidden { Text(finamiHiddenCategoriesText).font(.caption).foregroundStyle(p.muted) }
+                else if visible.isEmpty { Text("Немає витрат цього місяця").foregroundStyle(p.muted) }
+                ForEach(visible.indices, id: \.self) { index in
+                    let entry = visible[index]
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 8) {
+                            Text(entry.key).font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                            Spacer(minLength: 6)
+                            moneyText(finamiShortMoney(entry.value), font: .subheadline.weight(.semibold))
+                            if total > 0 {
+                                Text((Double(max(0, entry.value)) / Double(total)).formatted(.percent.precision(.fractionLength(0)))).font(.caption).monospacedDigit().foregroundStyle(p.muted)
+                            }
+                        }
+                        if charts {
+                            ProgressView(value: min(1, max(0, Double(entry.value) / Double(largest)))).tint(FinamiDesignCategoryChart.categoryColor(at: index)).accessibilityHidden(true)
+                        }
+                    }.padding(.vertical, 2).accessibilityElement(children: .combine)
+                }
+            }
+        }
+    }
     private func queueLabel(_ title: String, icon: String, count: Int, masked: Bool, _ p: FinamiHomePalette) -> some View {
         HStack(spacing: 10) {
             Image(systemName: icon).font(.body.weight(.medium)).foregroundStyle(accent).frame(width: 28).accessibilityHidden(true)
@@ -603,8 +790,8 @@ struct FinamiStudioHome: View {
     @ViewBuilder private func attention(_ p: FinamiHomePalette) -> some View {
         block(.attention) {
             if size(.attention) == .small {
-                NavigationLink { FinamiReportReviewList(ids: [], account: nil, maskAmounts: hidden(.review), inboxOnly: true) } label: {
-                    compactRow("Потребує уваги", hidden(.review) ? "••••" : String(s.attentionCount), icon: "exclamationmark.circle", p, chevron: true)
+                NavigationLink { FinamiReportReviewList(ids: [], account: nil, maskAmounts: hidden(.attention) || hidden(.review), inboxOnly: true) } label: {
+                    compactRow("Потребує уваги", hidden(.attention) || hidden(.review) ? "••••" : String(s.attentionCount), icon: "exclamationmark.circle", p, chevron: true)
                 }.buttonStyle(.plain).accessibilityIdentifier("qa.studio.queue.compact")
             } else { actionQueue(p) }
         }
@@ -614,16 +801,16 @@ struct FinamiStudioHome: View {
         return FinamiStudioCard(palette: p) {
             heading(activeParadigm == .studioProTelemetry ? "Фінансовий центр" : "Потребує уваги", p)
             NavigationLink {
-                FinamiReportReviewList(ids: [], account: nil, maskAmounts: hidden(.review), inboxOnly: true)
-            } label: { queueLabel("Вхідні операції", icon: "tray.and.arrow.down", count: summary.pendingCaptureCount, masked: hidden(.review), p) }
+                FinamiReportReviewList(ids: [], account: nil, maskAmounts: hidden(.attention) || hidden(.review), inboxOnly: true)
+            } label: { queueLabel("Вхідні операції", icon: "tray.and.arrow.down", count: summary.pendingCaptureCount, masked: hidden(.attention) || hidden(.review), p) }
                 .accessibilityIdentifier("qa.studio.queue.inbox")
             Divider()
             NavigationLink { FinamiCommitmentsView() } label: {
-                queueLabel("Майбутні платежі", icon: "calendar.badge.clock", count: summary.upcomingPaymentsCount, masked: hidden(.obligations), p)
+                queueLabel("Майбутні платежі", icon: "calendar.badge.clock", count: summary.upcomingPaymentsCount, masked: hidden(.attention) || hidden(.obligations), p)
             }.accessibilityIdentifier("qa.studio.queue.payments")
             Divider()
             NavigationLink { ReminderList() } label: {
-                queueLabel("Нагадування", icon: "bell", count: summary.activeRemindersCount, masked: hidden(.reminders), p)
+                queueLabel("Нагадування", icon: "bell", count: summary.activeRemindersCount, masked: hidden(.attention) || hidden(.reminders), p)
             }.accessibilityIdentifier("qa.studio.queue.reminders")
         }.buttonStyle(.plain)
     }
@@ -632,7 +819,7 @@ struct FinamiStudioHome: View {
     @ViewBuilder private func quick(_ p: FinamiHomePalette) -> some View { EmptyView() }
     // MARK: B «Необанк»: balance, actions, short facts, the feed by day.
     @ViewBuilder private func neoHome(_ p: FinamiHomePalette) -> some View {
-        capital(p); quick(p); accounts(p); monthFlow(p); neoFacts(p); payments(p); neoFeed(p)
+        capital(p); quick(p); accounts(p); monthFlow(p); neoFacts(p); payments(p); subscriptionsBlock(p); neoFeed(p); categoriesBlock(p)
     }
     /// One column of the facts card: a caption, a value and an optional note.
     private func factColumn(_ title: String, _ value: String, _ note: String?, _ p: FinamiHomePalette) -> some View {
@@ -733,7 +920,7 @@ struct FinamiStudioHome: View {
                 FinamiStudioCard(palette: p) {
                     ForEach(group.rows) { row in
                         Button { edit = .saved(row) } label: {
-                            FinamiConceptJournalRow(operation: row, design: design, pro: false).environment(\.finamiMask, hidden(.recent)).frame(minHeight: 48).contentShape(Rectangle())
+                            FinamiConceptJournalRow(operation: row, design: design, pro: false, studio: true).environment(\.finamiMask, hidden(.recent)).frame(minHeight: 48).contentShape(Rectangle())
                         }.buttonStyle(.plain)
                         if row.id != group.rows.last?.id { Divider() }
                     }
@@ -748,13 +935,13 @@ struct FinamiStudioHome: View {
         switch design {
         case .ivoryLedger: // A · Класичний
             // The forecast now lives in the hero line under the total, and the month tiles follow the hero.
-            capital(p); monthFlow(p); quick(p); payments(p); accounts(p); recent(p); budget(p); ivoryLinks(p)
+            capital(p); monthFlow(p); quick(p); payments(p); subscriptionsBlock(p); accounts(p); recent(p); budget(p); categoriesBlock(p)
         case .nordicSlate: // A · Синій: the card stack right after the shortcuts
-            capital(p); monthFlow(p); quick(p); accounts(p); payments(p); recent(p); budget(p)
+            capital(p); monthFlow(p); quick(p); accounts(p); payments(p); subscriptionsBlock(p); recent(p); budget(p); categoriesBlock(p)
         case .metroGlass: // A · Скло: the card stack above the figure
-            accounts(p); capital(p); monthFlow(p); quick(p); payments(p); recent(p); budget(p)
+            accounts(p); capital(p); monthFlow(p); quick(p); payments(p); subscriptionsBlock(p); recent(p); budget(p); categoriesBlock(p)
         case .inkBalance: // A · Монохром: the journal comes first
-            capital(p); monthFlow(p); recent(p); payments(p); accounts(p); quick(p); budget(p)
+            capital(p); monthFlow(p); recent(p); payments(p); subscriptionsBlock(p); accounts(p); quick(p); budget(p); categoriesBlock(p)
         // B «Необанк»: one structure in four colours, so a change of style never moves the blocks.
         case .studioOrbit: neoHome(p) // B · Нічний
         case .studioPulse: neoHome(p) // B · Корал
@@ -778,7 +965,8 @@ struct FinamiStudioHome: View {
             return (reminder, date)
         }.sorted { $0.1 == $1.1 ? $0.0.id < $1.0.id : $0.1 < $1.1 }
     }
-    /// The reminders card stays on the page while its block is off, to add a reminder; only the block has sizes and a menu.
+    /// 2026-12-10 (owner's request): a switched-off block is gone from the page, the reminders card included.
+    /// Reminders stay reachable from «Потребує уваги» and «Ще».
     /// 1D: «Компактний» is the count and the next time, «Середній» three reminders as before, «Великий» five.
     /// R2 (2026-12-09): active reminders without a notification on this iPhone, as the last check found. Only a link; nothing is set here.
     @ViewBuilder private func missingNotifications(_ p: FinamiHomePalette) -> some View {
@@ -805,27 +993,48 @@ struct FinamiStudioHome: View {
                     }.buttonStyle(.plain).accessibilityIdentifier("qa.studio.reminders.compact")
                 } else { reminderAccess(p, limit: size(.reminders) == .large ? 5 : 3) }
             }
-        } else { reminderAccess(p, limit: 3) }
+        }
+    }
+    /// What a reminder is for, by its link: a subscription, an installment or another payment; otherwise a bell.
+    private func reminderIcon(_ reminder: PersonalReminder) -> String {
+        guard let id = reminder.linkedID else { return "bell" }
+        if (s.db.subscriptions ?? []).contains(where: { $0.id == id }) { return "repeat" }
+        if let item = s.db.obligations.first(where: { $0.id == id }) { return item.kind == .installment ? "calendar.badge.clock" : "list.bullet.rectangle" }
+        return "bell"
     }
     private func reminderAccess(_ p: FinamiHomePalette, limit: Int) -> some View {
         let upcoming = upcomingReminders
+        // 2026-12-10 (approved mock-up): «+» and «Усі» in the title row, an icon by what the reminder is for,
+        // «через N днів» on the right and the nearest one highlighted.
+        let shown = Array(upcoming.prefix(max(0, limit)))
         return FinamiStudioCard(palette: p) {
-            HStack {
-                NavigationLink { ReminderList() } label: { Label("Нагадування", systemImage: "bell").font(.headline) }.frame(minHeight: 44).accessibilityIdentifier("qa.studio.reminders.open")
+            HStack(spacing: 6) {
+                NavigationLink { ReminderList() } label: { heading("Нагадування", p) }.frame(minHeight: 44).accessibilityIdentifier("qa.studio.reminders.open")
                 Spacer()
-                NavigationLink { ReminderEditor(.new(PersonalReminder(date: Date().addingTimeInterval(3600)))) } label: { Image(systemName: "plus.circle.fill").font(.title2).frame(width: 44, height: 44) }.accessibilityLabel("Додати нагадування").accessibilityIdentifier("qa.studio.reminders.add")
+                NavigationLink { ReminderEditor(.new(PersonalReminder(date: Date().addingTimeInterval(3600)))) } label: { Image(systemName: "plus").font(.body.weight(.semibold)).frame(width: 44, height: 44) }.accessibilityLabel("Додати нагадування").accessibilityIdentifier("qa.studio.reminders.add")
+                NavigationLink("Усі") { ReminderList() }.font(.subheadline).frame(minHeight: 44)
             }.buttonStyle(.plain)
             missingNotifications(p)
-            if active(.reminders) && upcoming.isEmpty { Text("Немає майбутніх нагадувань").font(.caption).foregroundStyle(p.muted) }
-            ForEach(active(.reminders) ? Array(upcoming.prefix(max(0, limit)).map { $0.0 }) : []) { reminder in
+            if upcoming.isEmpty { Text("Немає майбутніх нагадувань").font(.caption).foregroundStyle(p.muted) }
+            ForEach(shown.indices, id: \.self) { index in
+                let entry = shown[index]
+                let reminder = entry.0
+                let first = reminder.id == shown.first?.0.id
                 NavigationLink { ReminderEditor(.saved(reminder)) } label: {
-                    HStack { VStack(alignment: .leading, spacing: 4) {
-                        Text(reminder.hideDetails || s.privateAmounts ? "Нагадування" : reminder.title).font(.subheadline.weight(.medium))
-                        Text((s.reminderNextDates()[reminder.id] ?? reminder.date).formatted(FinamiDateText.dayTime)).font(.caption).foregroundStyle(p.muted)
-                    }; Spacer(); Image(systemName: "chevron.right").font(.caption) }.frame(minHeight: 44)
+                    HStack(spacing: 10) {
+                        Image(systemName: reminderIcon(reminder)).font(.subheadline.weight(.medium)).foregroundStyle(accent)
+                            .frame(width: 34, height: 34).background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous)).accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(reminder.hideDetails || s.privateAmounts ? "Нагадування" : reminder.title).font(.subheadline.weight(.medium)).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                            Text(entry.1.formatted(FinamiDateText.dayTime)).font(.caption).foregroundStyle(p.muted)
+                        }
+                        Spacer(minLength: 6)
+                        Text(finamiDaysUntilText(entry.1, now: today)).font(.caption.weight(first ? .semibold : .regular)).foregroundStyle(first ? accent : p.muted)
+                    }.frame(minHeight: 44).padding(.horizontal, first ? 6 : 0).padding(.vertical, first ? 2 : 0)
+                        .background(first ? accent.opacity(0.10) : Color.clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }
-            NavigationLink("Усі нагадування") { ReminderList() }.frame(minHeight: 44)
         }
     }
     var body: some View {
@@ -835,19 +1044,22 @@ struct FinamiStudioHome: View {
                     header(p)
                     ScrollView {
                         VStack(alignment: .leading, spacing: compact ? 8 : 16) {
-                            filterChips(p)
-                            introduction(p)
+                            if !editing { filterChips(p); introduction(p) }
                             layout(p)
                             // 2026-12-09: «Потребує уваги» is an ordinary block, switched on and off in «Блоки головної».
                             attention(p)
-                            if active(.review) { FinamiAttentionLink(color: accent) }
-                            if !otherItems.isEmpty { FinamiConceptDashboard(design: design, pro: false, date: today, items: otherItems.filter { $0.kind != .reminders }) }
+                            // 2026-12-10 (approved mock-up): the card already counts the inbox, so the separate
+                            // «Потребують уточнення» line shows only when that card is off.
+                            if !editing && active(.review) && !active(.attention) { FinamiAttentionLink(color: accent) }
+                            if editing { editPanel(p) }
+                            else if !otherItems.isEmpty { FinamiConceptDashboard(design: design, pro: false, date: today, items: otherItems.filter { $0.kind != .reminders }) }
                             reminders(p)
                         }.padding(.horizontal, 14).padding(.vertical, 8).padding(.bottom, 8)
                     }.accessibilityIdentifier("qa.studio.scroll")
                 }.foregroundStyle(p.ink).background(backdrop(p).ignoresSafeArea())
             }
         }.modifier(FinamiTodayModifier(today: $today))
+            .onDisappear { editing = false }
             .sheet(item: $edit) { OpEditor($0) }
             .sheet(item: $blockSettings) { kind in FinamiBlockSettings(id: kind.rawValue).finamiInSheet { blockSettings = nil } }
             .sheet(item: $payment) { FinamiPaymentDetails(payment: $0).environment(\.finamiMask, hidden(.obligations) || s.paymentMasked($0.id)) }
@@ -867,8 +1079,9 @@ struct FinamiStudioThumbnail: View {
             Text("48 520 ₴").font(.system(size: 22, weight: .bold)).monospacedDigit().minimumScaleFactor(0.5)
         }.padding(8).frame(maxWidth: .infinity, alignment: .leading).background(palette.surface, in: RoundedRectangle(cornerRadius: 8))
     }
+    /// 2026-12-10: rows with coloured category and logo tiles, as on the redesigned home.
     private var lines: some View {
-        VStack(spacing: 7) { ForEach(0..<3, id: \.self) { i in HStack(spacing: 5) { RoundedRectangle(cornerRadius: 3).fill(palette.fill(1).color).frame(width: 15, height: 15); Capsule().fill(palette.muted.opacity(0.50)).frame(width: CGFloat(32 + 4 * i), height: 4); Spacer(minLength: 0); Capsule().fill(palette.ink.opacity(0.7)).frame(width: 24, height: 4) } } }.padding(8).background(palette.surface, in: RoundedRectangle(cornerRadius: 8))
+        VStack(spacing: 7) { ForEach(0..<3, id: \.self) { i in HStack(spacing: 5) { RoundedRectangle(cornerRadius: 4).fill([Color.orange, .green, .purple][i].opacity(0.85)).frame(width: 15, height: 15); Capsule().fill(palette.muted.opacity(0.50)).frame(width: CGFloat(32 + 4 * i), height: 4); Spacer(minLength: 0); Capsule().fill(palette.ink.opacity(0.7)).frame(width: 24, height: 4) } } }.padding(8).background(palette.surface, in: RoundedRectangle(cornerRadius: 8))
     }
     private var tiles: some View {
         HStack(spacing: 4) { ForEach(0..<4, id: \.self) { i in

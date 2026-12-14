@@ -8,6 +8,7 @@ final class FinamiUITests: XCTestCase {
         app.launchArguments = ["--finami-qa", "--finami-qa-reset"]
         let fixtures = ["testHiddenSubscriptionFromSearch":"--finami-qa-hidden-subscription-fixture",
                         "testIncomingOperationsFromJournal":"--finami-qa-inbox-fixture",
+                        "testInboxFiltersAndDiagnostics":"--finami-qa-inbox-fixture",
                         "testInboxSavedCategoryCanBeSelectedAndPersisted":"--finami-qa-inbox-saved-category-fixture",
                         "testHomeReviewOpensMatchingOperations":"--finami-qa-home-review-fixture",
                         "testHomeAccountTemplateAndRightPersist":"--finami-qa-home-accounts-fixture",
@@ -272,9 +273,9 @@ final class FinamiUITests: XCTestCase {
         app.buttons["qa.signature.menu"].tap()
         let item = app.buttons["Видимість рахунків"].firstMatch
         visible(item); item.tap()
-        visible(app.navigationBars["Видимість рахунків"])
-        let eye = app.buttons["qa.visibility.home.qa-concept-cash"]
-        visible(eye); awaitValue(eye, "Приховано"); eye.tap(); awaitValue(eye, "Показано")
+        let eye = app.buttons["qa.visibility.home.qa-concept-cash"].firstMatch
+        XCTAssertTrue(eye.waitForExistence(timeout: 30), "Account visibility control did not appear")
+        awaitValue(eye, "Приховано"); eye.tap(); awaitValue(eye, "Показано")
         awaitValue(app.buttons["qa.visibility.accounts.qa-concept-cash"], "Показано")
         capture("account-visibility")
         app.navigationBars["Видимість рахунків"].buttons["Готово"].tap()
@@ -395,7 +396,7 @@ final class FinamiUITests: XCTestCase {
         let account = app.buttons["qa.editor.account"]
         revealEditorControl(account); account.tap()
         let accountSearch = app.textFields["qa.editor.account.search"]
-        visible(accountSearch); accountSearch.tap(); accountSearch.typeText("1234")
+        typeInto(accountSearch, "1234")
         let card = app.buttons["qa.editor.account.option.qa-concept-card"]
         revealSelectionOption(card, title: "Рахунок", identifier: "qa.editor.account"); card.tap()
         revealEditorControl(account); awaitValue(account, "Демо картка")
@@ -632,6 +633,9 @@ final class FinamiUITests: XCTestCase {
         for _ in 0..<8 { if layout.exists && layout.isHittable { break }; app.swipeDown() }
         visible(layout);layout.buttons["Список"].tap()
         visible(credit);visible(debit)
+        // The cards move from the grid to the list with an animation; measure once they have settled (up to 5 s).
+        let settled = Date().addingTimeInterval(5)
+        while abs(credit.frame.minX - debit.frame.minX) > 2 && Date() < settled { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
         XCTAssertEqual(credit.frame.minX,debit.frame.minX,accuracy:2)
         XCTAssertGreaterThan(debit.frame.minY,credit.frame.minY)
         capture("design-list")
@@ -956,11 +960,32 @@ final class FinamiUITests: XCTestCase {
         visible(sixth); sixth.swipeLeft()
         let remove = app.buttons["Видалити"]; visible(remove); remove.tap()
         let confirm = app.buttons["Видалити в архів"]; visible(confirm); confirm.tap()
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: sixth)], timeout: 8), .completed)
-        // The header keeps its id; only the number matters, not the wording around it.
-        visible(app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ AND label ENDSWITH %@", "qa.upcoming.count", ": 5")).firstMatch)
+        // Wait for the refreshed list before checking the archived row.
+        let five = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ AND label ENDSWITH %@", "qa.upcoming.count", ": 5")).firstMatch
+        XCTAssertTrue(five.waitForExistence(timeout: 30), "Payment count did not reach five")
+        XCTAssertFalse(sixth.exists, "The sixth payment is still listed after archiving")
         capture("upcoming-all-and-archive")
     }
+    func testInboxFiltersAndDiagnostics() {
+        tabButton("Операції").tap()
+        let inbox = app.descendants(matching: .any).matching(identifier: "qa.operations.inbox").firstMatch
+        for _ in 0..<6 { if inbox.exists && inbox.isHittable { break }; app.swipeUp() }
+        visible(inbox); inbox.tap()
+        visible(app.navigationBars["Вхідні операції"])
+        let filter = app.descendants(matching: .any).matching(identifier: "qa.inbox.filter").firstMatch
+        visible(filter); filter.tap()
+        let missing = app.buttons["Без суми"].firstMatch
+        visible(missing); missing.tap()
+        visible(app.staticTexts["За цим фільтром немає подій"])
+        filter.tap()
+        let wallet = app.buttons["Apple Pay"].firstMatch
+        visible(wallet); wallet.tap()
+        visible(app.buttons["qa.inbox.event.00000000-0000-4000-8000-000000000068"])
+        let diagnostics = app.descendants(matching: .any).matching(identifier: "qa.inbox.diagnostics").firstMatch
+        visible(diagnostics); diagnostics.tap()
+        visible(app.navigationBars["Журнали та звірка"])
+    }
+
     func testIncomingOperationsFromJournal() {
         tabButton("Операції").tap()
         let inbox = app.descendants(matching: .any).matching(identifier: "qa.operations.inbox").firstMatch

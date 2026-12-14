@@ -187,6 +187,8 @@ struct Operation: Codable, Identifiable, Equatable {
   var bankType: String? = nil
   var classificationReviewed: Bool? = nil
   var captureSource: String? = nil
+  // Only event identifiers and their sources, never the notification contents.
+  var matchedCaptureSources: [String: String]? = nil
   var scanFingerprint: String? = nil
   var scanImageID: String? = nil
   var tags: [String]? = nil

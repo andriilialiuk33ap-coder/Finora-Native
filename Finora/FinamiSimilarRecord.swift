@@ -17,6 +17,9 @@ struct FinamiSimilarRecord: Hashable {
         let bank: [String?] = [o.sourceBank, o.captureSource, o.bankKey, o.destinationBankKey, o.statementIBAN, o.creditContractSuffix, number(o.bankFee)]
         let parts = (o.groupedBankParts ?? []).sorted { $0.key < $1.key }
         var details: [String] = []
+        for (id, source) in (o.matchedCaptureSources ?? [:]).sorted(by: { $0.key < $1.key }) {
+            details += ["linked", id, source]
+        }
         var moments: [Date] = [o.date, o.bankPostingDate ?? .distantPast]
         // Every part has the same number of values, so values of two parts can never be mixed up.
         for part in parts {

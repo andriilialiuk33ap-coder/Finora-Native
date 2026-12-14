@@ -464,6 +464,44 @@ struct AutomationGuide: View {
 }
 
 // Diagnostic data is independent of the ledger. Invalid inputs cannot be replayed as money.
+struct FinamiInboxDiagnostics: View {
+    @EnvironmentObject private var s: Store
+    @AppStorage("finami.lastWalletAttempt") private var walletTime: Double = 0
+    @AppStorage("finami.lastWalletStatus") private var walletStatus = ""
+    @AppStorage("finami.lastNotificationAttempt") private var bankTime: Double = 0
+    @AppStorage("finami.lastNotificationStatus") private var bankStatus = ""
+
+    private func status(_ time: Double, label: String, auto: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(time > 0 ? Date(timeIntervalSince1970: time).formatted(FinamiDateText.dayTime) : "Ще немає даних про виклики").font(.subheadline.weight(.semibold))
+            if time > 0 { Text(label) }
+            Text(auto ? "Автозапис увімкнено для перевірених подій" : "Автозапис вимкнено").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    var body: some View {
+        FinamiList {
+            Section("Apple Pay · останній виклик") {
+                status(walletTime, label: FinamiWalletAttemptStatus.display(walletStatus), auto: s.db.capturePreferences?.walletAuto == true)
+                NavigationLink("Журнал викликів Apple Pay") { FinamiAttemptJournalView.wallet }
+                Text("Для кожної картки перевір код рахунку Finami, суму, продавця й валюту. Фіксована UAH підходить лише для сум у гривні.").font(.caption)
+            }
+            Section("Сповіщення банку · останній виклик") {
+                status(bankTime, label: FinamiNotificationStatus.display(bankStatus), auto: s.db.capturePreferences?.messageAuto == true)
+                NavigationLink("Журнал банківських сповіщень") { FinamiAttemptJournalView.notifications }
+                Text("У Командах передай заголовок і основний текст сповіщення. Вкажи назву банку для автоматичного вибору картки. Фільтр UAH пропускає повідомлення, у яких є лише грн або ₴.").font(.caption)
+            }
+            Section("Перевірка обліку") {
+                NavigationLink("Налаштування та тест розпізнавання") { AutomationCenter() }
+                NavigationLink("Перевірити схожі операції") { FinamiNextReviewView() }
+                NavigationLink("Звірити залишки з банком") { FinamiReconciliation() }
+                NavigationLink("Знайти регулярні платежі") { FinamiRecurringSuggestionsView() }
+                Text("Виклик команди не підтверджує списання в банку. Перевір збережені операції та Вхідні перед ручним додаванням.").font(.caption)
+            }
+        }.finamiPage().navigationTitle("Журнали та звірка")
+    }
+}
+
 private struct FinamiAttemptJournalView: View {
     struct Row: Identifiable {
         let id: UUID
@@ -477,12 +515,12 @@ private struct FinamiAttemptJournalView: View {
     @State private var rows: [Row] = []
     @State private var unavailable = false
     static var wallet: FinamiAttemptJournalView {
-        FinamiAttemptJournalView(title: "Журнал Apple Pay", note: "Лише час і статус виклику. Прийняті платежі можна перевірити у Вхідних операціях. Якщо оплати немає в журналі, Команди не запустили дію: перевір, чи ввімкнена автоматизація. Журнал не створює фінансових операцій.", load: {
+        FinamiAttemptJournalView(title: "Журнал Apple Pay", note: "Лише час і статус виклику. Прийняті платежі можна перевірити у Вхідних операціях. Якщо виклику немає, перевір картку та запуск автоматизації в Командах. Журнал не створює фінансових операцій.", load: {
             try FinamiWalletJournal.read(in: FinamiWalletJournal.folder()).map { Row(id: $0.id, date: $0.date, label: $0.status.label, accepted: $0.status.accepted) }
         })
     }
     static var notifications: FinamiAttemptJournalView {
-        FinamiAttemptJournalView(title: "Журнал сповіщень", note: "Лише час і статус, без тексту й сум. Якщо оплату пропущено, перевір знеособлений приклад у тесті розпізнавання. Якщо її немає в журналі, Команди не передали сповіщення.", load: {
+        FinamiAttemptJournalView(title: "Журнал сповіщень", note: "Лише час і статус, без тексту й сум. Якщо оплату пропущено, перевір знеособлений приклад у тесті розпізнавання. Якщо виклику немає, перевір фільтр і поля дії в Командах.", load: {
             try FinamiNotificationJournal.read(in: FinamiNotificationJournal.folder()).map { Row(id: $0.id, date: $0.date, label: $0.status.label, accepted: $0.status.accepted) }
         })
     }

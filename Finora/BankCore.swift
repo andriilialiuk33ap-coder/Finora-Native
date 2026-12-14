@@ -100,6 +100,7 @@ func bankMoneyCell(_ s: String) -> (Int64, String)? {
 func bankClean(_ s: String) -> String { s.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
 func bankRedact(_ s: String) -> String {
     bankClean(s).replacingOccurrences(of: #"(?i)\bUA\d{27}\b"#, with: "[IBAN]", options: .regularExpression)
+        .replacingOccurrences(of: #"(?<!\d)\d{4}(?:[ -]\d{4}){3}(?:[ -]\d{3})?(?!\d)"#, with: "[картка]", options: .regularExpression)
         .replacingOccurrences(of: #"\b\d{12,19}\b"#, with: "[рахунок]", options: .regularExpression)
 }
 func pumbRow(_ c: [String]) -> BankRow? {
