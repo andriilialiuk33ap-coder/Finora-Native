@@ -451,7 +451,7 @@ final class FinamiUITests: XCTestCase {
     }
     // Scrolling closes the number pad, so it never covers the next control.
     private func enter(_ text: String, in field: XCUIElement) {
-        revealCashControl(field); field.tap(); field.typeText(text)
+        revealCashControl(field); typeInto(field, text)
         app.swipeUp()
     }
     func testCashFlowIncomeAndSimulation() {
@@ -466,9 +466,9 @@ final class FinamiUITests: XCTestCase {
         revealCashControl(add); add.tap()
         visible(app.navigationBars["Очікуваний дохід"])
         let name = app.textFields["qa.cash.income.name"]
-        visible(name); name.tap(); name.typeText("QA Advance")
+        typeInto(name, "QA Advance")
         let amount = app.textFields["Сума після комісій, ₴"]
-        visible(amount); amount.tap(); amount.typeText("12000")
+        typeInto(amount, "12000")
         app.navigationBars["Очікуваний дохід"].buttons["Зберегти"].tap()
         let income = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "qa.cash.income", "QA Advance")).firstMatch
         visible(income); capture("cash-flow-income")
@@ -538,7 +538,7 @@ final class FinamiUITests: XCTestCase {
         let addReminder = app.buttons["qa.reminders.add"]
         visible(addReminder); addReminder.tap()
         let title = app.textFields["Назва"]
-        visible(title); title.tap(); title.typeText("QA")
+        typeInto(title, "QA")
         app.navigationBars["Нагадування"].buttons["Скасувати"].tap()
         let discard = app.buttons["Відхилити зміни"].firstMatch
         visible(discard); capture("reminder-unsaved-changes"); discard.tap()
@@ -633,8 +633,11 @@ final class FinamiUITests: XCTestCase {
         for _ in 0..<8 { if layout.exists && layout.isHittable { break }; app.swipeDown() }
         visible(layout);layout.buttons["Список"].tap()
         visible(credit);visible(debit)
-        // The cards move from the grid to the list with an animation; measure once they have settled (up to 5 s).
-        let settled = Date().addingTimeInterval(5)
+        // A slow machine can lose the tap; repeat it once, only if the segment is really not selected.
+        if !layout.buttons["Список"].isSelected { layout.buttons["Список"].tap() }
+        // The cards move from the grid to the list with an animation; measure once they have settled.
+        // One snapshot can take seconds on a busy runner, so the limit is generous; the check itself is the same.
+        let settled = Date().addingTimeInterval(30)
         while abs(credit.frame.minX - debit.frame.minX) > 2 && Date() < settled { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
         XCTAssertEqual(credit.frame.minX,debit.frame.minX,accuracy:2)
         XCTAssertGreaterThan(debit.frame.minY,credit.frame.minY)
@@ -1217,7 +1220,7 @@ final class FinamiUITests: XCTestCase {
         let link = app.descendants(matching:.any).matching(identifier:"qa.search.open").firstMatch
         visible(link); link.tap()
         let field = app.textFields["qa.search.field"]
-        visible(field); field.tap(); field.typeText("QA Private Subscription")
+        typeInto(field, "QA Private Subscription")
         let row = app.buttons["qa.search.payment.qa-private-subscription"]
         visible(row); row.tap()
         visible(app.navigationBars["Деталі платежу"])
@@ -1269,7 +1272,7 @@ final class FinamiUITests: XCTestCase {
         openCreditReconciliation()
         let used = app.textFields["Використано кредиту, UAH"]
         for _ in 0..<8 { if used.exists && used.isHittable { break }; app.swipeUp() }
-        visible(used); used.tap(); used.typeText("250")
+        typeInto(used, "250")
         let save = app.buttons["qa.reconcile.save"]
         for _ in 0..<10 { if save.exists && save.isHittable { break }; app.swipeUp() }
         visible(save); save.tap()

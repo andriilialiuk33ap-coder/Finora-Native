@@ -127,7 +127,7 @@ jobs:
           run_tests simulator-results/FinamiQA.xcresult simulator-results/ui-tests.log "${only[@]}"; status=$?
           # One more attempt only when the test runner itself did not start (a slow simulator) and no test has run.
           if [ "$status" -ne 0 ] \
-             && grep -qE 'failed to initialize for UI testing|Timed out waiting for AX loaded notification' simulator-results/ui-tests.log \
+             && grep -qE 'failed to initialize for UI testing|Timed out waiting for AX loaded notification|operation never finished bootstrapping|before establishing connection' simulator-results/ui-tests.log \
              && ! grep -q "Test Case '-\[" simulator-results/ui-tests.log; then
             echo '::warning::The UI test runner did not start; restarting the simulator and trying once more.'
             mv simulator-results/ui-tests.log simulator-results/ui-tests-first-attempt.log

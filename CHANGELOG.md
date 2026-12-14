@@ -17,6 +17,14 @@ Base: the files uploaded to `main` on 2026-12-14 (`7ad0820`). Build `7ad0820` di
 - **Guard.** `check-architecture-guards.sh` refuses a `presenting:` dialog whose message has no parameter.
 - **Repository.** `finami-proposals.html`, a local mock-up page, is removed from the repository and ignored.
 
+# UI tests steadier on slow build machines · 2026-12-14
+
+Build `674e1a5`, first attempt: compilation, regression and UI part 4 passed; parts 1, 2 and 3 failed. The app code is not changed here. Not built yet.
+
+- **Part 2** ran no tests: the system stopped the test runner before it connected. The existing single retry after a simulator restart now covers this message too, still only when no test has run.
+- **Part 3, `testReminderEditorProtectsChanges`.** The test typed before the field had the keyboard. This and the other plain text fields now use `typeInto`, which waits for the keyboard focus.
+- **Part 1, `testCompactAccountGridAlignmentAndDetails`.** The test measured the cards before the list had replaced the grid. It waits up to 30 s instead of 5 and repeats the tap once if the segment is not selected. The checks are the same.
+
 # «Змінити головну», one attention card, no links card · 2026-12-10
 
 The owner approved the mock-up. Studio homes only; the ledger, privacy and the stored block settings are unchanged. Not built yet.
