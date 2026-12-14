@@ -143,6 +143,49 @@ struct FinamiPaymentDetails:View {
     } }
 }
 
+/// The same words wherever a debit can belong to a payment that was already written by hand.
+enum FinamiUnlinkedText {
+    static func question(_ found: [SubscriptionPayment], amount: String) -> String {
+        guard found.count == 1, let entry = found.first else { return "Уже записано кілька оплат по \(amount). Яка з них ця?" }
+        return "\(entry.date.formatted(FinamiDateText.day)) вже записано оплату \(amount). Це та сама оплата?"
+    }
+    static func same(_ entry: SubscriptionPayment, of count: Int) -> String {
+        count == 1 ? "Це та сама оплата" : "За \(entry.date.formatted(FinamiDateText.day)), період до \(entry.through.formatted(FinamiDateText.day))"
+    }
+    static let different = "Це інша оплата"
+    static func result(next: Date, after: Date?) -> String {
+        let kept = "Та сама: наступна оплата залишиться \(next.formatted(FinamiDateText.day))."
+        return after.map { kept + " Інша: закриється ще один період, наступна оплата буде \($0.formatted(FinamiDateText.day))." } ?? kept
+    }
+    static func after(_ payment: FinamiPayment) -> Date? {
+        FinamiRecurrence.nextDue(after: payment.date, adding: payment.component, step: payment.step, day: payment.agreedDay)
+    }
+}
+/// The question inside a form. The answer is kept only while it fits what is on the screen.
+struct FinamiUnlinkedQuestion: View {
+    let found: [SubscriptionPayment]
+    let amount: String
+    let next: Date
+    let after: Date?
+    @Binding var answer: FinamiUnlinkedAnswer?
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(FinamiUnlinkedText.question(found, amount: amount)).font(.subheadline.weight(.medium))
+            ForEach(found) { entry in
+                choice(FinamiUnlinkedText.same(entry, of: found.count), .same(entry), id: "qa.unlinked.same." + entry.id)
+            }
+            choice(FinamiUnlinkedText.different, .different(found), id: "qa.unlinked.different")
+            Text(FinamiUnlinkedText.result(next: next, after: after)).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+    private func choice(_ title: String, _ value: FinamiUnlinkedAnswer, id: String) -> some View {
+        let chosen = answer == value
+        return Button { answer = value } label: {
+            Label(title, systemImage: chosen ? "checkmark.circle.fill" : "circle").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        }.buttonStyle(.borderless).accessibilityIdentifier(id).accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+}
+
 struct FinamiPaymentCheckout: View {
     @Environment(\.finamiMask) private var masked
     @EnvironmentObject private var s: Store
@@ -161,6 +204,9 @@ struct FinamiPaymentCheckout: View {
     @State private var enteredAmount = ""
     @State private var searchDays = 7
     @State private var openedOperation: Operation?
+    // Payments written by hand that can be this one. Filled when the person confirms, for the question about them.
+    @State private var unlinked: [SubscriptionPayment] = []
+    @State private var askingUnlinked = false
     private var recentPayments: [FinamiPaidRecord] {
         guard payment.subscription else { return [] }
         return s.paymentLookup.recent(paymentID:payment.id, currency:payment.currency, amount:amount, date:paidDate)
@@ -191,13 +237,39 @@ struct FinamiPaymentCheckout: View {
     private var separate: Binding<Bool> {
         Binding(get: { !similar.isEmpty && similar.isSubset(of: accepted) }, set: { value in accepted = value ? similar : [] })
     }
-    private func confirm() {
+    private func confirm(_ answer: FinamiUnlinkedAnswer? = nil) {
         guard !saving, let mode, valid else { return }
+        if payment.subscription {
+            let date = mode == .existing ? selected?.date ?? paidDate : paidDate
+            let found = finamiUnlinkedPayments(subscription: payment.id, currency: payment.currency, amount: amount, date: date, in: s.db)
+            if !found.isEmpty && answer?.settles(found) != true {
+                unlinked = found
+                askingUnlinked = true
+                return
+            }
+            // It is in the history already, so there is nothing to save.
+            if mode == .markOnly, case .same? = answer { dismiss(); return }
+        }
         let request = FinamiPaymentRequest(payment: payment, mode: mode, paidDate: paidDate, accountID: accountID, existing: mode == .existing ? selected : nil,
-                                           kind: paymentKind, amount: amount, searchDays: searchDays, separate: accepted)
+                                           kind: paymentKind, amount: amount, searchDays: searchDays, separate: accepted, unlinked: answer)
         saving = s.perform(.confirmPayment(request)) { saved in
             saving = false
             if saved { onComplete() }
+        }
+    }
+
+    private var confirmSection: some View {
+        Section {
+            Button("Підтвердити оплату") { confirm() }.disabled(!valid || saving).accessibilityIdentifier("qa.payment.confirm")
+                .confirmationDialog(FinamiUnlinkedText.question(unlinked, amount: displayedAmount(amount, currency: payment.currency, account: nil)),
+                                    isPresented: $askingUnlinked, titleVisibility: .visible) {
+                    ForEach(unlinked) { entry in
+                        Button(FinamiUnlinkedText.same(entry, of: unlinked.count)) { confirm(.same(entry)) }.accessibilityIdentifier("qa.payment.unlinked.same")
+                    }
+                    Button(FinamiUnlinkedText.different) { confirm(.different(unlinked)) }.accessibilityIdentifier("qa.payment.unlinked.different")
+                    Button("Скасувати", role: .cancel) {}.accessibilityIdentifier("qa.payment.unlinked.cancel")
+                } message: { Text(FinamiUnlinkedText.result(next: payment.date, after: FinamiUnlinkedText.after(payment))) }
+            Text("Finami записує фактичну оплату в облік, але не здійснює банківський платіж.").font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -303,7 +375,7 @@ struct FinamiPaymentCheckout: View {
                     Text("Знайдено схожу або вже записану оплату. Підтвердь лише якщо це справді інший платіж.").font(.caption).foregroundStyle(.orange)
                 }
             }
-            Section { Button("Підтвердити оплату", action: confirm).disabled(!valid || saving).accessibilityIdentifier("qa.payment.confirm"); Text("Finami записує фактичну оплату в облік, але не здійснює банківський платіж.").font(.caption).foregroundStyle(.secondary) }
+            confirmSection
         }.accessibilityIdentifier("qa.payment.scroll").finamiSaving(saving).finamiPage().navigationTitle("Записати оплату").toolbar { ToolbarItem(placement:.cancellationAction){Button("Скасувати"){dismiss()}.disabled(saving)} }
         .interactiveDismissDisabled(saving)
         .onAppear { paymentKind = payment.subscription || payment.kind == "Регулярний платіж" ? .expense : .creditRepayment }

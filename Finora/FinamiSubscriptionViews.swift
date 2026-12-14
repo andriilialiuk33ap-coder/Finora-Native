@@ -114,8 +114,11 @@ struct SubscriptionEditor: View {
                     }
                 }
                 Section("Історія оплат") {
-                    let hiddenDates = Set((s.db.paidRecords ?? []).filter { $0.paymentID == r.id && s.paidRecordMasked($0) }.map(\.paidDate))
-                    ForEach(r.payments.sorted{$0.date > $1.date}) { p in VStack(alignment:.leading){Text(masked || s.paymentMasked(r.id) || hiddenDates.contains(p.date) ? "••••" : s.visibleMoney(p.amount,p.currency)).bold();Text("Сплачено: \(p.date.formatted(FinamiDateText.day)) · До: \(p.through.formatted(FinamiDateText.day))").font(.caption)} }
+                    let hiddenRecords = (s.db.paidRecords ?? []).filter { $0.paymentID == r.id && s.paidRecordMasked($0) }
+                    let hiddenDates = Set(hiddenRecords.map(\.paidDate))
+                    // An entry written by hand can have another day than the debit that is linked to it.
+                    let hiddenEntries = Set(hiddenRecords.map(\.id))
+                    ForEach(r.payments.sorted{$0.date > $1.date}) { p in VStack(alignment:.leading){Text(masked || s.paymentMasked(r.id) || hiddenDates.contains(p.date) || hiddenEntries.contains(p.id) ? "••••" : s.visibleMoney(p.amount,p.currency)).bold();Text("Сплачено: \(p.date.formatted(FinamiDateText.day)) · До: \(p.through.formatted(FinamiDateText.day))").font(.caption)} }
                     DatePicker("Дата фактичної оплати",selection:$paidDate,in:...Date(),displayedComponents:.date)
                     FinamiField("Фактична сума (необов’язково)", text: $payment, keyboard: .decimalPad)
                     Button("Записати оплату") { recordPayment() }.disabled(!valid || (!payment.isEmpty && (cents(payment) ?? 0)<=0))

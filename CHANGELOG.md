@@ -1,3 +1,17 @@
+# A subscription payment is never counted twice · 2026-12-14
+
+Branch `finami-subscription-payment` from `gpt-ci-04` (`c80a458`). Not compiled in Xcode yet. Found by ChatGPT, reproduced by Claude with the real commands.
+
+**Problem.** «Записати оплату» in a subscription moves its next date but makes no recorded payment. When the same payment was then linked to its debit, created as a debit or marked as paid, the date moved once more: 14 December → 14 January → 14 February.
+
+- **One question before saving.** «14 груд. вже записано оплату 199 грн. Це та сама оплата?» «Та сама» only links the debit: the next date, the reminders and the history stay. «Інша» closes one more period and shows the new date first. «Скасувати» changes nothing. With several such payments the person chooses one. Hidden amounts stay `••••`.
+- **Everywhere.** The check is in `finamiConfirmPayment`, so the payment screen, the operation editor and the statement import use the same rule, and nothing can be saved without an answer.
+- **No change of the file format.** A new recorded payment and its entry in the history share the identifier. Older links are recognized by date, amount and currency and are not rewritten.
+- **Dates that have already moved twice are not corrected automatically.** The next date can be changed in the subscription.
+- **Statement import tells the truth.** «Оплату зараховано» appears only after the save has succeeded; a refused link says so and the imported operation stays. The same for installments. A row without an answer is imported as an ordinary expense and the summary says that the payment is waiting.
+- **Privacy.** An entry linked to a debit of a hidden account is masked also when its day differs from the day of the debit.
+- **Tests.** New `Tests/check-subscription-link.sh` (37 checks), two checks of the import summary and one UI test (70 in total).
+
 # One simulator build for the four UI parts, 69 UI tests · 2026-12-14
 
 Written by ChatGPT (archive `Finora-04`), reviewed and completed by Claude on the branch `gpt-ci-04`. Not built yet; the time saved is not measured.

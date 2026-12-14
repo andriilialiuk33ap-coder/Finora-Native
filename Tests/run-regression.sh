@@ -84,6 +84,7 @@ bash Tests/check-import-generic.sh
 bash Tests/check-import-statements.sh
 bash Tests/check-statement-links.sh
 bash Tests/check-statement-subscriptions.sh
+bash Tests/check-subscription-link.sh
 bash Tests/check-studio-hidden-blocks.sh
 bash Tests/check-home-redesign.sh
 

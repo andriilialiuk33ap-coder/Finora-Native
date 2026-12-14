@@ -60,6 +60,23 @@ let next = kyiv.dateComponents([.month, .day], from: made.next)
 check(next.month == 1 && next.day == 2, "the next payment a month later")
 check(finamiSubscriptionFromCharge(name: "", amount: 119, currency: "USD", period: .month, date: apple.date) == nil, "a name is required")
 check(finamiSubscriptionFromCharge(name: "X", amount: 119, currency: "EUR", period: .month, date: apple.date) == nil, "UAH or USD only")
+
+// The line about a link is written after its own save: refused at once, failed later and saved.
+@MainActor func links() async {
+    var running = 0
+    let items = ["full", "disk", "good"].map { FinamiStatementLink(request: $0, success: $0 + " saved", failure: $0 + " refused") }
+    let notes = await finamiStatementLinkNotes(items) { request, done in
+        precondition(running == 0, "one link at a time")
+        if request == "full" { return false }
+        running += 1
+        Task { @MainActor in await Task.yield(); running -= 1; done(request == "good") }
+        return true
+    }
+    check(notes == ["full refused", "disk refused", "good saved"], "a refused or failed link is never reported as done")
+    let nothing = await finamiStatementLinkNotes([FinamiStatementLink<String>]()) { _, _ in true }
+    check(nothing.isEmpty, "no links, no lines")
+}
+await links()
 print("PASS: statement subscriptions")
 SWIFT
 swiftc -swift-version 5 -warnings-as-errors "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiScanCore.swift Finora/FinamiRecurrence.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiStatementSubscriptions.swift "$tmp/main.swift" -o "$tmp/test"

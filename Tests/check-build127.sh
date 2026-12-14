@@ -55,6 +55,6 @@ assert 'func testAlternateHomeCanBeEnabledAndRestored()' not in source
 names = re.findall(r'^\s*func (test\w+)\s*\(', source, re.M)
 assert len(names) >= 58 and len(set(names)) == len(names)
 assert {'testInboxFiltersAndDiagnostics', 'testCaptureLinksExistingExpense', 'testSeparateManualPurchase',
-        'testUseExistingDebitFromCheckout', 'testFullInstallmentPreview', 'testDuplicateSubscriptionPeriod'} <= set(names)
+        'testUseExistingDebitFromCheckout', 'testFullInstallmentPreview', 'testDuplicateSubscriptionPeriod', 'testManualSubscriptionPaymentIsNotRepeated'} <= set(names)
 print(f'PASS: {len(names)} distinct UI methods discovered (source check)')
 PY

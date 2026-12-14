@@ -516,6 +516,23 @@ struct OpEditor: View {
     Binding(get: { !similarPayments.isEmpty && similarPayments.isSubset(of: acceptedSimilar) },
             set: { value in acceptedSimilar = value ? similarPayments : [] })
   }
+  // Payments of the chosen subscription that were written by hand and can be this operation.
+  @State private var unlinkedAnswer: FinamiUnlinkedAnswer?
+  private var unlinkedPayments: [SubscriptionPayment] {
+    guard linkedRecord == nil, let payment = selectedPayment, payment.subscription, let amount = nativeAmount, amount == payment.amount else { return [] }
+    return finamiUnlinkedPayments(subscription: payment.id, currency: payment.currency, amount: amount, date: o.date, in: s.db)
+  }
+  private var unlinkedSettled: Bool {
+    let found = unlinkedPayments
+    return found.isEmpty || unlinkedAnswer?.settles(found) == true
+  }
+  @ViewBuilder private func unlinkedQuestion(_ payment: FinamiPayment) -> some View {
+    let found = unlinkedPayments
+    if !found.isEmpty {
+      FinamiUnlinkedQuestion(found: found, amount: s.privacyPolicy.masksAggregates || s.paymentMasked(payment.id) ? "••••" : s.visibleMoney(payment.amount, payment.currency),
+                             next: payment.date, after: FinamiUnlinkedText.after(payment), answer: $unlinkedAnswer)
+    }
+  }
   private var paymentSelectionValid: Bool {
     linkedPaymentID.isEmpty || (editorChoice != .withdrawal && linkedRecord == nil && finamiPaymentDebitKind(o.kind) && selectedPayment.map { p in if let amount=nativeAmount { return amount > 0 && (p.kind == "Розстрочка" ? amount <= (p.remaining ?? 0) : amount == p.amount) };return false } == true && o.date <= Date() && similarPayments.isSubset(of: acceptedSimilar))
   }
@@ -598,7 +615,8 @@ struct OpEditor: View {
     if treatment != .reimbursement { o.refundOriginalID = nil; o.receiptExpenseCategory = nil }
   }
   var valid: Bool {
-    compensationValid && paymentSelectionValid && (converted ?? 0)>0 && s.db.accounts.contains { $0.id == o.account } && (!requiresRate || usedRate.map{fxRate(finamiFXRateText($0)) != nil} == true)
+    guard unlinkedSettled else { return false }
+    return compensationValid && paymentSelectionValid && (converted ?? 0)>0 && s.db.accounts.contains { $0.id == o.account } && (!requiresRate || usedRate.map{fxRate(finamiFXRateText($0)) != nil} == true)
       && (sourceCode != "USD" || entryCurrency == "USD")
       && (editorChoice != .withdrawal || o.kind != .transfer || cashAccounts.contains { $0.id == o.destination })
       && (o.kind != .transfer || (o.account != o.destination && s.db.accounts.contains { $0.id == o.destination } && (received ?? 0)>0 && entryCurrency == sourceCode))
@@ -645,7 +663,7 @@ struct OpEditor: View {
               guard let payment = selectedPayment else { return }
               let request = FinamiPaymentRequest(payment: payment, mode: .newOperation, paidDate: operation.date, accountID: operation.account,
                                                  kind: operation.kind, amount: operation.sourceMinor ?? operation.amount,
-                                                 separate: acceptedSimilar, draft: operation, learnCategory: shouldLearn)
+                                                 separate: acceptedSimilar, unlinked: unlinkedPayments.isEmpty ? nil : unlinkedAnswer, draft: operation, learnCategory: shouldLearn)
               command = .linkPayment(request, currencies: currencies, conflicts)
             }
             savingOperation = s.perform(command) { saved in
@@ -821,6 +839,7 @@ struct OpEditor: View {
           Button("Підставити суму платежу") { amount = amountText(payment.amount); entryCurrency = sourceCode }.disabled(o.sourceBank != nil)
           if nativeAmount != payment.amount { Text(payment.kind == "Розстрочка" ? "Часткова або дострокова оплата: перевір графік банку." : "Сума має дорівнювати плановому платежу.").font(.caption).foregroundStyle(.orange) }
           if !similarPayments.isEmpty { Toggle("Це окрема нова оплата", isOn: separatePayment); Text("Є схожа або вже записана оплата. Підтвердь лише якщо це інший платіж.").font(.caption).foregroundStyle(.orange) }
+          unlinkedQuestion(payment)
           Text("Збереження оновить рахунок, залишок договору, наступну дату та нагадування одним записом.").font(.caption)
           if o.kind == .transfer { Text("Прив’язуй переказ лише якщо це фактична оплата договору, а не звичайне поповнення кредитної картки.").font(.caption).foregroundStyle(.orange) }
         }
@@ -960,7 +979,7 @@ struct OpEditor: View {
       .onChange(of:o.account) { _ in accountChanged() }
       .onChange(of: o.destination) { _ in exactReceived = ""; acceptedSimilar = [] }
       .onChange(of: entryCurrency) { _ in exactReceived = ""; acceptedSimilar = [] }
-      .onChange(of:linkedPaymentID) { _ in acceptedSimilar=[] }
+      .onChange(of:linkedPaymentID) { _ in acceptedSimilar=[];unlinkedAnswer=nil }
       .onChange(of:amount) { _ in acceptedSimilar=[] }
       .onChange(of:exactReceived) { _ in acceptedSimilar=[] }
       .onChange(of:rate) { _ in acceptedSimilar=[] }

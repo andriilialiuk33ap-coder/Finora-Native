@@ -1,0 +1,159 @@
+#!/usr/bin/env bash
+# 2026-12-14: a payment written into the history of a subscription by hand has already moved its next date. Linking the
+# real debit to it must not move the date again. All data is invented. The manual step does what SubscriptionEditor does.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+source Tests/model-safety-fixture.sh
+{
+  finami_safety_models | grep -vE '^struct (PersonalReminder|CapturePreferences):'
+  sed -n '/^enum ReminderRepeat:/,/^enum SubscriptionPeriod:/p' Finora/IzanamiFeatures.swift | sed '$d'
+} > "$tmp/Models.swift"
+cat > "$tmp/main.swift" <<'SWIFT'
+import Foundation
+func check(_ ok: @autoclosure () -> Bool, _ label: String) { precondition(ok(), label); print("PASS: " + label) }
+func refused(_ label: String, saying text: String = "", _ action: () throws -> Void) {
+    do { try action() } catch {
+        precondition(text.isEmpty || error.localizedDescription.contains(text), label + ": " + error.localizedDescription)
+        print("PASS: " + label); return
+    }
+    preconditionFailure(label)
+}
+let calendar = Calendar.current
+let today = calendar.startOfDay(for: Date()).addingTimeInterval(60)
+func days(_ n: Int) -> Date { calendar.date(byAdding: .day, value: n, to: today)! }
+let card = Account(id: "card", name: "Test card", opening: 100_000), other = Account(id: "other", name: "Other card", opening: 100_000)
+let charge = Operation(id: "charge", kind: .expense, amount: 19900, date: today, note: "TEST SERVICE", account: card.id)
+
+func start(period: SubscriptionPeriod = .month, operations: [Operation] = [charge]) -> Database {
+    var d = Database()
+    d.accounts = [card, other]; d.operations = operations
+    d.subscriptions = [SubscriptionRecord(id: "sub", name: "Test sub", amount: 19900, period: period, next: today)]
+    d.reminders = [PersonalReminder(title: "Test sub", date: days(20), linkedID: "sub"), PersonalReminder(title: "Other", date: days(3))]
+    return d
+}
+func byHand(_ d: inout Database, date: Date = today) throws {
+    let opened = d.subscriptions![0]
+    var r = opened
+    let end = FinamiRecurrence.nextDue(after: r.next, adding: r.period.component, step: r.period.step, day: r.billingDay)!
+    r.billingDay = FinamiRecurrence.dayToKeep(r.billingDay, for: r.next)
+    r.payments.append(.init(date: date, amount: r.amount, currency: r.currency, through: end)); r.next = end
+    try FinamiCommand.saveSubscription(r, FinamiEditConflictGuard(saved: opened)).apply(to: &d)
+}
+func request(_ d: Database, _ mode: FinamiPaymentMode, _ answer: FinamiUnlinkedAnswer? = nil, existing: Operation? = charge, date: Date = today,
+             separate: Set<FinamiSimilarRecord> = [], searchDays: Int = 7) -> FinamiPaymentRequest {
+    FinamiPaymentRequest(payment: finamiUpcomingPayments(d).first { $0.id == "sub" }!, mode: mode, paidDate: date, accountID: card.id,
+                         existing: mode == .existing ? existing : nil, searchDays: searchDays, separate: separate, unlinked: answer)
+}
+func apply(_ r: FinamiPaymentRequest, _ d: inout Database) throws { try FinamiCommand.confirmPayment(r).apply(to: &d) }
+func spent(_ d: Database) -> Int64 { d.operations.filter { $0.account == card.id }.reduce(0) { $0 + $1.amount } }
+func reminders(_ d: Database) -> [Date] { (d.reminders ?? []).map(\.date) }
+func found(_ d: Database, _ date: Date = today) -> [SubscriptionPayment] { finamiUnlinkedPayments(subscription: "sub", currency: "UAH", amount: 19900, date: date, in: d) }
+
+// Without an answer nothing is linked, in every mode.
+var manual = start(); try byHand(&manual)
+let once = manual.subscriptions![0]
+check(found(manual).count == 1 && once.payments.count == 1 && manual.paidRecords == nil, "a manual entry is waiting for its debit")
+for mode in FinamiPaymentMode.allCases {
+    var d = manual; if mode == .newOperation { d.operations = [] }
+    refused("no answer is refused: " + mode.rawValue, saying: "вже є така оплата") { try apply(request(d, mode), &d) }
+}
+
+// The same payment: the existing debit.
+var linked = manual
+let same = FinamiUnlinkedAnswer.same(found(manual)[0])
+let first = request(manual, .existing, same)
+try apply(first, &linked)
+check(linked.subscriptions == manual.subscriptions && reminders(linked) == reminders(manual), "the date, the history and the reminders do not move")
+check(linked.paidRecords?.count == 1 && linked.paidRecords![0].id == once.payments[0].id && linked.paidRecords![0].operationID == "charge", "one record shares the identifier of the entry")
+check(linked.paidRecords![0].scheduledDate == today && linked.operations == manual.operations, "the record belongs to the closed period, the ledger is unchanged")
+check(found(linked).isEmpty, "the entry is not offered again")
+refused("the same request twice", saying: "вже") { try apply(first, &linked) }
+refused("the same debit for another period") { var d = linked; try apply(request(d, .existing), &d) }
+check(finamiPaymentIntegrityIssues(operations: linked.operations, accounts: linked.accounts, records: linked.paidRecords!).isEmpty, "the link passes the integrity check")
+
+// The same payment: a new debit.
+var created = manual; created.operations = []
+try apply(request(created, .newOperation, same), &created)
+check(created.operations.count == 1 && spent(created) == 19900 && created.subscriptions == manual.subscriptions, "one expense is added, the date stays")
+check(created.paidRecords?.count == 1 && created.paidRecords![0].operationID == created.operations[0].id, "the new expense is linked at once")
+var doubled = manual
+refused("a similar debit still has to be reviewed", saying: "схоже списання") { try apply(request(doubled, .newOperation, same), &doubled) }
+
+// The same payment: marking it only would record it twice.
+refused("mark only never repeats the entry", saying: "вже записано") { var d = manual; try apply(request(d, .markOnly, same), &d) }
+
+// The editor of an operation uses the same rule.
+var edited = manual
+let payment = finamiUpcomingPayments(edited).first { $0.id == "sub" }!
+func fromEditor(_ answer: FinamiUnlinkedAnswer?) -> FinamiCommand {
+    let r = FinamiPaymentRequest(payment: payment, mode: .newOperation, paidDate: charge.date, accountID: card.id, kind: .expense, amount: 19900, unlinked: answer, draft: charge)
+    return .linkPayment(r, currencies: [card.id: "UAH"], FinamiEditConflictGuard(saved: charge))
+}
+refused("the operation editor asks too", saying: "вже є така оплата") { var d = edited; try fromEditor(nil).apply(to: &d) }
+try fromEditor(same).apply(to: &edited)
+check(edited.operations.count == 1 && edited.subscriptions == manual.subscriptions && edited.paidRecords?.count == 1, "the operation editor links without another period")
+
+// Another payment closes one more period.
+for mode in FinamiPaymentMode.allCases {
+    var d = manual; if mode == .newOperation { d.operations = [] }
+    try apply(request(d, mode, .different(found(d))), &d)
+    let r = d.subscriptions![0]
+    check(r.payments.count == 2 && r.next > once.next && d.paidRecords?.count == 1 && r.payments[1].id == d.paidRecords![0].id, "another payment closes one more period: " + mode.rawValue)
+    check(found(d) == [once.payments[0]], "the first entry still waits for its debit: " + mode.rawValue)
+}
+
+// Two real payments of one day, and the person chooses which of them the debit is.
+var two = start(); try byHand(&two); try byHand(&two)
+check(found(two).count == 2, "both entries are offered")
+refused("an answer about one of them is not enough", saying: "вже є така оплата") { var d = two; try apply(request(d, .existing, .different([found(two)[0]])), &d) }
+let second = two.subscriptions![0].payments[1]
+try apply(request(two, .existing, .same(second)), &two)
+check(two.subscriptions![0].payments.count == 2 && found(two) == [two.subscriptions![0].payments[0]] && two.paidRecords![0].id == second.id, "only the chosen entry is linked")
+
+// Older databases: a record and its entry have different identifiers, but the same date and sum.
+var old = start()
+try apply(request(old, .existing), &old)
+check(old.paidRecords![0].id == old.subscriptions![0].payments[0].id, "a new link shares the identifier")
+old.subscriptions![0].payments[0].id = "old-entry"
+check(found(old).isEmpty, "an old link is recognized without changing it")
+old.subscriptions![0].payments.append(.init(id: "by-hand", date: today, amount: 19900, currency: "UAH", through: days(60)))
+check(found(old).map(\.id) == ["by-hand"], "one record explains only one of two equal entries")
+
+// Weekly: the statement offers such a debit, because the next date is only a week away.
+var weekly = start(period: .week); try byHand(&weekly)
+let week = weekly.subscriptions![0].next
+try apply(request(weekly, .existing, .same(found(weekly)[0])), &weekly)
+check(weekly.subscriptions![0].next == week && calendar.isDate(week, inSameDayAs: days(7)), "a weekly subscription stays on its next week")
+
+// The answer belongs to what was on the screen.
+var altered = manual; altered.subscriptions![0].payments[0].amount = 18900
+refused("the entry has changed since the question", saying: "змінено або прив’язано") { try apply(request(altered, .existing, same), &altered) }
+var moved = manual; moved.operations[0].note = "OTHER SERVICE"
+refused("the debit has changed since it was chosen") { try apply(request(moved, .existing, same), &moved) }
+
+// Another sum or an older date is not this payment, and the real date of the debit counts.
+var far = start(operations: [Operation(id: "charge", kind: .expense, amount: 19900, date: days(-20), note: "TEST SERVICE", account: card.id)])
+try byHand(&far)
+check(found(far, days(-20)).isEmpty && found(far, days(-7)).count == 1, "a week around the debit")
+try apply(request(far, .existing, existing: far.operations[0], searchDays: 30), &far)
+check(far.subscriptions![0].payments.count == 2, "a debit of another month is another payment")
+var price = manual; price.subscriptions![0].payments[0].amount = 18900
+check(found(price).isEmpty, "another sum is not guessed")
+
+// The agreed day of the month.
+var monthEnd = SubscriptionRecord(id: "sub", name: "Test sub", amount: 19900, next: calendar.date(from: DateComponents(year: 2026, month: 1, day: 31, hour: 12))!)
+let january = monthEnd.next
+var ends = start(operations: [Operation(id: "charge", kind: .expense, amount: 19900, date: january, note: "TEST SERVICE", account: card.id)])
+ends.subscriptions = [monthEnd]; try byHand(&ends, date: january)
+monthEnd = ends.subscriptions![0]
+try apply(request(ends, .existing, .same(monthEnd.payments[0]), existing: ends.operations[0], date: january), &ends)
+check(ends.paidRecords![0].scheduledDate == january && ends.subscriptions == [monthEnd], "31 January keeps its day")
+
+// Everything is the same after the file is written and read.
+let reopened = try JSONDecoder().decode(Database.self, from: JSONEncoder().encode(linked))
+check(found(reopened).isEmpty && reopened.subscriptions == linked.subscriptions && reopened.paidRecords!.count == 1 && reopened.operations == linked.operations, "the link survives reopening")
+print("PASS: subscription links")
+SWIFT
+swiftc -swift-version 5 "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiScanCore.swift Finora/AutomationCore.swift Finora/FinamiDatabaseSafety.swift Finora/FinamiRecurrence.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiPaymentCore.swift Finora/FinamiBalanceCore.swift Finora/FinamiNextCore.swift Finora/FinamiCaptureLearning.swift Finora/FinamiEditConflict.swift Finora/FinamiSimilarRecord.swift Finora/FinamiCategoryRule.swift Finora/FinamiCaptureCore.swift Finora/FinamiPaymentPlan.swift Finora/FinamiCommands.swift "$tmp/main.swift" -o "$tmp/links"
+"$tmp/links"

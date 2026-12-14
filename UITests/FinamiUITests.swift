@@ -26,6 +26,7 @@ final class FinamiUITests: XCTestCase {
                         "testFullInstallmentPreview":"--finami-qa-payment-fixture",
                         "testUseExistingDebitFromCheckout":"--finami-qa-link-fixture",
                         "testDuplicateSubscriptionPeriod":"--finami-qa-hidden-subscription-fixture",
+                        "testManualSubscriptionPaymentIsNotRepeated":"--finami-qa-hidden-subscription-fixture",
                         "testHiddenSubscriptionFromSearch":"--finami-qa-hidden-subscription-fixture",
                         "testIncomingOperationsFromJournal":"--finami-qa-inbox-fixture",
                         "testInboxFiltersAndDiagnostics":"--finami-qa-inbox-fixture",
@@ -1371,6 +1372,36 @@ final class FinamiUITests: XCTestCase {
         else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap() }
         waitForDisappearance(again)
         visible(app.navigationBars["Підписка"])
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Сплачено: ")).count, 1)
+    }
+    /// A payment written by hand has closed its period already. Paying it again asks first, and «та сама» adds nothing.
+    func testManualSubscriptionPaymentIsNotRepeated() {
+        openPrivateSubscription()
+        let editor = app.buttons["Редагувати підписку"]
+        visible(editor); editor.tap()
+        let add = app.buttons["Записати оплату"]
+        revealControl(add, title: "Підписка", scrollID: "qa.subscription.scroll", collection: true)
+        add.tap()
+        let save = app.navigationBars["Підписка"].buttons["Зберегти"]
+        visible(save); save.tap()
+        visible(app.navigationBars["Деталі платежу"])
+        let pay = app.buttons["qa.payment.pay"]; visible(pay); pay.tap()
+        let mode = byID("qa.payment.mode")
+        revealControl(mode, title: "Записати оплату", scrollID: "qa.payment.scroll", collection: true)
+        mode.tap()
+        let mark = app.buttons["Лише позначити сплаченим"]; visible(mark); mark.tap()
+        let confirm = app.buttons["qa.payment.confirm"]
+        revealControl(confirm, title: "Записати оплату", scrollID: "qa.payment.scroll", collection: true)
+        XCTAssertTrue(confirm.isEnabled); confirm.tap()
+        let same = app.buttons["Це та сама оплата"]
+        visible(same)
+        // This subscription is hidden, so the question must not show its price.
+        visible(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "вже записано оплату ••••")).firstMatch)
+        capture("manual-subscription-payment-question")
+        same.tap()
+        waitForDisappearance(app.navigationBars["Записати оплату"])
+        visible(editor); editor.tap()
+        revealControl(add, title: "Підписка", scrollID: "qa.subscription.scroll", collection: true)
         XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Сплачено: ")).count, 1)
     }
     func testHiddenSubscriptionFromSearch() {

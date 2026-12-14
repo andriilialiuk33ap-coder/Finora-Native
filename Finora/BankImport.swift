@@ -392,10 +392,12 @@ struct BankReview: View {
     @State private var installmentSheet: BankRow?
     struct InstallmentDraft: Equatable { var name: String; var total: Int; var paidCount: Int }
     /// Step V: subscriptions. Hints are worked out once per database version, not in the body.
-    enum SubscriptionHint: Equatable { case match(SubscriptionRecord), proposal(FinamiSubscriptionProposal) }
+    enum SubscriptionHint: Equatable { case match(SubscriptionRecord, unlinked: [SubscriptionPayment]), proposal(FinamiSubscriptionProposal) }
     struct SubscriptionDraft: Equatable { var name: String; var period: SubscriptionPeriod }
     @State private var subscriptionHints: [String: SubscriptionHint] = [:]
     @State private var subscriptionLinks: [String: String] = [:]
+    // The answer for a subscription whose payment was already written by hand.
+    @State private var unlinkedAnswers: [String: FinamiUnlinkedAnswer] = [:]
     @State private var newSubscriptions: [String: SubscriptionDraft] = [:]
     @State private var subscriptionSheet: BankRow?
     @State private var confirm = false
@@ -416,14 +418,20 @@ struct BankReview: View {
     }
     private func setSelected(_ row: BankRow, _ value: Bool) {
         if value { excluded.remove(row.id); includedMatches.insert(row.id); linked.removeValue(forKey:row.id); transferPairs.removeValue(forKey: row.id) }
-        else { excluded.insert(row.id); includedMatches.remove(row.id); pendingTransfers.removeValue(forKey: row.id); installmentLinks.removeValue(forKey: row.id); newInstallments.removeValue(forKey: row.id); subscriptionLinks.removeValue(forKey: row.id); newSubscriptions.removeValue(forKey: row.id) }
+        else { excluded.insert(row.id); includedMatches.remove(row.id); pendingTransfers.removeValue(forKey: row.id); installmentLinks.removeValue(forKey: row.id); newInstallments.removeValue(forKey: row.id); subscriptionLinks.removeValue(forKey: row.id); unlinkedAnswers.removeValue(forKey: row.id); newSubscriptions.removeValue(forKey: row.id) }
+    }
+    private func linksOnly(_ row: BankRow) -> Bool {
+        if case .same? = unlinkedAnswers[row.id] { return true }
+        return false
     }
     private func refreshSubscriptionHints() {
         let history = finamiChargeHistory(operations: s.db.operations, rows: batch.rows)
         let subscriptions = s.db.subscriptions ?? [], records = s.db.paidRecords ?? []
         var hints: [String: SubscriptionHint] = [:]
         for row in batch.rows where kind(row) == .expense {
-            if let r = finamiSubscriptionMatch(row: row, subscriptions: subscriptions, records: records) { hints[row.id] = .match(r) }
+            if let r = finamiSubscriptionMatch(row: row, subscriptions: subscriptions, records: records) {
+                hints[row.id] = .match(r, unlinked: finamiUnlinkedPayments(subscription: r.id, currency: r.currency, amount: r.amount, date: row.date, in: s.db))
+            }
             else if let p = finamiSubscriptionProposal(row: row, history: history, subscriptions: subscriptions) { hints[row.id] = .proposal(p) }
         }
         subscriptionHints = hints
@@ -442,16 +450,23 @@ struct BankReview: View {
     @ViewBuilder private func subscriptionCard(_ row: BankRow, _ hint: SubscriptionHint) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             switch hint {
-            case .match(let r):
+            case .match(let r, let unlinked):
                 Label("Оплата підписки «\(r.name)»", systemImage: "repeat").font(.caption.weight(.semibold)).foregroundStyle(.blue)
                 if !finamiSubscriptionLinkable(r, accountCode: s.db.accounts.first(where: { $0.id == account })?.code ?? "UAH") {
                     Text("Підписка в \(r.currency), а рахунок гривневий, тому тут оплату не прив’язати. Познач її в розділі підписок.").font(.caption).foregroundStyle(.secondary)
                 } else if subscriptionLinks[row.id] == r.id {
-                    Label("Буде зараховано як оплату; наступна дата зсунеться на період", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.green)
-                    Button("Скасувати") { subscriptionLinks.removeValue(forKey: row.id) }.font(.caption).buttonStyle(.borderless)
+                    Label(linksOnly(row) ? "Буде прив’язано до вже записаної оплати; наступна дата не зміниться" : "Буде зараховано як оплату; наступна дата зсунеться на період", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.green)
+                    Button("Скасувати") { subscriptionLinks.removeValue(forKey: row.id); unlinkedAnswers.removeValue(forKey: row.id) }.font(.caption).buttonStyle(.borderless)
                 } else if subscriptionLinks.contains(where: { $0.key != row.id && $0.value == r.id }) {
                     // One payment date of a subscription takes one charge.
                     Text("Цю оплату вже вибрано в іншому рядку. Цей рядок запишеться як звичайна витрата.").font(.caption).foregroundStyle(.secondary)
+                } else if !unlinked.isEmpty {
+                    FinamiUnlinkedQuestion(found: unlinked, amount: subscriptionMoney(r.amount, r.currency, id: r.id), next: r.next,
+                                           after: FinamiRecurrence.nextDue(after: r.next, adding: r.period.component, step: r.period.step, day: r.billingDay),
+                                           answer: Binding(get: { unlinkedAnswers[row.id] }, set: { value in
+                        unlinkedAnswers[row.id] = value; subscriptionLinks[row.id] = r.id; setSelected(row, true)
+                    }))
+                    Text("Без відповіді витрата запишеться, а підписка не зміниться.").font(.caption).foregroundStyle(.secondary)
                 } else {
                     Text("За графіком: \(subscriptionMoney(r.amount, r.currency, id: r.id)), \(r.next.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA")))).").font(.caption)
                     Button("Зарахувати як оплату підписки") { subscriptionLinks[row.id] = r.id; setSelected(row, true) }
@@ -837,7 +852,13 @@ struct BankReview: View {
         let installmentRows = batch.rows.filter { installmentLinks[$0.id] != nil || newInstallments[$0.id] != nil }
         let links = installmentLinks, drafts = newInstallments
         let subscriptionRows = batch.rows.filter { subscriptionLinks[$0.id] != nil || newSubscriptions[$0.id] != nil }
-        let subLinks = subscriptionLinks, subDrafts = newSubscriptions
+        let subLinks = subscriptionLinks, subDrafts = newSubscriptions, answers = unlinkedAnswers
+        let code = s.db.accounts.first(where: { $0.id == account })?.code ?? "UAH"
+        let waiting = batch.rows.compactMap { row -> (key: String, name: String)? in
+            guard subLinks[row.id] == nil, case .match(let r, let unlinked)? = subscriptionHints[row.id], !unlinked.isEmpty,
+                  finamiSubscriptionLinkable(r, accountCode: code), !subLinks.values.contains(r.id) else { return nil }
+            return (row.key, r.name)
+        }
         saving = true
         Task { @MainActor in
             defer { saving = false }
@@ -858,14 +879,15 @@ struct BankReview: View {
                 if proposal.paired > 0 { summary += " Об’єднано в перекази: \(proposal.paired)." }
                 // A confirmation waits in the store's queue, and while it is saving a direct change is refused.
                 // So every direct change (new contracts, history, new subscriptions) is written first, the queue only after.
-                var queue: [QueuedPayment] = []
+                var queue: [FinamiStatementLink<FinamiPaymentRequest>] = []
                 summary += linkInstallments(installmentRows, links: links, drafts: drafts, queue: &queue)
-                summary += linkSubscriptions(subscriptionRows, links: subLinks, drafts: subDrafts, queue: &queue)
-                for item in queue {
-                    let failure = item.failure
-                    s.perform(.confirmPayment(item.request)) { saved in
-                        if !saved { s.error = failure }
-                    }
+                summary += linkSubscriptions(subscriptionRows, links: subLinks, drafts: subDrafts, answers: answers, queue: &queue)
+                for item in waiting where s.db.operations.contains(where: { $0.account == account && $0.bankKey == item.key && $0.importBatch != nil }) {
+                    summary += " Оплата «\(item.name)» чекає на твоє рішення: витрату записано, підписку не змінено. Відкрий її деталі й прив’яжи списання."
+                }
+                // Each line is written after its own save, so a refused link is never shown as done.
+                for note in await finamiStatementLinkNotes(queue, perform: { request, done in s.perform(.confirmPayment(request), completion: done) }) {
+                    summary += " " + note
                 }
                 s.error = summary
                 onSaved?(summary)
@@ -875,8 +897,7 @@ struct BankReview: View {
     }
     /// Step B: after the import is saved, each chosen payment is linked by the same rules as a payment confirmed by hand.
     /// A payment that cannot be linked stays an ordinary credit repayment; the summary says so.
-    private struct QueuedPayment { let request: FinamiPaymentRequest; let failure: String }
-    private func linkInstallments(_ rows: [BankRow], links: [String: String], drafts: [String: InstallmentDraft], queue: inout [QueuedPayment]) -> String {
+    private func linkInstallments(_ rows: [BankRow], links: [String: String], drafts: [String: InstallmentDraft], queue: inout [FinamiStatementLink<FinamiPaymentRequest>]) -> String {
         var notes: [String] = []
         for row in rows {
             guard let op = s.db.operations.first(where: { $0.account == account && $0.bankKey == row.key && $0.kind == .creditRepayment }) else { continue }
@@ -897,8 +918,8 @@ struct BankReview: View {
                 case .current?:
                     guard let payment = finamiUpcomingPayments(s.db).first(where: { $0.id == id && !$0.subscription }) else { notes.append("Платіж не прив’язано до «\(contract.name)»."); continue }
                     let request = FinamiPaymentRequest(payment: payment, mode: .existing, paidDate: op.date, accountID: account, existing: op, kind: .creditRepayment, amount: op.amount)
-                    queue.append(QueuedPayment(request: request, failure: "Платіж не зараховано до «\(contract.name)». Прив’яжи його в розстрочці вручну."))
-                    notes.append("Платіж зараховано до «\(contract.name)».")
+                    queue.append(.init(request: request, success: "Платіж зараховано до «\(contract.name)».",
+                                       failure: "Платіж не зараховано до «\(contract.name)». Операцію записано, прив’яжи її в розстрочці вручну."))
                 case nil:
                     notes.append("Платіж не прив’язано до «\(contract.name)»: сума або дата не відповідають графіку.")
                 }
@@ -907,7 +928,7 @@ struct BankReview: View {
         return notes.isEmpty ? "" : " " + notes.joined(separator: " ")
     }
     /// Step V: the same after-save order as for installments. A failed link leaves an ordinary expense.
-    private func linkSubscriptions(_ rows: [BankRow], links: [String: String], drafts: [String: SubscriptionDraft], queue: inout [QueuedPayment]) -> String {
+    private func linkSubscriptions(_ rows: [BankRow], links: [String: String], drafts: [String: SubscriptionDraft], answers: [String: FinamiUnlinkedAnswer], queue: inout [FinamiStatementLink<FinamiPaymentRequest>]) -> String {
         var notes: [String] = []
         let code = s.db.accounts.first(where: { $0.id == account })?.code ?? "UAH"
         for row in rows {
@@ -926,9 +947,10 @@ struct BankReview: View {
                 notes.append("Створено підписку «\(record.name)».")
             } else if let id = links[row.id], let r = s.db.subscriptions?.first(where: { $0.id == id }), finamiSubscriptionLinkable(r, accountCode: code) {
                 guard let payment = finamiUpcomingPayments(s.db).first(where: { $0.id == id && $0.subscription }) else { notes.append("Оплату не прив’язано до «\(r.name)»."); continue }
-                let request = FinamiPaymentRequest(payment: payment, mode: .existing, paidDate: op.date, accountID: account, existing: op, kind: .expense)
-                queue.append(QueuedPayment(request: request, failure: "Оплату не зараховано до «\(r.name)». Познач її в підписці вручну."))
-                notes.append("Оплату зараховано до «\(r.name)».")
+                let request = FinamiPaymentRequest(payment: payment, mode: .existing, paidDate: op.date, accountID: account, existing: op, kind: .expense, unlinked: answers[row.id])
+                var done = "Оплату зараховано до «\(r.name)»."
+                if case .same? = answers[row.id] { done = "Списання прив’язано до записаної оплати «\(r.name)», наступна дата не змінилася." }
+                queue.append(.init(request: request, success: done, failure: "Оплату не зараховано до «\(r.name)». Витрату записано, прив’яжи її в деталях підписки."))
             }
         }
         return notes.isEmpty ? "" : " " + notes.joined(separator: " ")
