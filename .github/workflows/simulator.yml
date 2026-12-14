@@ -435,6 +435,21 @@ jobs:
           (cd dist && zip -qry Finami.ipa Payload && unzip -tq Finami.ipa && shasum -a 256 Finami.ipa > Finami.ipa.sha256)
           cat dist/Finami.ipa.sha256 >> "$GITHUB_STEP_SUMMARY"
           cp dist/Finami.ipa.sha256 ipa-results/
+      - name: Publish failure details as annotations
+        if: failure()
+        run: |
+          # The Release build runs only here; a Debug build that passed does not show its errors.
+          python3 - <<'PYTHON'
+          import os, re
+          root = os.environ.get('GITHUB_WORKSPACE', '') + '/'
+          path = 'ipa-results/ipa-build.log'
+          lines = open(path, errors='replace').read().splitlines() if os.path.exists(path) else []
+          errors = list(dict.fromkeys(l for l in lines if re.search(r'(error|fatal error): |FAIL|failed|Assertion|Traceback|^\s*\w*Error', l)))
+          for title, chosen in (('ipa - error lines', errors[:120]), ('ipa - last lines', lines[-80:])):
+              if chosen:
+                  text = '\n'.join(l.replace(root, '') for l in chosen)[-60000:]
+                  print(f"::error title={title}::" + text.replace('%', '%25').replace('\r', '').replace('\n', '%0A'))
+          PYTHON
       - uses: actions/upload-artifact@v6
         if: always()
         with:

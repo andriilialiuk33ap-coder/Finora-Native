@@ -1360,8 +1360,13 @@ final class FinamiUITests: XCTestCase {
         let again = app.buttons["Так, це інша оплата"]
         visible(again)
         // The editor behind has its own «Скасувати», so the dialog's button is found by its identifier only.
-        // A system that shows the dialog without a cancel button closes it by a tap outside.
+        // Wait for it: the dialog may still be appearing. Only a system that shows the dialog
+        // without a cancel button closes it by a tap outside.
         let keepOne = byID("qa.subscription.duplicate.cancel")
+        let deadline = ProcessInfo.processInfo.systemUptime + 10
+        while !(keepOne.exists && keepOne.isHittable) && ProcessInfo.processInfo.systemUptime < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
         if keepOne.exists && keepOne.isHittable { keepOne.tap() }
         else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap() }
         waitForDisappearance(again)
