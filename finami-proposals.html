@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<title>Finami: аудит і редизайн</title>
+<meta name="claude:search" content="Аудит коду iOS-застосунку особистих фінансів Finami та пропозиції повного редизайну. Сторінка містить список знайдених проблем із файлами й способами виправлення, три напрями нового інтерфейсу з макетами екрана iPhone і поетапний план робіт. Схоже на технічний звіт дизайн-студії з макетами мобільного застосунку.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;500;600;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: technical review for the app owner, calm and exact
+   IDEA a financial newspaper's analysis page: verdict first, findings as a ledger, three product mock-ups side by side
+   PICTURE three live iPhone home screens, one per design direction, drawn as shipped products
+   COLOUR pale pink ground, ink, teal for "keep / fix", claret for problems; phones use their own palettes
+   TYPE Libre Franklin 800 headings + Libre Franklin text; Inter inside phones (iOS-like neutral sans)
+   LAYOUT verdict + tally top; phones in a row (scroll on phone); findings table; plan; decisions */
+:root{color-scheme:light dark;--bg:light-dark(#ffe3dc,#1c1512);--ink:light-dark(#1a1817,#f3e9e4);--mut:light-dark(#5c504b,#bcaea7);--teal:light-dark(#0d7680,#4fb8c1);--cla:light-dark(#990f3d,#ff6b93);--pan:light-dark(#fff3ef,#261c18);--line:light-dark(#e6c3b9,#3d2f29)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Libre Franklin",system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,56px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-weight:800;font-size:clamp(32px,4.6vw,50px);line-height:1.05;letter-spacing:-.02em;margin:0 0 14px;text-wrap:balance}
+h2{font-weight:800;font-size:clamp(24px,2.6vw,32px);line-height:1.1;letter-spacing:-.015em;margin:0 0 10px;text-wrap:balance}
+h3{font-size:18px;margin:0 0 6px}
+p{margin:0 0 12px;max-width:70ch}
+.lead{font-size:18px;max-width:62ch}
+.mut{color:var(--mut)}
+.nav{display:flex;gap:18px;overflow-x:auto;padding:12px max(5vw,16px);border-bottom:1px solid var(--line);font-size:15px;white-space:nowrap}
+.nav a{color:var(--ink);text-decoration:none;flex:none}.nav a:hover{color:var(--teal)}
+@media(min-width:900px){.nav{position:sticky;top:0;background:var(--bg);z-index:5}}
+.top{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:clamp(20px,4vw,56px);align-items:end}
+.tally{display:grid;gap:10px}
+.trow{display:grid;grid-template-columns:9.5em minmax(0,1fr) 2.2em;gap:10px;align-items:center;font-size:15px}
+.tbar{height:22px;background:var(--line);position:relative}
+.tbar i{position:absolute;inset:0 auto 0 0;background:var(--cla)}
+.tbar.k i{background:var(--teal)}
+.trow b{text-align:right;font-variant-numeric:tabular-nums}
+.phones{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;margin-top:22px}
+@media(max-width:980px){.phones{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:8px}.phones>figure{flex:0 0 300px;scroll-snap-align:start}}
+figure{margin:0}
+figcaption{margin-top:14px}
+figcaption h3{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.tag{font-size:13px;font-weight:600;padding:2px 8px;background:var(--teal);color:#fff;white-space:nowrap}
+.ph{width:100%;max-width:300px;aspect-ratio:300/620;border-radius:44px;padding:10px;background:#111;box-shadow:0 1px 0 #444 inset,0 18px 30px -18px #0006;margin:0 auto}
+.sc{height:100%;border-radius:35px;overflow:hidden;display:flex;flex-direction:column;font:13px/1.3 Inter,system-ui,sans-serif;position:relative}
+.sb{display:flex;justify-content:space-between;padding:12px 22px 4px;font-weight:600;font-size:12px}
+.isl{position:absolute;top:9px;left:50%;translate:-50% 0;width:78px;height:22px;border-radius:12px;background:#000}
+.bd{flex:1;overflow:hidden;padding:6px 14px 0;display:flex;flex-direction:column;gap:10px}
+.tb{display:flex;justify-content:space-around;padding:8px 8px 18px;font-size:10px;text-align:center}
+.tb span{display:grid;justify-items:center;gap:3px}
+.tb svg{width:20px;height:20px}
+.amt{font-variant-numeric:tabular-nums;white-space:nowrap}
+.r{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.r>div:first-child{display:flex;gap:9px;align-items:center;min-width:0}
+.ic{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;font-weight:700;font-size:12px;flex:none;color:#fff}
+.nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub{font-size:11px;opacity:.62}
+/* A */
+.a{background:#f2f2f7;color:#111}
+.a .card{background:#fff;border-radius:14px;padding:12px}
+.a .hero{font:700 30px/1.05 Inter;letter-spacing:-.02em}
+.a .pill{display:inline-flex;gap:4px;padding:3px 8px;border-radius:99px;background:#e6f4ea;color:#137333;font-size:11px;font-weight:600}
+.a .seg{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.a .seg div{background:#fff;border-radius:12px;padding:9px;text-align:center;font-size:11px;font-weight:600;color:#3d3dd6}
+.a .tb{background:#f9f9fbee;border-top:1px solid #d8d8de;color:#8e8e93}.a .tb .on{color:#3d3dd6}
+.a .neg{color:#111}.a .pos{color:#137333}
+/* B */
+.b{background:#0c0d10;color:#f4f4f5}
+.b .acc{display:flex;gap:10px;overflow:hidden}
+.b .cc{flex:0 0 78%;height:118px;border-radius:18px;padding:12px;display:flex;flex-direction:column;justify-content:space-between;color:#fff}
+.b .c1{background:linear-gradient(135deg,#1f3fff,#00b3a4)}
+.b .c2{background:linear-gradient(135deg,#ff3d6e,#ff9a3d)}
+.b .hero{font:700 28px/1 Inter;letter-spacing:-.02em}
+.b .lim{background:#17181d;border-radius:16px;padding:12px}
+.b .bar{height:6px;border-radius:3px;background:#2a2b31;overflow:hidden;margin-top:8px}.b .bar i{display:block;height:100%;width:62%;background:#00d1b2}
+.b .list{background:#17181d;border-radius:16px;padding:4px 12px}
+.b .list .r{padding:8px 0;border-bottom:1px solid #24252b}.b .list .r:last-child{border:0}
+.b .tb{background:#121318;color:#6b6d76;margin:0 12px 12px;border-radius:22px;padding:9px 6px}.b .tb .on{color:#fff}
+.b .pos{color:#3ddc97}
+/* C */
+.c{background:#fbfaf7;color:#161514}
+.c .dt{font-size:11px;letter-spacing:.02em;opacity:.6}
+.c .hero{font:600 34px/1 "Libre Franklin",Inter;letter-spacing:-.03em}
+.c .rule{height:1px;background:#161514}
+.c .grid{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid #d9d5cc;border-bottom:1px solid #d9d5cc}
+.c .grid div{padding:9px 0}.c .grid div+div{border-left:1px solid #d9d5cc;padding-left:10px}
+.c .day{font-size:11px;font-weight:700;margin-top:2px}
+.c .r{padding:6px 0;border-bottom:1px solid #ebe7de}
+.c .neg{color:#161514}.c .pos{color:#0d7a4f}
+.c .tb{border-top:1px solid #161514;color:#9a958b}.c .tb .on{color:#161514;font-weight:700}
+.c .fab{position:absolute;right:16px;bottom:74px;width:46px;height:46px;border-radius:50%;background:#c8102e;color:#fff;display:grid;place-items:center;font-size:26px}
+/* findings */
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th{text-align:left;font-weight:600;border-bottom:2px solid var(--ink);padding:8px 10px 8px 0;white-space:nowrap}
+td{border-bottom:1px solid var(--line);padding:10px 10px 10px 0;vertical-align:top}
+td:first-child{white-space:nowrap}
+.sev{display:inline-block;width:10px;height:10px;margin-right:6px;background:var(--cla)}
+.sev.m{background:color-mix(in srgb,var(--cla) 45%,var(--bg))}
+.sev.k{background:var(--teal)}
+code{font-size:13.5px;overflow-wrap:anywhere;background:var(--pan);padding:1px 4px}
+.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(18px,3vw,40px)}
+.panel{background:var(--pan);border:1px solid var(--line);padding:18px 20px}
+ol.steps{list-style:none;margin:0;padding:0;display:grid;gap:0}
+ol.steps li{display:grid;grid-template-columns:3.2em minmax(0,1fr);gap:14px;padding:14px 0;border-top:1px solid var(--line)}
+ol.steps li>b{font-size:28px;font-weight:800;line-height:1;color:var(--teal)}
+ul{margin:6px 0 12px;padding-left:20px}li{margin:3px 0}
+.q{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.q .panel h3{color:var(--cla)}
+footer{font-size:14px}
+@media(max-width:820px){.top,.cols,.q{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 6px 6px 0}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:block;border:0;padding:3px 0;white-space:normal}.stack td::before{content:attr(data-l);display:block;font-weight:600;font-size:12px;color:var(--mut)}}
+</style>
+</head>
+<body>
+<nav class="nav" aria-label="Розділи">
+<a href="#verdict">Висновок</a><a href="#directions">Три напрями</a><a href="#findings">Що виправити в коді</a><a href="#keep">Що залишити</a><a href="#plan">План робіт</a><a href="#decide">Рішення за тобою</a>
+</nav>
+
+<section class="band" id="verdict"><div class="wrap top">
+<div>
+<h1>Ядро Finami надійне, а інтерфейс розрісся настільки, що його варто зібрати заново</h1>
+<p class="lead">Гроші зберігаються в копійках (Int64), резервні копії шифруються AES-GCM, правила цілісності прописані детально. Головна проблема — оформлення: у коді 51 ідентифікатор дизайну, вісім активних тем і три системи навігації. Через це кожен екран доводиться малювати у восьми варіантах, і жоден не доведено до кінця.</p>
+<p>Пропоную один новий дизайн зі світлою й темною темою та вибором акценту замість восьми тем. Його я будую лише після того, як ти обереш напрям нижче.</p>
+</div>
+<div class="tally" aria-label="Знахідки аудиту за типом">
+<div class="trow"><span>Продуктивність</span><div class="tbar"><i style="width:60%"></i></div><b>3</b></div>
+<div class="trow"><span>Архітектура</span><div class="tbar"><i style="width:80%"></i></div><b>4</b></div>
+<div class="trow"><span>Дизайн-система</span><div class="tbar"><i style="width:60%"></i></div><b>3</b></div>
+<div class="trow"><span>Тести й точність</span><div class="tbar"><i style="width:40%"></i></div><b>2</b></div>
+<div class="trow"><span>Сильні сторони</span><div class="tbar k"><i style="width:100%"></i></div><b>5</b></div>
+<p class="mut" style="font-size:14px;margin-top:6px">12 проблем, з них критичних для даних немає. Код перевірено читанням вихідних файлів; зібрати й запустити його на цьому ПК з Windows не можна.</p>
+</div>
+</div></section>
+
+<section class="band" id="directions" style="border-top:1px solid var(--line)"><div class="wrap">
+<h2>Три напрями нового інтерфейсу</h2>
+<p>Усі три показують одні й ті самі дані на головному екрані: власні кошти, рахунки, ліміт на день, найближчі платежі, останні операції. Суми й назви на макетах вигадані.</p>
+<div class="phones">
+
+<figure>
+<div class="ph"><div class="sc a">
+<div class="isl"></div><div class="sb"><span>9:41</span><span>5G ▮▮▮</span></div>
+<div class="bd">
+<div style="font:700 26px/1.1 Inter;letter-spacing:-.02em;margin-top:6px">Головна</div>
+<div class="card"><div class="sub">Власні кошти сьогодні</div><div class="hero amt">48 920 ₴</div><div style="margin-top:6px"><span class="pill">▲ 3 150 ₴ за тиждень</span></div></div>
+<div class="seg"><div>＋ Витрата</div><div>⇄ Переказ</div><div>⌁ Скан</div></div>
+<div class="card" style="padding:6px 12px">
+<div class="r" style="padding:7px 0;border-bottom:1px solid #eee"><div><span class="ic" style="background:#000">m</span><div><div class="nm">Monobank</div><div class="sub">Картка •• 4417</div></div></div><b class="amt">31 240 ₴</b></div>
+<div class="r" style="padding:7px 0"><div><span class="ic" style="background:#2b9348">P</span><div><div class="nm">Приват</div><div class="sub">Зарплатна</div></div></div><b class="amt">17 680 ₴</b></div>
+</div>
+<div class="sub" style="font-weight:600;opacity:.8;margin:2px 2px -4px">НАЙБЛИЖЧІ ПЛАТЕЖІ</div>
+<div class="card" style="padding:6px 12px">
+<div class="r" style="padding:7px 0;border-bottom:1px solid #eee"><div><span class="ic" style="background:#e50914">N</span><div><div class="nm">Netflix</div><div class="sub">Завтра</div></div></div><span class="amt">−299 ₴</span></div>
+<div class="r" style="padding:7px 0"><div><span class="ic" style="background:#5856d6">i</span><div><div class="nm">Розстрочка iPhone</div><div class="sub">12 грудня · 4 з 10</div></div></div><span class="amt">−2 450 ₴</span></div>
+</div>
+</div>
+<div class="tb"><span class="on"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3 3 10v11h6v-6h6v6h6V10z"/></svg>Головна</span><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8h14l-4-4M20 16H6l4 4"/></svg>Операції</span><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18"/></svg>Рахунки</span><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>Звіти</span><span><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>Ще</span></div>
+</div></div>
+<figcaption><h3>A · Рідний iOS <span class="tag">рекомендую</span></h3><p>Виглядає як вбудований застосунок Apple: сірий фон, білі картки, великий заголовок, системна панель вкладок. Нічого не потрібно вивчати, Dynamic Type і VoiceOver працюють одразу. Найменше коду й найменше ризиків під час нових версій iOS.</p></figcaption>
+</figure>
+
+<figure>
+<div class="ph"><div class="sc b">
+<div class="isl"></div><div class="sb"><span>9:41</span><span>5G ▮▮▮</span></div>
+<div class="bd">
+<div class="r" style="margin-top:6px"><div style="font:600 15px Inter">Добрий вечір</div><span style="width:30px;height:30px;border-radius:50%;background:#24252b;display:grid;place-items:center" aria-label="Приховати суми"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#fff" stroke-width="2"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></span></div>
+<div><div class="sub">Власні кошти</div><div class="hero amt">48 920 ₴</div></div>
+<div class="acc">
+<div class="cc c1"><div class="r"><b>mono</b><span class="sub" style="opacity:.85">•• 4417</span></div><div><div class="sub" style="opacity:.85">Баланс</div><b class="amt" style="font-size:18px">31 240 ₴</b></div></div>
+<div class="cc c2"><div class="r"><b>Приват</b></div><div><b class="amt" style="font-size:18px">17 680 ₴</b></div></div>
+</div>
+<div class="lim"><div class="r"><span>Можна витратити сьогодні</span><b class="amt">1 120 ₴</b></div><div class="bar"><i></i></div><div class="sub" style="margin-top:6px">62% денного ліміту залишилось</div></div>
+<div class="list">
+<div class="r"><div><span class="ic" style="background:#ff6b00">С</span><div><div class="nm">Сільпо</div><div class="sub">Продукти · 14:20</div></div></div><span class="amt">−684 ₴</span></div>
+<div class="r"><div><span class="ic" style="background:#2b9348">З</span><div><div class="nm">Зарплата</div><div class="sub">Дохід · вчора</div></div></div><span class="amt pos">+38 000 ₴</span></div>
+</div>
+</div>
+<div class="tb"><span class="on"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3 3 10v11h6v-6h6v6h6V10z"/></svg>Головна</span><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8h14l-4-4M20 16H6l4 4"/></svg>Операції</span><span><svg viewBox="0 0 24 24" fill="#fff"><circle cx="12" cy="12" r="10" fill="#00d1b2"/><path d="M12 7v10M7 12h10" stroke="#0c0d10" stroke-width="2.4"/></svg>Додати</span><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>Звіти</span><span><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>Ще</span></div>
+</div></div>
+<figcaption><h3>B · Необанк</h3><p>Темний екран, рахунки як справжні банківські картки, які гортаються вбік, ліміт на день великим планом. Яскраво й сучасно, але вимагає власної панелі вкладок і більше роботи над світлою темою та доступністю.</p></figcaption>
+</figure>
+
+<figure>
+<div class="ph"><div class="sc c">
+<div class="isl"></div><div class="sb"><span>9:41</span><span>5G ▮▮▮</span></div>
+<div class="bd">
+<div class="dt" style="margin-top:8px">Неділя, 7 грудня</div>
+<div><div class="hero amt">48 920 ₴</div><div class="sub" style="margin-top:4px">власні кошти на кінець дня</div></div>
+<div class="rule"></div>
+<div class="grid"><div><div class="sub">Витрачено у грудні</div><b class="amt">12 430 ₴</b></div><div><div class="sub">На день до кінця місяця</div><b class="amt">1 120 ₴</b></div></div>
+<div class="day">Сьогодні</div>
+<div class="r"><div><div><div class="nm">Сільпо</div><div class="sub">Продукти · mono</div></div></div><span class="amt neg">−684,20</span></div>
+<div class="r"><div><div><div class="nm">Uklon</div><div class="sub">Транспорт · mono</div></div></div><span class="amt neg">−142,00</span></div>
+<div class="day">Вчора</div>
+<div class="r"><div><div><div class="nm">Зарплата</div><div class="sub">Дохід · Приват</div></div></div><span class="amt pos">+38 000,00</span></div>
+<div class="r"><div><div><div class="nm">Netflix</div><div class="sub">Підписка · mono</div></div></div><span class="amt neg">−299,00</span></div>
+</div>
+<div class="fab" aria-hidden="true">+</div>
+<div class="tb"><span class="on"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3 3 10v11h6v-6h6v6h6V10z"/></svg>Головна</span><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8h14l-4-4M20 16H6l4 4"/></svg>Операції</span><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18"/></svg>Рахунки</span><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>Звіти</span><span><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>Ще</span></div>
+</div></div>
+<figcaption><h3>C · Журнал</h3><p>Як сторінка фінансової газети: велика цифра, тонкі лінії, операції згруповані за днями, одна червона кнопка «+». Дуже щільно й читабельно, добре для тих, хто багато вносить вручну. Менш «яскравий» на перший погляд.</p></figcaption>
+</figure>
+</div>
+<p class="mut" style="margin-top:18px">Будь-який напрям отримує світлу й темну тему, 6 акцентних кольорів на вибір, приховування сум одним дотиком і ті самі вкладки: Головна, Операції, Рахунки, Звіти, Ще.</p>
+</div></section>
+
+<section class="band" id="findings" style="background:var(--pan)"><div class="wrap">
+<h2>Що виправити в коді: 12 конкретних місць</h2>
+<p>Номери рядків — з архіву Finora-Native-main.zip. Позначки: <span class="sev"></span>впливає на швидкість або батарею, <span class="sev m"></span>ускладнює розвиток.</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Де</th><th>Проблема</th><th>Що зробити</th></tr></thead>
+<tbody>
+<tr><td data-l="Де"><span class="sev"></span><code>BankCore.swift:75</code></td><td data-l="Проблема"><code>bankDate</code> створює до 6 нових <code>DateFormatter</code> на кожен рядок виписки. Імпорт 5 000 рядків — до 30 000 форматерів, це повільно.</td><td data-l="Що зробити">Створити форматери один раз (статично) і перевикористовувати. Результат розбору не зміниться.</td></tr>
+<tr><td data-l="Де"><span class="sev"></span><code>Finora.swift:135</code></td><td data-l="Проблема">Поки застосунок відкритий, вхідні операції перевіряються кожні 6–12 секунд у нескінченному циклі. Це зайва робота для батареї.</td><td data-l="Що зробити">Перевіряти під час відкриття застосунку й за сигналом від ярлика (Darwin notification); запасний інтервал — 60 с.</td></tr>
+<tr><td data-l="Де"><span class="sev"></span><code>FinamiStore.swift:10</code></td><td data-l="Проблема">Уся база — одна <code>@Published var db</code>, а <code>Store</code> підключено в 166 місцях 65 файлів. Будь-яка зміна, навіть кольору, перемальовує всі видимі екрани.</td><td data-l="Що зробити">Дати екранам вузькі моделі (рахунки, операції, налаштування), які оновлюються лише від своїх даних.</td></tr>
+<tr><td data-l="Де"><span class="sev m"></span><code>FinamiUI.swift:10–48</code></td><td data-l="Проблема"><code>FinamiDesign</code> має 51 варіант; вибрати можна 8, решта живуть заради міграції. Для кожного — палітри, профілі, мініатюри, окремі домашні екрани.</td><td data-l="Що зробити">Усі старі назви перевести на один новий дизайн одним правилом міграції; видалити понад 15 файлів зі старими екранами.</td></tr>
+<tr><td data-l="Де"><span class="sev m"></span><code>Finora.swift:93–114</code></td><td data-l="Проблема">Системний <code>TabView</code> прихований, поверх нього власна панель у <code>VStack</code>, окремо спостерігач клавіатури і «зонд» UIKit у <code>FinamiTabStacks.swift</code>, щоб повторне натискання вкладки працювало.</td><td data-l="Що зробити">Повернути системну панель вкладок (напрям A) або одну власну без прихованого <code>TabView</code> (B, C). Зонд і спостерігач клавіатури стануть непотрібні.</td></tr>
+<tr><td data-l="Де"><span class="sev m"></span><code>FinamiUI.swift</code> та ін.</td><td data-l="Проблема">Рядки до 1 908 символів, цілі екрани в один рядок. Build 137 уже падав, бо компілятор не встигав перевірити вираз у <code>FinamiReminderViews.swift:179</code>.</td><td data-l="Що зробити">Під час переписування екранів ділити їх на малі підвиди; додати swift-format у CI.</td></tr>
+<tr><td data-l="Де"><span class="sev m"></span><code>Tests/check-build*.sh</code></td><td data-l="Проблема">41 перевірка шукає точний текст у вихідному коді (наприклад, порядок модифікаторів). Будь-який редизайн їх зламає, хоча логіка не змінилась.</td><td data-l="Що зробити">Замінити на XCTest для логіки й знімки екранів для інтерфейсу; фінансові перевірки залишити.</td></tr>
+<tr><td data-l="Де"><span class="sev m"></span>93 × <code>Color(red:)</code></td><td data-l="Проблема">Кольори задано числами у 8 файлах плюс глобальний <code>finoraAccent</code>. Висока контрастність і темна тема налаштовуються вручну в кожному місці.</td><td data-l="Що зробити">Один набір кольорів у каталозі ресурсів зі світлим, темним і контрастним варіантами.</td></tr>
+<tr><td data-l="Де"><span class="sev m"></span>усі екрани</td><td data-l="Проблема">Український текст вписано прямо в код, <code>Locale(identifier: "uk_UA")</code> повторюється в багатьох місцях. Англійську чи іншу мову додати неможливо.</td><td data-l="Що зробити">Перенести рядки в String Catalog (<code>Localizable.xcstrings</code>) під час переписування екранів.</td></tr>
+<tr><td data-l="Де"><span class="sev m"></span><code>FinamiDesignSystem.swift:37</code></td><td data-l="Проблема"><code>finamiThousands</code> завжди дописує «₴». Якщо її викликають для рахунку в USD чи EUR, буде неправильний знак валюти.</td><td data-l="Що зробити">Передавати код валюти. Спершу перевірити всі виклики.</td></tr>
+<tr><td data-l="Де"><span class="sev m"></span><code>project.yml:7</code></td><td data-l="Проблема"><code>SWIFT_VERSION: 5.0</code>: компілятор не перевіряє безпеку потоків, хоча код активно працює у фоні (<code>Task</code>, <code>@MainActor</code>).</td><td data-l="Що зробити">Перейти на Swift 5.10 з поступовим увімкненням суворої перевірки, далі на Swift 6.</td></tr>
+<tr><td data-l="Де"><span class="sev m"></span><code>Finora.swift:29</code>, <code>:118</code></td><td data-l="Проблема">Екрани завантаження й блокування зібрані нашвидкуруч і виглядають інакше, ніж решта застосунку.</td><td data-l="Що зробити">Перемалювати в новому дизайні; логіку Face ID і щит приватності не чіпати.</td></tr>
+</tbody></table></div>
+</div></section>
+
+<section class="band" id="keep"><div class="wrap cols">
+<div>
+<h2>Що залишити без змін</h2>
+<p>Ці частини зроблені добре; редизайн їх не торкається.</p>
+<ul>
+<li>Суми в копійках (<code>Int64</code>), окремо від валюти. Немає помилок округлення.</li>
+<li>Шифрування копій: AES-GCM, ключ PBKDF2-SHA256 з 600 000 ітерацій, випадкова сіль (<code>FinamiBackupCrypto.swift</code>).</li>
+<li>Атомарний запис із захистом файлу; при збої старі дані не затираються.</li>
+<li>Щит приватності над усіма вікнами, Face ID, приховування сум аж до віджетів.</li>
+<li>Документ <code>FINAMI_INVARIANTS.md</code> і фінансові XCTest. Вони гарантують, що після редизайну баланси не зміняться.</li>
+</ul>
+</div>
+<div class="panel">
+<h3>Важливе обмеження</h3>
+<p>Xcode працює лише на macOS, тому тут я не можу ні зібрати застосунок, ні запустити симулятор. Код я писатиму точно за API iOS 16 і перевірятиму синтаксис, але остаточну перевірку робитимуть твої GitHub Actions (<code>simulator.yml</code>, <code>quick-compile.yml</code>) або Mac.</p>
+<p>Для цього проєкт потрібно залити в репозиторій на GitHub. Зараз в архіві немає папки <code>.git</code>.</p>
+</div>
+</div></section>
+
+<section class="band" id="plan" style="border-top:1px solid var(--line)"><div class="wrap">
+<h2>План: шість етапів, кожен можна перевірити окремо</h2>
+<ol class="steps">
+<li><b>1</b><div><h3>Безпечні виправлення</h3><p>Кешовані форматери дат, рідша перевірка вхідних, валюта у <code>finamiThousands</code>. Без змін інтерфейсу. Невеликий обсяг.</p></div></li>
+<li><b>2</b><div><h3>Нова дизайн-система</h3><p>Кольори, шрифти, відступи, радіуси і базові компоненти: картка, рядок рахунку, рядок операції, сума з маскуванням, порожній стан, кнопки. Один файл токенів замість восьми палітр.</p></div></li>
+<li><b>3</b><div><h3>Каркас застосунку</h3><p>Нова навігація з п'ятьма вкладками, кнопка «Додати», екрани завантаження та блокування. Маршрути віджетів, Face ID і щит приватності залишаються.</p></div></li>
+<li><b>4</b><div><h3>Головні екрани</h3><p>Головна, Операції, Рахунки, Звіти, Ще. Потім редактори, підписки, розстрочки, календар, потік коштів, імпорт.</p></div></li>
+<li><b>5</b><div><h3>Прибирання</h3><p>Усі 51 старі назви дизайнів переходять на новий; видаляю старі домашні екрани, Design Lab, Fusion Crystal і тести, що шукають текст у коді. Бази даних це не змінює.</p></div></li>
+<li><b>6</b><div><h3>Перевірка</h3><p>Фінансові XCTest, збірка в GitHub Actions, знімки екранів у світлій і темній темі та з великим шрифтом. Порівнюємо баланси до і після на одній тестовій базі.</p></div></li>
+</ol>
+</div></section>
+
+<section class="band" id="decide" style="background:var(--pan)"><div class="wrap">
+<h2>Чотири рішення, без яких я не почну</h2>
+<div class="q">
+<div class="panel"><h3>1. Напрям</h3><p>A «Рідний iOS» (рекомендую), B «Необанк» чи C «Журнал». Можна взяти A як основу й додати картки рахунків із B.</p></div>
+<div class="panel"><h3>2. Видалити старі теми</h3><p>Вісім тем Clarity і Finance Studio зникнуть, у тебе буде один дизайн з акцентами. Збережені налаштування переходять на новий дизайн автоматично.</p></div>
+<div class="panel"><h3>3. Мінімальна версія iOS</h3><p>Залишити iOS 16 чи підняти до iOS 17. iOS 17 дає <code>@Observable</code>, з яким пункт про перемальовування всіх екранів вирішується значно простіше.</p></div>
+<div class="panel"><h3>4. Як перевіряти збірку</h3><p>Через GitHub Actions (потрібен репозиторій) чи на твоєму Mac. Без цього кожен етап лишатиметься неперевіреним.</p></div>
+</div>
+<footer class="mut" style="margin-top:22px">Аудит складено за вихідним кодом Finami 6.4.41 (Build 140). Макети — ескізи напрямів, а не готові екрани.</footer>
+</div></section>
+</body>
+</html>
