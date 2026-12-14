@@ -130,7 +130,12 @@ let bankNotice = FinamiCaptureBatch.routed(bank, in: bankAfterWallet, accounts: 
 let pair = FinamiCaptureAnswer(event: bankNotice, operation: nil, matched: bankAfterWallet.operations[0])
 try pair.apply(to: &bankAfterWallet)
 check(bankAfterWallet.operations.count == 1 && bankAfterWallet.operations[0].matchedCaptureSources?[bank.id] == "Bank message", "bank notice linked to Wallet without another debit")
-check(batch([valid, bank], bankAfterWallet).finished.count == 2, "both sources remain handled after reopening")
+let snapshot = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent("test-db.json")
+try JSONEncoder().encode(bankAfterWallet).write(to: snapshot, options: .atomic)
+let reopened = try JSONDecoder().decode(Database.self, from: Data(contentsOf: snapshot))
+let rerun = batch([valid, bank], reopened)
+check(rerun.finished.count == 2 && rerun.pending.isEmpty && rerun.accepted.isEmpty, "both sources remain handled after reopening")
+check(rerun.staged.operations.count == 1 && rerun.staged.operations[0].matchedCaptureSources?[bank.id] == "Bank message", "the persisted link prevents a second debit")
 SWIFT
 swiftc -swift-version 5 "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiScanCore.swift Finora/AutomationCore.swift Finora/FinamiDatabaseSafety.swift Finora/FinamiRecurrence.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiPaymentCore.swift Finora/FinamiBalanceCore.swift Finora/FinamiNextCore.swift Finora/FinamiCaptureLearning.swift Finora/FinamiEditConflict.swift Finora/FinamiSimilarRecord.swift Finora/FinamiCategoryRule.swift Finora/FinamiCaptureCore.swift Finora/FinamiPaymentPlan.swift Finora/FinamiCommands.swift "$tmp/main.swift" -o "$tmp/commands"
-"$tmp/commands"
+"$tmp/commands" "$tmp"

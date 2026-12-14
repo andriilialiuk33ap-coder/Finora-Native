@@ -28,11 +28,113 @@ permissions:
 concurrency:
   group: finami-qa-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
-# B1 (2026-12): the UI tests run on four machines at once (Tests/ci-ui-shards.py splits them, every test exactly once).
-# A Linux job then checks that all four parts passed and that together they ran every UI test.
-# The IPA is built on its own machine only after that check and after the regression tests.
+# Compile once. The four runners use the same products, Xcode build and CPU architecture.
+env:
+  HOMEBREW_NO_AUTO_UPDATE: '1'
 jobs:
+  prepare:
+    name: Build simulator tests once
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - name: Select Xcode 26.6 and record architecture
+        run: |
+          developer=/Applications/Xcode_26.6.app/Contents/Developer
+          if [ ! -d "$developer" ]; then
+            echo '::error::Xcode 26.6 is unavailable on this runner.'
+            exit 1
+          fi
+          sudo xcode-select --switch "$developer"
+          uname -m
+          xcodebuild -version
+      - name: Verify source inventory and record SHA-256
+        run: |
+          mkdir -p simulator-results
+          python3 Tests/ci-source-manifest.py --output simulator-results/source-manifest.json | tee simulator-results/source-check.log
+      - name: Check release gate and test discovery
+        run: |
+          { node Tests/ci-ui-results.test.js; python3 Tests/ci-ui-shards.py --check; } 2>&1 | tee simulator-results/gate-check.log
+      - name: Record toolchain
+        run: |
+          { git rev-parse HEAD; grep -E 'MARKETING_VERSION|CURRENT_PROJECT_VERSION' project.yml; sw_vers; xcodebuild -version; swift --version; } | tee simulator-results/toolchain.txt
+          xcrun simctl list devices available -j > simulator-results/devices.json
+      - name: Generate Xcode project
+        run: |
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+      - name: Select a compatible iPhone simulator
+        run: |
+          device=$(python3 Tests/ci-select-simulator.py simulator-results/devices.json)
+          echo "SIM_DEVICE=$device" >> "$GITHUB_ENV"
+          echo "$device" > simulator-results/device.txt
+      - name: Build iOS app for simulator
+        run: |
+          xcodebuild -project Finora.xcodeproj -scheme Finora -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$SIM_DEVICE" -derivedDataPath simulator-build CODE_SIGNING_ALLOWED=NO -showBuildTimingSummary build-for-testing 2>&1 | tee simulator-results/build.log
+      - name: Verify widget extension packaging
+        run: |
+          test -d simulator-build/Build/Products/Debug-iphonesimulator/Finora.app/PlugIns/FinamiWidgets.appex
+          /usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' simulator-build/Build/Products/Debug-iphonesimulator/Finora.app/PlugIns/FinamiWidgets.appex/Info.plist | grep -Fx com.apple.widgetkit-extension
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleURLTypes:0:CFBundleURLSchemes:0' simulator-build/Build/Products/Debug-iphonesimulator/Finora.app/Info.plist | grep -Fx finami-widget
+          app=simulator-build/Build/Products/Debug-iphonesimulator/Finora.app
+          for key in CFBundleVersion CFBundleShortVersionString; do
+            parent=$(/usr/libexec/PlistBuddy -c "Print :$key" "$app/Info.plist")
+            widget=$(/usr/libexec/PlistBuddy -c "Print :$key" "$app/PlugIns/FinamiWidgets.appex/Info.plist")
+            echo "$key: app=$parent widget=$widget"
+            test "$parent" = "$widget"
+          done
+      - name: Pack relocatable Xcode test products
+        run: |
+          cd simulator-build/Build/Products
+          plans=( *.xctestrun )
+          test "${#plans[@]}" = 1 && test -f "${plans[0]}" || { echo '::error::Expected one xctestrun'; exit 1; }
+          { echo "$GITHUB_SHA"; uname -m; xcodebuild -version; } > toolchain.txt
+          COPYFILE_DISABLE=1 tar -cf "$GITHUB_WORKSPACE/finami-products.tar" toolchain.txt *.xctestrun Debug-iphonesimulator
+          cd "$GITHUB_WORKSPACE"
+          shasum -a 256 finami-products.tar > finami-products.sha256
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Finami-Simulator-Products
+          path: |
+            finami-products.tar
+            finami-products.sha256
+          compression-level: 1
+          retention-days: 7
+          if-no-files-found: error
+          overwrite: true
+      - name: Publish failure details as annotations
+        if: failure()
+        run: |
+          # The app is compiled only here, so its compiler errors must be published here: raw logs need a sign-in.
+          python3 - <<'PYTHON'
+          import os, re
+          root = os.environ.get('GITHUB_WORKSPACE', '') + '/'
+          def emit(title, lines):
+              text = '\n'.join(l.replace(root, '') for l in lines)[-60000:]
+              print(f"::error title=shared build {title}::" + text.replace('%', '%25').replace('\r', '').replace('\n', '%0A'))
+          for name in ('source-check', 'gate-check', 'build'):
+              path = f'simulator-results/{name}.log'
+              if not os.path.exists(path):
+                  continue
+              lines = open(path, errors='replace').read().splitlines()
+              errors = list(dict.fromkeys(l for l in lines if re.search(r'(error|fatal error): |FAIL|failed|Assertion|Traceback|^\s*\w*Error', l)))
+              if errors:
+                  emit(f'{name} - error lines', errors[:120])
+              emit(f'{name} - last lines', lines[-80:])
+          PYTHON
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: Finami-Simulator-Build-Log
+          path: simulator-results/
+          retention-days: 7
+          overwrite: true
+
   simulator:
+    needs: prepare
     name: UI tests ${{ matrix.shard }}/4
     runs-on: ${{ inputs.runner || 'macos-26' }}
     # One quarter of the UI tests; Intel may still need much longer than ARM.
@@ -57,10 +159,17 @@ jobs:
           sudo xcode-select --switch "$developer"
           uname -m
           xcodebuild -version
-      - name: Verify source inventory and record SHA-256
+      - name: Start simulator while fetching test products
         run: |
           mkdir -p simulator-results
-          python3 Tests/ci-source-manifest.py --output simulator-results/source-manifest.json | tee simulator-results/source-check.log
+          xcrun simctl list devices available -j > simulator-results/devices.json
+          device=$(python3 Tests/ci-select-simulator.py simulator-results/devices.json)
+          echo "SIM_DEVICE=$device" >> "$GITHUB_ENV"
+          echo "$device" > simulator-results/device.txt
+          xcrun simctl boot "$device" || true
+      - uses: actions/download-artifact@v7
+        with:
+          name: Finami-Simulator-Products
       - name: Choose this machine's UI tests
         run: |
           python3 Tests/ci-ui-shards.py --check | tee simulator-results/shards.txt
@@ -68,38 +177,19 @@ jobs:
           python3 Tests/ci-ui-shards.py --count ${{ matrix.shard }} --of 4 > simulator-results/shard-count.txt
           echo "Part ${{ matrix.shard }}: $(cat simulator-results/shard-count.txt) UI tests"
           cat simulator-results/shard-tests.txt
-      - name: Record toolchain
+      - name: Verify the build before running tests
         run: |
-          { git rev-parse HEAD; grep -E 'MARKETING_VERSION|CURRENT_PROJECT_VERSION' project.yml; sw_vers; xcodebuild -version; swift --version; } | tee simulator-results/toolchain.txt
-          xcrun simctl list devices available -j > simulator-results/devices.json
-      - name: Generate Xcode project
+          shasum -a 256 -c finami-products.sha256
+          products=simulator-build/Build/Products
+          mkdir -p "$products"
+          tar -xf finami-products.tar -C "$products"
+          { echo "$GITHUB_SHA"; uname -m; xcodebuild -version; } > simulator-results/toolchain.txt
+          diff -u "$products/toolchain.txt" simulator-results/toolchain.txt
+          plans=( "$products"/*.xctestrun )
+          test -f "${plans[0]}"
+          echo "TEST_PLAN=${plans[0]}" >> "$GITHUB_ENV"
+      - name: Wait for selected iPhone simulator
         run: |
-          command -v xcodegen || brew install xcodegen
-          xcodegen generate
-          xcodebuild -resolvePackageDependencies -project Finora.xcodeproj -scheme Finora 2>&1 | tee simulator-results/dependencies.log
-      - name: Select a compatible iPhone simulator
-        run: |
-          device=$(python3 Tests/ci-select-simulator.py simulator-results/devices.json)
-          echo "SIM_DEVICE=$device" >> "$GITHUB_ENV"
-          echo "$device" > simulator-results/device.txt
-      - name: Build iOS app for simulator
-        run: |
-          xcodebuild -project Finora.xcodeproj -scheme Finora -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$SIM_DEVICE" -derivedDataPath simulator-build CODE_SIGNING_ALLOWED=NO build-for-testing 2>&1 | tee simulator-results/build.log
-      - name: Verify widget extension packaging
-        run: |
-          test -d simulator-build/Build/Products/Debug-iphonesimulator/Finora.app/PlugIns/FinamiWidgets.appex
-          /usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' simulator-build/Build/Products/Debug-iphonesimulator/Finora.app/PlugIns/FinamiWidgets.appex/Info.plist | grep -Fx com.apple.widgetkit-extension
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleURLTypes:0:CFBundleURLSchemes:0' simulator-build/Build/Products/Debug-iphonesimulator/Finora.app/Info.plist | grep -Fx finami-widget
-          app=simulator-build/Build/Products/Debug-iphonesimulator/Finora.app
-          for key in CFBundleVersion CFBundleShortVersionString; do
-            parent=$(/usr/libexec/PlistBuddy -c "Print :$key" "$app/Info.plist")
-            widget=$(/usr/libexec/PlistBuddy -c "Print :$key" "$app/PlugIns/FinamiWidgets.appex/Info.plist")
-            echo "$key: app=$parent widget=$widget"
-            test "$parent" = "$widget"
-          done
-      - name: Boot selected iPhone simulator
-        run: |
-          xcrun simctl boot "$SIM_DEVICE" || true
           xcrun simctl bootstatus "$SIM_DEVICE" -b 2>&1 | tee simulator-results/boot.log
           xcrun simctl status_bar "$SIM_DEVICE" override --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 --batteryState unplugged --batteryLevel 100 || true
       - name: Install and capture initial home
@@ -120,7 +210,7 @@ jobs:
             local bundle="$1" log="$2"
             shift 2
             rm -rf "$bundle"
-            xcodebuild test-without-building -project Finora.xcodeproj -scheme Finora -configuration Debug -destination "platform=iOS Simulator,id=$SIM_DEVICE" -derivedDataPath simulator-build -parallel-testing-enabled NO -resultBundlePath "$bundle" CODE_SIGNING_ALLOWED=NO "$@" 2>&1 | tee "$log"
+            xcodebuild test-without-building -xctestrun "$TEST_PLAN" -destination "platform=iOS Simulator,id=$SIM_DEVICE" -parallel-testing-enabled NO -resultBundlePath "$bundle" "$@" 2>&1 | tee "$log"
             return "${PIPESTATUS[0]}"
           }
           set +e
@@ -165,38 +255,27 @@ jobs:
           if [ -s simulator-results/retried-tests.txt ]; then
             xcrun xcresulttool get test-results summary --path simulator-results/FinamiQA-retry.xcresult > simulator-results/test-summary-retry.json
           fi
-          python3 - <<'PYTHON'
-          import json, os
-          def counts(path):
-              summary = json.load(open(path))
-              values = (summary.get('passedTests'), summary.get('failedTests'), summary.get('skippedTests'))
-              if not all(isinstance(v, int) for v in values):
-                  raise SystemExit(f'UI part gate: unreadable summary {path}: {summary}')
-              return values
-          expected = int(open('simulator-results/shard-count.txt').read().strip())
-          passed, failed, skipped = counts('simulator-results/test-summary.json')
-          retried = []
-          if os.path.exists('simulator-results/retried-tests.txt'):
-              retried = [l.strip() for l in open('simulator-results/retried-tests.txt') if l.strip()]
-          if retried:
-              again_passed, again_failed, again_skipped = counts('simulator-results/test-summary-retry.json')
-              # Every first-run failure was retried, and every retried test passed.
-              if failed != len(retried) or again_passed != len(retried) or again_failed != 0 or again_skipped != 0:
-                  raise SystemExit(f'UI part gate: retry did not clear the failures; first failed={failed}, retried={retried}, retry passed={again_passed} failed={again_failed} skipped={again_skipped}')
-              passed += again_passed
-              failed = 0
-          if passed < expected or failed != 0 or skipped != 0:
-              raise SystemExit(f'UI part gate: expected at least {expected} passed, zero failed/skipped; passed={passed} failed={failed} skipped={skipped}')
-          json.dump({'passed': passed, 'failed': 0, 'skipped': 0, 'retried': retried}, open('simulator-results/part-result.json', 'w'))
-          print(f'UI part gate: {passed} passed; required {expected}; passed only on the retry: {retried or "none"}')
-          PYTHON
+          node Tests/ci-ui-results.js part
+        env:
+          PART: ${{ matrix.shard }}
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Finami-UI-Gate-${{ matrix.shard }}
+          path: simulator-results/part-result.json
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
       - name: Export test reports and attachments
         if: always()
+        env:
+          JOB_STATE: ${{ job.status }}
         run: |
           if [ -d simulator-results/FinamiQA.xcresult ]; then
             xcrun xcresulttool get test-results summary --path simulator-results/FinamiQA.xcresult > simulator-results/test-summary.json || true
             xcrun xcresulttool export attachments --path simulator-results/FinamiQA.xcresult --output-path simulator-results/attachments || true
-            xcrun xcresulttool export diagnostics --path simulator-results/FinamiQA.xcresult --output-path simulator-results/diagnostics || true
+            if [ "$JOB_STATE" != success ] || [ -s simulator-results/retried-tests.txt ]; then
+              xcrun xcresulttool export diagnostics --path simulator-results/FinamiQA.xcresult --output-path simulator-results/diagnostics || true
+            fi
           fi
           if [ -d simulator-results/FinamiQA-retry.xcresult ]; then
             xcrun xcresulttool get test-results summary --path simulator-results/FinamiQA-retry.xcresult > simulator-results/test-summary-retry.json || true
@@ -207,6 +286,16 @@ jobs:
             xcrun simctl spawn "$SIM_DEVICE" log show --last 30m --style compact --predicate 'process == "Finora" OR process == "FinamiUITests-Runner"' > simulator-results/simulator-process.log 2>&1 || true
             xcrun simctl shutdown "$SIM_DEVICE" || true
           fi
+      - name: Keep original result bundles for failures and retries
+        if: failure() || (success() && hashFiles('simulator-results/retried-tests.txt') != '')
+        uses: actions/upload-artifact@v6
+        with:
+          name: Finami-XCResult-${{ matrix.shard }}
+          path: simulator-results/*.xcresult/
+          if-no-files-found: warn
+          retention-days: 7
+          compression-level: 1
+          overwrite: true
       - name: Publish failure details as annotations
         if: failure()
         run: |
@@ -234,16 +323,17 @@ jobs:
         if: always()
         with:
           name: Finami-Simulator-Results-${{ matrix.shard }}
-          path: simulator-results/
+          path: |
+            simulator-results/
+            !simulator-results/*.xcresult/**
+          compression-level: 1
           if-no-files-found: warn
           retention-days: 14
           # A re-run of a failed job replaces its own earlier result instead of failing on the same name.
           overwrite: true
 
-  # Financial regression and encryption tests. A branch push already runs them in Quick Compile (B3),
-  # so here they run on manual runs and before every IPA, in parallel with the UI tests.
+  # One financial regression per push. It starts alongside the simulator build.
   regression:
-    if: github.event_name != 'push' || inputs.build_ipa
     runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 90
     defaults:
@@ -297,31 +387,12 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v7
         with:
-          pattern: Finami-Simulator-Results-*
+          pattern: Finami-UI-Gate-*
           path: parts
       - name: Every UI test passed exactly once
         run: |
           python3 Tests/ci-ui-shards.py --check
-          python3 - <<'PYTHON'
-          import json, re
-          from pathlib import Path
-          expected = len(re.findall(r'^\s*func test\w+\s*\(', open('UITests/FinamiUITests.swift').read(), re.M))
-          passed = 0
-          for part in range(1, 5):
-              # Written by the part's own gate only when it passed (counting tests that passed on their one retry).
-              path = Path(f'parts/Finami-Simulator-Results-{part}/part-result.json')
-              if not path.exists():
-                  raise SystemExit(f'UI release gate: part {part} has no passing result')
-              result = json.load(path.open())
-              if not isinstance(result.get('passed'), int) or result.get('failed') != 0 or result.get('skipped') != 0:
-                  raise SystemExit(f'UI release gate: part {part} result={result}')
-              if result.get('retried'):
-                  print(f"::warning title=UI tests passed on retry::part {part}: {', '.join(result['retried'])}")
-              passed += result['passed']
-          if passed < expected:
-              raise SystemExit(f'UI release gate: {passed} passed in four parts; required {expected}')
-          print(f'UI release gate: {passed} passed in four parts; required {expected}')
-          PYTHON
+          node Tests/ci-ui-results.js gate
 
   ipa:
     # No route to an untested IPA: it waits for the UI release gate and the regression tests of the same commit.
@@ -348,11 +419,10 @@ jobs:
         run: |
           command -v xcodegen || brew install xcodegen
           xcodegen generate
-          xcodebuild -resolvePackageDependencies -project Finora.xcodeproj -scheme Finora
       - name: Build unsigned IPA (only after successful tests)
         run: |
           mkdir -p ipa-results
-          xcodebuild -project Finora.xcodeproj -scheme Finora -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath device-build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee ipa-results/ipa-build.log
+          xcodebuild -project Finora.xcodeproj -scheme Finora -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath device-build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -showBuildTimingSummary build 2>&1 | tee ipa-results/ipa-build.log
           app=device-build/Build/Products/Release-iphoneos/Finora.app
           test -d "$app/PlugIns/FinamiWidgets.appex"
           for key in CFBundleVersion CFBundleShortVersionString; do
@@ -362,7 +432,9 @@ jobs:
           done
           mkdir -p dist/Payload
           cp -R "$app" dist/Payload/
-          (cd dist && zip -qry Finami.ipa Payload)
+          (cd dist && zip -qry Finami.ipa Payload && unzip -tq Finami.ipa && shasum -a 256 Finami.ipa > Finami.ipa.sha256)
+          cat dist/Finami.ipa.sha256 >> "$GITHUB_STEP_SUMMARY"
+          cp dist/Finami.ipa.sha256 ipa-results/
       - uses: actions/upload-artifact@v6
         if: always()
         with:
@@ -376,5 +448,6 @@ jobs:
         with:
           name: Finami-IPA-Tested
           path: dist/Finami.ipa
+          compression-level: 0
           if-no-files-found: error
           overwrite: true

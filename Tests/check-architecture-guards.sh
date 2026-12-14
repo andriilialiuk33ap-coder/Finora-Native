@@ -40,3 +40,18 @@ if bad:
     raise SystemExit('FAIL: message of a presenting dialog needs a parameter: ' + ', '.join(bad))
 PY
 echo "PASS: dialogs with a record pass it to their message"
+
+# Raw build logs need a sign-in; annotations do not. A job that compiles or runs the UI tests publishes its own errors.
+python3 - <<'PY'
+import re
+from pathlib import Path
+bad = []
+for path in sorted(Path('.github/workflows').glob('*.yml')):
+    jobs = path.read_text(encoding='utf-8').split('\njobs:\n', 1)[-1]
+    for job in re.split(r'^(?=  [\w-]+:\n)', jobs, flags=re.M):
+        if re.search(r'build-for-testing|test-without-building', job) and 'Publish failure details as annotations' not in job:
+            bad.append(f'{path}: {job.split(":", 1)[0].strip()}')
+if bad:
+    raise SystemExit('FAIL: a job that compiles or tests does not publish its errors: ' + ', '.join(bad))
+PY
+echo "PASS: jobs that compile or test publish their errors"

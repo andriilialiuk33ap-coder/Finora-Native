@@ -33,7 +33,10 @@ bash Tests/check-stable-safety.sh
 bash Tests/check-installment-schedule.sh
 bash Tests/check-architecture-progress.sh
 bash Tests/check-encryption-macos.sh
-while IFS= read -r -d '' file; do swiftc -frontend -parse "$file"; done < <(find Finora UITests FinamiWidgets WidgetShared -name '*.swift' -print0)
+# Group syntax checks by target, avoiding a compiler startup per file.
+for folder in Finora UITests FinamiWidgets WidgetShared; do
+  find "$folder" -name '*.swift' -print0 | xargs -0 -n 48 swiftc -frontend -parse
+done
 echo 'PASS: Swift syntax (not iOS compilation)'
 
 bash Tests/check-build93-category-hierarchy.sh

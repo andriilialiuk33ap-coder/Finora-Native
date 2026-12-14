@@ -1,3 +1,20 @@
+# One simulator build for the four UI parts, 69 UI tests · 2026-12-14
+
+Written by ChatGPT (archive `Finora-04`), reviewed and completed by Claude on the branch `gpt-ci-04`. Not built yet; the time saved is not measured.
+
+**ChatGPT**
+
+- **One build.** The job `prepare` compiles the app and the tests once. The four UI parts download that build and check its SHA-256, commit, Xcode version and architecture before they start.
+- **Release gate.** `Tests/ci-ui-results.js` compares the tests by name with the plan and with the source, not only by number. The IPA still waits for all UI parts and the regression.
+- **Pushes.** The regression runs once per push. Quick Compile does only source checks on a push; pull requests and manual runs still compile.
+- **UI tests: 58 → 69.** The long design matrix and the Studio homes are split into shorter tests with the same checks. New: link an Apple Pay event to a saved expense, save a repeated purchase separately, use an existing debit, full installment amount preview, the same subscription payment twice.
+- **App.** Only accessibility identifiers and DEBUG fixtures. No ledger, privacy or storage change.
+
+**Claude**
+
+- **Compiler errors are visible again.** `prepare` publishes its errors as annotations; before, a failed compilation would have shown no reason without a sign-in. `check-architecture-guards.sh` now requires this of every job that compiles or runs the UI tests.
+- **«Скасувати» in the duplicate payment dialog** has its own identifier. The test no longer takes the button of the editor behind it and checks that the editor stays open with one payment.
+
 # Rules for two assistants · 2026-12-14
 
 - `AGENTS.md` has a new section on how Claude and ChatGPT share the work: one writes, the other reviews, separate branches, what a review and a hand-over must contain. No code changes.

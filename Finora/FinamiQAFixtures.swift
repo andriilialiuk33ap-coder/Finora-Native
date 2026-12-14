@@ -114,6 +114,17 @@ enum FinamiQAFixtures {
                 Operation(kind:.expense,amount:10000,date:cal.date(byAdding:.month,value:offset,to:Date().addingTimeInterval(-86400)) ?? Date(),category:"📺 Підписки",note:"QA Streaming",account:"qa-recurring")
             }
           }
+          let matchPurchase = ProcessInfo.processInfo.arguments.contains("--finami-qa-match-fixture")
+          if matchPurchase || ProcessInfo.processInfo.arguments.contains("--finami-qa-repeat-fixture") {
+            loaded.accounts.append(Account(id: "qa-match-card", name: "QA Match", opening: 50000))
+            loaded.operations = [Operation(id: "qa-first-expense", kind: .expense, amount: 2500,
+                                           category: "☕ Кава", note: "QA Coffee", account: "qa-match-card")]
+            if matchPurchase {
+              let event = CapturedPayment(id: "00000000-0000-4000-8000-000000000068", account: "qa-match-card",
+                  currency: "UAH", minor: 2500, merchant: "QA Coffee", source: "Apple Pay", incoming: false, clearPurchase: true)
+              try CaptureInbox.enqueue(event, in: CaptureInbox.folder())
+            }
+          }
           if ProcessInfo.processInfo.arguments.contains("--finami-qa-inbox-fixture") {
             loaded.accounts.append(Account(id: "qa-inbox-card", name: "QA Inbox Card"))
             let event = CapturedPayment(id: "00000000-0000-4000-8000-000000000068", account: "qa-inbox-card", currency: "UAH", minor: 12345, merchant: "QA Inbox Shop", source: "Apple Pay", incoming: false, clearPurchase: true)

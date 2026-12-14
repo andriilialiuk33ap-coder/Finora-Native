@@ -130,13 +130,13 @@ struct SubscriptionEditor: View {
                     NavigationLink("Додати нагадування") { ReminderEditor(.new(.init(title:r.name,date:r.next,linkedID:r.id))) }
                     Button("Видалити підписку",role:.destructive){confirm=true}
                 }
-            }.modifier(FinamiOriginalListSurface()).finamiSaving(saving).finamiPage().navigationTitle("Підписка").toolbar {
+            }.accessibilityIdentifier("qa.subscription.scroll").modifier(FinamiOriginalListSurface()).finamiSaving(saving).finamiPage().navigationTitle("Підписка").toolbar {
                 ToolbarItem(placement:.confirmationAction){Button("Зберегти", action: save).disabled(!valid || saving)}
             }
             .finamiEditor(draft, saving: saving) { dismiss() }
             .confirmationDialog("Така сума вже є за цей день. Закрити ще один період?", isPresented: $confirmAnotherPeriod, titleVisibility: .visible) {
                 Button("Так, це інша оплата") { recordPayment(anotherPeriod: true) }
-                Button("Скасувати", role: .cancel) {}
+                Button("Скасувати", role: .cancel) {}.accessibilityIdentifier("qa.subscription.duplicate.cancel")
             }
             .confirmationDialog("Видалити підписку?",isPresented:$confirm){Button("Видалити",role:.destructive,action:remove)}
         }

@@ -18,9 +18,23 @@ permissions:
 concurrency:
   group: finami-quick-${{ github.ref }}
   cancel-in-progress: true
+env:
+  HOMEBREW_NO_AUTO_UPDATE: '1'
 jobs:
+  # Full compilation and regression are in build.yml for pushes. Keep the fast signal on Linux.
+  inventory:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 Tests/ci-source-manifest.py
+      - run: python3 Tests/ci-ui-shards.py --check
+      - run: node Tests/ci-ui-results.test.js
+      - run: bash Tests/check-architecture-guards.sh
   compile:
-    # Pushes use Intel: macOS ARM runners were queued or cancelled for capacity in December 2026.
+    if: github.event_name != 'push'
+    # Pull requests and manual runs still compile all app and test targets.
     runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 60
     defaults:
@@ -48,14 +62,14 @@ jobs:
           xcrun simctl list devices available -j > quick-results/devices.json
           device=$(python3 Tests/ci-select-simulator.py quick-results/devices.json)
           echo "SIM_DEVICE=$device" >> "$GITHUB_ENV"
-      - name: Generate Xcode project and resolve dependencies
+      - name: Generate Xcode project and verify UI gate
         run: |
           command -v xcodegen || brew install xcodegen
           xcodegen generate
-          xcodebuild -resolvePackageDependencies -project Finora.xcodeproj -scheme Finora 2>&1 | tee quick-results/dependencies.log
+          node Tests/ci-ui-results.test.js
       - name: Compile app, widgets and UI test target (no tests)
         run: |
-          xcodebuild -project Finora.xcodeproj -scheme Finora -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$SIM_DEVICE" -derivedDataPath quick-build CODE_SIGNING_ALLOWED=NO build-for-testing 2>&1 | tee quick-results/build.log
+          xcodebuild -project Finora.xcodeproj -scheme Finora -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$SIM_DEVICE" -derivedDataPath quick-build CODE_SIGNING_ALLOWED=NO -showBuildTimingSummary build-for-testing 2>&1 | tee quick-results/build.log
           test -d quick-build/Build/Products/Debug-iphonesimulator/Finora.app/PlugIns/FinamiWidgets.appex
           /usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' quick-build/Build/Products/Debug-iphonesimulator/Finora.app/PlugIns/FinamiWidgets.appex/Info.plist | grep -Fx com.apple.widgetkit-extension
       - name: Run financial regression and source checks (no simulator)
@@ -70,7 +84,7 @@ jobs:
           def emit(title, lines):
               text = '\n'.join(l.replace(root, '') for l in lines)[-60000:]
               print(f"::error title={title}::" + text.replace('%', '%25').replace('\r', '').replace('\n', '%0A'))
-          for name in ('source-check', 'dependencies', 'build', 'regression'):
+          for name in ('source-check', 'build', 'regression'):
               path = f'quick-results/{name}.log'
               if not os.path.exists(path):
                   continue

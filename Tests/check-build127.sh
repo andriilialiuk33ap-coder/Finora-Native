@@ -52,6 +52,9 @@ for file, token in [('FinamiOperations.swift', '"qa.editor.scroll"'), ('FinamiCa
 # 2026-12-09: the simplified home and the home layout picker were removed at the owner's request, and with them
 # testAlternateHomeCanBeEnabledAndRestored. 58 scenarios minus the five retired homes and that one.
 assert 'func testAlternateHomeCanBeEnabledAndRestored()' not in source
-assert len(re.findall(r'^\s*func test\w+\s*\(', source, re.M)) >= 52
-print('PASS: all 52 UI scenarios retained (source checks)')
+names = re.findall(r'^\s*func (test\w+)\s*\(', source, re.M)
+assert len(names) >= 58 and len(set(names)) == len(names)
+assert {'testInboxFiltersAndDiagnostics', 'testCaptureLinksExistingExpense', 'testSeparateManualPurchase',
+        'testUseExistingDebitFromCheckout', 'testFullInstallmentPreview', 'testDuplicateSubscriptionPeriod'} <= set(names)
+print(f'PASS: {len(names)} distinct UI methods discovered (source check)')
 PY

@@ -1040,7 +1040,7 @@ struct FinamiReportReviewList: View {
                 if scope == .all || scope == .saved { savedSection }
             }
             else { Section { Text("Оберіть операцію та уточніть її тип або категорію. Дохід — лише справжнє надходження, а не переказ власних коштів або кредит.").font(.caption) }; savedSection; if includeInbox { inboxSection } }
-        }.finamiPage().navigationTitle(inboxOnly ? "Вхідні операції" : "Уточнення операцій")
+        }.accessibilityIdentifier(inboxOnly ? "qa.inbox.scroll" : "qa.review.scroll").finamiPage().navigationTitle(inboxOnly ? "Вхідні операції" : "Уточнення операцій")
             .onAppear { if showsInbox { s.refreshCaptures(auto: false) }; refreshStates() }
             .onChange(of: s.capturePending) { _ in refreshStates() }
             .onChange(of: s.databaseVersion) { _ in refreshStates() }

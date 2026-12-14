@@ -224,6 +224,7 @@ struct FinamiPaymentCheckout: View {
                         Text("Для такої суми спочатку онови графік банку.").foregroundStyle(.orange)
                     } else {
                         LabeledContent("Після сплати", value: s.visibleMoney(remaining - amount, payment.currency))
+                            .accessibilityIdentifier("qa.payment.preview")
                     }
                     if remaining != amount {
                         Button("Підставити всю суму боргу") { enteredAmount = amountText(remaining) }
@@ -267,7 +268,7 @@ struct FinamiPaymentCheckout: View {
                         Picker("Операція",selection:selection) {
                             Text("Обрати існуючу").tag("")
                             ForEach(candidates) { o in Text((o.note.isEmpty ? "Списання" : o.note) + " · " + displayedAmount(o.sourceMinor ?? o.amount,currency:payment.currency,account:o.account,operation:o) + " · " + o.date.formatted(FinamiDateText.dayTime)).tag(o.id) }
-                        }
+                        }.accessibilityIdentifier("qa.payment.existing")
                         Button("Показати вибране списання") { openedOperation=selected }.disabled(selected == nil)
                         if chosen != nil && selected == nil { Text("Вибране списання змінилося. Перевір його та обери ще раз.").font(.caption).foregroundStyle(.orange) }
                     } else if accountID.isEmpty { Text("Спочатку обери рахунок, з якого списано кошти.").font(.caption) }
