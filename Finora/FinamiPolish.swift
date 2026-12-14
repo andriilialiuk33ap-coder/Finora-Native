@@ -106,6 +106,9 @@ struct FinamiReportPanel<Content: View>: View {
     var icon: String
     var tint: Color
     @Binding var hidden: Bool
+    /// 2026-12-10: the icon drawn on a Studio page. `icon` stays the identity of the block (its settings and «Згорнути»).
+    var displayIcon: String? = nil
+    var displayTint: Color? = nil
     @ViewBuilder var content: () -> Content
     @State private var reasons = false
     // Hidden for the whole app or by one account or subscription. The switch of this section cannot change that.
@@ -119,7 +122,7 @@ struct FinamiReportPanel<Content: View>: View {
     private func toggleCollapsed() { s.changeAppearance { p in var ids=Set(p.collapsedReports ?? []);if ids.contains(icon) { ids.remove(icon) } else { ids.insert(icon) };p.collapsedReports=ids.sorted() } }
     var body: some View {
         VStack(alignment: .leading, spacing: studio || style == "minimalReports" ? 6 : 14) {
-            HStack { if style != "minimalReports" { FinamiIconTile(icon: icon, tint: tint, side: studio ? 26 : style == "bankingPremium" ? 44 : 36) }; Button { toggleCollapsed() } label: { Text(title).font(.headline).foregroundStyle(.primary).frame(minHeight:44,alignment:.leading) }.buttonStyle(.plain).accessibilityLabel((collapsed ? "Розгорнути " : "Згорнути ") + title); Spacer(minLength: 4)
+            HStack { if style != "minimalReports" { FinamiIconTile(icon: studio ? displayIcon ?? icon : icon, tint: studio ? displayTint ?? tint : tint, side: studio ? 30 : style == "bankingPremium" ? 44 : 36) }; Button { toggleCollapsed() } label: { Text(title).font(.headline).foregroundStyle(.primary).frame(minHeight:44,alignment:.leading) }.buttonStyle(.plain).accessibilityLabel((collapsed ? "Розгорнути " : "Згорнути ") + title); Spacer(minLength: 4)
                 Button { if locked { reasons = true } else { hidden.toggle() } } label: { Image(systemName: hidden ? "eye.slash" : "eye").frame(minWidth: 44, minHeight: 44) }.buttonStyle(.plain).accessibilityLabel(hidden ? "Показати суми" : "Приховати суми")
             }
             if collapsed { Button("Розгорнути") { toggleCollapsed() }.font(.caption) }
@@ -169,9 +172,8 @@ func finamiCategoryDisplayIcon(_ category: String, kind: Kind) -> String {
     if kind == .transfer { return "arrow.left.arrow.right" }
     if kind == .income || kind == .receipt { return "arrow.down.left" }
     if kind != .expense { return kind.incoming ? "arrow.down.left" : "arrow.up.right" }
-    let name = category.lowercased()
-    let icons: [(String, String)] = [("продукт", "cart"), ("кава", "cup.and.saucer"), ("харч", "fork.knife"), ("транспорт", "bus"), ("таксі", "car"), ("пальн", "fuelpump"), ("авто", "car"), ("здоров", "cross.case"), ("житл", "house"), ("комунал", "house"), ("підпис", "repeat"), ("покуп", "bag"), ("зв’яз", "iphone"), ("подорож", "airplane"), ("подар", "gift"), ("освіт", "book"), ("розваг", "gamecontroller")]
-    return icons.first(where: { name.contains($0.0) })?.1 ?? "arrow.up.right"
+    // 2026-12-10: a wider word list, one form of the apostrophe, and «Без категорії» as a question mark.
+    return finamiCategorySymbol(category) ?? "arrow.up.right"
 }
 
 /// Compact, equal-height quick actions with an accessible vertical fallback.

@@ -132,12 +132,20 @@ struct FinamiSignatureMenu: View {
     }
     @EnvironmentObject private var s: Store
     @State private var page: Page?
+    /// 2026-12-10 (approved mock-up): a home that can be changed in place opens its edit mode from here;
+    /// «Блоки головної» and «Порядок блоків» then live inside that mode.
+    var editHome: (() -> Void)? = nil
     var body: some View {
         Menu {
+            if let editHome {
+                Button { editHome() } label: { Label("Змінити головну", systemImage: "square.grid.2x2") }.accessibilityIdentifier("qa.signature.edit")
+            }
             Button { page = .search } label: { Label("Пошук", systemImage: "magnifyingglass") }
             Button { page = .accounts } label: { Label("Видимість рахунків", systemImage: "eye") }
-            Button { page = .blocks } label: { Label("Блоки головної", systemImage: "square.grid.2x2") }
-            Button { page = .order } label: { Label("Порядок блоків", systemImage: "arrow.up.arrow.down") }
+            if editHome == nil {
+                Button { page = .blocks } label: { Label("Блоки головної", systemImage: "square.grid.2x2") }
+                Button { page = .order } label: { Label("Порядок блоків", systemImage: "arrow.up.arrow.down") }
+            }
         } label: {
             Image(systemName: "ellipsis").font(.title3).frame(width: 44, height: 44).contentShape(Rectangle())
         }.accessibilityLabel("Меню головної").accessibilityIdentifier("qa.signature.menu")
