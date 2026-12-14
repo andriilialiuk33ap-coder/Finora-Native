@@ -325,7 +325,8 @@ struct FinamiConceptNavigation: View {
             .sheet(isPresented: $showingActions, onDismiss: performPendingAction) {
                 NavigationStack {
                     ScrollView {
-                        VStack(spacing: 10) {
+                        // 2026-12-10 (approved mock-up): one grouped card with thin dividers, as in iOS settings; lower rows.
+                        VStack(spacing: 0) {
                             actionRow(0, "Ввести вручну", "Витрата, дохід або переказ", "square.and.pencil", "manual")
                             actionRow(1, "Голосовий запис", "Продиктувати операцію", "mic.fill", "voice")
                             actionRow(2, "Імпорт зі скриншота", "Розпізнавання через OCR", "doc.viewfinder", "scan")
@@ -335,7 +336,7 @@ struct FinamiConceptNavigation: View {
                                 actionRow(5, "Додати підписку", "Регулярний платіж", "repeat", "subscription")
                                 actionRow(6, "Фінансова ціль", "Накопичення на мету", "target", "goal")
                             }
-                        }.padding()
+                        }.modifier(FinamiConceptPanel(design: design)).padding()
                     }.background(finamiScreenBackground(s.db.preferences))
                         .finamiPage().navigationTitle("Швидка дія").navigationBarTitleDisplayMode(.inline)
                         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Скасувати") { pendingAction = nil; showingActions = false } } }
@@ -346,15 +347,18 @@ struct FinamiConceptNavigation: View {
     }
     private func actionRow(_ index: Int, _ title: String, _ detail: String, _ icon: String, _ key: String) -> some View {
         Button { pendingAction = index; showingActions = false } label: {
-            HStack(spacing: 12) {
-                FinamiIconTile(icon: icon, tint: accent, side: 42)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title).font(.headline).foregroundStyle(.primary)
-                    Text(detail).font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right").foregroundStyle(.secondary)
-            }.frame(minHeight: 44).modifier(FinamiConceptPanel(design: design))
+            VStack(spacing: 0) {
+                if index > 0 { Divider().padding(.leading, 46) }
+                HStack(spacing: 12) {
+                    FinamiIconTile(icon: icon, tint: accent, side: 32)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+                        Text(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                }.padding(.vertical, 8).frame(minHeight: 48).contentShape(Rectangle())
+            }
         }.buttonStyle(.plain).accessibilityLabel(title).accessibilityIdentifier("qa.concept.add." + key)
     }
     private func performPendingAction() {

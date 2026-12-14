@@ -66,6 +66,12 @@ struct FinamiOrderEditor: View {
     var closeButton = true
     private var accounts: [Account] { finamiOrderedAccounts(s.db.accounts) }
     private var blocks: [DashboardItem] { DashboardItem.merged(s.db.dashboard) }
+    /// 2026-12-10: on a Studio home the retired «Загальний баланс» and the blocks hidden there are not listed as visible.
+    private var visibleBlocks: [DashboardItem] {
+        let studio = finamiStudioHomeShown(s.db.preferences)
+        let collapsed = Set(s.db.preferences?.collapsedDashboard ?? [])
+        return blocks.filter { $0.enabled && !(studio && (DashboardItem.retiredOnStudio.contains($0.kind) || collapsed.contains($0.id))) }
+    }
     var body: some View {
         FinamiList {
             if target == .accounts {
@@ -73,7 +79,7 @@ struct FinamiOrderEditor: View {
                 Section("Інші рахунки") { accountRows(accounts.filter { $0.cardOptions?.pinned != true }) }
                 Section { Text("Порядок спільний для головної та рахунків. Закріплені залишаються зверху. Перетягни рядок або натисни стрілку.").font(.caption).foregroundStyle(.secondary) }
             } else {
-                Section("Видимі блоки") { blockRows(blocks.filter(\.enabled)) }
+                Section("Видимі блоки") { blockRows(visibleBlocks) }
                 Section { Text("Перетягни блок або скористайся стрілками. Приховані блоки та їхні налаштування зберігаються.").font(.caption).foregroundStyle(.secondary) }
             }
         }.finamiPage().navigationTitle(target == .accounts ? "Порядок рахунків" : "Порядок блоків")
