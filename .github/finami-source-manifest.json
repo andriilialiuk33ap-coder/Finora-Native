@@ -3,7 +3,7 @@
   "files": {
     ".github/workflows/build.yml": "54f8d8b03477ef2dab4ad4ac26a33f425603f2acb1a6542ea8f31181366dd887",
     ".github/workflows/quick-compile.yml": "3a5a01d4f47e9419917000e357fedd1bed668a094e83cdfcd895f4523f741c0b",
-    ".github/workflows/simulator.yml": "c4abad70e47f78595e730ecd08ef0a6c5e77dd37aef871a7ce4476f947cb4b09",
+    ".github/workflows/simulator.yml": "f0c4f23f4b1eba18eafb4a84fe1f795be47f351a9d0c045e2b295f5081501129",
     "Config/WidgetGroups.entitlements": "9c3251d250b472b4dfdfebee7fa5cd9f326f1fa695b842773cc3fda399805763",
     "FinamiWidgets/FinamiWidgets.swift": "90dbe6c67285155172a45042cba2a82575739743ef6e6aa7f9701fce7e682aab",
     "Finora/Assets.xcassets/AppIcon.appiconset/AppIcon.png": "97a04d797542748aebc6994213454f37cd8092bd96f45ea2ff74e07c07270748",

@@ -138,7 +138,7 @@ jobs:
     name: UI tests ${{ matrix.shard }}/4
     runs-on: ${{ inputs.runner || 'macos-26' }}
     # One quarter of the UI tests; Intel may still need much longer than ARM.
-    timeout-minutes: 150
+    timeout-minutes: 240
     strategy:
       # Every part reports its own failures, so one red part does not hide the others.
       fail-fast: false
