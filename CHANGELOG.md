@@ -1,3 +1,7 @@
+# Rules for two assistants · 2026-12-14
+
+- `AGENTS.md` has a new section on how Claude and ChatGPT share the work: one writes, the other reviews, separate branches, what a review and a hand-over must contain. No code changes.
+
 # ChatGPT update reviewed, build errors fixed · 2026-12-14
 
 Base: the files uploaded to `main` on 2026-12-14 (`7ad0820`). Build `7ad0820` did not compile and its regression failed. The fixes below have not been built yet.

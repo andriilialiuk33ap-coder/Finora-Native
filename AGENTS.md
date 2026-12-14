@@ -18,3 +18,15 @@
 - Distinct states: keep empty, loading, warning, and error states distinct; validate and normalize external/untrusted inputs before entering core state.
 - Privacy & compatibility everywhere: enforce masking (`••••`) and account/subscription visibility consistently across lists, cards, details, reports, exports, and widgets; normalize legacy formats at a single boundary without hidden UI mutations.
 - Redesign without regressions: decouple visual styling/layouts from business rules, test long text/large amounts/empty states/light & dark themes/Dynamic Type, preserve key identifiers and navigation paths, and keep changes small and reversible.
+
+## Two assistants (Claude and ChatGPT)
+The owner passes work between two assistants that cannot see each other's chats. These rules apply to both.
+
+- One writes, the other reviews. Nobody approves their own change. Never edit the same files at the same time.
+- Start from the newest branch or archive the owner names and state it (branch and commit, or archive name). Do not start from `main` unless told to; it may be older.
+- Work on your own branch: `gpt-<topic>` or `finami-<topic>`. Merge into `main` only after a green build and the owner's word. Without repository access, return a full archive and a patch archive with original paths.
+- One task per change. Leave unrelated code, formatting and file names alone. Add a test for new behaviour and a `CHANGELOG.md` entry.
+- End every hand-over with: changed files, what was actually run and its result, what was not checked, and open doubts.
+- A review changes no code. For each finding give the file and function, the steps that trigger it, what the user sees, the severity and how sure you are. Keep proven defects apart from guesses and from ideas.
+- Check the other assistant's findings against the source before acting on them. A claim without a file and a condition is a question, not a defect.
+- If something is needed from the owner, say it in one plain sentence at the end. Answer the owner in Ukrainian, without jargon.
