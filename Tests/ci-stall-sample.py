@@ -59,11 +59,35 @@ def hottest(text, limit=10):
     return [clean(l.strip()) for l in lines[start + 1:start + 1 + limit] if l.strip()]
 
 
+# Only what is known to be code is published: the step time, a known XCTest action, a whole quoted qa. identifier and
+# the test name. Everything else in the line (labels, amounts, names) is left out, whatever quotes it has or lacks.
+# ChatGPT, 15.12: the earlier filter let `Find "qa.demo 500 UAH"`, `Waiting for 500 UAH` and an unpaired quote through.
+ACTIONS = ('Double tap', 'Long press', 'Tap', 'Press', 'Swipe', 'Scroll', 'Type', 'Find', 'Waiting for', 'Wait for',
+           'Checking existence of', 'Checking', 'Get', 'Requesting', 'Synthesize event', 'Open', 'Launch', 'Terminate',
+           'Set Up', 'Tear Down', 'Assertion Failure')
+IDENTIFIER = re.compile(r'(?<!\S)(["\'`])(qa(?:\.[A-Za-z0-9_-]+)+)\1(?=[\s,.;:)]|$)')
+TEST = re.compile(r'-\[[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)* (test[A-Za-z0-9_]+)\]')
+TIME = re.compile(r'^t\s*=\s*(\d{1,6}(?:\.\d{1,3})?)s\s*')
+
+
 def step(last):
-    """The test step without text it quoted: identifiers starting with qa. stay, anything else in quotes becomes …."""
-    keep = lambda m: m.group(0) if m.group(2).startswith('qa.') else m.group(1) + '…' + m.group(1)
-    line = re.sub(r'(["\'`])(.*?)\1', keep, last.strip())
-    return line[:200]
+    line = ' '.join(last.split())
+    parts = []
+    time = TIME.match(line)
+    rest = line[time.end():] if time else line
+    if time:
+        parts.append('t = %ss' % time.group(1))
+    action = next((a for a in ACTIONS if rest == a or rest.startswith(a + ' ')), None)
+    idle = re.fullmatch(r'Wait for [A-Za-z0-9.-]+ to idle', rest)
+    if idle:
+        return ' '.join(parts + ['Wait for the app to idle'])
+    if action:
+        parts.append(action)
+    parts += TEST.findall(rest) + [m.group(2) for m in IDENTIFIER.finditer(rest)]
+    shown = ' '.join(parts)
+    if not shown:
+        return '(test step hidden)'
+    return shown + ' (other text hidden)'
 
 
 def annotation(text, last, part):
@@ -102,8 +126,18 @@ Sort by top of stack, same collapsed (when >= 5):
     out = annotation(text, 't = 329.97s     Wait for ua.finora.personal to idle\n', 3)
     assert out.startswith('::warning title=part 3 app stall sample::Last test step: t = 329.97s')
     assert '\n' not in out and 'JSONEncoder.encode' in out and '%0AHottest frames:%0A' in out
-    assert step('t = 205.73s Tap "qa.payment.existing" Button') == 't = 205.73s Tap "qa.payment.existing" Button'
-    assert step('Find "QA existing debit 500 ₴" Button for \'Card *1234\'') == 'Find "…" Button for \'…\''
+    assert step('    t =   205.73s Tap "qa.payment.existing" Button') == 't = 205.73s Tap qa.payment.existing (other text hidden)'
+    assert step("Test Case '-[FinamiUITests.FinamiUITests testUseExistingDebitFromCheckout]' started.") == \
+        'testUseExistingDebitFromCheckout (other text hidden)'
+    assert step('t = 300.00s Wait for ua.finora.personal to idle') == 't = 300.00s Wait for the app to idle'
+    for leak in ('Find "QA existing debit 500 ₴" Button for \'Card *1234\'', 'Find "qa.demo 500 UAH" Button',
+                 'Waiting for 500 UAH', 'Tap "Sample 500 UAH', 'Tap "qa.x" 500 UAH "qa.y 7"', 'testing 500 UAH',
+                 'Tap "qa.x"500', "Tap 'qa.a.b' and -[X testY] 500 UAH"):
+        out = step(leak)
+        assert '500' not in out and 'QA' not in out and '1234' not in out and 'Sample' not in out, (leak, out)
+    assert step('Tap "qa.x" 500 UAH "qa.y 7"') == 'Tap qa.x (other text hidden)'
+    assert step('Waiting for 500 UAH') == 'Waiting for (other text hidden)'
+    assert step('500 UAH') == '(test step hidden)'
     assert 'QA existing' not in annotation(text, 'Waiting for "QA existing debit" Button', 1)
     assert heaviest('no threads here') == [] and '(no main thread in the sample)' in annotation('', 'x', 1)
     print('PASS: stall samples name the main thread path')
