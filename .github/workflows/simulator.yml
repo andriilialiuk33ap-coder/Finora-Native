@@ -231,11 +231,27 @@ jobs:
             done
             wait "$pid"
           }
+          # Build 49542916488: the simulator stopped booting ("Timed out trying to boot simulator"). A restart that does not
+          # finish booting is tried once more after restarting the CoreSimulator service; if it still fails, it says so and
+          # returns 1, so no retry is spent on a dead device (ChatGPT, 15.12). At most about 32 minutes.
           restart_simulator() {
-            bounded 120 xcrun simctl shutdown "$SIM_DEVICE" || true
-            bounded 180 xcrun simctl boot "$SIM_DEVICE" || true
-            bounded 600 xcrun simctl bootstatus "$SIM_DEVICE" -b >> simulator-results/boot.log 2>&1 || true
-            sleep 30
+            local try
+            for try in 1 2; do
+              bounded 120 xcrun simctl shutdown "$SIM_DEVICE" || true
+              if [ "$try" -eq 2 ]; then
+                bounded 60 xcrun simctl shutdown all || true
+                killall -9 com.apple.CoreSimulator.CoreSimulatorService 2>/dev/null || true
+                sleep 10
+              fi
+              bounded 180 xcrun simctl boot "$SIM_DEVICE" || true
+              if bounded 600 xcrun simctl bootstatus "$SIM_DEVICE" -b >> simulator-results/boot.log 2>&1; then
+                sleep 30
+                return 0
+              fi
+              echo "::warning title=part $PART simulator restart::Try $try: $SIM_DEVICE did not finish booting."
+            done
+            echo "::error title=part $PART simulator restart::$SIM_DEVICE did not boot after two tries, the second after restarting CoreSimulator. Tests are not run on it."
+            return 1
           }
           # Build 49484861597: after «Підтвердити оплату» the app did not become idle for 60 s, and the log does not say why.
           # When the log stands still for 25 s, the app's threads are sampled for 3 s (at most 6 times a run, 90 s apart),
@@ -317,8 +333,11 @@ jobs:
              && ! grep -q "Test Case '-\[" simulator-results/ui-tests.log; then
             echo '::warning::The UI test runner did not start; restarting the simulator and trying once more.'
             mv simulator-results/ui-tests.log simulator-results/ui-tests-first-attempt.log
-            restart_simulator
-            run_tests simulator-results/FinamiQA.xcresult simulator-results/ui-tests.log 150 "${only[@]}"; status=$?
+            if restart_simulator; then
+              run_tests simulator-results/FinamiQA.xcresult simulator-results/ui-tests.log 150 "${only[@]}"; status=$?
+            else
+              cp simulator-results/ui-tests-first-attempt.log simulator-results/ui-tests.log
+            fi
           fi
           summarize FinamiQA test-summary
           # Failed tests (also those stopped by the time allowance, named only in the xcresult summary) and tests that never
@@ -331,7 +350,7 @@ jobs:
               retry=()
               while IFS= read -r name; do [ -n "$name" ] && retry+=("-only-testing:FinamiUITests/FinamiUITests/$name"); done < simulator-results/retried-tests.txt
               # About five minutes a test (at least ten); a retry that cannot finish in time is not started.
-              # Checked before and again after the simulator restart, which itself may take up to 15 minutes.
+              # Checked before and again after the simulator restart, which itself may take up to about 32 minutes.
               need=$(( ${#retry[@]} * 5 )); [ "$need" -lt 10 ] && need=10
               enough() {
                 left=$(( (deadline - $(date +%s)) / 60 - 10 ))
@@ -341,8 +360,7 @@ jobs:
               }
               if enough ""; then
                 echo "::warning title=part $PART retried tests::Run again after a simulator restart: $(tr '\n' ' ' < simulator-results/retried-tests.txt)"
-                restart_simulator
-                if enough " after the simulator restart"; then
+                if restart_simulator && enough " after the simulator restart"; then
                   run_tests simulator-results/FinamiQA-retry.xcresult simulator-results/ui-tests-retry.log 175 "${retry[@]}"; status=$?
                   summarize FinamiQA-retry test-summary-retry
                 else
