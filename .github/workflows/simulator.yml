@@ -254,8 +254,11 @@ jobs:
             return 1
           }
           # Build 49484861597: after «Підтвердити оплату» the app did not become idle for 60 s, and the log does not say why.
-          # When the log stands still for 25 s, the app's threads are sampled for 3 s (at most 6 times a run, 90 s apart),
-          # and its main thread path becomes an annotation. The log line in it keeps only qa. identifiers of quoted text.
+          # When the log stands still for 50 s (XCTest gives up waiting for an idle app at 60 s), the app's threads are sampled
+          # for 1 s every 10 ms, at low priority (at most 3 times a run, 5 minutes apart), and its main thread path becomes
+          # an annotation. Build 49542916488: with 25 s, 3 s at 1 ms and 6 samples, part 3 was sampled eight times while its
+          # OCR tests waited normally (each query took 23-60 s), and those tests, green in build 49484861597 with the same
+          # app code, ran out of time. Not proven to be the cause, but a diagnosis must not compete with the test it watches. The log line in it keeps only qa. identifiers of quoted text.
           # Only a sample of a running app counts; "not running" is said once a run.
           sample_app() {
             local log="$1" pid out last
@@ -269,7 +272,7 @@ jobs:
               return 1
             fi
             out="simulator-results/stall-$(date +%H%M%S).txt"
-            bounded 60 sudo -n sample "$pid" 3 -file "$out" > /dev/null 2>&1 || true
+            bounded 60 sudo -n nice -n 15 sample "$pid" 1 10 -file "$out" > /dev/null 2>&1 || true
             if [ -s "$out" ]; then python3 Tests/ci-stall-sample.py "$out" "$last" "$PART" || true
             else echo "::warning title=part $PART app stall sample::$(python3 Tests/ci-stall-sample.py --line "$last") (sample of pid $pid failed)"; fi
           }
@@ -296,12 +299,12 @@ jobs:
             tail -n +1 -f "$log" &
             local tailer=$!
             local start=$SECONDS moved=$SECONDS size=-1 now reason="" samples=0 sampled=-1000 no_app_said=""
-            # Every 5 s: a 30-second pause must still be noticed (ChatGPT, 15.12: 20 s missed the pauses of build 49484861597).
+            # Every 5 s, so a pause is noticed within 5 s of the threshold (ChatGPT, 15.12: 20 s missed pauses of build 49484861597).
             while kill -0 "$pid" 2>/dev/null; do
               sleep 5
               now=$(wc -c < "$log")
               if [ "$now" != "$size" ]; then size=$now; moved=$SECONDS; fi
-              if [ $((SECONDS - moved)) -ge 25 ] && [ "$samples" -lt 6 ] && [ $((SECONDS - sampled)) -ge 90 ]; then
+              if [ $((SECONDS - moved)) -ge 50 ] && [ "$samples" -lt 3 ] && [ $((SECONDS - sampled)) -ge 300 ]; then
                 if sample_app "$log"; then samples=$((samples + 1)); sampled=$SECONDS; fi
               fi
               if [ $((SECONDS - moved)) -ge "$stall" ]; then reason="no new output for $((stall / 60)) minutes"

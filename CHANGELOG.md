@@ -1,3 +1,11 @@
+# Stall samples no longer compete with the tests they watch · 2026-12-15
+
+Branch `finami-inbox-newest-first`, separate commit. Build `49542916488`, part 3.
+
+- **What happened.** `testPumbZeroNextPaymentOCR` failed in the first run and in the retry, `testRealVisionOCRPopulatesInstallmentFields` in the first run: «OCR did not expose a tappable result». Every UI query in their wait took 23-60 s. The same three tests, in the same part, passed in build `49484861597`; the app code differs only in the inbox. The only change that reaches these tests is the stall sampling, which sampled part 3 eight times during such waits (3 s at 1 ms each, then symbolication).
+- **Lighter and rarer.** A sample is now taken after 50 s of silence instead of 25 (XCTest stops waiting for an idle app at 60 s), for 1 s at 10 ms instead of 3 s at 1 ms, at `nice -n 15`, at most 3 times a run and 5 minutes apart instead of 6 and 90 s. Fake run: a 32-second pause is no longer sampled, a 58-second pause once.
+- **Not proven.** A slow machine could explain it as well; the screenshots of the failed OCR screens (`ocr-pumb-zero-review-missing`) are in the run's artifacts and have not been looked at yet. The test's 60-second wait is unchanged until they are.
+
 # A dead simulator no longer blocks the retry · 2026-12-15
 
 Branch `finami-inbox-newest-first`, separate commit. Found in build `49542916488`, part 1.
