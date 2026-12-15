@@ -44,7 +44,7 @@ let read = try CaptureInbox.read(in: dir)
 check(read == [fresh, noon], "the queue returns events unchanged, in payment order for processing")
 try CaptureInbox.enqueue(noon, in: dir)
 let again = try CaptureInbox.read(in: dir)
-check(again == read, "an event queued again keeps its first arrival time")
+check(again == read, "an unchanged event queued again keeps its arrival time")
 check(ids(finamiInboxNewestFirst(read)) == [fresh.id, noon.id], "on screen the last arrival is first")
 // A file written by an older build has no arrival time; it takes the time of its file, the same on every reading,
 // and the file is not rewritten.
@@ -65,6 +65,20 @@ let reopened = try CaptureInbox.scan(in: dir).events.first { $0.id == fresh.id }
 check(reopened?.receivedAt == old?.receivedAt, "reopening the inbox keeps that time")
 let after = try Data(contentsOf: legacyURL)
 check(after == legacy, "the old queue file is not changed")
+// A real bank text with its own payment date (ChatGPT, 15.12). Only on the Mac: on Windows the Foundation DateFormatter
+// itself crashes with the Europe/Kyiv zone, before any Finami code runs.
+#if os(macOS)
+let beforeMessage = Date()
+let dated = try captureBankNotification(title: nil, body: "Оплата 500.00 UAH; Магазин: Test; 12.01.2025 10:00", account: "test")
+var kyiv = Calendar(identifier: .gregorian)
+kyiv.timeZone = TimeZone(identifier: "Europe/Kyiv")!
+let paid = kyiv.date(from: DateComponents(year: 2025, month: 1, day: 12, hour: 10, minute: 0))!
+check(dated.date == paid, "a bank message keeps the payment date from its text")
+check(dated.receivedAt.map { $0 >= beforeMessage && $0 <= Date() } == true, "and records separately when it arrived")
+check(ids(finamiInboxNewestFirst([noon, dated])) == [dated.id, noon.id], "an old payment that arrived now is at the top")
+#else
+print("SKIP: bank message with a date (Foundation DateFormatter crashes on this OS; checked on the Mac)")
+#endif
 SWIFT
 swiftc -warnings-as-errors Finora/BankCore.swift Finora/AutomationCore.swift "$tmp/main.swift" -o "$tmp/test"
 "$tmp/test"

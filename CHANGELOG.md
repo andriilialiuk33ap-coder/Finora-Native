@@ -1,10 +1,10 @@
 # The inbox event that arrived last is at the top · 2026-12-15
 
-Branch `finami-inbox-newest-first` from `finami-subscription-payment` (`69482a8`). Asked by the owner. Not compiled in Xcode yet.
+Branch `finami-inbox-newest-first`. It contains `finami-subscription-payment` up to `e7b65c7`, which is the base of its patch archive (six files); applied to an older state, the patch leaves the older `Tests/ci-stall-sample.py` and the manifest does not match. Asked by the owner. Not compiled in Xcode yet.
 
 - **«Вхідні операції → Нові події»: the event that arrived last is first.** The list used to follow the date of the payment itself, so a message about a morning payment that came in later ended up at the bottom. Each event now records when it reached Finami (`CapturedPayment.receivedAt`, set when the event is made; the queue stores and returns it unchanged). An event already waiting from an older build takes the time of its queue file; the file is not changed. With no time at all, the payment date is used. Equal times: the later payment first, then a fixed order by id.
 - **Processing is unchanged.** The queue is still read and saved oldest payment first; only the screen (`FinamiReportReviewList.filteredEvents`) uses the new order. The date shown in each row is still the payment date.
-- **Check.** `Tests/check-inbox-order.sh` (14 checks, in the regression run: a late message, reopening, an old event, equal times). It fails if the list is ordered by payment date again.
+- **Check.** `Tests/check-inbox-order.sh` (14 checks, in the regression run: a late message, reopening, an old event, equal times; on the Mac 3 more with a real bank text that carries its own payment date). It fails if the list is ordered by payment date again.
 
 # A subscription payment is never counted twice · 2026-12-14
 
