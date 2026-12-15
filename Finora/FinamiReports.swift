@@ -935,7 +935,7 @@ struct FinamiReportReviewList: View {
     }
     @State private var scope = InboxFilter.all
     private var filteredEvents: [CapturedPayment] {
-        s.capturePending.filter { event in
+        finamiInboxNewestFirst(s.capturePending.filter { event in
             switch scope {
             case .all: return true
             case .wallet: return event.source == "Apple Pay"
@@ -945,7 +945,7 @@ struct FinamiReportReviewList: View {
             case .account: return event.account.isEmpty || event.ambiguousCard == true
             case .saved: return false
             }
-        }.sorted { $0.date > $1.date }
+        })
     }
     private var showsInbox: Bool { includeInbox || inboxOnly }
     private func refreshStates() { if showsInbox { states = s.captureStates() } }

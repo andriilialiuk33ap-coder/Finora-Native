@@ -1,3 +1,11 @@
+# The inbox event that arrived last is at the top · 2026-12-15
+
+Branch `finami-inbox-newest-first` from `finami-subscription-payment` (`69482a8`). Asked by the owner. Not compiled in Xcode yet.
+
+- **«Вхідні операції → Нові події»: the event that arrived last is first.** The list used to follow the date of the payment itself, so a message about a morning payment that came in later ended up at the bottom. Each event now records when it reached Finami (`CapturedPayment.receivedAt`, set when the event is made; the queue stores and returns it unchanged). An event already waiting from an older build takes the time of its queue file; the file is not changed. With no time at all, the payment date is used. Equal times: the later payment first, then a fixed order by id.
+- **Processing is unchanged.** The queue is still read and saved oldest payment first; only the screen (`FinamiReportReviewList.filteredEvents`) uses the new order. The date shown in each row is still the payment date.
+- **Check.** `Tests/check-inbox-order.sh` (14 checks, in the regression run: a late message, reopening, an old event, equal times). It fails if the list is ordered by payment date again.
+
 # A subscription payment is never counted twice · 2026-12-14
 
 Branch `finami-subscription-payment` from `gpt-ci-04` (`c80a458`). Not compiled in Xcode yet. Found by ChatGPT, reproduced by Claude with the real commands.
@@ -693,6 +701,8 @@ Design decisions: docs/FINAMI-REDESIGN-2026-12-UK.md. Visual only; ledger, trans
 - Preserve the current draft, category identity, category grouping and automatic suggestion; cancellation never writes the selection. Other operation selectors retain their existing sheet path. No ledger, import parsing, privacy policy or database schema changes.
 - Extend the existing incoming-event UI scenario to check selection and cancellation; add a saved-operation fixture and scenario for category selection, cancellation, save and persistence after restart (56 UI scenarios). Keep the B127 Runner Choice and 300-minute timeout and the strict IPA gate.
 - Local validation: seven edited Swift files parsed; B127 subscription and source-policy suite passed. Xcode build and new UI scenarios remain unverified.
+
+
 
 ## B127 CI — extended simulator job timeout
 

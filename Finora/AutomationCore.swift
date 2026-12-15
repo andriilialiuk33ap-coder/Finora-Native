@@ -1,5 +1,17 @@
 import Foundation
 
+/// 2026-12-15, owner: the inbox shows the event that arrived last at the top. Events queued before this build have no
+/// arrival time; they use the time of their queue file, or their payment date. Ties keep one fixed order. Only the
+/// screen uses this: the queue itself stays oldest first, the order in which events are processed and saved.
+func finamiInboxNewestFirst(_ events: [CapturedPayment]) -> [CapturedPayment] {
+    events.sorted { a, b in
+        let x = a.receivedAt ?? a.date, y = b.receivedAt ?? b.date
+        if x != y { return x > y }
+        if a.date != b.date { return a.date > b.date }
+        return a.id < b.id
+    }
+}
+
 // No SMS body, OTP, card number or bank credential is retained by this feature.
 struct CapturedPayment: Codable, Identifiable, Equatable, Sendable {
     var id = UUID().uuidString
@@ -35,6 +47,10 @@ struct CapturedPayment: Codable, Identifiable, Equatable, Sendable {
     var templateKey: String? = nil
     // The unresolved Wallet card key. Set only while the event is being reviewed, never written to the queue.
     var walletKey: String? = nil
+    // When the message or Wallet payment reached Finami: set once when the event is made, kept by the queue unchanged.
+    // Unlike date, which is the time of the payment itself, it orders the inbox. Events queued by an older build decode
+    // as nil, like rules below; the queue scan then uses the time of their file.
+    var receivedAt: Date? = Date()
     // Which rules marked this event. Events queued by an older build decode as nil and always need a person.
     static let currentRules = 109
     var rules: Int? = CapturedPayment.currentRules
@@ -584,6 +600,7 @@ enum CaptureInbox {
         let amountValid = event.amountMissing == true ? event.minor == 0 && !event.clearPurchase : event.minor > 0 && event.minor <= 1_000_000_000_000
         return UUID(uuidString: event.id) != nil && amountValid && (event.amountHint?.count ?? 0) <= 64 &&
         ["UAH", "USD"].contains(event.currency) && event.date.timeIntervalSinceReferenceDate.isFinite &&
+        (event.receivedAt.map { $0.timeIntervalSinceReferenceDate.isFinite } ?? true) &&
         (event.reportedAvailable.map { $0 >= 0 && $0 <= 1_000_000_000_000 } ?? true)
     }
     // Isolate damaged or temporarily inaccessible files. Keep them intact for retry.
@@ -592,7 +609,7 @@ enum CaptureInbox {
         let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles])
         for url in files where url.pathExtension == "json" {
             do {
-                let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+                let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .creationDateKey, .contentModificationDateKey])
                 guard values.isRegularFile == true, values.isSymbolicLink != true, let size = values.fileSize, size <= maxEventBytes else { throw CaptureError.storage }
                 let data = try Data(contentsOf: url)
                 guard data.count <= maxEventBytes else { throw CaptureError.storage }
@@ -600,6 +617,8 @@ enum CaptureInbox {
                 guard valid(event), url.lastPathComponent == event.id + ".json" else { throw CaptureError.storage }
                 // A hint saved by Build 107 may still hold received text. Show only its amount and currency.
                 event.amountHint = event.amountHint.flatMap(captureAmountHint)
+                // Queued by an older build: the queue file was written when the event arrived. The file is not changed.
+                if event.receivedAt == nil { event.receivedAt = values.creationDate ?? values.contentModificationDate }
                 result.events.append(event)
             } catch { result.unreadable += 1 }
         }
