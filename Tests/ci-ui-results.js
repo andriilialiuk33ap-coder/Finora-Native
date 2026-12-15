@@ -30,13 +30,17 @@ function attempt(log, summary) {
   assert.equal(summary.skippedTests, 0, 'Skipped UI tests');
   assert.equal(summary.passedTests, passed.length, 'Passed names disagree with xcresult');
   assert.equal(summary.failedTests, failed.size, 'Failed names disagree with xcresult');
-  return {names: unique(passed.concat([...failed])), passed: [...passed].sort(), failed: [...failed].sort()};
+  // A run stopped before its first result has no names; everything is then still owed.
+  const names = passed.concat([...failed]);
+  return {names: names.length ? unique(names) : [], passed: [...passed].sort(), failed: [...failed].sort()};
 }
 // What must run again: failed and unfinished tests, or the whole part when the first result cannot be read.
 function plan(expected, first, log) {
   const all = unique(expected);
   if (!first) {
-    const failed = new Set(logged(log || '', 'failed'));
+    // A test stopped by its time allowance has no "failed" line; its error line names it.
+    const failed = new Set(logged(log || '', 'failed').concat(Array.from((log || '').matchAll(
+      /-\[(?:FinamiUITests\.)?FinamiUITests (test\w+)\][^\n]*exceeded execution time allowance/g), m => m[1])));
     assert(failed.size <= MAX_FAILED, 'Too many failures to retry: ' + failed.size);
     return all;
   }
@@ -87,10 +91,15 @@ function run(mode) {
   const load = suffix => attempt(get('ui-tests'+suffix+'.log'),JSON.parse(get('test-summary'+suffix+'.json')));
   const unusable = dir+'first-run-unusable.txt';
   if (mode === 'plan') {
-    let first = null;
-    try { first = load(''); } catch (error) {
-      fs.writeFileSync(unusable, error.message+'\n');
-      console.log('::warning title=part '+process.env.PART+' first run unreadable::'+error.message+'. The whole part runs once more.');
+    // Only a missing or unreadable file repeats the whole part. Readable results that contradict each other stop here.
+    let first = null, why = '', summary = null;
+    if (!fs.existsSync(dir+'ui-tests.log')) why = 'no test log';
+    else if (!fs.existsSync(dir+'test-summary.json')) why = 'no xcresult summary';
+    else try { summary = JSON.parse(get('test-summary.json')); } catch (error) { why = 'unreadable xcresult summary: '+error.message; }
+    if (summary) first = load('');
+    if (why) {
+      fs.writeFileSync(unusable, why+'\n');
+      console.log('::warning title=part '+process.env.PART+' first run unreadable::'+why+'. The whole part runs once more.');
     }
     const log = fs.existsSync(dir+'ui-tests.log') ? get('ui-tests.log') : '';
     const owed = plan(expected, first, log);
