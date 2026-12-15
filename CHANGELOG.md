@@ -1,3 +1,12 @@
+# A dead simulator no longer blocks the retry · 2026-12-15
+
+Branch `finami-inbox-newest-first`, separate commit. Found in build `49542916488`, part 1.
+
+- **What happened.** After 5 of 18 tests the simulator stopped answering: a screenshot timed out (`testB131GlassAndInk`), the next launch hung for its 20 minutes (`testB131StudioHomes`), then «Timed out trying to boot simulator». The stall sample shows the app's main thread waiting for the simulator's render server (`CA::Render … mach_msg`), not in Finami code. xcresult counted the test runner's own error («FinamiUITests-Runner (…) encountered an error») as a third failed test.
+- **The retry now runs.** `Tests/ci-ui-results.js` (`attempt`) refused that entry as an invalid test name, so `plan` stopped and the 2 failed and 14 unfinished tests were never run again. The runner error is now recognised by its exact form, is not a test and does not count towards the five-failure limit; the failed and unfinished tests run again on a restarted simulator, with a warning that the runner failed. The xcresult count must still add up, any other unknown name is still refused, and a runner error during the retry is not a pass.
+- **Export cannot fail a part.** «Export test reports and attachments» waited 10 minutes on `simctl` of the dead simulator and failed the job. Its simulator calls are now bounded (60 / 120 s, `perl alarm`) and the step is `continue-on-error`: it only collects diagnostics; the part is decided before it by `node Tests/ci-ui-results.js part`.
+- **Check.** `Tests/ci-ui-results.test.js`: the case of this build (unit and command level), a count that does not add up, an unknown «encountered an error» name, a runner error during the retry.
+
 # The inbox event that arrived last is at the top · 2026-12-15
 
 Branch `finami-inbox-newest-first`. It contains `finami-subscription-payment` up to `e7b65c7`, which is the base of its patch archive (six files); applied to an older state, the patch leaves the older `Tests/ci-stall-sample.py` and the manifest does not match. Asked by the owner. Not compiled in Xcode yet.

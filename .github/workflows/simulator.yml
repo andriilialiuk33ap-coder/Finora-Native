@@ -373,6 +373,9 @@ jobs:
       - name: Export test reports and attachments
         if: always()
         # Text logs are already saved; a broken result bundle must not hold the part here.
+        # Build 49542916488: on a simulator that no longer booted, simctl hung until the 10-minute limit and the step
+        # failed. Each simulator call is now bounded, and the step only collects diagnostics: the Enforce step decides.
+        continue-on-error: true
         timeout-minutes: 10
         env:
           JOB_STATE: ${{ job.status }}
@@ -389,9 +392,11 @@ jobs:
             xcrun xcresulttool export attachments --path simulator-results/FinamiQA-retry.xcresult --output-path simulator-results/attachments-retry || true
           fi
           if [ -n "${SIM_DEVICE:-}" ]; then
-            xcrun simctl io "$SIM_DEVICE" screenshot simulator-results/final-screen.png || true
-            xcrun simctl spawn "$SIM_DEVICE" log show --last 30m --style compact --predicate 'process == "Finora" OR process == "FinamiUITests-Runner"' > simulator-results/simulator-process.log 2>&1 || true
-            xcrun simctl shutdown "$SIM_DEVICE" || true
+            # perl alarm: macOS has no timeout command. The process is ended after the given seconds.
+            limit() { perl -e 'alarm shift; exec @ARGV or die' "$@"; }
+            limit 60 xcrun simctl io "$SIM_DEVICE" screenshot simulator-results/final-screen.png || true
+            limit 120 xcrun simctl spawn "$SIM_DEVICE" log show --last 30m --style compact --predicate 'process == "Finora" OR process == "FinamiUITests-Runner"' > simulator-results/simulator-process.log 2>&1 || true
+            limit 60 xcrun simctl shutdown "$SIM_DEVICE" || true
           fi
       - name: Keep original result bundles for failures and retries
         if: failure() || (success() && hashFiles('simulator-results/retried-tests.txt') != '')

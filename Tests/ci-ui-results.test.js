@@ -76,4 +76,20 @@ assert.equal(j.run('plan').status, 0); assert.equal(j.read('retried-tests.txt'),
 // Six stopped tests in a log without summary are a real break.
 j = job({'ui-tests.log': six.slice(0,6).map(n => "error: -[FinamiUITests.FinamiUITests "+n+"] : Test exceeded execution time allowance of 20 minutes\n").join('')});
 assert.notEqual(j.run('plan').status, 0); j.done();
+// Build 49542916488, part 1: the simulator stopped booting. xcresult counted the test runner's own error as a third
+// failure; it is not a test. The two failed and the unfinished tests run again; the runner error is not a test name.
+const runner = {testName: 'FinamiUITests-Runner (31838) encountered an error', testIdentifierString: 'FinamiUITests-Runner (31838) encountered an error', targetName: 'FinamiUITests'};
+const broken = attempt(log('testA')+log('testB','failed'), {passedTests:1,failedTests:3,skippedTests:0,testFailures:[runner, ...fail('testB','testC')]});
+assert.deepEqual(broken.failed, ['testB','testC']); assert.equal(broken.runner, 1);
+assert.deepEqual(plan(four, broken, ''), ['testB','testC','testD']);
+assert.deepEqual(verify(four, broken, ['testB','testC','testD'], again), four);
+// The count must still add up, and a runner error during the retry is not a pass.
+assert.throws(() => attempt(log('testA')+log('testB','failed'), {passedTests:1,failedTests:2,skippedTests:0,testFailures:[runner, ...fail('testB','testC')]}));
+assert.throws(() => verify(four, broken, ['testB','testC','testD'], attempt(log('testB')+log('testC')+log('testD'), {passedTests:3,failedTests:1,skippedTests:0,testFailures:[runner]})));
+assert.throws(() => attempt(log('testA'), {...ok,failedTests:1,testFailures:[{testName:'Something else encountered an error',targetName:'FinamiUITests'}]}));
+j = job({'ui-tests.log': log('testA')+log('testB','failed'), 'test-summary.json': JSON.stringify({passedTests:1,failedTests:3,skippedTests:0,testFailures:[runner, ...fail('testB','testC')]})});
+let planned = j.run('plan');
+assert.equal(planned.status, 0, planned.stdout+planned.stderr); assert.equal(j.read('retried-tests.txt'), 'testB\ntestC\ntestD\n');
+assert.match(planned.stdout, /test runner itself failed/);
+assert.equal(j.run('part', passedAll).status, 0); j.done();
 console.log('PASS: UI gate checks missing, duplicate, skipped, retried, stopped, unfinished and mismatched tests');

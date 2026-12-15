@@ -6,6 +6,9 @@ const fs = require('node:fs');
 const assert = require('node:assert/strict');
 // More first-run failures than this mean a real break, not a slow simulator.
 const MAX_FAILED = 5;
+// Build 49542916488: when the simulator dies, xcresult also counts the test runner's own error as a failed "test".
+// It names no test; the tests it cut short are unfinished and owed like any other.
+const RUNNER_ERROR = /^FinamiUITests-Runner \(\d+\) encountered an error$/;
 function unique(names) {
   assert(names.length && names.every(n => /^test\w+$/.test(n)), 'Missing or invalid UI method names');
   assert.equal(new Set(names).size, names.length, 'Duplicate UI test');
@@ -20,8 +23,10 @@ function attempt(log, summary) {
   const failed = new Set(logged(log, 'failed'));
   assert.equal(failed.size, logged(log, 'failed').length, 'Duplicate UI test');
   // A test may have several failures; it counts once.
+  let runner = 0;
   for (const f of summary.testFailures || []) {
     if (f.targetName !== undefined) assert.equal(f.targetName, 'FinamiUITests', 'Failure outside the UI tests: ' + f.targetName);
+    if (RUNNER_ERROR.test(String(f.testName || ''))) { runner += 1; continue; }
     const name = String(f.testName || '').replace(/\(\)$/, '');
     assert(/^test\w+$/.test(name), 'Invalid failed test name: ' + f.testName);
     failed.add(name);
@@ -29,10 +34,10 @@ function attempt(log, summary) {
   for (const name of passed) assert(!failed.has(name), 'Contradictory result for ' + name);
   assert.equal(summary.skippedTests, 0, 'Skipped UI tests');
   assert.equal(summary.passedTests, passed.length, 'Passed names disagree with xcresult');
-  assert.equal(summary.failedTests, failed.size, 'Failed names disagree with xcresult');
+  assert.equal(summary.failedTests, failed.size + runner, 'Failed names disagree with xcresult');
   // A run stopped before its first result has no names; everything is then still owed.
   const names = passed.concat([...failed]);
-  return {names: names.length ? unique(names) : [], passed: [...passed].sort(), failed: [...failed].sort()};
+  return {names: names.length ? unique(names) : [], passed: [...passed].sort(), failed: [...failed].sort(), runner};
 }
 // What must run again: failed and unfinished tests, or the whole part when the first result cannot be read.
 function plan(expected, first, log) {
@@ -56,6 +61,7 @@ function verify(expected, first, retried, retry) {
     assert(retry, 'Missing retry');
     assert.deepEqual(retry.names, owed, 'Retry ran different tests');
     assert.deepEqual(retry.failed, [], 'Retry failed');
+    assert.equal(retry.runner, 0, 'The test runner failed during the retry');
   } else assert(!retry, 'Unexpected retry');
   return all;
 }
@@ -103,6 +109,7 @@ function run(mode) {
     }
     const log = fs.existsSync(dir+'ui-tests.log') ? get('ui-tests.log') : '';
     const owed = plan(expected, first, log);
+    if (first && first.runner) console.log('::warning title=part '+process.env.PART+' test runner failed::The test runner itself failed (the simulator stopped answering); its '+first.failed.length+' failed and '+(owed.length-first.failed.length)+' unfinished tests run again.');
     if (owed.length) fs.writeFileSync(dir+'retried-tests.txt', owed.join('\n')+'\n');
     console.log(owed.length ? 'To run again: '+owed.join(' ') : 'Nothing to run again.');
     return;
