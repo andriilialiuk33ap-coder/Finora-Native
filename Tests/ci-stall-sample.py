@@ -62,7 +62,7 @@ def hottest(text, limit=10):
 # Only what is known to be code is published: the step time, a known XCTest action, a whole quoted qa. identifier and
 # the test name. Everything else in the line (labels, amounts, names) is left out, whatever quotes it has or lacks.
 # ChatGPT, 15.12: the earlier filter let `Find "qa.demo 500 UAH"`, `Waiting for 500 UAH` and an unpaired quote through.
-ACTIONS = ('Double tap', 'Long press', 'Tap', 'Press', 'Swipe', 'Scroll', 'Type', 'Find', 'Waiting for', 'Wait for',
+ACTIONS = ('Check for interrupting elements', 'Double tap', 'Long press', 'Tap', 'Press', 'Swipe', 'Scroll', 'Type', 'Find', 'Waiting for', 'Wait for',
            'Checking existence of', 'Checking', 'Get', 'Requesting', 'Synthesize event', 'Open', 'Launch', 'Terminate',
            'Set Up', 'Tear Down', 'Assertion Failure')
 IDENTIFIER = re.compile(r'(?<!\S)(["\'`])(qa(?:\.[A-Za-z0-9_-]+)+)\1(?=[\s,.;:)]|$)')
@@ -81,6 +81,9 @@ def step(last):
     idle = re.fullmatch(r'Wait for [A-Za-z0-9.-]+ to idle', rest)
     if idle:
         return ' '.join(parts + ['Wait for the app to idle'])
+    # `Waiting 15.0s for "…" StaticText to exist`: 110 of the 3 228 timed lines of build 132 (ChatGPT, 15.12).
+    if re.match(r'Waiting \d{1,4}(?:\.\d{1,3})?s for ', rest):
+        action = 'Waiting for element'
     if action:
         parts.append(action)
     parts += TEST.findall(rest) + [m.group(2) for m in IDENTIFIER.finditer(rest)]
@@ -138,6 +141,12 @@ Sort by top of stack, same collapsed (when >= 5):
     assert step('Tap "qa.x" 500 UAH "qa.y 7"') == 'Tap qa.x (other text hidden)'
     assert step('Waiting for 500 UAH') == 'Waiting for (other text hidden)'
     assert step('500 UAH') == '(test step hidden)'
+    assert step('t = 12.50s Waiting 15.0s for "QA existing debit 500" StaticText to exist') == \
+        't = 12.50s Waiting for element (other text hidden)'
+    assert step('t = 12.60s Waiting 15.0s for "qa.payment.confirm" Button to exist') == \
+        't = 12.60s Waiting for element qa.payment.confirm (other text hidden)'
+    assert step('t = 12.70s Check for interrupting elements affecting "QA debit 500" Button') == \
+        't = 12.70s Check for interrupting elements (other text hidden)'
     assert 'QA existing' not in annotation(text, 'Waiting for "QA existing debit" Button', 1)
     assert heaviest('no threads here') == [] and '(no main thread in the sample)' in annotation('', 'x', 1)
     print('PASS: stall samples name the main thread path')
