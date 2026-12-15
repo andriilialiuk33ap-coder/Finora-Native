@@ -239,16 +239,23 @@ jobs:
           }
           # Build 49484861597: after «Підтвердити оплату» the app did not become idle for 60 s, and the log does not say why.
           # When the log stands still for 25 s, the app's threads are sampled for 3 s (at most 6 times a run, 90 s apart),
-          # and its main thread path becomes an annotation. Only code frames are recorded, never data.
+          # and its main thread path becomes an annotation. The log line in it keeps only qa. identifiers of quoted text.
+          # Only a sample of a running app counts; "not running" is said once a run.
           sample_app() {
             local log="$1" pid out last
-            last=$(tail -n 1 "$log" | cut -c1-200)
+            last=$(tail -n 1 "$log")
             pid=$(pgrep -x Finora | tail -n 1)
-            if [ -z "$pid" ]; then echo "::warning title=part $PART app stall sample::$last (Finora is not running)"; return; fi
+            if [ -z "$pid" ]; then
+              if [ -z "$no_app_said" ]; then
+                no_app_said=1
+                echo "::warning title=part $PART app stall sample::$(python3 Tests/ci-stall-sample.py --line "$last") (Finora is not running)"
+              fi
+              return 1
+            fi
             out="simulator-results/stall-$(date +%H%M%S).txt"
             bounded 60 sudo -n sample "$pid" 3 -file "$out" > /dev/null 2>&1 || true
             if [ -s "$out" ]; then python3 Tests/ci-stall-sample.py "$out" "$last" "$PART" || true
-            else echo "::warning title=part $PART app stall sample::$last (sample of pid $pid failed)"; fi
+            else echo "::warning title=part $PART app stall sample::$(python3 Tests/ci-stall-sample.py --line "$last") (sample of pid $pid failed)"; fi
           }
           # run_tests <result bundle> <log> <minutes> <-only-testing arguments...>
           run_tests() {
@@ -272,13 +279,14 @@ jobs:
             set +m
             tail -n +1 -f "$log" &
             local tailer=$!
-            local start=$SECONDS moved=$SECONDS size=-1 now reason="" samples=0 sampled=-1000
+            local start=$SECONDS moved=$SECONDS size=-1 now reason="" samples=0 sampled=-1000 no_app_said=""
+            # Every 5 s: a 30-second pause must still be noticed (ChatGPT, 15.12: 20 s missed the pauses of build 49484861597).
             while kill -0 "$pid" 2>/dev/null; do
-              sleep 20
+              sleep 5
               now=$(wc -c < "$log")
               if [ "$now" != "$size" ]; then size=$now; moved=$SECONDS; fi
               if [ $((SECONDS - moved)) -ge 25 ] && [ "$samples" -lt 6 ] && [ $((SECONDS - sampled)) -ge 90 ]; then
-                sample_app "$log"; samples=$((samples + 1)); sampled=$SECONDS
+                if sample_app "$log"; then samples=$((samples + 1)); sampled=$SECONDS; fi
               fi
               if [ $((SECONDS - moved)) -ge "$stall" ]; then reason="no new output for $((stall / 60)) minutes"
               elif [ $((SECONDS - start)) -ge "$limit" ]; then reason="still running after $((limit / 60)) minutes"
