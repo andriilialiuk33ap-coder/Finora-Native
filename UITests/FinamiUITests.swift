@@ -757,6 +757,12 @@ final class FinamiUITests: XCTestCase {
         print("FINAMI-VIEWPORT " + title + " / " + scrollID + " / " + element.identifier + "\n" + app.debugDescription)
         XCTFail("Control not fully visible in " + title + ": " + element.identifier, file: file, line: line)
     }
+    // Reading a value after dismissing a sheet needs no tap geometry. If a layout
+    // change moved the row out of the lazy list, bring it back before reading.
+    private func checkAppearanceValue(_ button: XCUIElement, _ value: String, file: StaticString = #filePath, line: UInt = #line) {
+        if !button.exists { revealAppearanceControl(button, file: file, line: line) }
+        awaitValue(button, value, file: file, line: line)
+    }
     func testAppearanceSheetsSelectionAndPersistence() {
         launchConcept("ivoryLedger")
         func openDesign() {
@@ -778,7 +784,7 @@ final class FinamiUITests: XCTestCase {
             revealAppearanceControl(option, title: title); option.tap()
             let sheetGone = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.navigationBars[title])], timeout: 15)
             XCTAssertEqual(sheetGone, .completed)
-            revealAppearanceControl(button); awaitValue(button, value)
+            checkAppearanceValue(button, value)
         }
         openDesign()
         visible(byID("qa.b139.intro.paintpalette"))
@@ -790,7 +796,7 @@ final class FinamiUITests: XCTestCase {
         visible(app.navigationBars["Акцент"]); capture("appearance-accent-sheet")
         app.buttons["qa.design.sheet.cancel"].tap()
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.navigationBars["Акцент"])], timeout: 15), .completed)
-        revealAppearanceControl(accent); awaitValue(accent, "Синій")
+        checkAppearanceValue(accent, "Синій")
         select("mode", title: "Режим", key: "light", value: "Світлий")
         select("font", title: "Шрифт", key: "rounded", value: "Округлений")
         select("template", title: "Шаблон карток", key: "Minimal", value: "Мінімальний")
@@ -1388,13 +1394,13 @@ final class FinamiUITests: XCTestCase {
     }
     func testGlobalSearchOpensReconciliation() {
         tabButton("Ще").tap()
-        let link = app.descendants(matching:.any).matching(identifier:"qa.search.open").firstMatch
-        visible(link); link.tap()
+        let link = app.buttons["qa.search.open"]
+        waitHittable(link, "search-open"); link.tap()
         visible(app.navigationBars["Пошук Finami"])
-        let field = app.textFields["qa.search.field"]
-        visible(field); XCTAssertTrue(field.isHittable); field.tap(); field.typeText("balance")
-        let result = app.descendants(matching:.any).matching(identifier:"qa.search.reconcile").firstMatch
-        visible(result); result.tap()
+        let field = app.textFields["qa.search.field"], result = app.buttons["qa.search.reconcile"]
+        waitHittable(field, "search-field"); typeInto(field, "balance")
+        awaitValue(field, "balance")
+        waitHittable(result, "search-reconcile"); result.tap()
         visible(app.navigationBars["Звірити баланс"])
         capture("search-reconciliation")
     }

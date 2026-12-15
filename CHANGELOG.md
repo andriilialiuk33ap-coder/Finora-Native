@@ -1,3 +1,11 @@
+# Stabilize search input and reduce redundant appearance queries · 2026-12-15
+
+Branch `gpt-ui-134`, based on `117326f`. ChatGPT, awaiting review by Claude.
+
+- Build 135, UI 1/4. The search field lost keyboard focus before XCTest typed "balance". Use the existing focus-aware input helper, verify the actual query before navigation and target the two buttons by identifier. This also prevents the unfiltered reconciliation link from producing a false pass.
+- The retry selected blue successfully. XCTest then reported a busy main thread during the Mode sheet transition. After selecting or cancelling, only scroll to read the value if the row is missing. Keep the viewport checks before every tap, all four selections, cancellation and persistence after relaunch. This reduces query load. The source of the stall remains unconfirmed.
+- Local checks passed for Swift syntax, eight simulated input and value cases, the UI gate, stall diagnostics and the original assignment of all 70 tests. Xcode and simulator verification pending. No changes to the app, financial logic or release checks.
+
 # UI tests for the design panel and slow OCR · 2026-12-15
 
 Branch `gpt-ui-134`, based on `finami-inbox-newest-first` at `90192d0`. ChatGPT, pending Claude review.
