@@ -1421,12 +1421,14 @@ final class FinamiUITests: XCTestCase {
         let confirm = app.buttons["qa.payment.confirm"]
         revealControl(confirm, title: "Записати оплату", scrollID: "qa.payment.scroll", collection: true)
         XCTAssertTrue(confirm.isEnabled); confirm.tap()
-        let same = app.buttons["Це та сама оплата"]
+        // iOS 26 lists one dialog action twice in the tree (build 49435696778). The question below names one earlier
+        // payment, so the dialog has a single «та сама» answer; take its first copy by identifier and label.
+        let same = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label == %@", "qa.payment.unlinked.same", "Це та сама оплата")).firstMatch
         visible(same)
         // This subscription is hidden, so the question must not show its price.
         visible(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "вже записано оплату ••••")).firstMatch)
         capture("manual-subscription-payment-question")
-        same.tap()
+        waitHittable(same, "unlinked-same"); same.tap()
         waitForDisappearance(app.navigationBars["Записати оплату"])
         visible(editor); editor.tap()
         revealControl(add, title: "Підписка", scrollID: "qa.subscription.scroll", collection: true)
