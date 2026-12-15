@@ -1,31 +1,59 @@
 'use strict';
 // Match XCTest method identities to the plan as well as the xcresult counts.
+// One reading of a run serves both the choice of retries and the final check (build 49435696778: a test stopped by
+// its time allowance printed no "failed" line, but the xcresult summary listed it, and the two disagreed).
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
+// More first-run failures than this mean a real break, not a slow simulator.
+const MAX_FAILED = 5;
 function unique(names) {
   assert(names.length && names.every(n => /^test\w+$/.test(n)), 'Missing or invalid UI method names');
   assert.equal(new Set(names).size, names.length, 'Duplicate UI test');
   return [...names].sort();
 }
+function logged(log, result) {
+  return Array.from(log.matchAll(/Test Case '-\[(?:FinamiUITests\.)?FinamiUITests (test\w+)\]' (passed|failed)\b/g))
+    .filter(m => m[2] === result).map(m => m[1]);
+}
 function attempt(log, summary) {
-  const passed = [], failed = [];
-  for (const m of log.matchAll(/Test Case '-\[(?:FinamiUITests\.)?FinamiUITests (test\w+)\]' (passed|failed)\b/g)) {
-    (m[2] === 'passed' ? passed : failed).push(m[1]);
+  const passed = logged(log, 'passed');
+  const failed = new Set(logged(log, 'failed'));
+  assert.equal(failed.size, logged(log, 'failed').length, 'Duplicate UI test');
+  // A test may have several failures; it counts once.
+  for (const f of summary.testFailures || []) {
+    if (f.targetName !== undefined) assert.equal(f.targetName, 'FinamiUITests', 'Failure outside the UI tests: ' + f.targetName);
+    const name = String(f.testName || '').replace(/\(\)$/, '');
+    assert(/^test\w+$/.test(name), 'Invalid failed test name: ' + f.testName);
+    failed.add(name);
   }
+  for (const name of passed) assert(!failed.has(name), 'Contradictory result for ' + name);
   assert.equal(summary.skippedTests, 0, 'Skipped UI tests');
   assert.equal(summary.passedTests, passed.length, 'Passed names disagree with xcresult');
-  assert.equal(summary.failedTests, failed.length, 'Failed names disagree with xcresult');
-  return {names: unique(passed.concat(failed)), failed: failed.sort()};
+  assert.equal(summary.failedTests, failed.size, 'Failed names disagree with xcresult');
+  return {names: unique(passed.concat([...failed])), passed: [...passed].sort(), failed: [...failed].sort()};
+}
+// What must run again: failed and unfinished tests, or the whole part when the first result cannot be read.
+function plan(expected, first, log) {
+  const all = unique(expected);
+  if (!first) {
+    const failed = new Set(logged(log || '', 'failed'));
+    assert(failed.size <= MAX_FAILED, 'Too many failures to retry: ' + failed.size);
+    return all;
+  }
+  for (const name of first.names) assert(all.includes(name), 'Unknown UI test ' + name);
+  assert(first.failed.length <= MAX_FAILED, 'Too many failures to retry: ' + first.failed.length);
+  return all.filter(name => !first.passed.includes(name));
 }
 function verify(expected, first, retried, retry) {
-  assert.deepEqual(first.names, unique(expected), 'Unexpected UI method set');
-  assert.deepEqual(first.failed, [...retried].sort(), 'Retry list must match failures');
-  if (retried.length) {
-    assert(retried.length <= 5 && retry, 'Missing retry or too many failures');
-    assert.deepEqual(retry.names, first.failed, 'Retry ran different tests');
+  const all = unique(expected);
+  const owed = plan(expected, first, '');
+  assert.deepEqual([...retried].sort(), owed, 'Retry list must match failed and unfinished tests');
+  if (owed.length) {
+    assert(retry, 'Missing retry');
+    assert.deepEqual(retry.names, owed, 'Retry ran different tests');
     assert.deepEqual(retry.failed, [], 'Retry failed');
   } else assert(!retry, 'Unexpected retry');
-  return first.names;
+  return all;
 }
 function combine(parts, methods, sha) {
   assert(sha && parts.length === 4);
@@ -51,17 +79,32 @@ function run(mode) {
     console.log('All '+combine(parts, methods, sha)+' distinct UI tests passed.');
     return;
   }
-  assert.equal(mode,'part');
-  const get = file => read('simulator-results/'+file);
+  const dir = 'simulator-results/';
+  const get = file => read(dir+file);
   const lines = file => get(file).split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
   const expected = lines('shard-tests.txt').map(s => s.replace(/^-only-testing:FinamiUITests\/FinamiUITests\//,''));
   assert.equal(expected.length, Number(get('shard-count.txt')));
   const load = suffix => attempt(get('ui-tests'+suffix+'.log'),JSON.parse(get('test-summary'+suffix+'.json')));
-  const retried = fs.existsSync('simulator-results/retried-tests.txt') ? lines('retried-tests.txt') : [];
-  const names = verify(expected, load(''), retried, retried.length ? load('-retry') : null);
+  const unusable = dir+'first-run-unusable.txt';
+  if (mode === 'plan') {
+    let first = null;
+    try { first = load(''); } catch (error) {
+      fs.writeFileSync(unusable, error.message+'\n');
+      console.log('::warning title=part '+process.env.PART+' first run unreadable::'+error.message+'. The whole part runs once more.');
+    }
+    const log = fs.existsSync(dir+'ui-tests.log') ? get('ui-tests.log') : '';
+    const owed = plan(expected, first, log);
+    if (owed.length) fs.writeFileSync(dir+'retried-tests.txt', owed.join('\n')+'\n');
+    console.log(owed.length ? 'To run again: '+owed.join(' ') : 'Nothing to run again.');
+    return;
+  }
+  assert.equal(mode,'part');
+  const first = fs.existsSync(unusable) ? null : load('');
+  const retried = fs.existsSync(dir+'retried-tests.txt') ? lines('retried-tests.txt') : [];
+  const names = verify(expected, first, retried, retried.length ? load('-retry') : null);
   const proof = {sha, part:Number(process.env.PART), names, retried, passed:names.length, failed:0, skipped:0};
-  fs.writeFileSync('simulator-results/part-result.json', JSON.stringify(proof)+'\n');
-  console.log('Verified '+names.length+' UI tests, '+retried.length+' retried.');
+  fs.writeFileSync(dir+'part-result.json', JSON.stringify(proof)+'\n');
+  console.log('Verified '+names.length+' UI tests, '+retried.length+' run again'+(first ? '.' : ' after an unreadable first run.'));
 }
-module.exports = {attempt,verify,combine};
+module.exports = {attempt,plan,verify,combine};
 if (require.main === module) run(process.argv[2]);

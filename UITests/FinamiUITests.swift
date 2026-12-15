@@ -971,8 +971,9 @@ final class FinamiUITests: XCTestCase {
         visible(fixture); XCTAssertTrue(fixture.isHittable); fixture.tap()
         // The result action is pinned outside the lazy List, so successful OCR
         // does not depend on the list's current scroll position.
-        let review = app.descendants(matching: .any).matching(identifier: "qa.scan.open.single").firstMatch
-        let failed = app.descendants(matching: .any).matching(identifier: "qa.scan.failed").firstMatch
+        // Narrow queries: a search through every element timed out on a busy simulator (build 49435696778, part 1/4).
+        let review = app.buttons["qa.scan.open.single"]
+        let failed = app.staticTexts["qa.scan.failed"]
         let deadline = ProcessInfo.processInfo.systemUptime + 60
         while ProcessInfo.processInfo.systemUptime < deadline {
             if (review.exists && review.isHittable) || failed.exists { break }
