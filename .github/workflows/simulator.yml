@@ -57,7 +57,7 @@ jobs:
           python3 Tests/ci-source-manifest.py --output simulator-results/source-manifest.json | tee simulator-results/source-check.log
       - name: Check release gate and test discovery
         run: |
-          { node Tests/ci-ui-results.test.js; python3 Tests/ci-ui-shards.py --check; } 2>&1 | tee simulator-results/gate-check.log
+          { node Tests/ci-ui-results.test.js; python3 Tests/ci-ui-shards.py --check; python3 Tests/ci-stall-sample.py --self-test; } 2>&1 | tee simulator-results/gate-check.log
       - name: Record toolchain
         run: |
           { git rev-parse HEAD; grep -E 'MARKETING_VERSION|CURRENT_PROJECT_VERSION' project.yml; sw_vers; xcodebuild -version; swift --version; } | tee simulator-results/toolchain.txt
@@ -237,6 +237,19 @@ jobs:
             bounded 600 xcrun simctl bootstatus "$SIM_DEVICE" -b >> simulator-results/boot.log 2>&1 || true
             sleep 30
           }
+          # Build 49484861597: after «Підтвердити оплату» the app did not become idle for 60 s, and the log does not say why.
+          # When the log stands still for 25 s, the app's threads are sampled for 3 s (at most 6 times a run, 90 s apart),
+          # and its main thread path becomes an annotation. Only code frames are recorded, never data.
+          sample_app() {
+            local log="$1" pid out last
+            last=$(tail -n 1 "$log" | cut -c1-200)
+            pid=$(pgrep -x Finora | tail -n 1)
+            if [ -z "$pid" ]; then echo "::warning title=part $PART app stall sample::$last (Finora is not running)"; return; fi
+            out="simulator-results/stall-$(date +%H%M%S).txt"
+            bounded 60 sudo -n sample "$pid" 3 -file "$out" > /dev/null 2>&1 || true
+            if [ -s "$out" ]; then python3 Tests/ci-stall-sample.py "$out" "$last" "$PART" || true
+            else echo "::warning title=part $PART app stall sample::$last (sample of pid $pid failed)"; fi
+          }
           # run_tests <result bundle> <log> <minutes> <-only-testing arguments...>
           run_tests() {
             local bundle="$1" log="$2" limit=$(($3 * 60))
@@ -259,11 +272,14 @@ jobs:
             set +m
             tail -n +1 -f "$log" &
             local tailer=$!
-            local start=$SECONDS moved=$SECONDS size=-1 now reason=""
+            local start=$SECONDS moved=$SECONDS size=-1 now reason="" samples=0 sampled=-1000
             while kill -0 "$pid" 2>/dev/null; do
               sleep 20
               now=$(wc -c < "$log")
               if [ "$now" != "$size" ]; then size=$now; moved=$SECONDS; fi
+              if [ $((SECONDS - moved)) -ge 25 ] && [ "$samples" -lt 6 ] && [ $((SECONDS - sampled)) -ge 90 ]; then
+                sample_app "$log"; samples=$((samples + 1)); sampled=$SECONDS
+              fi
               if [ $((SECONDS - moved)) -ge "$stall" ]; then reason="no new output for $((stall / 60)) minutes"
               elif [ $((SECONDS - start)) -ge "$limit" ]; then reason="still running after $((limit / 60)) minutes"
               else continue; fi
