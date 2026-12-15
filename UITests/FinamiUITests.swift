@@ -491,10 +491,32 @@ final class FinamiUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "qa.insights.cash").firstMatch.exists)
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Частка невитраченого доходу")).firstMatch.exists)
     }
-    // Scrolling closes the number pad, so it never covers the next control.
-    private func enter(_ text: String, in field: XCUIElement) {
-        revealCashControl(field); typeInto(field, text)
+    private func enterTrialPurchase(_ text: String, in field: XCUIElement) {
+        revealCashControl(field)
+        // The first digit inserts the date picker and relays out the form. In #135
+        // only "9" survived a single typeText("9000000"). Check both stages.
+        let first = String(text.prefix(1))
+        typeInto(field, first)
+        awaitValue(field, first)
+        if text.count > 1 {
+            typeInto(field, String(text.dropFirst()))
+            awaitValue(field, text)
+        }
         app.swipeUp()
+    }
+    private func expectShortage(_ result: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        // One accessibility read can itself exceed 15 s. Check the returned
+        // label before evaluating the deadline, even on the last read.
+        let deadline = ProcessInfo.processInfo.systemUptime + 45
+        while true {
+            let observed = result.label
+            if observed.contains("Може не вистачити") { return }
+            if ProcessInfo.processInfo.systemUptime >= deadline {
+                XCTFail("Expected a shortage after the trial purchase. Observed: " + observed, file: file, line: line)
+                return
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        }
     }
     func testCashFlowIncomeAndSimulation() {
         launchConcept("bento", ["--finami-qa-cash-fixture"])
@@ -515,12 +537,12 @@ final class FinamiUITests: XCTestCase {
         let income = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "qa.cash.income", "QA Advance")).firstMatch
         visible(income); capture("cash-flow-income")
         // A purchase larger than all the money is only a simulation.
-        enter("9000000", in: app.textFields["Покупка, ₴"])
-        let result = app.descendants(matching: .any).matching(identifier: "qa.cash.trial.result").firstMatch
+        let purchase = app.textFields["Покупка, ₴"]
+        enterTrialPurchase("9000000", in: purchase)
+        let result = app.staticTexts["qa.cash.trial.result"]
         revealCashControl(result)
-        // The calculation runs outside the main thread, so the label can change a moment later.
-        let shortage = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "Може не вистачити"), object: result)
-        XCTAssertEqual(XCTWaiter.wait(for: [shortage], timeout: 15), .completed, result.label)
+        // Require the shortage result before checking that the trial is transient.
+        expectShortage(result)
         capture("cash-flow-simulation")
         for _ in 0..<6 { app.swipeUp() }
         capture("cash-flow-days")
@@ -528,7 +550,7 @@ final class FinamiUITests: XCTestCase {
         visible(tabButton("Ще")); tabButton("Ще").tap()
         openMenuItem("qa.planning.open")
         revealCashControl(income)
-        XCTAssertFalse(result.exists, "A simulation must not be saved")
+        XCTAssertFalse(byID("qa.cash.trial.result").exists, "A simulation must not be saved")
     }
     func testCashFlowShowsBothDailyAmountsAndSavesScenario() {
         launchConcept("bento", ["--finami-qa-cash-fixture"])
@@ -1479,7 +1501,7 @@ final class FinamiUITests: XCTestCase {
         let name = app.textFields["Іконка та назва"]; typeInto(name, "QA Fitness")
         let icons = app.descendants(matching:.any).matching(identifier:"qa.category.icons").firstMatch
         visible(icons); icons.tap(); visible(app.navigationBars["Іконки категорій"])
-        let search = app.searchFields.firstMatch; visible(search); search.tap(); search.typeText("sport")
+        let search = app.searchFields.firstMatch; typeInto(search, "sport"); awaitValue(search, "sport")
         let icon = app.buttons["💪"]
         for _ in 0..<8 { if icon.exists && icon.isHittable { break }; app.swipeUp() }
         visible(icon); icon.tap(); visible(app.buttons["Зберегти"]); app.buttons["Зберегти"].tap()

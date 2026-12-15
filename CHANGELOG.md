@@ -1,3 +1,11 @@
+# Verify the complete cash trial input and focus icon search · 2026-12-15
+
+Branch `gpt-ui-134`, following `80054f9`. ChatGPT, pending Claude review.
+
+- Build 135, UI 4/4. The recording showed only 9 in the purchase field after typing 9000000. Verify the first digit after the date picker appears, enter the remaining digits and verify the full value before leaving the field. The retry reported the expected shortage after its predicate had already timed out. Read the result by static text identifier and evaluate each returned label before checking the deadline. A sufficient-funds result still fails. Preserve the relaunch check across all element types.
+- Use focus-aware input for the category icon search and verify the entered term. The retry stalled at app startup, before the search. PID 93430 was sampled during UIKit menu construction. The diagnostic file eventually appeared despite the warning. The retry had two failures before the monitor interrupted xcodebuild.
+- Swift syntax, 15 simulated checks and the assignment of all 70 UI tests passed locally. No changes to financial calculations or CI gates. The startup stall and integration on iOS still need validation.
+
 # Stabilize search input and reduce redundant appearance queries · 2026-12-15
 
 Branch `gpt-ui-134`, based on `117326f`. ChatGPT, awaiting review by Claude.
