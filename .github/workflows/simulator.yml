@@ -307,16 +307,25 @@ jobs:
               retry=()
               while IFS= read -r name; do [ -n "$name" ] && retry+=("-only-testing:FinamiUITests/FinamiUITests/$name"); done < simulator-results/retried-tests.txt
               # About five minutes a test (at least ten); a retry that cannot finish in time is not started.
+              # Checked before and again after the simulator restart, which itself may take up to 15 minutes.
               need=$(( ${#retry[@]} * 5 )); [ "$need" -lt 10 ] && need=10
-              left=$(( (deadline - $(date +%s)) / 60 - 10 ))
-              if [ "$left" -lt "$need" ]; then
-                echo "::error title=part $PART no time to retry::${#retry[@]} tests need about $need minutes, $left are left. Not run again: $(tr '\n' ' ' < simulator-results/retried-tests.txt)"
-                [ "$status" -eq 0 ] && status=1
-              else
+              enough() {
+                left=$(( (deadline - $(date +%s)) / 60 - 10 ))
+                [ "$left" -ge "$need" ] && return 0
+                echo "::error title=part $PART no time to retry::${#retry[@]} tests need about $need minutes, $left are left$1. Not run again: $(tr '\n' ' ' < simulator-results/retried-tests.txt)"
+                return 1
+              }
+              if enough ""; then
                 echo "::warning title=part $PART retried tests::Run again after a simulator restart: $(tr '\n' ' ' < simulator-results/retried-tests.txt)"
                 restart_simulator
-                run_tests simulator-results/FinamiQA-retry.xcresult simulator-results/ui-tests-retry.log 175 "${retry[@]}"; status=$?
-                summarize FinamiQA-retry test-summary-retry
+                if enough " after the simulator restart"; then
+                  run_tests simulator-results/FinamiQA-retry.xcresult simulator-results/ui-tests-retry.log 175 "${retry[@]}"; status=$?
+                  summarize FinamiQA-retry test-summary-retry
+                else
+                  [ "$status" -eq 0 ] && status=1
+                fi
+              else
+                [ "$status" -eq 0 ] && status=1
               fi
             fi
           else
