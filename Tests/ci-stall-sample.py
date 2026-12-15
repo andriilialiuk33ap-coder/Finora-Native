@@ -5,6 +5,7 @@ Build 49484861597: after «Підтвердити оплату» the app did not
 The log only says that it waited; this shows where. Raw logs need a sign-in, annotations do not.
 
 Usage: ci-stall-sample.py <sample file> <last log line> <part>
+       ci-stall-sample.py --line <last log line>
        ci-stall-sample.py --self-test
 """
 import re
@@ -58,9 +59,16 @@ def hottest(text, limit=10):
     return [clean(l.strip()) for l in lines[start + 1:start + 1 + limit] if l.strip()]
 
 
+def step(last):
+    """The test step without text it quoted: identifiers starting with qa. stay, anything else in quotes becomes …."""
+    keep = lambda m: m.group(0) if m.group(2).startswith('qa.') else m.group(1) + '…' + m.group(1)
+    line = re.sub(r'(["\'`])(.*?)\1', keep, last.strip())
+    return line[:200]
+
+
 def annotation(text, last, part):
     path = heaviest(text)
-    body = ['Last test step: ' + last.strip()[:200], 'Main thread (frames in at least half of the samples, outer to inner):']
+    body = ['Last test step: ' + step(last), 'Main thread (frames in at least half of the samples, outer to inner):']
     body += path or ['(no main thread in the sample)']
     top = hottest(text)
     if top:
@@ -94,6 +102,9 @@ Sort by top of stack, same collapsed (when >= 5):
     out = annotation(text, 't = 329.97s     Wait for ua.finora.personal to idle\n', 3)
     assert out.startswith('::warning title=part 3 app stall sample::Last test step: t = 329.97s')
     assert '\n' not in out and 'JSONEncoder.encode' in out and '%0AHottest frames:%0A' in out
+    assert step('t = 205.73s Tap "qa.payment.existing" Button') == 't = 205.73s Tap "qa.payment.existing" Button'
+    assert step('Find "QA existing debit 500 ₴" Button for \'Card *1234\'') == 'Find "…" Button for \'…\''
+    assert 'QA existing' not in annotation(text, 'Waiting for "QA existing debit" Button', 1)
     assert heaviest('no threads here') == [] and '(no main thread in the sample)' in annotation('', 'x', 1)
     print('PASS: stall samples name the main thread path')
 
@@ -101,6 +112,8 @@ Sort by top of stack, same collapsed (when >= 5):
 if __name__ == '__main__':
     if sys.argv[1:] == ['--self-test']:
         self_test()
+    elif len(sys.argv) == 3 and sys.argv[1] == '--line':
+        print(step(sys.argv[2]))
     elif len(sys.argv) == 4:
         with open(sys.argv[1], errors='replace') as f:
             print(annotation(f.read(), sys.argv[2], sys.argv[3]))

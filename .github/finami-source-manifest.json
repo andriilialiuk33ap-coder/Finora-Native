@@ -3,7 +3,7 @@
   "files": {
     ".github/workflows/build.yml": "54f8d8b03477ef2dab4ad4ac26a33f425603f2acb1a6542ea8f31181366dd887",
     ".github/workflows/quick-compile.yml": "3a5a01d4f47e9419917000e357fedd1bed668a094e83cdfcd895f4523f741c0b",
-    ".github/workflows/simulator.yml": "0887b0a44863147876a1171d7515de8324b231653c93f14010f19e66b2ac2840",
+    ".github/workflows/simulator.yml": "d46d2c1a409de3d904d6fbc24916869ca45956e1cc2e0760698912ec1ed08973",
     "Config/WidgetGroups.entitlements": "9c3251d250b472b4dfdfebee7fa5cd9f326f1fa695b842773cc3fda399805763",
     "FinamiWidgets/FinamiWidgets.swift": "90dbe6c67285155172a45042cba2a82575739743ef6e6aa7f9701fce7e682aab",
     "Finora/Assets.xcassets/AppIcon.appiconset/AppIcon.png": "97a04d797542748aebc6994213454f37cd8092bd96f45ea2ff74e07c07270748",
@@ -347,7 +347,7 @@
     "Tests/check-subscription-link.sh": "df8d33b6869ce5731030ab680991652a4caa1f7b4745d43058c7c40b83bf0ceb",
     "Tests/ci-select-simulator.py": "8a8c89f7bb8cabef997b69d3654731ea571e72b65c03de2c86f7ce0d450bffd7",
     "Tests/ci-source-manifest.py": "d20df9c4fe90327b7568a1472f8a1d24b2bc34d44fd2bfd97714becedecce7d8",
-    "Tests/ci-stall-sample.py": "5a12e16d4cabce132643bbbad76b29a0fd76e5c619697436136445679350f655",
+    "Tests/ci-stall-sample.py": "41a57f867576d95a5c6f2ffa2d459d1e2c9e62d8575d6fb66fbaeb2c1b4c259a",
     "Tests/ci-ui-results.js": "c5b9004bf48c572f0a755e0eaf3b4c28db6f8312fd6c4fbd6d704f48424a482f",
     "Tests/ci-ui-results.test.js": "9b0be932c55a3f64f66e80a5203ed09c23cf54a1b3fe17aebb0ef0d212883f19",
     "Tests/ci-ui-shards.py": "185d0d6cfec0f34a3a7f08910989326046154b99266b18aef40538d5f15a5423",
