@@ -998,6 +998,29 @@ final class FinamiUITests: XCTestCase {
         XCTAssertFalse(sixth.exists, "The sixth payment is still listed after archiving")
         capture("upcoming-all-and-archive")
     }
+    /// Closes a confirmation dialog without choosing anything. iOS 26 shows it as a menu next to its button, often without
+    /// a cancel row; older systems show a sheet with «Скасувати». The editor behind has its own «Скасувати», so the button
+    /// of the screen is never tapped. Build 49392040387: a tap at the top of the screen did not close the iOS 26 menu.
+    private func cancelDialog(showing control: XCUIElement, cancelID: String) {
+        let ways: [() -> XCUIElement] = [
+            { self.app.sheets.buttons["Скасувати"].firstMatch },
+            { self.byID(cancelID) },
+            { self.app.otherElements["PopoverDismissRegion"].firstMatch },
+            { self.app.otherElements["dismiss popup"].firstMatch },
+        ]
+        let deadline = ProcessInfo.processInfo.systemUptime + 10
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            for way in ways {
+                let element = way()
+                if element.exists && element.isHittable { element.tap(); return }
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        // Nothing to tap: the menu closes when the person touches outside it, far from the button that opened it.
+        let frame = control.exists ? control.frame : .null
+        let below = !frame.isNull && frame.midY < app.windows.firstMatch.frame.midY
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: below ? 0.92 : 0.08)).tap()
+    }
     private func waitForDisappearance(_ control: XCUIElement) {
         let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: control)
         XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 30), .completed)
@@ -1360,16 +1383,7 @@ final class FinamiUITests: XCTestCase {
         }
         let again = app.buttons["Так, це інша оплата"]
         visible(again)
-        // The editor behind has its own «Скасувати», so the dialog's button is found by its identifier only.
-        // Wait for it: the dialog may still be appearing. Only a system that shows the dialog
-        // without a cancel button closes it by a tap outside.
-        let keepOne = byID("qa.subscription.duplicate.cancel")
-        let deadline = ProcessInfo.processInfo.systemUptime + 10
-        while !(keepOne.exists && keepOne.isHittable) && ProcessInfo.processInfo.systemUptime < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
-        }
-        if keepOne.exists && keepOne.isHittable { keepOne.tap() }
-        else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap() }
+        cancelDialog(showing: again, cancelID: "qa.subscription.duplicate.cancel")
         waitForDisappearance(again)
         visible(app.navigationBars["Підписка"])
         XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Сплачено: ")).count, 1)
