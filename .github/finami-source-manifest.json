@@ -347,7 +347,7 @@
     "Tests/check-subscription-link.sh": "df8d33b6869ce5731030ab680991652a4caa1f7b4745d43058c7c40b83bf0ceb",
     "Tests/ci-select-simulator.py": "8a8c89f7bb8cabef997b69d3654731ea571e72b65c03de2c86f7ce0d450bffd7",
     "Tests/ci-source-manifest.py": "d20df9c4fe90327b7568a1472f8a1d24b2bc34d44fd2bfd97714becedecce7d8",
-    "Tests/ci-stall-sample.py": "01f67796365bc3eea09d199cf5034a3b0e07dcd005cbd344a0e2034ddc8e456e",
+    "Tests/ci-stall-sample.py": "801960613137c68cf3fa73f5f4e92102fb560fba1d593456e5bcd23628b5f481",
     "Tests/ci-ui-results.js": "c5b9004bf48c572f0a755e0eaf3b4c28db6f8312fd6c4fbd6d704f48424a482f",
     "Tests/ci-ui-results.test.js": "9b0be932c55a3f64f66e80a5203ed09c23cf54a1b3fe17aebb0ef0d212883f19",
     "Tests/ci-ui-shards.py": "185d0d6cfec0f34a3a7f08910989326046154b99266b18aef40538d5f15a5423",
