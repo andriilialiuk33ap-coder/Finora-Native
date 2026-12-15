@@ -210,7 +210,8 @@ jobs:
             local bundle="$1" log="$2"
             shift 2
             rm -rf "$bundle"
-            xcodebuild test-without-building -xctestrun "$TEST_PLAN" -destination "platform=iOS Simulator,id=$SIM_DEVICE" -parallel-testing-enabled NO -resultBundlePath "$bundle" "$@" 2>&1 | tee "$log"
+            # One hung test is stopped after 20 minutes instead of holding the whole part (build 49392040387: part 4/4 stopped after a launch).
+          xcodebuild test-without-building -xctestrun "$TEST_PLAN" -destination "platform=iOS Simulator,id=$SIM_DEVICE" -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 1200 -maximum-test-execution-time-allowance 1200 -resultBundlePath "$bundle" "$@" 2>&1 | tee "$log"
             return "${PIPESTATUS[0]}"
           }
           set +e

@@ -99,6 +99,19 @@ final class FinamiUITests: XCTestCase {
     private func capture(_ name: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot()); attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
     }
+    /// Waits up to 10 seconds until an element can be tapped: a home that is still settling reports false for a moment.
+    /// Build 49392040387: the «+» of a Pro home was found but not tappable at once. A failure now says why.
+    private func waitHittable(_ element: XCUIElement, _ context: String, timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line) {
+        visible(element, file: file, line: line)
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        while !element.isHittable && ProcessInfo.processInfo.systemUptime < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        guard !element.isHittable else { return }
+        capture("not-hittable-" + context)
+        let matches = app.descendants(matching: .any).matching(identifier: element.identifier).count
+        XCTFail("Not tappable after \(Int(timeout)) s: \(context); frame \(element.frame), window \(app.windows.firstMatch.frame), enabled \(element.isEnabled), matches \(matches), keyboard \(app.keyboards.firstMatch.exists), sheets \(app.sheets.count), alerts \(app.alerts.count)", file: file, line: line)
+    }
     func testApprovedDesignMatrixScreenshots() { checkDesignMatrix(pro: false, originals: false) }
     func testApprovedDesignMatrixProScreenshots() { checkDesignMatrix(pro: true, originals: false) }
     func testApprovedDesignMatrixOriginalScreenshots() { checkDesignMatrix(pro: false, originals: true) }
@@ -118,7 +131,7 @@ final class FinamiUITests: XCTestCase {
             if key != "original" {
                 XCTAssertFalse(app.buttons["qa.home.scan"].exists, "Concept home must not show the legacy capture strip")
                 let add = app.buttons["qa.concept.add"]
-                visible(add); XCTAssertTrue(add.isHittable)
+                waitHittable(add, "plus-" + (pro ? "pro-" : "main-") + key)
                 // Two tabs on each side: the "+" is in the middle of the screen, and Reports open from the home screen.
                 XCTAssertEqual(add.frame.midX, app.windows.firstMatch.frame.midX, accuracy: 2, "The plus button must be centred")
                 XCTAssertFalse(tabButton("Звіти").exists)
@@ -388,7 +401,7 @@ final class FinamiUITests: XCTestCase {
         app.launch()
         visible(tabButton("Головна"))
         let add = app.buttons["qa.concept.add"]
-        visible(add); XCTAssertTrue(add.isHittable); add.tap()
+        waitHittable(add, "plus-creation-menu"); add.tap()
         let manual = app.buttons["qa.concept.add.manual"].firstMatch
         let voice = app.buttons["qa.concept.add.voice"].firstMatch
         let scan = app.buttons["qa.concept.add.scan"].firstMatch
