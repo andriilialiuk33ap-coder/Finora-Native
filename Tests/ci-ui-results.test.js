@@ -43,4 +43,37 @@ assert.throws(() => combine(parts.slice(0,3),methods,'abc'));
 assert.throws(() => combine(parts,methods.concat(['testE']),'abc'));
 parts[2].names = ['testB'];
 assert.throws(() => combine(parts,methods,'abc'));
+// The command itself, plan then part, as the UI job runs it.
+const {spawnSync} = require('node:child_process');
+const os = require('node:os'), fs = require('node:fs'), path = require('node:path');
+function job(files) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'finami-gate-'));
+  fs.mkdirSync(path.join(root, 'simulator-results'));
+  const all = {'shard-tests.txt': four.map(n => '-only-testing:FinamiUITests/FinamiUITests/'+n).join('\n')+'\n', 'shard-count.txt': '4\n', ...files};
+  for (const [name, text] of Object.entries(all)) fs.writeFileSync(path.join(root, 'simulator-results', name), text);
+  const run = (mode, more = {}) => {
+    for (const [name, text] of Object.entries(more)) fs.writeFileSync(path.join(root, 'simulator-results', name), text);
+    return spawnSync(process.execPath, [path.join(__dirname, 'ci-ui-results.js'), mode], {cwd: root, env: {...process.env, GITHUB_SHA: 'abc', PART: '1'}, encoding: 'utf8'});
+  };
+  const read = name => { const p = path.join(root, 'simulator-results', name); return fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null; };
+  return {run, read, done: () => fs.rmSync(root, {recursive: true, force: true})};
+}
+const passedAll = {'ui-tests-retry.log': ['testB','testC','testD'].map(n => log(n)).join(''), 'test-summary-retry.json': JSON.stringify({passedTests:3,failedTests:0,skippedTests:0})};
+let j = job({'ui-tests.log': log('testA')+log('testB','failed'), 'test-summary.json': JSON.stringify({passedTests:1,failedTests:2,skippedTests:0,testFailures:fail('testB','testC')})});
+assert.equal(j.run('plan').status, 0); assert.equal(j.read('retried-tests.txt'), 'testB\ntestC\ntestD\n'); assert.equal(j.read('first-run-unusable.txt'), null);
+assert.equal(j.run('part', passedAll).status, 0); assert.equal(JSON.parse(j.read('part-result.json')).passed, 4); j.done();
+// ChatGPT, 15.12: a readable summary that contradicts the log was taken for an unreadable run and the part passed.
+j = job({'ui-tests.log': log('testA'), 'test-summary.json': JSON.stringify({passedTests:1,failedTests:1,skippedTests:0,testFailures:fail('testA')})});
+assert.notEqual(j.run('plan').status, 0); assert.equal(j.read('retried-tests.txt'), null); assert.equal(j.read('first-run-unusable.txt'), null); j.done();
+// No summary: the whole part runs again and must pass in full.
+j = job({'ui-tests.log': log('testA')+"<unknown>:0: error: -[FinamiUITests.FinamiUITests testB] : Test exceeded execution time allowance of 20 minutes\n"});
+assert.equal(j.run('plan').status, 0); assert.equal(j.read('retried-tests.txt'), four.join('\n')+'\n');
+assert.notEqual(j.run('part', passedAll).status, 0);
+assert.equal(j.run('part', {'ui-tests-retry.log': four.map(n => log(n)).join(''), 'test-summary-retry.json': JSON.stringify({passedTests:4,failedTests:0,skippedTests:0})}).status, 0); j.done();
+// Stopped before the first result: nothing is known, everything is owed.
+j = job({'ui-tests.log': 't = 60.05s Terminate ua.finora.personal:0\n', 'test-summary.json': JSON.stringify({passedTests:0,failedTests:0,skippedTests:0})});
+assert.equal(j.run('plan').status, 0); assert.equal(j.read('retried-tests.txt'), four.join('\n')+'\n'); j.done();
+// Six stopped tests in a log without summary are a real break.
+j = job({'ui-tests.log': six.slice(0,6).map(n => "error: -[FinamiUITests.FinamiUITests "+n+"] : Test exceeded execution time allowance of 20 minutes\n").join('')});
+assert.notEqual(j.run('plan').status, 0); j.done();
 console.log('PASS: UI gate checks missing, duplicate, skipped, retried, stopped, unfinished and mismatched tests');
