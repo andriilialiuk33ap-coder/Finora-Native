@@ -70,14 +70,12 @@ check(after == legacy, "the old queue file is not changed")
 #if os(macOS)
 let beforeMessage = Date()
 let dated = try captureBankNotification(title: nil, body: "Оплата 500.00 UAH; Магазин: Test; 12.01.2025 10:00", account: "test")
-var kyiv = Calendar(identifier: .gregorian)
-kyiv.timeZone = TimeZone(identifier: "Europe/Kyiv")!
-let paid = kyiv.date(from: DateComponents(year: 2025, month: 1, day: 12, hour: 10, minute: 0))!
-check(dated.date == paid, "a bank message keeps the payment date from its text")
+// 12.01.2025 10:00 in Kyiv (UTC+2 in January) is 08:00 UTC, a fixed point that does not depend on the zone database.
+check(dated.date.timeIntervalSince1970 == 1_736_668_800, "a bank message keeps the payment date from its text")
 check(dated.receivedAt.map { $0 >= beforeMessage && $0 <= Date() } == true, "and records separately when it arrived")
 check(ids(finamiInboxNewestFirst([noon, dated])) == [dated.id, noon.id], "an old payment that arrived now is at the top")
 #else
-print("SKIP: bank message with a date (Foundation DateFormatter crashes on this OS; checked on the Mac)")
+print("SKIP: bank message with a date, macOS only (Foundation DateFormatter crashes on this OS)")
 #endif
 SWIFT
 swiftc -warnings-as-errors Finora/BankCore.swift Finora/AutomationCore.swift "$tmp/main.swift" -o "$tmp/test"

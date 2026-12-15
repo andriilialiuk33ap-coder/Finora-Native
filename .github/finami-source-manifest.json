@@ -324,7 +324,7 @@
     "Tests/check-home-redesign.sh": "b45e83fab273a4899a0b514d85a7813bdfd851cfc8f3111fdb29f8178d9ba718",
     "Tests/check-import-generic.sh": "5a28992cece79a73eaf97f2bfbdb66c508e253b6d7d456b233f9309c77b696ae",
     "Tests/check-import-statements.sh": "094a7d3551f88752b6168b91e5da713719409ebd7be7daf574004d8613759aae",
-    "Tests/check-inbox-order.sh": "76f5793c2316fe62a7173b593bc8045f5b596fd843fc8e84a4b4a57bf494187f",
+    "Tests/check-inbox-order.sh": "0fe3afa18a57b505a46eaef40b644cf4c62f51440246f7f09f3be5dcf7356499",
     "Tests/check-installment-schedule.sh": "73930c201cc8f9e664e57814d49afff376fa51e03b63ce08173a8d7ffd3fd371",
     "Tests/check-load-database.sh": "95caf3bce083db60b56c247f0268a5d904f5598d4a2a24f8b882817825cc0e43",
     "Tests/check-model.sh": "ba01ede6e010ba005cde8250a69d3aded80940cecaefc9b8861a70541eb602b8",
