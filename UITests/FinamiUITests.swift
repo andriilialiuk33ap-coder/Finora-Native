@@ -704,6 +704,17 @@ final class FinamiUITests: XCTestCase {
         visible(bar, file: file, line: line)
         let scroll = collection ? app.collectionViews[scrollID] : app.scrollViews[scrollID]
         visible(scroll, file: file, line: line)
+        // Finami Design has a second, variable-height bar above the dock. Its action
+        // can receive a tap even when XCTest reports the row behind it as hittable.
+        let designAction: XCUIElement?
+        if scrollID == "qa.design.settings" {
+            let ids = ["qa.design.blueprint", "qa.design.apply", "qa.design.undo"]
+            let action = app.buttons.matching(NSPredicate(format: "identifier IN %@", ids)).firstMatch
+            visible(action, file: file, line: line)
+            designAction = action
+        } else {
+            designAction = nil
+        }
         // The navigation bar, dock and keyboard can cover a row even when isHittable is true.
         // Scroll only the explicitly named page or presented sheet, never its underlying form.
         for attempt in 0..<48 {
@@ -714,6 +725,13 @@ final class FinamiUITests: XCTestCase {
             if showsDock {
                 let dock = tabButton("Головна")
                 if dock.exists { bottom = min(bottom, dock.frame.minY - 8) }
+            }
+            if let designAction {
+                let actionFrame = designAction.frame
+                guard !actionFrame.isEmpty, actionFrame.minY.isFinite else { break }
+                // Undo can expose just its 18 pt label inside a 44 pt control.
+                // Allow for that inset, the bar's 8 pt padding and a clear tap margin.
+                bottom = min(bottom, actionFrame.minY - 32)
             }
             let keyboard = app.keyboards.firstMatch
             if keyboard.exists && keyboard.frame.intersects(frame) { bottom = min(bottom, keyboard.frame.minY - 8) }
@@ -975,9 +993,13 @@ final class FinamiUITests: XCTestCase {
         // Narrow queries: a search through every element timed out on a busy simulator (build 49435696778, part 1/4).
         let review = app.buttons["qa.scan.open.single"]
         let failed = app.staticTexts["qa.scan.failed"]
-        let deadline = ProcessInfo.processInfo.systemUptime + 60
-        while ProcessInfo.processInfo.systemUptime < deadline {
+        let processing = app.activityIndicators["qa.scan.processing"]
+        let start = ProcessInfo.processInfo.systemUptime
+        // Slow simulators can still be recognizing the image at 60 s. Only
+        // extend the wait while the app actually shows the processing state.
+        while ProcessInfo.processInfo.systemUptime - start < 150 {
             if (review.exists && review.isHittable) || failed.exists { break }
+            if ProcessInfo.processInfo.systemUptime - start >= 60 && !processing.exists { break }
             RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         }
         guard review.exists && review.isHittable else {

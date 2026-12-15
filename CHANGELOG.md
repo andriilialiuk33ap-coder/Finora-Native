@@ -1,3 +1,11 @@
+# UI tests for the design panel and slow OCR · 2026-12-15
+
+Branch `gpt-ui-134`, based on `finami-inbox-newest-first` at `90192d0`. ChatGPT, pending Claude review.
+
+- Build 134, UI 1/4. The tap at (201, 702) reached the pinned restore button covering the Accent row. Limit the design form's usable area using the current restore, apply or undo action. The sheet and other screens retain their previous bounds. The retry timed out during launch, which remains a separate issue.
+- Build 133, UI 3/4. Both PUMB captures showed active recognition. After 60 seconds, allow up to 150 seconds total only while the processing indicator exists. Keep early success and error exits and all amount checks.
+- Updated the source manifest. No app, ledger or workflow changes. Swift syntax, local geometry and simulated timing checks passed. Xcode and simulator validation pending a manual run.
+
 # Stall samples no longer compete with the tests they watch · 2026-12-15
 
 Branch `finami-inbox-newest-first`, separate commit. Build `49542916488`, part 3.
