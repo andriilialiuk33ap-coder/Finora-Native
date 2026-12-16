@@ -346,7 +346,7 @@
     "Tests/check-statement-subscriptions.sh": "bb3673629e5d1ec5f8334349fa252a3c04ac608f3ccdbb07f60b2b35fd75a2e1",
     "Tests/check-storage-recovery.sh": "6817bbd117f35b755722d0b818b6acc0a09967f9228f14bfb2d2a1532a930741",
     "Tests/check-studio-hidden-blocks.sh": "2849ce858bfaa7aa31e9e72fb0456139e7659d0039654ca364a1e96d389faa54",
-    "Tests/check-subscription-link.sh": "e31c71c40e40d83eaf10b44c8bf179547d3c6ac873d7d0cd7aac2ca6c10fd22d",
+    "Tests/check-subscription-link.sh": "b033b62f0d04efe528300a6380333cc6db76e20e3d993e7dc3be77d876a24a62",
     "Tests/ci-select-simulator.py": "8a8c89f7bb8cabef997b69d3654731ea571e72b65c03de2c86f7ce0d450bffd7",
     "Tests/ci-source-manifest.py": "d20df9c4fe90327b7568a1472f8a1d24b2bc34d44fd2bfd97714becedecce7d8",
     "Tests/ci-stall-sample.py": "801960613137c68cf3fa73f5f4e92102fb560fba1d593456e5bcd23628b5f481",

@@ -182,6 +182,21 @@ try apply(request(olderMark, .existing, .same(found(olderMark)[0])), &olderMark)
 check(olderMark.paidRecords?.count == 1 && olderMark.paidRecords![0].id == "older-mark" && olderMark.paidRecords![0].operationID == "charge"
       && olderMark.subscriptions == marked.subscriptions, "an older marked record gets the debit")
 
+// ChatGPT, 16.12: the form says today, the debit and the mark are two weeks earlier, and the search reaches 30 days.
+// The question is about the debit's own date, so the mark is still found.
+let early = Operation(id: "charge", kind: .expense, amount: 19900, date: days(-15), note: "TEST SERVICE", account: card.id)
+var markedEarly = start(operations: [early])
+try apply(request(markedEarly, .markOnly, date: days(-15)), &markedEarly)
+let earlySub = markedEarly.subscriptions!
+check(found(markedEarly, days(-15)).count == 1 && found(markedEarly, today).isEmpty, "the mark is found by the debit's date, not the form's")
+try apply(request(markedEarly, .existing, .same(found(markedEarly, days(-15))[0]), existing: early, date: today, searchDays: 30), &markedEarly)
+check(markedEarly.subscriptions == earlySub && markedEarly.paidRecords?.count == 1 && markedEarly.paidRecords![0].operationID == "charge",
+      "a debit two weeks before the form's date joins its mark")
+// After the file is written and read: one debit, one payment, the same next date, nothing offered again.
+let markedReopened = try JSONDecoder().decode(Database.self, from: JSONEncoder().encode(markedLinked))
+check(markedReopened.operations.count == 1 && markedReopened.paidRecords?.count == 1 && markedReopened.subscriptions![0].payments.count == 1
+      && markedReopened.subscriptions![0].next == markedOnce.next && found(markedReopened).isEmpty, "the marked link survives reopening")
+
 // Everything is the same after the file is written and read.
 let reopened = try JSONDecoder().decode(Database.self, from: JSONEncoder().encode(linked))
 check(found(reopened).isEmpty && reopened.subscriptions == linked.subscriptions && reopened.paidRecords!.count == 1 && reopened.operations == linked.operations, "the link survives reopening")
