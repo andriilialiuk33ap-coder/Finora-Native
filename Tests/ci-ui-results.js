@@ -38,12 +38,14 @@ function xcodeResults(tree) {
 }
 // The first run, read by the rule of 16.12 (build 49643571058: the log said "passed" where xcresult had a time-out,
 // and the check stopped instead of running three tests again). A test counts as passed only when the log says so once,
-// nothing names it failed, and Xcode's own per-test result says Passed. Every other test that started is doubtful and
-// runs again, at most MAX_FAILED of them; a retry must then pass cleanly. Without Xcode's per-test results the counts
-// must agree with the summary; if they do not, no test is counted and the whole part is owed.
+// nothing names it failed or stopped by its time allowance, and Xcode's own per-test result says Passed. Every other test
+// that started is doubtful and runs again, at most MAX_FAILED of them; a retry must then pass cleanly. Without Xcode's
+// per-test results any disagreement stops the part, as on 15.12: numbers alone never decide which tests passed (ChatGPT, 16.12).
 function reading(log, summary, tree) {
   const passedLines = logged(log, 'passed'), failedLines = logged(log, 'failed');
-  const doubtful = new Set(failedLines);
+  // A test logged as passed after its time allowance ran out (build 136) is not a clean pass.
+  const stopped = Array.from(log.matchAll(/-\[(?:FinamiUITests\.)?FinamiUITests (test\w+)\][^\n]*exceeded execution time allowance/g), m => m[1]);
+  const doubtful = new Set(failedLines.concat(stopped));
   const notes = [];
   let runner = 0;
   for (const f of summary.testFailures || []) {
@@ -57,12 +59,13 @@ function reading(log, summary, tree) {
   const xcode = xcodeResults(tree);
   const started = new Set(passedLines.concat([...doubtful], xcode ? [...xcode.keys()] : []));
   const once = passedLines.filter(n => passedLines.indexOf(n) === passedLines.lastIndexOf(n));
-  let passed = [...new Set(once)].filter(n => !doubtful.has(n) && (!xcode || xcode.get(n) === 'Passed'));
+  const passed = [...new Set(once)].filter(n => !doubtful.has(n) && (!xcode || xcode.get(n) === 'Passed'));
   for (const name of [...new Set(passedLines)].filter(n => !passed.includes(n)))
-    notes.push(name + ': the log says passed, ' + (doubtful.has(name) ? 'it is also named failed' : !once.includes(name) ? 'more than once' : 'Xcode says ' + (xcode.get(name) || 'nothing')));
-  if (!xcode && (summary.passedTests !== passed.length || summary.failedTests !== started.size - passed.length + runner)) {
-    notes.push('without per-test results from Xcode the log (' + passed.length + ' passed) disagrees with the summary (' + summary.passedTests + ' passed, ' + summary.failedTests + ' failed), so no test is counted');
-    passed = [];
+    notes.push(name + ': the log says passed, ' + (stopped.includes(name) ? 'it also ran out of time' : doubtful.has(name) ? 'it is also named failed' : !once.includes(name) ? 'more than once' : 'Xcode says ' + (xcode.get(name) || 'nothing')));
+  if (!xcode) {
+    if (summary.passedTests !== passed.length || summary.failedTests !== started.size - passed.length + runner)
+      notes.push('the log (' + passed.length + ' clean passes) disagrees with the summary (' + summary.passedTests + ' passed, ' + summary.failedTests + ' failed)');
+    assert(!notes.length, 'Results disagree and Xcode gave no per-test results: ' + notes.join('; '));
   }
   const failed = [...started].filter(n => !passed.includes(n)).sort();
   return {names: started.size ? unique([...started]) : [], passed: passed.sort(), failed, runner, notes};

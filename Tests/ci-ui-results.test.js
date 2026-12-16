@@ -59,15 +59,15 @@ function job(files) {
   return {run, read, done: () => fs.rmSync(root, {recursive: true, force: true})};
 }
 const passedAll = {'ui-tests-retry.log': ['testB','testC','testD'].map(n => log(n)).join(''), 'test-summary-retry.json': JSON.stringify({passedTests:3,failedTests:0,skippedTests:0})};
-let j = job({'ui-tests.log': log('testA')+log('testB','failed'), 'test-summary.json': JSON.stringify({passedTests:1,failedTests:2,skippedTests:0,testFailures:fail('testB','testC')})});
+let planned, j = job({'ui-tests.log': log('testA')+log('testB','failed'), 'test-summary.json': JSON.stringify({passedTests:1,failedTests:2,skippedTests:0,testFailures:fail('testB','testC')})});
 assert.equal(j.run('plan').status, 0); assert.equal(j.read('retried-tests.txt'), 'testB\ntestC\ntestD\n'); assert.equal(j.read('first-run-unusable.txt'), null);
 assert.equal(j.run('part', passedAll).status, 0); assert.equal(JSON.parse(j.read('part-result.json')).passed, 4); j.done();
 // ChatGPT, 15.12: a readable summary that contradicts the log was taken for an unreadable run and the part passed.
-// Since 16.12 the contradicted test is doubtful: it is not counted, it runs again, and only a clean retry passes the part.
+// Without Xcode's per-test results it still stops, and now says why (16.12).
 j = job({'ui-tests.log': log('testA'), 'test-summary.json': JSON.stringify({passedTests:1,failedTests:1,skippedTests:0,testFailures:fail('testA')})});
-assert.equal(j.run('plan').status, 0); assert.equal(j.read('retried-tests.txt'), four.join('\n')+'\n'); assert.equal(j.read('first-run-unusable.txt'), null);
-assert.notEqual(j.run('part', passedAll).status, 0);
-assert.equal(j.run('part', {'ui-tests-retry.log': four.map(n => log(n)).join(''), 'test-summary-retry.json': JSON.stringify({passedTests:4,failedTests:0,skippedTests:0})}).status, 0); j.done();
+planned = j.run('plan');
+assert.notEqual(planned.status, 0); assert.equal(j.read('retried-tests.txt'), null); assert.equal(j.read('first-run-unusable.txt'), null);
+assert.match(planned.stdout, /::error title=part 1 plan refused::Results disagree and Xcode gave no per-test results: testA: the log says passed, it is also named failed/); j.done();
 // No summary: the whole part runs again and must pass in full.
 j = job({'ui-tests.log': log('testA')+"<unknown>:0: error: -[FinamiUITests.FinamiUITests testB] : Test exceeded execution time allowance of 20 minutes\n"});
 assert.equal(j.run('plan').status, 0); assert.equal(j.read('retried-tests.txt'), four.join('\n')+'\n');
@@ -91,7 +91,7 @@ assert.throws(() => attempt(log('testA')+log('testB','failed'), {passedTests:1,f
 assert.throws(() => verify(four, broken, ['testB','testC','testD'], attempt(log('testB')+log('testC')+log('testD'), {passedTests:3,failedTests:1,skippedTests:0,testFailures:[runner]})));
 assert.throws(() => attempt(log('testA'), {...ok,failedTests:1,testFailures:[{testName:'Something else encountered an error',targetName:'FinamiUITests'}]}));
 j = job({'ui-tests.log': log('testA')+log('testB','failed'), 'test-summary.json': JSON.stringify({passedTests:1,failedTests:3,skippedTests:0,testFailures:[runner, ...fail('testB','testC')]})});
-let planned = j.run('plan');
+planned = j.run('plan');
 assert.equal(planned.status, 0, planned.stdout+planned.stderr); assert.equal(j.read('retried-tests.txt'), 'testB\ntestC\ntestD\n');
 assert.match(planned.stdout, /test runner itself failed/);
 assert.equal(j.run('part', passedAll).status, 0); j.done();
@@ -111,11 +111,12 @@ const clean = attempt(log('testA')+log('testB')+log('testC'), {passedTests:3,fai
 assert.deepEqual(verify(four, read136, ['testA','testB','testC'], clean), four);
 // Xcode must agree about the retry too.
 assert.throws(() => attempt(log('testA')+log('testB')+log('testC'), {passedTests:3,failedTests:0,skippedTests:0}, xcode({testA:'Passed', testB:'Failed', testC:'Passed'})), /Xcode disagrees about testB/);
-// Without Xcode's per-test results the counts disagree (one clear pass, two in the summary): nothing is counted.
-const blind = reading(log136, sum136, null);
-assert.deepEqual(blind.passed, []); assert.deepEqual(plan(four, blind, ''), four);
+// Without Xcode's per-test results numbers alone never decide which tests passed: the part stops (ChatGPT, 16.12).
+assert.throws(() => reading(log136, sum136, null), /Results disagree and Xcode gave no per-test results/);
 // A per-test file of an unknown shape is no per-test file.
-assert.deepEqual(reading(log136, sum136, {something: 'else'}), blind);
+assert.throws(() => reading(log136, sum136, {something: 'else'}), /Results disagree and Xcode gave no per-test results/);
+// Even when the counts happen to agree.
+assert.throws(() => reading(log('testA')+log('testB')+log('testC'), {passedTests:2,failedTests:1,skippedTests:0,testFailures:fail('testC')}, null), /testC: the log says passed/);
 // An ordinary failure reads the same as before.
 assert.deepEqual(reading(log('testA')+log('testB','failed'), {...ok,failedTests:1}, null), {...attempt(log('testA')+log('testB','failed'), {...ok,failedTests:1}), notes: []});
 // More than five doubtful tests are still a real break.
@@ -132,6 +133,35 @@ assert.notEqual(checked.status, 0); assert.match(checked.stdout, /::error title=
 retried['test-summary-retry-tests.json'] = JSON.stringify(xcode({testA:'Passed', testB:'Passed', testC:'Passed'}));
 checked = j.run('part', retried);
 assert.equal(checked.status, 0, checked.stdout+checked.stderr); assert.deepEqual(JSON.parse(j.read('part-result.json')).retried, ['testA','testB','testC']); j.done();
+// Build 136 with all 18 names of part 1: a time-out logged as passed, a test that failed and then passed inside the
+// same xcodebuild, and one plain failure. Fifteen clean passes count; exactly the three doubtful tests run again.
+const part1 = ['testAllFiveTabsOpen','testAppearanceSheetsSelectionAndPersistence','testB131GlassAndInk','testB131StudioHomes','testBalanceReconciliationPersists',
+  'testBrokenScheduleLeadsToHealthCheck','testCaptureLinksExistingExpense','testCompactAccountGridAlignmentAndDetails','testConceptCreationMenu',
+  'testDesignGalleryAppliesAndRestores','testDuplicateSubscriptionPeriod','testGlobalSearchOpensReconciliation','testInboxSavedCategoryCanBeSelectedAndPersisted',
+  'testRealVisionOCRPopulatesTwoColumnInstallmentFields','testRecurringSuggestionCreatesSubscription','testRetiredDesignsOpenNearestStudioHome',
+  'testStudioPlannedOperationsAreShown','testStudioTabsCoreFlows'];
+const [appearance, glass, balance] = ['testAppearanceSheetsSelectionAndPersistence','testB131GlassAndInk','testBalanceReconciliationPersists'];
+const doubt = [appearance, glass, balance];
+const log18 = part1.map(n => n === appearance ? "<unknown>:0: error: -[FinamiUITests.FinamiUITests "+n+"] : Test exceeded execution time allowance of 20 minutes\n"+log(n)
+  : n === glass ? log(n,'failed')+log(n) : n === balance ? log(n,'failed') : log(n)).join('');
+const sum18 = {passedTests:16,failedTests:2,skippedTests:0,testFailures:fail(appearance, balance)};
+const tree18 = xcode(Object.fromEntries(part1.map(n => [n, n === appearance || n === balance ? 'Failed' : 'Passed'])));
+const read18 = reading(log18, sum18, tree18);
+assert.equal(read18.passed.length, 15); assert.deepEqual(read18.failed, [...doubt].sort());
+assert.match(read18.notes.join('; '), /testAppearanceSheetsSelectionAndPersistence: the log says passed, it also ran out of time/);
+assert.deepEqual(plan(part1, read18, ''), [...doubt].sort());
+const retry18 = (names, more = {}) => attempt(names.map(n => log(n)).join(''), {passedTests:names.length,failedTests:0,skippedTests:0,...more});
+assert.deepEqual(verify(part1, read18, [...doubt].sort(), retry18(doubt)), [...part1].sort());
+// Refused: only two pass, one is missing, an extra one, a duplicate, a skip, a contradiction, a duplicate in the plan.
+assert.throws(() => verify(part1, read18, [...doubt].sort(), attempt(log(appearance)+log(glass)+log(balance,'failed'), {passedTests:2,failedTests:1,skippedTests:0})), /Retry failed/);
+assert.throws(() => verify(part1, read18, [...doubt].sort(), retry18([appearance, glass])), /Retry ran different tests/);
+assert.throws(() => verify(part1, read18, [...doubt].sort(), retry18([...doubt, 'testAllFiveTabsOpen'])), /Retry ran different tests/);
+assert.throws(() => attempt(doubt.map(n => log(n)).join('')+log(glass), {passedTests:4,failedTests:0,skippedTests:0}), /Duplicate UI test/);
+assert.throws(() => retry18(doubt, {skippedTests:1}), /Skipped/);
+assert.throws(() => attempt(doubt.map(n => log(n)).join(''), {passedTests:3,failedTests:1,skippedTests:0,testFailures:fail(balance)}), /Contradictory result/);
+assert.throws(() => plan(part1.concat([glass]), read18, ''), /Duplicate UI test/);
+// A test that ran twice inside one run is doubtful; the same name twice in the plan is an error.
+assert(read18.failed.includes(glass));
 // A refused plan says why in an annotation.
 j = job({'ui-tests.log': six.slice(0,6).map(n => "error: -[FinamiUITests.FinamiUITests "+n+"] : Test exceeded execution time allowance of 20 minutes\n").join('')});
 assert.match(j.run('plan').stdout, /::error title=part 1 plan refused::Too many failures to retry: 6/); j.done();
