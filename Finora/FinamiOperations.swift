@@ -506,8 +506,11 @@ struct OpEditor: View {
       found.formUnion(operations.map { FinamiSimilarRecord($0) })
     }
     if payment.subscription, let amount = nativeAmount {
+      // A payment only marked as paid is answered by the question below (same or different), not by this switch,
+      // as in the payment sheet and in finamiConfirmPayment (ChatGPT, 16.12).
+      let asked = finamiAskedMarkedRecords(subscription: payment.id, currency: payment.currency, amount: amount, date: o.date, in: s.db)
       let records = s.paymentLookup.recent(paymentID: payment.id, currency: payment.currency, amount: amount, date: o.date)
-      found.formUnion(records.map { FinamiSimilarRecord($0) })
+      found.formUnion(records.filter { !asked.contains($0.id) }.map { FinamiSimilarRecord($0) })
     }
     return found
   }

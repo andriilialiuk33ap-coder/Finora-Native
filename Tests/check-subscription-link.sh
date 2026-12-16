@@ -5,6 +5,13 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 source Tests/model-safety-fixture.sh
+# ChatGPT, 16.12: every switch «окрема оплата» leaves out a marked payment that the question already covers, in the payment
+# sheet and in the operation editor alike, as finamiConfirmPayment does. The views do not compile here, so the source is read.
+for view in Finora/FinamiPayments.swift Finora/FinamiOperations.swift; do
+  grep -q 'let asked = .*finamiAskedMarkedRecords(' "$view" && grep -q 'filter { !asked.contains($0.id) }' "$view" \
+    || { echo "FAIL: $view lists a marked payment in its separate-payment switch"; exit 1; }
+done
+echo "PASS: both separate-payment switches leave marked payments to the question"
 {
   finami_safety_models | grep -vE '^struct (PersonalReminder|CapturePreferences):'
   sed -n '/^enum ReminderRepeat:/,/^enum SubscriptionPeriod:/p' Finora/IzanamiFeatures.swift | sed '$d'
