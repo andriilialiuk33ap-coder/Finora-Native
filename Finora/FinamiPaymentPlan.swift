@@ -72,8 +72,10 @@ func finamiUpcomingPayments(_ d: Database) -> [FinamiPayment] {
 /// Entries that a person has written into the history of a subscription by hand: they have moved its next date, but no
 /// recorded payment belongs to them. New links share the identifier. Older ones were saved with the same date, amount and
 /// currency. One record explains one entry, so two real payments of one day stay two.
+/// A payment that was only marked as paid has a record without an operation. Its period is closed as well, and it still
+/// waits for its debit (ChatGPT, 16.12: marking it and then linking the debit closed a second period), so it is offered too.
 func finamiUnlinkedPayments(of r: SubscriptionRecord, records: [FinamiPaidRecord]) -> [SubscriptionPayment] {
-    var own = records.filter { $0.paymentID == r.id }
+    var own = records.filter { $0.paymentID == r.id && $0.operationID != nil }
     var rest: [SubscriptionPayment] = []
     for entry in r.payments {
         if let i = own.firstIndex(where: { $0.id == entry.id }) { own.remove(at: i) } else { rest.append(entry) }
@@ -90,6 +92,13 @@ func finamiUnlinkedPayments(subscription id: String, currency: String, amount: I
     return finamiUnlinkedPayments(of: r, records: d.paidRecords ?? [])
         .filter { $0.currency == currency && $0.amount == amount && abs($0.date.timeIntervalSince(date)) <= 7 * 86400 }
         .sorted { $0.date > $1.date }
+}
+/// The record of an entry that was only marked as paid: no operation yet. Found by the shared identifier, or as older
+/// links are, by the same date, amount and currency.
+func finamiMarkedOnlyRecord(for entry: SubscriptionPayment, subscription id: String, records: [FinamiPaidRecord]) -> FinamiPaidRecord? {
+    let waiting = records.filter { $0.paymentID == id && $0.operationID == nil }
+    return waiting.first { $0.id == entry.id }
+        ?? waiting.first { $0.paidDate == entry.date && $0.amount == entry.amount && $0.currency == entry.currency }
 }
 /// The answer about these entries, exactly as they were on the screen.
 enum FinamiUnlinkedAnswer: Equatable {
@@ -161,8 +170,14 @@ func finamiConfirmPayment(_ request: FinamiPaymentRequest, in d: inout Database)
     if live.confirmedSchedule != nil, amount > live.amount, amount != live.remaining {
         throw FinamiEditConflict.related("Для дострокової часткової оплати потрібен оновлений графік банку. Можна сплатити поточний внесок або весь залишок.")
     }
+    // A payment that was only marked as paid and now gets its debit is not another similar payment.
+    var marked: FinamiPaidRecord?
+    if payment.subscription, case .same(let chosen)? = request.unlinked {
+        marked = finamiMarkedOnlyRecord(for: chosen, subscription: payment.id, records: records)
+    }
     if payment.subscription && request.mode != .existing {
         let recent = finamiRecentSubscriptionPayments(records, paymentID: payment.id, currency: payment.currency, amount: amount, date: request.paidDate)
+            .filter { $0.id != marked?.id }
         guard recent.allSatisfy({ request.separate.contains(FinamiSimilarRecord($0)) }) else {
             throw FinamiEditConflict.related("Схожу оплату цієї підписки вже записано. Перевір історію або підтвердь, що це інший платіж.")
         }
@@ -222,6 +237,16 @@ func finamiConfirmPayment(_ request: FinamiPaymentRequest, in d: inout Database)
                 throw FinamiEditConflict.related("В історії підписки вже є така оплата. Відкрий платіж і вибери, чи це та сама оплата.")
             }
         }
+    }
+    if entry != nil, let marked {
+        // It was only marked as paid: its record gets the operation. The date, the history and the reminders stay.
+        guard let linked, let i = records.firstIndex(where: { $0.id == marked.id && $0.operationID == nil }) else { throw changed }
+        if let added { finamiPlacePaymentOperation(added, learn: request.learnCategory, in: &d) }
+        var updated = records
+        updated[i].operationID = linked.id
+        updated[i].accountID = request.accountID
+        d.paidRecords = updated
+        return
     }
     if let entry {
         // The next date, the reminders and the history stay as they are.

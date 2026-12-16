@@ -100,7 +100,9 @@ for mode in FinamiPaymentMode.allCases {
     try apply(request(d, mode, .different(found(d))), &d)
     let r = d.subscriptions![0]
     check(r.payments.count == 2 && r.next > once.next && d.paidRecords?.count == 1 && r.payments[1].id == d.paidRecords![0].id, "another payment closes one more period: " + mode.rawValue)
-    check(found(d) == [once.payments[0]], "the first entry still waits for its debit: " + mode.rawValue)
+    // A payment only marked as paid waits for its debit as well (16.12).
+    let waiting = mode == .markOnly ? [once.payments[0], r.payments[1]] : [once.payments[0]]
+    check(Set(found(d).map(\.id)) == Set(waiting.map(\.id)), "the first entry still waits for its debit: " + mode.rawValue)
 }
 
 // Two real payments of one day, and the person chooses which of them the debit is.
@@ -149,6 +151,36 @@ ends.subscriptions = [monthEnd]; try byHand(&ends, date: january)
 monthEnd = ends.subscriptions![0]
 try apply(request(ends, .existing, .same(monthEnd.payments[0]), existing: ends.operations[0], date: january), &ends)
 check(ends.paidRecords![0].scheduledDate == january && ends.subscriptions == [monthEnd], "31 January keeps its day")
+
+// ChatGPT, 16.12: a payment only marked as paid, then its debit linked. It closed a second period and wrote a second
+// payment for one debit. Now the marked payment waits for its debit like an entry written by hand.
+var marked = start()
+try apply(request(marked, .markOnly), &marked)
+let markedOnce = marked.subscriptions![0]
+check(marked.paidRecords?.count == 1 && marked.paidRecords![0].operationID == nil && found(marked).count == 1, "a payment marked as paid waits for its debit")
+refused("its debit without an answer is refused", saying: "вже є така оплата") { var d = marked; try apply(request(d, .existing), &d) }
+var markedLinked = marked
+try apply(request(marked, .existing, .same(found(marked)[0])), &markedLinked)
+check(markedLinked.subscriptions == marked.subscriptions && reminders(markedLinked) == reminders(marked), "its debit does not close another period")
+check(markedLinked.paidRecords?.count == 1 && markedLinked.paidRecords![0].id == marked.paidRecords![0].id
+      && markedLinked.paidRecords![0].operationID == "charge" && markedLinked.paidRecords![0].accountID == card.id, "the same record gets the debit")
+check(found(markedLinked).isEmpty && markedLinked.operations == marked.operations, "nothing is offered again, the ledger is unchanged")
+refused("the debit is not linked to it twice") { var d = markedLinked; try apply(request(d, .existing, .same(found(marked)[0])), &d) }
+check(finamiPaymentIntegrityIssues(operations: markedLinked.operations, accounts: markedLinked.accounts, records: markedLinked.paidRecords!).isEmpty, "the marked link passes the integrity check")
+var markedNew = marked; markedNew.operations = []
+try apply(request(markedNew, .newOperation, .same(found(markedNew)[0])), &markedNew)
+check(markedNew.operations.count == 1 && spent(markedNew) == 19900 && markedNew.subscriptions == marked.subscriptions
+      && markedNew.paidRecords?.count == 1 && markedNew.paidRecords![0].operationID == markedNew.operations[0].id, "a new debit for a marked payment, without another period")
+refused("marking it again is not needed", saying: "вже записано") { var d = marked; try apply(request(d, .markOnly, .same(found(marked)[0])), &d) }
+var markedOther = marked
+try apply(request(markedOther, .existing, .different(found(marked))), &markedOther)
+check(markedOther.subscriptions![0].payments.count == 2 && markedOther.subscriptions![0].next > markedOnce.next && markedOther.paidRecords?.count == 2,
+      "another payment still closes another period")
+var olderMark = marked; olderMark.paidRecords![0].id = "older-mark"
+check(found(olderMark).count == 1, "an older marked record is recognized by date and sum")
+try apply(request(olderMark, .existing, .same(found(olderMark)[0])), &olderMark)
+check(olderMark.paidRecords?.count == 1 && olderMark.paidRecords![0].id == "older-mark" && olderMark.paidRecords![0].operationID == "charge"
+      && olderMark.subscriptions == marked.subscriptions, "an older marked record gets the debit")
 
 // Everything is the same after the file is written and read.
 let reopened = try JSONDecoder().decode(Database.self, from: JSONEncoder().encode(linked))

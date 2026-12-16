@@ -1,3 +1,12 @@
+# A payment marked as paid waits for its debit · 2026-12-16
+
+Branch `finami-three-fixes`. Found by ChatGPT (16.12), checked by Claude, approved by the owner.
+
+- **What happened.** «Лише позначити сплаченим» for a subscription, then «Вже є в операціях» for the same debit: the debit closed a second period. The history showed two payments for one debit, the next date and the reminders moved a month too far. The ledger itself was right. `finamiConfirmPayment` skips the similar-payment check for an existing debit, and `finamiUnlinkedPayments` did not offer the marked payment, because its record already existed.
+- **Now.** A record without an operation no longer explains its history entry, so a marked payment is offered like an entry written by hand: «… вже записано оплату. Це та сама оплата?» — in the payment sheet, the operation editor and the statement import. «Та сама» gives the debit (an existing one or a new one) to the record that was marked: the same record, the same period, the next date and the reminders stay. «Інша» closes one more period, as before. Older marked records with another identifier are found by date, amount and currency.
+- **Checks.** `Tests/check-subscription-link.sh`: 50 PASS (was 38). The new cases fail on the old code. One older expectation changed on purpose: after «Лише позначити сплаченим» with «Це інша оплата», the new marked payment also waits for its debit.
+- **Open.** Contracts (installments) have the same order of steps without any question; this change covers subscriptions only.
+
 # The first UI run is read by the log and by Xcode together · 2026-12-16
 
 Branch `finami-three-fixes`. Proposed by Claude, agreed with ChatGPT (16.12), approved by the owner.
