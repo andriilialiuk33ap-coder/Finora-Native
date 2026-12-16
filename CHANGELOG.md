@@ -1,3 +1,13 @@
+# The first UI run is read by the log and by Xcode together · 2026-12-16
+
+Branch `finami-three-fixes`. Proposed by Claude, agreed with ChatGPT (16.12), approved by the owner.
+
+- **What happened.** Build `49643571058`, part 1: the log said `testAppearanceSheetsSelectionAndPersistence` passed while xcresult had its time-out; `testB131GlassAndInk` failed while the app was closed and was logged again as passed. `attempt()` stopped on «Contradictory result», so three doubtful tests were not run again, and the reason went to the log only.
+- **Now.** The UI job also saves `xcresulttool get test-results tests` as `test-summary-tests.json`. A first-run test counts as passed only when the log says «passed» once, nothing names it failed and Xcode says Passed. Every other started test is doubtful and runs again (at most five, as before); unfinished ones are owed as before. The retry stays strict, and Xcode must agree with it too. Without per-test results the counts must agree with the summary, otherwise no test is counted. Disagreements are a warning, a refused `plan` or `part` is an error annotation with its reason.
+- **Changed on purpose.** The 15.12 case (log passed, xcresult failed) no longer stops the part: the test runs again and must pass cleanly.
+- **Checks.** `Tests/ci-ui-results.test.js` with build 136's shape, with and without per-test results, a disagreeing retry, more than five doubtful tests and the annotations. The new cases fail on the old script. The shape of the per-test JSON is not proven on a Mac: an unknown shape counts as no per-test results.
+- **Not changed.** The time estimate of a retry (five minutes a test) — ChatGPT noted it is too low for long tests; the retry is still bounded by the job's deadline.
+
 # Verify the complete cash trial input and focus icon search · 2026-12-15
 
 Branch `gpt-ui-134`, following `80054f9`. ChatGPT, pending Claude review.

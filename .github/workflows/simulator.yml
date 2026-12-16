@@ -327,6 +327,8 @@ jobs:
           }
           summarize() {
             bounded 300 xcrun xcresulttool get test-results summary --path "simulator-results/$1.xcresult" > "simulator-results/$2.json" || rm -f "simulator-results/$2.json"
+            # Each test's own result (16.12): Tests/ci-ui-results.js counts a test as passed only when the log and Xcode agree.
+            bounded 300 xcrun xcresulttool get test-results tests --path "simulator-results/$1.xcresult" > "simulator-results/$2-tests.json" || rm -f "simulator-results/$2-tests.json"
           }
           set +e
           run_tests simulator-results/FinamiQA.xcresult simulator-results/ui-tests.log 150 "${only[@]}"; status=$?

@@ -18,7 +18,56 @@ function logged(log, result) {
   return Array.from(log.matchAll(/Test Case '-\[(?:FinamiUITests\.)?FinamiUITests (test\w+)\]' (passed|failed)\b/g))
     .filter(m => m[2] === result).map(m => m[1]);
 }
-function attempt(log, summary) {
+// Per-test results of `xcresulttool get test-results tests`: name -> result. A name seen with two results is "Mixed".
+function xcodeResults(tree) {
+  if (!tree) return null;
+  const results = new Map();
+  const walk = node => {
+    if (Array.isArray(node)) { node.forEach(walk); return; }
+    if (!node || typeof node !== 'object') return;
+    const m = node.nodeType === 'Test Case' && /^(test\w+)(?:\(\))?$/.exec(String(node.name || ''));
+    if (m) {
+      const result = String(node.result || '');
+      results.set(m[1], results.has(m[1]) && results.get(m[1]) !== result ? 'Mixed' : result);
+    }
+    for (const value of Object.values(node)) if (value && typeof value === 'object') walk(value);
+  };
+  walk(tree);
+  // Not proven on a Mac yet: an unexpected shape with no test cases counts as no per-test results at all.
+  return results.size ? results : null;
+}
+// The first run, read by the rule of 16.12 (build 49643571058: the log said "passed" where xcresult had a time-out,
+// and the check stopped instead of running three tests again). A test counts as passed only when the log says so once,
+// nothing names it failed, and Xcode's own per-test result says Passed. Every other test that started is doubtful and
+// runs again, at most MAX_FAILED of them; a retry must then pass cleanly. Without Xcode's per-test results the counts
+// must agree with the summary; if they do not, no test is counted and the whole part is owed.
+function reading(log, summary, tree) {
+  const passedLines = logged(log, 'passed'), failedLines = logged(log, 'failed');
+  const doubtful = new Set(failedLines);
+  const notes = [];
+  let runner = 0;
+  for (const f of summary.testFailures || []) {
+    if (f.targetName !== undefined) assert.equal(f.targetName, 'FinamiUITests', 'Failure outside the UI tests: ' + f.targetName);
+    if (RUNNER_ERROR.test(String(f.testName || ''))) { runner += 1; continue; }
+    const name = String(f.testName || '').replace(/\(\)$/, '');
+    assert(/^test\w+$/.test(name), 'Invalid failed test name: ' + f.testName);
+    doubtful.add(name);
+  }
+  assert.equal(summary.skippedTests, 0, 'Skipped UI tests');
+  const xcode = xcodeResults(tree);
+  const started = new Set(passedLines.concat([...doubtful], xcode ? [...xcode.keys()] : []));
+  const once = passedLines.filter(n => passedLines.indexOf(n) === passedLines.lastIndexOf(n));
+  let passed = [...new Set(once)].filter(n => !doubtful.has(n) && (!xcode || xcode.get(n) === 'Passed'));
+  for (const name of [...new Set(passedLines)].filter(n => !passed.includes(n)))
+    notes.push(name + ': the log says passed, ' + (doubtful.has(name) ? 'it is also named failed' : !once.includes(name) ? 'more than once' : 'Xcode says ' + (xcode.get(name) || 'nothing')));
+  if (!xcode && (summary.passedTests !== passed.length || summary.failedTests !== started.size - passed.length + runner)) {
+    notes.push('without per-test results from Xcode the log (' + passed.length + ' passed) disagrees with the summary (' + summary.passedTests + ' passed, ' + summary.failedTests + ' failed), so no test is counted');
+    passed = [];
+  }
+  const failed = [...started].filter(n => !passed.includes(n)).sort();
+  return {names: started.size ? unique([...started]) : [], passed: passed.sort(), failed, runner, notes};
+}
+function attempt(log, summary, tree) {
   const passed = logged(log, 'passed');
   const failed = new Set(logged(log, 'failed'));
   assert.equal(failed.size, logged(log, 'failed').length, 'Duplicate UI test');
@@ -35,6 +84,9 @@ function attempt(log, summary) {
   assert.equal(summary.skippedTests, 0, 'Skipped UI tests');
   assert.equal(summary.passedTests, passed.length, 'Passed names disagree with xcresult');
   assert.equal(summary.failedTests, failed.size + runner, 'Failed names disagree with xcresult');
+  const xcode = xcodeResults(tree);
+  if (xcode) for (const name of passed.concat([...failed]))
+    assert.equal(xcode.get(name), passed.includes(name) ? 'Passed' : 'Failed', 'Xcode disagrees about ' + name);
   // A run stopped before its first result has no names; everything is then still owed.
   const names = passed.concat([...failed]);
   return {names: names.length ? unique(names) : [], passed: [...passed].sort(), failed: [...failed].sort(), runner};
@@ -94,7 +146,10 @@ function run(mode) {
   const lines = file => get(file).split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
   const expected = lines('shard-tests.txt').map(s => s.replace(/^-only-testing:FinamiUITests\/FinamiUITests\//,''));
   assert.equal(expected.length, Number(get('shard-count.txt')));
-  const load = suffix => attempt(get('ui-tests'+suffix+'.log'),JSON.parse(get('test-summary'+suffix+'.json')));
+  // Per-test results are optional: an older runner or a failed xcresulttool call leaves them out.
+  const tree = suffix => { try { return JSON.parse(get('test-summary'+suffix+'-tests.json')); } catch { return null; } };
+  const load = suffix => attempt(get('ui-tests'+suffix+'.log'),JSON.parse(get('test-summary'+suffix+'.json')),tree(suffix));
+  const loadFirst = () => reading(get('ui-tests.log'),JSON.parse(get('test-summary.json')),tree(''));
   const unusable = dir+'first-run-unusable.txt';
   if (mode === 'plan') {
     // Only a missing or unreadable file repeats the whole part. Readable results that contradict each other stop here.
@@ -102,7 +157,8 @@ function run(mode) {
     if (!fs.existsSync(dir+'ui-tests.log')) why = 'no test log';
     else if (!fs.existsSync(dir+'test-summary.json')) why = 'no xcresult summary';
     else try { summary = JSON.parse(get('test-summary.json')); } catch (error) { why = 'unreadable xcresult summary: '+error.message; }
-    if (summary) first = load('');
+    if (summary) first = loadFirst();
+    if (first && first.notes.length) console.log('::warning title=part '+process.env.PART+' results disagree::'+first.notes.join('; ')+'. These tests run again.');
     if (why) {
       fs.writeFileSync(unusable, why+'\n');
       console.log('::warning title=part '+process.env.PART+' first run unreadable::'+why+'. The whole part runs once more.');
@@ -115,12 +171,20 @@ function run(mode) {
     return;
   }
   assert.equal(mode,'part');
-  const first = fs.existsSync(unusable) ? null : load('');
+  const first = fs.existsSync(unusable) ? null : loadFirst();
   const retried = fs.existsSync(dir+'retried-tests.txt') ? lines('retried-tests.txt') : [];
   const names = verify(expected, first, retried, retried.length ? load('-retry') : null);
   const proof = {sha, part:Number(process.env.PART), names, retried, passed:names.length, failed:0, skipped:0};
   fs.writeFileSync(dir+'part-result.json', JSON.stringify(proof)+'\n');
   console.log('Verified '+names.length+' UI tests, '+retried.length+' run again'+(first ? '.' : ' after an unreadable first run.'));
 }
-module.exports = {attempt,plan,verify,combine};
-if (require.main === module) run(process.argv[2]);
+module.exports = {attempt,reading,plan,verify,combine};
+if (require.main === module) {
+  // The reason becomes an annotation, so «see the reason above» points at something.
+  try { run(process.argv[2]); }
+  catch (error) {
+    const detail = error.actual !== undefined || error.expected !== undefined ? ' (got '+JSON.stringify(error.actual)+', expected '+JSON.stringify(error.expected)+')' : '';
+    console.log('::error title=part '+(process.env.PART || '?')+' '+process.argv[2]+' refused::'+String(error.message).split('\n')[0]+detail);
+    process.exit(1);
+  }
+}
