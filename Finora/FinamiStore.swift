@@ -110,9 +110,9 @@ import UserNotifications
     let stamp = [financialRevision, now.finamiDayStamp(calendar)], key = ledgerKey(a)
     if let known = cachedPlanned.update(for: stamp, fresh: { [:] }, { $0[key] }) { return known }
     let moment = (calendar.date(byAdding: .day, value: 1, to: day) ?? day.addingTimeInterval(86_400)).addingTimeInterval(-0.001)
-    let count = indexedLedger.history(a.id).filter { $0.date > moment }.count
+    let later = indexedLedger.history(a.id).filter { $0.date > moment }
     let (change, overflow) = nativeBalance(a).subtractingReportingOverflow(todayBalance(a, now: now))
-    let value = FinamiPlanned(count: count, change: overflow ? nil : change)
+    let value = FinamiPlanned(count: later.count, change: overflow ? nil : change, operations: later)
     cachedPlanned.update(for: stamp, fresh: { [:] }) { $0[key] = value }
     return value
   }
@@ -122,21 +122,24 @@ import UserNotifications
   func plannedOwnTotal(now: Date = Date()) -> FinamiPlanned {
     var count = 0
     var change: Int64? = 0
+    var operations: [Operation] = []
     for a in includedAccounts {
       let planned = plannedAfterToday(a, now: now)
       guard planned.count > 0 else { continue }
       count += planned.count
+      operations += planned.operations
       guard let known = change, a.code != "USD" || currentRate != nil else { change = nil; continue }
       let (own, overflow) = uah(max(0, nativeBalance(a)), account: a).subtractingReportingOverflow(uah(max(0, todayBalance(a, now: now)), account: a))
       let (sum, overflowSum) = known.addingReportingOverflow(own)
       change = overflow || overflowSum ? nil : sum
     }
-    return FinamiPlanned(count: count, change: change)
+    return FinamiPlanned(count: count, change: change, operations: operations)
   }
-  /// «Заплановано: 2 · −1 200,00 ₴», or nil when nothing is dated after today. The count is not an amount; the sum follows `masked`.
+  /// «Заплановано: 2 · −1 200,00 ₴», or nil when nothing is dated after today. The count is not an amount; the sum follows
+  /// `masked` and the privacy of every planned operation.
   func plannedText(_ planned: FinamiPlanned, masked: Bool, code: String = "UAH") -> String? {
     guard planned.count > 0 else { return nil }
-    let amount = masked || privateAmounts ? "••••" : planned.change.map { ($0 > 0 ? "+" : "") + currencyMoney($0, code) } ?? "—"
+    let amount = masked || privateAmounts || privacyPolicy.masksPlanned(planned.operations) ? "••••" : planned.change.map { ($0 > 0 ? "+" : "") + currencyMoney($0, code) } ?? "—"
     return "Заплановано: \(planned.count) · " + amount
   }
   private var cachedPlans: [(revision: UInt64, day: Date, settings: ForecastPreferences, plan: FinamiCashPlan)] = []

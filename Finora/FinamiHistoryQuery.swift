@@ -15,6 +15,10 @@ struct FinamiPrivacyPolicy {
         global || maskedOperations.contains(operation.id) || maskedAccounts.contains(operation.account)
             || (operation.kind == .transfer && maskedAccounts.contains(operation.destination))
     }
+    /// 4 (owner-approved) shows what an account's operations dated after today will change. When one of them is hidden
+    /// (a transfer to or from a hidden account, a payment of a hidden subscription), that sum would show its amount on a
+    /// visible card while the history hides it (ChatGPT, 16.12). Checked with today's privacy, never cached with the sum.
+    func masksPlanned(_ operations: [Operation]) -> Bool { global || operations.contains(where: masks) }
 }
 
 struct FinamiHistoryQuery: Hashable {

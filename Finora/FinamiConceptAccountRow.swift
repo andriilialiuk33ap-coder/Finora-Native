@@ -5,6 +5,8 @@ import SwiftUI
 struct FinamiPlanned: Equatable {
     let count: Int
     let change: Int64?
+    /// The operations themselves, so their privacy is checked when the sum is shown.
+    var operations: [Operation] = []
 }
 struct FinamiAccountFigure {
     let title: String

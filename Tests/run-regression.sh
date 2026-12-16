@@ -86,6 +86,7 @@ bash Tests/check-statement-links.sh
 bash Tests/check-statement-subscriptions.sh
 bash Tests/check-subscription-link.sh
 bash Tests/check-inbox-order.sh
+bash Tests/check-planned-privacy.sh
 bash Tests/check-studio-hidden-blocks.sh
 bash Tests/check-home-redesign.sh
 

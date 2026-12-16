@@ -1,3 +1,11 @@
+# «Заплановано» hides the sum of a hidden planned operation · 2026-12-16
+
+Branch `finami-three-fixes`, from `gpt-ui-134` (`95755d6`). Found by ChatGPT (16.12), checked by Claude, approved by the owner.
+
+- **What happened.** A visible account with a planned transfer to or from a hidden account showed «Заплановано: 1 · −500,00 ₴», while the history hid that transfer. The same held for a planned payment of a hidden subscription. `plannedText` masked the sum only by the account's own privacy.
+- **Now.** `FinamiPlanned` keeps its operations, and `plannedText` also asks `FinamiPrivacyPolicy.masksPlanned`: the sum is «••••» when any planned operation is hidden, both on the account card and in «Власні кошти». The count stays. The check uses today's privacy and is never cached with the sum. Rule 9 (a visible account shows its balance) is unchanged.
+- **Checks.** `Tests/check-planned-privacy.sh` (new, in `run-regression.sh`): seven cases of the policy and a source check of the Store line. Not compiled in Xcode, not checked on a simulator or a device.
+
 # A payment marked as paid waits for its debit · 2026-12-16
 
 Branch `finami-three-fixes`. Found by ChatGPT (16.12), checked by Claude, approved by the owner.
