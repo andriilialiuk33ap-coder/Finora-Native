@@ -1119,23 +1119,43 @@ final class FinamiUITests: XCTestCase {
         XCTAssertEqual(operationRows.count, 1)
         awaitValue(inbox, "0")
     }
+    // Build 137 on a slow runner: once the second row came later than 15 s, once the long press showed no menu.
+    // The steps and the checks are the same; the test waits longer and presses again on a fresh launch.
     func testSeparateManualPurchase() {
-        tabButton("Операції").tap()
         let first = app.buttons["qa.operations.record.qa-first-expense"]
-        for _ in 0..<6 { if first.exists && first.isHittable { break }; app.swipeUp() }
-        visible(first); first.press(forDuration: 1.1)
         let repeatButton = app.buttons["Повторити операцію"]
-        visible(repeatButton); repeatButton.tap()
+        for attempt in 1...3 {
+            tabButton("Операції").tap()
+            for _ in 0..<6 { if first.exists && first.isHittable { break }; app.swipeUp() }
+            waitHittable(first, "repeat-source", timeout: 20)
+            first.press(forDuration: 1.5)
+            if repeatButton.waitForExistence(timeout: 20) { break }
+            // A press the simulator read as a tap opens the saved operation instead. Start again with the same data.
+            capture("repeat-menu-missing-\(attempt)")
+            guard attempt < 3 else { XCTFail("No «Повторити операцію» after three long presses"); return }
+            app.terminate(); app.launch()
+        }
+        repeatButton.tap()
         let save = app.navigationBars["Операція"].buttons["Зберегти"]
-        visible(save); XCTAssertTrue(save.isEnabled); save.tap()
+        XCTAssertTrue(save.waitForExistence(timeout: 30), "Missing: \(save)"); XCTAssertTrue(save.isEnabled); save.tap()
         let separate = app.buttons["qa.manual.separate"]
-        visible(separate); separate.tap()
+        XCTAssertTrue(separate.waitForExistence(timeout: 30), "Missing: \(separate)"); separate.tap()
         visible(app.navigationBars["Операції"])
-        visible(operationRows.element(boundBy: 1))
+        waitForOperationRows(2)
         reopenOperations()
         visible(first)
-        visible(operationRows.element(boundBy: 1))
+        waitForOperationRows(2)
         XCTAssertEqual(operationRows.count, 2)
+    }
+    private func waitForOperationRows(_ count: Int, timeout: TimeInterval = 60, file: StaticString = #filePath, line: UInt = #line) {
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        while operationRows.count < count && ProcessInfo.processInfo.systemUptime < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        }
+        let found = operationRows.count
+        guard found < count else { return }
+        capture("operation-rows-\(found)-of-\(count)")
+        XCTFail("\(found) of \(count) operations after \(Int(timeout)) s; sheets \(app.sheets.count), alerts \(app.alerts.count), separate button \(app.buttons["qa.manual.separate"].exists)", file: file, line: line)
     }
     func testInboxFiltersAndDiagnostics() {
         tabButton("Операції").tap()

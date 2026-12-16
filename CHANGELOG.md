@@ -1,3 +1,11 @@
+# The separate-purchase UI test waits for a slow simulator · 2026-12-16
+
+Build 137 (`b27f045`) failed only in UI part 4: `testSeparateManualPurchase` failed twice, at two different steps, on a runner that took about 100 minutes for a part the others ran in 40. In the first run the second operation came later than 15 s after «Зберегти як окрему витрату»; in the retry the long press showed no «Повторити операцію» within 15 s. The same test passed in part 4 of build 136 on `95755d6`, and the code it checks has not changed since.
+
+- **`UITests/FinamiUITests.swift`, `testSeparateManualPurchase`.** The steps and the checks are the same. The row must be tappable before the long press (1.5 s instead of 1.1 s), and the menu has 20 s. If it does not appear, the test saves a screenshot, relaunches the app with the same data and presses again, at most three times. The editor and «Зберегти як окрему витрату» have 30 s; the two operations, after saving and after reopening, have 60 s through the new `waitForOperationRows`, which says what was on screen when it fails.
+- **Not changed.** The app, the other tests, the retry rule.
+- **Checks.** `swiftc -parse` of the UI test file, `Tests/ci-ui-shards.py --check` (70 tests in 4 parts), `check-build126`, `127`, `131` and `132`. The UI test itself runs only on a Mac.
+
 # «Заплановано» hides the sum of a hidden planned operation · 2026-12-16
 
 Branch `finami-three-fixes`, from `gpt-ui-134` (`95755d6`). Found by ChatGPT (16.12), checked by Claude, approved by the owner.
