@@ -18,7 +18,7 @@ function logged(log, result) {
   return Array.from(log.matchAll(/Test Case '-\[(?:FinamiUITests\.)?FinamiUITests (test\w+)\]' (passed|failed)\b/g))
     .filter(m => m[2] === result).map(m => m[1]);
 }
-// Per-test results of `xcresulttool get test-results tests`: name -> result. A name seen with two results is "Mixed".
+// Per-test results of `xcresulttool get test-results tests`: name -> result. A name seen twice is "Duplicate".
 function xcodeResults(tree) {
   if (!tree) return null;
   const results = new Map();
@@ -28,7 +28,7 @@ function xcodeResults(tree) {
     const m = node.nodeType === 'Test Case' && /^(test\w+)(?:\(\))?$/.exec(String(node.name || ''));
     if (m) {
       const result = String(node.result || '');
-      results.set(m[1], results.has(m[1]) && results.get(m[1]) !== result ? 'Mixed' : result);
+      results.set(m[1], results.has(m[1]) ? 'Duplicate' : result);
     }
     for (const value of Object.values(node)) if (value && typeof value === 'object') walk(value);
   };
@@ -44,7 +44,7 @@ function xcodeResults(tree) {
 function reading(log, summary, tree) {
   const passedLines = logged(log, 'passed'), failedLines = logged(log, 'failed');
   // A test logged as passed after its time allowance ran out (build 136) is not a clean pass.
-  const stopped = Array.from(log.matchAll(/-\[(?:FinamiUITests\.)?FinamiUITests (test\w+)\][^\n]*exceeded execution time allowance/g), m => m[1]);
+  const stopped = stoppedByTime(log);
   const doubtful = new Set(failedLines.concat(stopped));
   const notes = [];
   let runner = 0;
@@ -70,10 +70,15 @@ function reading(log, summary, tree) {
   const failed = [...started].filter(n => !passed.includes(n)).sort();
   return {names: started.size ? unique([...started]) : [], passed: passed.sort(), failed, runner, notes};
 }
+// A test stopped by its time allowance. Its log can still say "passed" afterwards (build 136); it never counts as a pass.
+function stoppedByTime(log) {
+  return Array.from(log.matchAll(/-\[(?:FinamiUITests\.)?FinamiUITests (test\w+)\][^\n]*exceeded execution time allowance/g), m => m[1]);
+}
 function attempt(log, summary, tree) {
   const passed = logged(log, 'passed');
   const failed = new Set(logged(log, 'failed'));
   assert.equal(failed.size, logged(log, 'failed').length, 'Duplicate UI test');
+  for (const name of stoppedByTime(log)) failed.add(name);
   // A test may have several failures; it counts once.
   let runner = 0;
   for (const f of summary.testFailures || []) {
@@ -88,8 +93,12 @@ function attempt(log, summary, tree) {
   assert.equal(summary.passedTests, passed.length, 'Passed names disagree with xcresult');
   assert.equal(summary.failedTests, failed.size + runner, 'Failed names disagree with xcresult');
   const xcode = xcodeResults(tree);
-  if (xcode) for (const name of passed.concat([...failed]))
-    assert.equal(xcode.get(name), passed.includes(name) ? 'Passed' : 'Failed', 'Xcode disagrees about ' + name);
+  if (xcode) {
+    // The same tests, each once, with the same result (ChatGPT, 16.12: an extra or a repeated name was accepted).
+    assert.deepEqual([...xcode.keys()].sort(), [...new Set(passed.concat([...failed]))].sort(), 'Xcode names other tests than the log');
+    for (const name of passed.concat([...failed]))
+      assert.equal(xcode.get(name), passed.includes(name) ? 'Passed' : 'Failed', 'Xcode disagrees about ' + name);
+  }
   // A run stopped before its first result has no names; everything is then still owed.
   const names = passed.concat([...failed]);
   return {names: names.length ? unique(names) : [], passed: [...passed].sort(), failed: [...failed].sort(), runner};

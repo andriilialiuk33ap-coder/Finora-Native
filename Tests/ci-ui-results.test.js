@@ -160,6 +160,21 @@ assert.throws(() => attempt(doubt.map(n => log(n)).join('')+log(glass), {passedT
 assert.throws(() => retry18(doubt, {skippedTests:1}), /Skipped/);
 assert.throws(() => attempt(doubt.map(n => log(n)).join(''), {passedTests:3,failedTests:1,skippedTests:0,testFailures:fail(balance)}), /Contradictory result/);
 assert.throws(() => plan(part1.concat([glass]), read18, ''), /Duplicate UI test/);
+// ChatGPT, 16.12 (review of the branch): the retry accepted an extra or a repeated name in Xcode's per-test results, and a
+// time-out followed by "passed" in the retry log.
+const ok3 = {passedTests:3,failedTests:0,skippedTests:0};
+const xcode3 = xcode({[appearance]:'Passed', [glass]:'Passed', [balance]:'Passed'});
+assert.deepEqual(verify(part1, read18, [...doubt].sort(), attempt(doubt.map(n => log(n)).join(''), ok3, xcode3)), [...part1].sort());
+const extra = JSON.parse(JSON.stringify(xcode3)); extra.testNodes[0].children[0].children[0].children.push({nodeType:'Test Case', name:'testAllFiveTabsOpen()', result:'Passed'});
+assert.throws(() => attempt(doubt.map(n => log(n)).join(''), ok3, extra), /Xcode names other tests than the log/);
+const twice = JSON.parse(JSON.stringify(xcode3)); twice.testNodes[0].children[0].children[0].children.push({nodeType:'Test Case', name:glass+'()', result:'Passed'});
+assert.throws(() => attempt(doubt.map(n => log(n)).join(''), ok3, twice), /Xcode disagrees about testB131GlassAndInk/);
+const late = "<unknown>:0: error: -[FinamiUITests.FinamiUITests "+appearance+"] : Test exceeded execution time allowance of 20 minutes\n";
+assert.throws(() => attempt(late+doubt.map(n => log(n)).join(''), ok3), /Contradictory result for testAppearanceSheetsSelectionAndPersistence/);
+assert.throws(() => attempt(late+doubt.map(n => log(n)).join(''), ok3, xcode3), /Contradictory result/);
+// In the first run a repeated name in Xcode's results makes the test doubtful, not counted.
+const twice18 = JSON.parse(JSON.stringify(tree18)); twice18.testNodes[0].children[0].children[0].children.push({nodeType:'Test Case', name:'testAllFiveTabsOpen()', result:'Passed'});
+assert(reading(log18, sum18, twice18).failed.includes('testAllFiveTabsOpen'));
 // A test that ran twice inside one run is doubtful; the same name twice in the plan is an error.
 assert(read18.failed.includes(glass));
 // A refused plan says why in an annotation.
