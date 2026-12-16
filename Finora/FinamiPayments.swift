@@ -227,7 +227,9 @@ struct FinamiPaymentCheckout: View {
     // Everything that looks like this payment now.
     private var similar: Set<FinamiSimilarRecord> {
         let operations = mode == .newOperation ? candidates : []
-        return Set(recentPayments.map { FinamiSimilarRecord($0) }).union(operations.map { FinamiSimilarRecord($0) })
+        // A payment only marked as paid is asked about when the payment is confirmed (same or different), as finamiConfirmPayment does.
+        let asked = payment.subscription ? finamiAskedMarkedRecords(subscription: payment.id, currency: payment.currency, amount: amount, date: paidDate, in: s.db) : []
+        return Set(recentPayments.filter { !asked.contains($0.id) }.map { FinamiSimilarRecord($0) }).union(operations.map { FinamiSimilarRecord($0) })
     }
     private var selected: Operation? { chosen.flatMap { candidates.contains($0) ? $0 : nil } }
     private var selection: Binding<String> {

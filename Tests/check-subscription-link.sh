@@ -182,6 +182,17 @@ try apply(request(olderMark, .existing, .same(found(olderMark)[0])), &olderMark)
 check(olderMark.paidRecords?.count == 1 && olderMark.paidRecords![0].id == "older-mark" && olderMark.paidRecords![0].operationID == "charge"
       && olderMark.subscriptions == marked.subscriptions, "an older marked record gets the debit")
 
+// ChatGPT, 16.12 (review): the «Це інша, окрема оплата» switch had to be on before the question could call it the same.
+// A marked payment is answered by the question alone; a payment that already has its debit still needs the switch.
+func asked(_ d: Database) -> Set<String> { finamiAskedMarkedRecords(subscription: "sub", currency: "UAH", amount: 19900, date: today, in: d) }
+check(asked(marked) == [marked.paidRecords![0].id] && asked(markedLinked).isEmpty, "only a record without its debit is left to the question")
+var markedNewOther = marked; markedNewOther.operations = []
+try apply(request(markedNewOther, .newOperation, .different(found(markedNewOther))), &markedNewOther)
+check(markedNewOther.paidRecords?.count == 2 && markedNewOther.subscriptions![0].payments.count == 2, "«another payment» needs no switch for a marked one")
+var markedTwice = marked
+try apply(request(markedTwice, .markOnly, .different(found(markedTwice))), &markedTwice)
+check(markedTwice.paidRecords?.count == 2 && markedTwice.paidRecords!.allSatisfy { $0.operationID == nil }, "marking another payment needs no switch either")
+refused("a payment with its debit still needs the switch", saying: "Схожу оплату") { var d = markedLinked; d.operations = []; try apply(request(d, .newOperation), &d) }
 // ChatGPT, 16.12: the form says today, the debit and the mark are two weeks earlier, and the search reaches 30 days.
 // The question is about the debit's own date, so the mark is still found.
 let early = Operation(id: "charge", kind: .expense, amount: 19900, date: days(-15), note: "TEST SERVICE", account: card.id)

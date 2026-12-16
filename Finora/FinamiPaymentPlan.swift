@@ -100,6 +100,13 @@ func finamiMarkedOnlyRecord(for entry: SubscriptionPayment, subscription id: Str
     return waiting.first { $0.id == entry.id }
         ?? waiting.first { $0.paidDate == entry.date && $0.amount == entry.amount && $0.currency == entry.currency }
 }
+/// Records only marked as paid that the question about these entries covers. The «Це інша, окрема оплата» switch leaves
+/// them out, so nobody has to call a payment different before the question lets them call it the same (ChatGPT, 16.12).
+func finamiAskedMarkedRecords(subscription id: String, currency: String, amount: Int64, date: Date, in d: Database) -> Set<String> {
+    let records = d.paidRecords ?? []
+    return Set(finamiUnlinkedPayments(subscription: id, currency: currency, amount: amount, date: date, in: d)
+        .compactMap { finamiMarkedOnlyRecord(for: $0, subscription: id, records: records)?.id })
+}
 /// The answer about these entries, exactly as they were on the screen.
 enum FinamiUnlinkedAnswer: Equatable {
     /// This entry is the payment. Its period is closed already, so only the record and its link are missing.
@@ -176,8 +183,10 @@ func finamiConfirmPayment(_ request: FinamiPaymentRequest, in d: inout Database)
         marked = finamiMarkedOnlyRecord(for: chosen, subscription: payment.id, records: records)
     }
     if payment.subscription && request.mode != .existing {
+        // A marked payment is answered by the question below (same or different), not by this switch.
+        let asked = finamiAskedMarkedRecords(subscription: payment.id, currency: payment.currency, amount: amount, date: request.paidDate, in: d)
         let recent = finamiRecentSubscriptionPayments(records, paymentID: payment.id, currency: payment.currency, amount: amount, date: request.paidDate)
-            .filter { $0.id != marked?.id }
+            .filter { $0.id != marked?.id && !asked.contains($0.id) }
         guard recent.allSatisfy({ request.separate.contains(FinamiSimilarRecord($0)) }) else {
             throw FinamiEditConflict.related("Схожу оплату цієї підписки вже записано. Перевір історію або підтвердь, що це інший платіж.")
         }
