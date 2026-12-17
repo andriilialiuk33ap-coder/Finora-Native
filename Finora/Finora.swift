@@ -146,7 +146,7 @@ struct Root: View {
       if phase != .active && (hideAppSwitcher || lockEnabled) {
         FinamiPrivacyCover()
       }
-    }.modifier(FinamiKeyboardObserver(visible: $keyboardVisible))
+    }.modifier(FinamiKeyboardObserver(visible: $keyboardVisible)).finamiKeyboardDismissal()
       .modifier(FinamiPrivacyShieldModifier(enabled: hideAppSwitcher || lockEnabled, locked: lockEnabled && !unlocked))
       .onAppear { updateWidgets(); routeWidget() }
       .onChange(of: store.databaseVersion) { _ in updateWidgets() }

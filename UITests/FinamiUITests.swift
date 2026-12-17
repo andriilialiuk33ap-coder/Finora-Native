@@ -1533,6 +1533,38 @@ final class FinamiUITests: XCTestCase {
         revealControl(category, title: "Категорії", scrollID: "qa.categories.scroll", collection: true, showsDock: true, requiresHit: false)
         visible(category); capture("category-persisted")
     }
+    // 2026-12-17 (owner): a number pad had no key and no other way to close it. A tap outside the field and «Готово»
+    // close the keyboard; the typed amount stays.
+    func testNumberPadKeyboardCloses() {
+        tabButton("Ще").tap()
+        let quick = app.descendants(matching: .any).matching(identifier: "qa.quick.reconcile").firstMatch
+        for _ in 0..<8 { if quick.exists && quick.isHittable { break }; app.swipeDown() }
+        visible(quick); quick.tap(); visible(app.navigationBars["Звірка залишків"])
+        let manual = app.buttons["qa.reconcile.manual"]; visible(manual); manual.tap()
+        let title = app.navigationBars["Звірити баланс"]; visible(title)
+        let picker = app.descendants(matching: .any).matching(identifier: "qa.reconcile.account").firstMatch
+        visible(picker); picker.tap()
+        let card = app.buttons["QA Credit Card"]; visible(card); card.tap()
+        let used = app.textFields["Використано кредиту, UAH"]
+        for _ in 0..<8 { if used.exists && used.isHittable { break }; app.swipeUp() }
+        func focused() -> Bool { (used.value(forKey: "hasKeyboardFocus") as? Bool) == true }
+        func awaitFocus(_ expected: Bool, _ step: String) {
+            let deadline = ProcessInfo.processInfo.systemUptime + 10
+            while focused() != expected && ProcessInfo.processInfo.systemUptime < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.3)) }
+            XCTAssertEqual(focused(), expected, step)
+        }
+        typeInto(used, "250")
+        title.tap()
+        awaitFocus(false, "a tap outside the field closes the keyboard")
+        XCTAssertEqual(used.value as? String, "250")
+        capture("keyboard-closed-by-tap")
+        used.tap()
+        awaitFocus(true, "the field takes the keyboard again")
+        let done = app.buttons["qa.keyboard.done"]
+        visible(done); done.tap()
+        awaitFocus(false, "«Готово» closes the number pad")
+        XCTAssertEqual(used.value as? String, "250")
+    }
     func testBalanceReconciliationPersists() {
         func openCreditReconciliation() {
             tabButton("Ще").tap()

@@ -89,6 +89,7 @@ bash Tests/check-inbox-order.sh
 bash Tests/check-planned-privacy.sh
 bash Tests/check-studio-hidden-blocks.sh
 bash Tests/check-home-redesign.sh
+bash Tests/check-keyboard-dismiss.sh
 
 # B1: every UI test is in exactly one of the four CI parts.
 python3 Tests/ci-ui-shards.py --check

@@ -1,3 +1,12 @@
+# The keyboard closes with a tap outside the field or «Готово» · 2026-12-17
+
+Branch `finami-keyboard-close`, from `main` (`959f3dc`). Reported by the owner on «Звірити баланс», fix approved by the owner.
+
+- **What happened.** A number pad has no key that closes it, and Finami's pages had no other way: no tap outside the field, no «Готово», no swipe (only «Рух грошей» closed it by scrolling). The keyboard stayed over «Різниця» and «Зберегти контрольний баланс».
+- **Now.** `FinamiKeyboardDismiss.swift` (new), installed once in `Root`. A tap outside the field being edited closes the keyboard, on every page and in sheets. The tap still reaches the button or row under it (`cancelsTouchesInView = false`) and does not block scrolling. A tap in a text field, or in the row of the edited field (its title, its clear button), keeps the keyboard. A button that moves the focus to another field keeps that field's keyboard. Number, decimal and phone pads get a «Готово» bar above the keys, unless the screen already has its own bar. Typed text is never changed.
+- **Not changed.** Ledger, storage, privacy, the lock and the reconciliation itself.
+- **Checks.** `Tests/check-keyboard-dismiss.sh` (new, in `run-regression.sh`): source checks of the rules above and `swiftc -parse` of the new file and the UI test file. `ci-ui-shards.py --check`: 71 UI tests in 4 parts. New UI test `testNumberPadKeyboardCloses`: types into «Використано кредиту», taps the title, then uses «Готово», and checks that the amount stays. Not compiled in Xcode, not run on a simulator or a device yet.
+
 # The separate-purchase UI test waits for a slow simulator · 2026-12-16
 
 Build 137 (`b27f045`) failed only in UI part 4: `testSeparateManualPurchase` failed twice, at two different steps, on a runner that took about 100 minutes for a part the others ran in 40. In the first run the second operation came later than 15 s after «Зберегти як окрему витрату»; in the retry the long press showed no «Повторити операцію» within 15 s. The same test passed in part 4 of build 136 on `95755d6`, and the code it checks has not changed since.
