@@ -27,7 +27,7 @@
 | Баланс на момент, змінені схожі й вибрані операції, видалені записи, службові списки | `check-build120.sh`, `check-build117.sh` |
 | Швидкість на 10–100 тис. операцій: окремий запуск на Mac, не входить у регресію | `benchmark-large-database.sh` |
 | Фонове збереження, збої запису й автоматичні платежі | `check-build117.sh`, `check-storage-recovery.sh`, `check-model.sh` |
-| Експорт та планування | `check-export-report.sh`, `check-preview9.sh`, `check-preview10.sh`, `check-preview104.sh`, `check-preview105.sh` |
+| Експорт та планування | `check-export-report.sh`, `check-report-chart.sh`, `check-preview9.sh`, `check-preview10.sh`, `check-preview104.sh`, `check-preview105.sh` |
 | Поведінка інтерфейсу | `UITests/FinamiUITests.swift` (56 сценаріїв; Xcode/iOS Simulator) |
 
 Локальний прогін компілює Foundation-ядро та окремі виробничі методи через тестові адаптери; перевірка SwiftUI-синтаксису не є збіркою iOS. SHA-256/CryptoKit, реальний Vision та UI-тести виконуються в Apple-середовищі. Не вносити фінансові дані користувача в тестові фікстури. Нові журнали зберігати окремо від коду, у CI-артефактах.

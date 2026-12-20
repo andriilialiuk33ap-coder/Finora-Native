@@ -51,6 +51,12 @@ func finamiWorkbookParts(_ sheets: [FinamiExportSheet]) -> [String: Data] {
     put("xl/_rels/workbook.xml.rels", relationships + "</Relationships>")
     return parts
 }
+/// A plain number for a CSV whose columns are separated by «;»: the decimal sign is a comma, as a Ukrainian Excel expects.
+/// With a point it read 12.05 as 12 May and 125.50 as text. Anything that is not a plain number stays protected text.
+func finamiCSVNumber(_ value: String) -> String {
+    guard value.range(of: #"\A-?[0-9]+(?:\.[0-9]+)?\z"#, options: .regularExpression) != nil else { return finamiCSVText(value) }
+    return value.replacingOccurrences(of: ".", with: ",")
+}
 func finamiCSVText(_ value: String) -> String {
     let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
     let safe = trimmed.first.map { "=+-@".contains($0) } == true || value.first == "\t" || value.first == "\r" ? "'" + value : value

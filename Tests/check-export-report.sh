@@ -16,6 +16,15 @@ check(sheets["Підсумок"]?[1][1].text == "100" && sheets["Підсумо�
 check(sheets["Категорії"]?[1][1].text == "25" && sheets["Місяці"]?[1][3].text == "20","gross category and net month totals preserved")
 check(report.operationRows[2][2].numeric && report.operationRows[2][6].text == "=TEST()","numeric amounts and original notes preserved")
 check(String(data:report.csvData,encoding:.utf8)?.contains("'=TEST()") == true,"CSV protects formula-like descriptions")
+// Excel with Ukrainian settings: «;» between columns and a comma in numbers. 12.05 was read as 12 May.
+var abroad = Operation(kind:.expense,amount:1205,date:date,category:"Food",note:"12.05",account:"a")
+abroad.exchangeRate = "41.5"; abroad.originalAmount = 510; abroad.originalCurrency = "USD"
+let csv = String(decoding:FinamiExportReport(operations:[abroad,Operation(kind:.refund,amount:123456,date:date,category:"Food",account:"a")],account:nil,accountNames:["a":"Example"],includeAmounts:true,includeNotes:true).csvData,as:UTF8.self).components(separatedBy:"\r\n").map{$0.components(separatedBy:";")}
+check(csv.count == 3 && csv.allSatisfy{$0.count == 12},"CSV keeps twelve columns in every row")
+check(csv[1][2] == "12,05" && csv[1][7] == "0" && csv[1][8] == "5,1" && csv[1][11] == "12,05" && csv[2][2] == "1234,56" && csv[2][11] == "-1234,56","CSV amounts have a decimal comma")
+check(csv[1][10] == "41,5" && csv[1][6] == "\"12.05\"" && csv[2][10] == "\"\"" && csv[0][10] == "\"Курс\"","CSV rate has a decimal comma, a note is not a number")
+check(finamiCSVNumber("=1+1") == "\"'=1+1\"" && finamiCSVNumber("1.2.3") == "\"1.2.3\"" && finamiCSVNumber("5\n") == "\"5\n\"" && finamiCSVNumber("—") == "\"—\"","only plain numbers are written without protection")
+check(report.operationRows[2][2].text == "25" && finamiCSVNumber("92233720368547758.07") == "92233720368547758,07","workbook cells are unchanged, large amounts stay exact")
 let hidden = FinamiExportReport(operations:ops,account:nil,accountNames:["a":"Рахунок 1"],includeAmounts:false,includeNotes:false)
 check(hidden.operationRows.dropFirst().allSatisfy{ !$0[2].numeric && $0[2].text == "—" && $0[6].text.isEmpty && $0[10].text.isEmpty },"privacy hides amounts, notes and rate")
 let empty = FinamiExportReport(operations:[],account:nil,accountNames:[:],includeAmounts:true,includeNotes:true)
@@ -32,3 +41,7 @@ check(parts["xl/worksheets/sheet5.xml"] != nil,"real prepared report generates w
 SWIFT
 swiftc -swift-version 5 -warnings-as-errors "$tmp/Models.swift" Finora/FinamiReportCore.swift Finora/FinamiExportCore.swift Finora/FinamiExportReport.swift "$tmp/main.swift" -o "$tmp/test"
 "$tmp/test"
+# The journal CSV of «Налаштування» writes its numbers the same way.
+grep -q 'func number(_ minor: Int64) -> String { finamiCSVNumber(amountText(minor)) }' Finora/FinamiStore.swift && grep -q 'finamiCSVNumber(o.exchangeRate ?? "")' Finora/FinamiStore.swift || { echo "FAIL: Store.csv writes numbers with a point"; exit 1; }
+if sed -n '/^  func csv()/,/^  }/p' Finora/FinamiStore.swift | grep -n 'hidden ? "" : amountText'; then echo "FAIL: Store.csv writes numbers with a point"; exit 1; fi
+echo "PASS: both CSV exports write numbers for a Ukrainian Excel"

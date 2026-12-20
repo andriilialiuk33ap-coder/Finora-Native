@@ -1,3 +1,13 @@
+# CSV amounts open in a Ukrainian Excel, and the spending strip shows long periods · 2026-12-20
+
+Branch `finami-csv-report-fixes`, from `finami-keyboard-close` (`4db0098`). Found by Claude in the full check of 2026-12-20, both fixes approved by the owner.
+
+- **CSV, what happened.** Both exports («Експорт звітів» and the journal in «Налаштування») separated columns with «;» but wrote numbers with a point. Excel 16 with Ukrainian settings read 12.05 as 12 May and 125.50 as text, so a sum of the column was wrong.
+- **CSV, now.** `finamiCSVNumber` writes plain numbers with a decimal comma: amounts, fees, original amounts and the exchange rate. Anything else stays quoted text protected from formulas. The .xlsx, PDF and calendar exports, the column order and the hiding of amounts are unchanged. A program that expects a point in this CSV needs the comma now.
+- **Strip, what happened.** A custom period over 62 days is drawn by month. The charts looked for sums under the day the period starts (15 September, 15 October…), while the report keeps them under the first day of the month, so the strip said «Витрат немає» next to a correct total. Only the first 62 months were drawn.
+- **Strip, now.** `FinamiReportSnapshot.chartKeys` gives the steps under the same keys as the sums, for both `dayStrip` and `spendingBars`. Every month of the longest period (ten years) is drawn. Totals and other periods are unchanged.
+- **Checks.** `Tests/check-report-chart.sh` (new, in `run-regression.sh`) and new cases in `Tests/check-export-report.sh`. A sample file of the report export, with invented data, opened in Excel 16 with Ukrainian settings: every amount, fee, original amount and rate is a number, and the sums are right. The screens are not compiled in Xcode and not checked on a simulator or a device.
+
 # The keyboard closes with a tap outside the field or «Готово» · 2026-12-17
 
 Branch `finami-keyboard-close`, from `main` (`959f3dc`). Reported by the owner on «Звірити баланс», fix approved by the owner.

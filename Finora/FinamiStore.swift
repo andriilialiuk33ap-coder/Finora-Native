@@ -903,15 +903,16 @@ import UserNotifications
   private let csvDateFormatter = ISO8601DateFormatter()
   func csv() -> DataFile {
     func q(_ s: String) -> String { finamiCSVText(s) }
+    func number(_ minor: Int64) -> String { finamiCSVNumber(amountText(minor)) }
     let f = csvDateFormatter
     let privacy = privacyPolicy
     let names = Dictionary(db.accounts.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
     let rows = db.operations.map { o in
       let hidden = privacy.masks(o)
       return [
-        f.string(from: o.date), o.displayKindTitle, hidden ? "" : amountText(o.amount), q(o.category),
+        f.string(from: o.date), o.displayKindTitle, hidden ? "" : number(o.amount), q(o.category),
         q(names[o.account] ?? "Рахунок"), q(o.destination.isEmpty ? "" : names[o.destination] ?? "Рахунок"),
-        q(o.note), q(o.entryCurrency ?? "UAH"), q(o.originalCurrency ?? "UAH"), hidden ? "" : amountText(o.originalAmount ?? o.amount), hidden ? "" : q(o.exchangeRate ?? ""), hidden ? "" : amountText(o.bankFee ?? 0), q(o.sourceBank ?? ""),
+        q(o.note), q(o.entryCurrency ?? "UAH"), q(o.originalCurrency ?? "UAH"), hidden ? "" : number(o.originalAmount ?? o.amount), hidden ? "" : finamiCSVNumber(o.exchangeRate ?? ""), hidden ? "" : number(o.bankFee ?? 0), q(o.sourceBank ?? ""),
       ].joined(separator: ";")
     }
     return DataFile(

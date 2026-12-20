@@ -11,6 +11,7 @@ for test in check-model check-finami check-preview2 check-preview3 check-preview
   echo "=== $test ==="
   bash "Tests/$test.sh"
 done
+bash Tests/check-report-chart.sh
 bash Tests/check-design3-integration.sh
 bash Tests/check-build51.sh
 bash Tests/check-build52.sh

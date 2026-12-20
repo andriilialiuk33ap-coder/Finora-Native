@@ -86,8 +86,10 @@ struct FinamiExportReport {
     }
 
     var csvData: Data {
+        // «Курс» is a text cell of the workbook, but Excel reads it in a CSV as a number or a date too.
+        let rate = operationRows.first?.firstIndex { $0.text == "Курс" }
         let lines = operationRows.map { row in
-            row.map { cell in cell.numeric ? cell.text : finamiCSVText(cell.text) }.joined(separator: ";")
+            row.enumerated().map { column, cell in cell.numeric || column == rate ? finamiCSVNumber(cell.text) : finamiCSVText(cell.text) }.joined(separator: ";")
         }
         return Data(("\u{FEFF}" + lines.joined(separator: "\r\n")).utf8)
     }

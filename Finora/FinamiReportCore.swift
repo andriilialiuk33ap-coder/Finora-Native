@@ -187,6 +187,19 @@ struct FinamiReportSnapshot {
             } else if o.date >= previousInterval.start && o.date < previousInterval.end { self.previous.add(o, account: account) }
         }
     }
+    /// Every step of the chart in order, under the same keys as `periods`. A custom period can start in the middle of a
+    /// month, while the sums of a month are kept under its first day. A custom period has at most 3660 days, so no step is cut.
+    func chartKeys(_ bucket: Calendar.Component, calendar: Calendar = .current) -> [Date] {
+        guard hasValidPeriod, var cursor = calendar.dateInterval(of: bucket, for: interval.start)?.start else { return [] }
+        var keys: [Date] = []
+        while cursor < interval.end && keys.count < 3700 {
+            keys.append(cursor)
+            guard let step = calendar.date(byAdding: bucket, value: 1, to: cursor),
+                  let next = calendar.dateInterval(of: bucket, for: step)?.start, next > cursor else { break }
+            cursor = next
+        }
+        return keys
+    }
     var sortedCategories: [(key: String, value: Int64)] {
         categories.filter { $0.value != 0 }.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
     }

@@ -340,15 +340,8 @@ struct Reports: View {
     }
     /// One bar per day (per month for a year). Refunds can make a day negative; such a day is drawn empty.
     private func spendingBars(_ x: FinamiReportSnapshot, _ extra: FinamiReportInsights) -> some View {
-        let calendar = Calendar.current
-        var keys: [Date] = []
-        var cursor = x.interval.start
         let byMonth = barUnit == .month
-        while cursor < x.interval.end && keys.count < 62 {
-            keys.append(cursor)
-            guard let next = calendar.date(byAdding: byMonth ? .month : .day, value: 1, to: cursor), next > cursor else { break }
-            cursor = next
-        }
+        let keys = x.chartKeys(barUnit)
         let values = keys.map { max(0, x.periods[$0]?.expense ?? 0) }
         let top = values.max() ?? 0
         let average = byMonth ? nil : extra.averagePerDay
@@ -363,7 +356,7 @@ struct Reports: View {
                 }
             }
             GeometryReader { box in
-                let gap: CGFloat = 2
+                let gap: CGFloat = values.count > 62 ? 1 : 2
                 let width = max(1, (box.size.width - gap * CGFloat(max(0, values.count - 1))) / CGFloat(max(1, values.count)))
                 ZStack(alignment: .bottomLeading) {
                     HStack(alignment: .bottom, spacing: gap) {
@@ -388,15 +381,8 @@ struct Reports: View {
     /// 2026-12-10 (owner chose «Смужка днів»): one small cell per day (per month for a year), brighter for a larger
     /// expense; the largest is marked. Shown only with amounts and charts visible, as the bars before it.
     private func dayStrip(_ x: FinamiReportSnapshot) -> some View {
-        let calendar = Calendar.current
         let byMonth = barUnit == .month
-        var keys: [Date] = []
-        var cursor = x.interval.start
-        while cursor < x.interval.end && keys.count < 62 {
-            keys.append(cursor)
-            guard let next = calendar.date(byAdding: byMonth ? .month : .day, value: 1, to: cursor), next > cursor else { break }
-            cursor = next
-        }
+        let keys = x.chartKeys(barUnit)
         let values = keys.map { max(0, x.periods[$0]?.expense ?? 0) }
         let top = values.max() ?? 0
         let peakIndex = top > 0 ? values.firstIndex(of: top) : nil
