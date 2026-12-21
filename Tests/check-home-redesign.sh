@@ -126,6 +126,15 @@ gallery = Path('Finora/FinamiLookGallery.swift').read_text()
 assert 'target.appliedScheme(mode: prefs.mode) ?? scheme' in gallery and 'design.appliedScheme(mode: prefs.mode) ?? scheme' in gallery and 'target.scheme ??' not in gallery
 assert 'повернення перевищили витрати' in Path('Finora/FinamiLookReports.swift').read_text()
 print('PASS: «Без категорії», the small attention block, folding, the preview theme and the refunds text use the fixed rules')
+# ChatGPT's second review: the ten kinds the borrowed dashboard hands to DashboardTile fold nothing either.
+tile = Path('Finora/FinamiCustomDashboardViews.swift').read_text().split('struct DashboardTile: View {')[1].split('\nstruct ')[0]
+assert 'DashboardTile(item:item,date:date,collapsible:collapsible)' in concept
+assert 'var collapsible = true' in tile and 'var collapsed: Bool { collapsible && (s.db.preferences?.collapsedDashboard' in tile
+assert '} else if collapsible {\n            Button { toggleCollapsed() }' in tile and '.contextMenu' not in tile
+assert 'FinamiFoldMenu(enabled: collapsible, collapsed: collapsed, toggle: toggleCollapsed)' in tile
+menu = Path('Finora/FinamiCustomDashboardViews.swift').read_text().split('private struct FinamiFoldMenu')[1].split('struct DashboardTile')[0]
+assert 'if enabled { content.contextMenu' in menu and 'else { content }' in menu
+print('PASS: a borrowed tile (Цілі, Борги, кредит, календар, прогноз…) is drawn open and never changes the earlier homes\' folding')
 dock = Path('Finora/FinamiFusionCrystal.swift').read_text()
 assert 'if index > 0 { Divider().padding(.leading, 46) }' in dock and 'side: 32)' in dock
 print('PASS: «Швидка дія» — one grouped card with lower rows')

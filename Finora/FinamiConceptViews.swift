@@ -394,7 +394,7 @@ struct FinamiConceptDashboard: View {
             else if item.kind == .accounts { accounts(item, compact: compact) }
             else if [.obligations, .subscriptions, .installments, .recurring].contains(item.kind) { payments(item, compact: compact) }
             else if [.cashflow, .budget, .statistics, .fees, .savings].contains(item.kind) { analytics(item, compact: compact) }
-            else { DashboardTile(item:item,date:date) }
+            else { DashboardTile(item:item,date:date,collapsible:collapsible) }
         }.environment(\.finamiMask,masked(item)).accessibilityElement(children: .contain).accessibilityIdentifier("qa.dashboard.tile." + item.id)
     }
     private var groups: [[DashboardItem]] {

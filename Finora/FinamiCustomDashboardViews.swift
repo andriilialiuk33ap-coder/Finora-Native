@@ -112,6 +112,17 @@ struct CustomDashboard: View {
             .sheet(isPresented: $configure) { DashboardSettings().finamiInSheet { configure = false } }
     }
 }
+/// «Згорнути блок» on a long press, only where a block can be folded.
+private struct FinamiFoldMenu: ViewModifier {
+    let enabled: Bool
+    let collapsed: Bool
+    let toggle: () -> Void
+    @ViewBuilder func body(content: Content) -> some View {
+        if enabled { content.contextMenu { Button(collapsed ? "Розгорнути блок" : "Згорнути блок", action: toggle) } }
+        else { content }
+    }
+}
+
 struct DashboardTile: View {
     @EnvironmentObject var s: Store
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -119,6 +130,9 @@ struct DashboardTile: View {
     var item: DashboardItem; var date: Date
     // Two small blocks in one row share the height of the taller one.
     var fillsRow = false
+    /// false: the new look borrows the block. It is drawn open; its title and long press fold nothing, so the earlier homes'
+    /// folded blocks stay their own (2026-12-21, found by ChatGPT in its second review). Hidden amounts stay shared.
+    var collapsible = true
     var ops: [Operation] { s.month(date) }
     private var metrics: FinamiDashboardMetrics { s.dashboardMetrics(date) }
     var inc: Int64 { metrics.income }
@@ -144,7 +158,7 @@ struct DashboardTile: View {
     var showCharts:Bool { s.db.preferences?.noCharts == false && !masked }
     var detailed: Bool { item.size == .large }
     var compact: Bool { item.size == .small }
-    var collapsed: Bool { (s.db.preferences?.collapsedDashboard ?? []).contains(item.id) }
+    var collapsed: Bool { collapsible && (s.db.preferences?.collapsedDashboard ?? []).contains(item.id) }
     var tileSpacing: CGFloat { compact ? 6 : detailed ? 16 : 10 }
     var tilePadding: CGFloat { compact ? 10 : detailed ? (s.db.preferences?.modernCompactSpacing == true ? 14 : 20) : 12 }
     var tileMinHeight: CGFloat { compact ? 80 : detailed ? 154 : 108 }
@@ -188,7 +202,7 @@ struct DashboardTile: View {
         .padding(item.kind == .accounts || collapsed ? 0 : tilePadding)
         .modifier(FinamiDashboardSurface(isAccounts: item.kind == .accounts || collapsed, tint: color, template: item.template, aurora: item.kind == .ownFunds))
         .environment(\.finamiMask, shownMasked)
-        .contextMenu { Button(collapsed ? "Розгорнути блок" : "Згорнути блок") { toggleCollapsed() } }
+        .modifier(FinamiFoldMenu(enabled: collapsible, collapsed: collapsed, toggle: toggleCollapsed))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("qa.dashboard.tile." + item.id)
         .sheet(item:$paymentDetails) { FinamiPaymentDetails(payment:$0).environment(\.finamiMask, masked || s.paymentMasked($0.id)) }
@@ -211,9 +225,11 @@ struct DashboardTile: View {
                 .buttonStyle(.plain).accessibilityIdentifier("qa.dashboard.review.title")
         } else if item.kind == .reminders {
             NavigationLink { ReminderList() } label: { titleLabel }.buttonStyle(.plain)
-        } else {
+        } else if collapsible {
             Button { toggleCollapsed() } label: { titleLabel }
                 .buttonStyle(.plain).accessibilityLabel("Згорнути " + item.kind.title)
+        } else {
+            titleLabel.accessibilityAddTraits(.isHeader)
         }
     }
     private var collapsedSummary: String {
