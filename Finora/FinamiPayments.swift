@@ -282,7 +282,7 @@ struct FinamiPaymentCheckout: View {
         }
     }
 
-    private var amount: Int64 { payment.kind == "Розстрочка" && !enteredAmount.isEmpty ? (bankMinor(enteredAmount) ?? 0) : payment.amount }
+    private var amount: Int64 { payment.kind == "Розстрочка" && !enteredAmount.isEmpty ? (finamiTypedMinor(enteredAmount) ?? 0) : payment.amount }
     private var mode: FinamiPaymentMode? { FinamiPaymentMode(rawValue:selectedMode) }
     private var accounts: [Account] { s.db.accounts.filter { $0.code == payment.currency } }
     private var candidates: [Operation] { s.paymentLookup.matches(account:accountID, currency:payment.currency, amount:amount, date:paidDate, used:false, searchDays:mode == .existing ? searchDays : 7) }

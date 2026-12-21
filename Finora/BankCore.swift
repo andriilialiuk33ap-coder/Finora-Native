@@ -63,6 +63,14 @@ enum BankFailure: LocalizedError {
         }
     }
 }
+/// An amount a person typed: never rounded. "123,456", "0,009" and "12 34" are mistakes, not 123,46, 0,01 and 1234.
+/// Spaces may only group thousands. Statements and rates keep bankMinor.
+func finamiTypedMinor(_ value: String) -> Int64? {
+    let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard text.range(of: #"^(?:\d{1,3}(?:[ \u00A0\u202F'’]\d{3})+|\d+)(?:[.,]\d{1,2})?$"#, options: .regularExpression) != nil,
+          let minor = bankMinor(text.filter { $0.isNumber || $0 == "." || $0 == "," }), minor > 0 else { return nil }
+    return minor
+}
 func bankMinor(_ value: String) -> Int64? {
     var s = value.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "−", with: "-")
     s = s.filter { !$0.isWhitespace }

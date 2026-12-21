@@ -1083,10 +1083,8 @@ struct OpEditor: View {
       o.destination = cashAccounts.first(where: { $0.code == sourceCode })?.id ?? cashAccounts.first?.id ?? ""
     } else if o.kind == .transfer && o.account == o.destination { o.destination = "" }
   }
-  private var padValid: Bool {
-    let digits = padDraft.split(whereSeparator: { $0 == "." || $0 == "," })
-    return (digits.count < 2 || digits[1].count <= 2) && (bankMinor(padDraft) ?? 0) > 0
-  }
+  // The same rule as the amount fields of the inbox and of installments.
+  private var padValid: Bool { finamiTypedMinor(padDraft) != nil }
   private var configuredEditor: some View {
     titledEditor.onAppear {
     if !initialConfigured {

@@ -216,14 +216,7 @@ struct FinamiCaptureBatch {
                 FinamiCaptureLearning.remember(e, operation: operation, in: &lessons)
                 d.captureLessons = FinamiCaptureLessons(lessons)
             }
-            // An existing binding is never replaced from here.
-            if bindCard, let key = e.walletKey, d.capturePreferences?.walletBindings?[key] == nil {
-                var preferences = d.capturePreferences ?? .init()
-                var bindings = preferences.walletBindings ?? [:]
-                bindings[key] = operation.account
-                preferences.walletBindings = bindings
-                d.capturePreferences = preferences
-            }
+            if bindCard { bindWallet(e, to: operation.account, in: &d) }
             if learn && (operation.kind == .expense || operation.kind == .income || operation.kind == .receipt) && operation.category != "Без категорії" && !e.merchant.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 var rules = d.merchantRules ?? [:]; finamiRememberMerchant(e.merchant, kind: operation.kind, category: operation.category, rules: &rules); d.merchantRules = rules
             }
@@ -231,6 +224,17 @@ struct FinamiCaptureBatch {
         }
         var handled = d.captureHandled ?? []; handled.append(e.id); d.captureHandled = handled
         d.captureMessageFingerprints = captureRememberMessage(e, handled: d.captureMessageFingerprints ?? [])
+    }
+}
+extension FinamiCaptureBatch {
+    /// The Apple Pay card of the event pays from this account from now on. An existing binding is never replaced from here.
+    static func bindWallet(_ e: CapturedPayment, to account: String, in d: inout Database) {
+        guard let key = e.walletKey, d.capturePreferences?.walletBindings?[key] == nil else { return }
+        var preferences = d.capturePreferences ?? .init()
+        var bindings = preferences.walletBindings ?? [:]
+        bindings[key] = account
+        preferences.walletBindings = bindings
+        d.capturePreferences = preferences
     }
 }
 /// A check that had nothing to save and nothing to remove. Without it, one suspicious event would rebuild the index of the
@@ -285,6 +289,8 @@ struct FinamiCaptureAnswer {
             d.operations[index].matchedCaptureSources = sources
             FinamiCaptureBatch.record(event, operation: nil, learn: false, in: &d)
             FinamiCaptureBatch.recordBalance(event, for: matched.account, in: &d)
+            // Linking to a purchase already in the journal keeps the person's choice about the card too.
+            if bindCard { FinamiCaptureBatch.bindWallet(event, to: matched.account, in: &d) }
             return
         }
         guard let operation else {

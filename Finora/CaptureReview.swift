@@ -15,12 +15,14 @@ struct CaptureReview: View {
     @State private var prepared = false
     @State private var matchToConfirm: Operation?
     @State private var enteredAmount = ""
+    /// The currency the typed amount was entered in. Another account currency asks for the amount again.
+    @State private var enteredCurrency: String?
     @State private var chosenIncoming: Bool?
     private var needsAmount: Bool { event.amountMissing == true }
     private var needsDirection: Bool { event.directionUnknown == true }
     private var incoming: Bool { needsDirection ? chosenIncoming ?? false : event.incoming }
     private var enteredMinor: Int64? {
-        guard let value = bankMinor(enteredAmount), value > 0, value <= 1_000_000_000_000 else { return nil }
+        guard let value = finamiTypedMinor(enteredAmount), value <= 1_000_000_000_000 else { return nil }
         return value
     }
     private var complete: Bool { (!needsAmount || enteredMinor != nil) && (!needsDirection || chosenIncoming != nil) }
@@ -111,7 +113,7 @@ struct CaptureReview: View {
                 }.accessibilityIdentifier("qa.capture.bankMatch")
             }
             FinamiField("Сума списання, " + selectedEvent.currency, text: $enteredAmount, keyboard: .decimalPad)
-                .onChange(of: enteredAmount) { _ in clearAccepted() }
+                .onChange(of: enteredAmount) { value in clearAccepted(); enteredCurrency = value.isEmpty ? nil : selectedEvent.currency }
             Text(event.amountHint == nil ? "Сума не надійшла. Введи її з повідомлення банку або чека." : "Отримана сума в іншій валюті або форматі. Введи суму, яку банк списав із рахунку.").font(.caption).foregroundStyle(.secondary)
         } else {
             LabeledContent("Сума", value: captureMoney(event.minor, selectedEvent.currency))
@@ -199,12 +201,16 @@ struct CaptureReview: View {
             }.accessibilityIdentifier("qa.capture.scroll").finamiSaving(saving).finamiPage().navigationTitle("Перевірка платежу").navigationBarTitleDisplayMode(.inline)
                 .toolbar{ToolbarItem(placement:.cancellationAction){Button("Закрити"){dismiss()}.disabled(saving)}}
                 .interactiveDismissDisabled(saving)
-                .onAppear(perform: prepare).onChange(of: kind) { value in category = hint?.kind == value ? hint?.category ?? "" : ""; receiptTreatment = .pending }.onChange(of: category) { value in if kind == .receipt { receiptTreatment = FinamiReceiptTreatment.suggestion(value) } }.onChange(of: accountID) { _ in clearAccepted() }
+                .onAppear(perform: prepare).onChange(of: kind) { value in category = hint?.kind == value ? hint?.category ?? "" : ""; receiptTreatment = .pending }.onChange(of: category) { value in if kind == .receipt { receiptTreatment = FinamiReceiptTreatment.suggestion(value) } }.onChange(of: accountID) { _ in
+                    clearAccepted()
+                    // 100 typed for a hryvnia account is not 100 dollars: the same digits are never moved to another currency.
+                    if let typed = enteredCurrency, typed != selectedEvent.currency { enteredAmount = ""; enteredCurrency = nil }
+                }
                 .confirmationDialog("Пов’язати з наявною витратою?", isPresented: Binding(
                     get: { matchToConfirm != nil }, set: { if !$0 { matchToConfirm = nil } }
                 ), titleVisibility: .visible, presenting: matchToConfirm) { saved in
                     Button("Пов’язати без нового списання") {
-                        finish(FinamiCaptureAnswer(event: selectedEvent, operation: nil, matched: saved))
+                        finish(FinamiCaptureAnswer(event: selectedEvent, operation: nil, bindCard: bindCard && event.walletKey != nil, matched: saved))
                     }
                     Button("Скасувати", role: .cancel) {}
                 } message: { saved in
