@@ -115,7 +115,7 @@ struct CaptureReview: View {
             }
             FinamiField((incoming ? "Сума зарахування, " : "Сума списання, ") + selectedEvent.currency, text: $enteredAmount, keyboard: .decimalPad)
                 .onChange(of: enteredAmount) { value in clearAccepted(); enteredCurrency = value.isEmpty ? nil : selectedEvent.currency }
-            Text(event.amountHint == nil ? "Сума не надійшла. Введи її з повідомлення банку або чека." : "Отримана сума в іншій валюті або форматі. Введи суму, яку банк списав із рахунку.").font(.caption).foregroundStyle(.secondary)
+            Text(event.amountHint == nil ? "Сума не надійшла. Введи її з повідомлення банку або чека." : (incoming ? "Отримана сума в іншій валюті або форматі. Введи суму, яку банк зарахував на рахунок." : "Отримана сума в іншій валюті або форматі. Введи суму, яку банк списав із рахунку.")).font(.caption).foregroundStyle(.secondary)
         } else {
             LabeledContent("Сума", value: captureMoney(event.minor, selectedEvent.currency))
         }

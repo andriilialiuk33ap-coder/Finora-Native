@@ -86,7 +86,7 @@ private enum CapturePattern {
     static let currency = #"(?:UAH|USD|грн\.?|гривень|гривні|hrn\.?|₴|US\$|\$)"#
     // A time ("12:30 500 грн") or a date never joins the amount either.
     static let amountFirst = #"(?i)(?<![\d.,])(?<!\d[/:-])([+-]?)(\#(number))\s*(\#(currency))(?![\p{L}\d])"#
-    static let currencyFirst = #"(?i)(?<![\p{L}\d])([+-]?)(\#(currency))\s*([+-]?)(\#(number))(?![\p{L}\d]|[.,/:-]\d)"#
+    static let currencyFirst = #"(?i)(?<![\p{L}\d])([+-]?)(\#(currency))\s*([+-]?)\s*(\#(number))(?![\p{L}\d]|[.,/:-]\d)"#
     static let foreignAmount = #"(?i)(?<![\p{L}\d.,])\d[\d .,]{0,14}(?:EUR|PLN|GBP|CHF|CZK|TRY|RON|HUF|€|£|zł|₺)(?!\p{L})|[€£₺]\s?\d"#
     static let walletAmount = #"^([+-]?)\s*([\p{L}\p{Sc}.]{0,8})\s*([+-]?)\s*(\d(?:[\d .,'’]*\d)?)\s*([\p{L}\p{Sc}.]{0,8})$"#
 
@@ -121,12 +121,16 @@ private enum CapturePattern {
     // Only a label with its mask describes a card. "Рахунок:" without one may be a bill, so the word stays in the check.
     // A card mask with its 1–4 digits, also after a space: "* 123", "•••• 12", "x 123", "**123", "*1234". Money is read without it.
     // Dots and "…" count only right before the digits: "Оплата… 100 грн" keeps its amount.
-    static let cardMask = #"(?<![\p{L}\d])(?:(?:[*•●]+|[xXхХ]+)\s?|…|\.{2,})\d{1,4}(?!\d)"#
+    // A leading digit is part of a short mask too: "4*35", "4* 35".
+    static let cardMask = #"(?<![\p{L}\d])(?:(?:[*•●]+|[xXхХ]+|\d[*•●])\s?|…|\.{2,})\d{1,4}(?!\d)"#
+    // Dots or "…" and a space before the digits are a mask only after a card or account label: "картка … 123".
+    static let labelledDots = #"(?i)(?<!\p{L})(?:карт\p{L}{0,4}|рахун\p{L}{2,4}|card|account)\s*:?\s*(?:…|\.{2,})\s+\d{1,4}(?!\d)"#
     // The same mask with a space, right before another number: where the mask ends and the amount begins is a guess.
-    static let unclearMask = #"(?<![\p{L}\d])(?:[*•●]+|[xXхХ]+)\s\d{1,4}\s+\d"#
+    static let unclearMask = #"(?i)(?:(?<![\p{L}\d])(?:[*•●]+|[xXхХ]+|\d[*•●])|(?<!\p{L})(?:карт\p{L}{0,4}|рахун\p{L}{2,4}|card|account)\s*:?\s*(?:…|\.{2,}))\s\d{1,4}\s+\d"#
     // A sign standing apart from the digits ("Оплата + 100 грн").
-    static let loosePlus = #"(?<![\p{L}\d+-])\+\s+\d"#
-    static let looseMinus = #"(?<![\p{L}\d+-])-\s+\d"#
+    // Also before a currency sign: "+ ₴100", "+ UAH 100".
+    static let loosePlus = #"(?i)(?<![\p{L}\d+-])\+(?:\s+|\s*\#(currency)\s*)\d"#
+    static let looseMinus = #"(?i)(?<![\p{L}\d+-])-(?:\s+|\s*\#(currency)\s*)\d"#
     static let maskedCard = #"(?:(?:кредитн|дебетов)\p{L}{1,3} )?(?:карт\p{L}{1,4}|рахун\p{L}{2,4})\s*:?\s*(?:[•*●xх…]+|\.{2,})\s*\d{4}(?!\d)"#
     // Checked in the whole text as well: a status may hide where the shop name is expected.
     static let unsettled = #"(?<!\p{L})(?:не|ні|буд(?:е|уть)|відбудеться|очіку\p{L}+|запланован\p{L}+|планов\p{L}+|обробк\p{L}+|обробц\p{L}+|обробля\p{L}+|нагад\p{L}+|підтверд(?:іть|ьте|ити|ження)|потрібн\p{L}+|необхідн\p{L}+|завтра|помилк\p{L}+|неможлив\p{L}+|незаверш\p{L}+|непідтвердж\p{L}+|нездійсн\p{L}+|зупин\p{L}+|призупин\p{L}+|відклад\p{L}+|відкликан\p{L}+|до сплати|рахунок (?:на|до|за)|ne|bude|budut|ochiku\p{L}+|zaplan\p{L}+|pomylk\p{L}+|zavtra|not|never|cannot|will|pending|processing|scheduled|upcoming|reminder|unpaid|unconfirmed|unsettled|expired|reversed|reversal|estimated|awaiting|requested)(?!\p{L})|(?<=\p{L})n['’]t(?!\p{L})"#
@@ -334,7 +338,9 @@ func finamiWalletPayment(amount: String?, merchant: String?, account: String?, c
     if finamiWalletSign(received) != 0 { event.directionUnknown = true }
     if usable == nil {
         event.amountMissing = true
-        event.amountHint = captureAmountHint(parsed.currency == nil && !declared.isEmpty ? received + " " + declared : received)
+        // "Сума: + 125 ₴" already names its currency; adding the shortcut's one would hide the sign.
+        let written = parsed.currency ?? finamiWalletAmount(finamiWalletField(received)).currency
+        event.amountHint = captureAmountHint(written == nil && !declared.isEmpty ? received + " " + declared : received)
     }
     return event
 }
@@ -407,7 +413,7 @@ func captureMessage(_ text: String, account: String) throws -> CapturedPayment {
     // A fee, cashback or bonus is never the purchase. When a purchase names only such an amount, its own amount was not
     // readable ("Оплата 100 … Кешбек 5 грн"), so the inbox asks for it. A message about the fee or cashback itself keeps it.
     // The digits of a card mask never become the high digits of the amount ("картка * 123 100 грн" is 100 грн).
-    let money = captureStrip(CapturePattern.cardMask, from: payment)
+    let money = captureStrip(CapturePattern.cardMask, from: captureStrip(CapturePattern.labelledDots, from: payment))
     let sideOnly = !finamiCaptureAmounts(money).isEmpty && finamiCaptureAmounts(captureStrip(CapturePattern.sideAmount, from: money)).isEmpty
     // "Оплата комісії 5 грн" pays the fee itself.
     let paysSide = captureHas(#"(?:покупка|купівля|оплата|сплачено|оплачено|сплата|списання|списано)\s+(?:комісі|кешб[еє]к|бонус)"#, in: words)
@@ -436,7 +442,9 @@ func captureMessage(_ text: String, account: String) throws -> CapturedPayment {
         incoming = credit
         // "Оплата + 100 грн" or "Зарахування - 100 грн": the words and a sign apart from the digits disagree, so a person
         // picks the direction. A plus alone never proves a credit.
-        if (credit && captureHas(CapturePattern.looseMinus, in: money)) || (!credit && (sign > 0 || captureHas(CapturePattern.loosePlus, in: money))) { directionUnknown = true }
+        // A sign beside a cashback or fee ("Кешбек + 5 грн") is about that amount, not the operation.
+        let main = captureStrip(CapturePattern.sideAmount, from: money)
+        if (credit && captureHas(CapturePattern.looseMinus, in: main)) || (!credit && (sign > 0 || captureHas(CapturePattern.loosePlus, in: main))) { directionUnknown = true }
     } else {
         // "Переказ", contradictory words or none at all. The text must still look like a card operation,
         // and only a written sign decides the direction. Otherwise the user chooses it during review.
