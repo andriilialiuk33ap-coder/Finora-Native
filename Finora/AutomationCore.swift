@@ -119,6 +119,14 @@ private enum CapturePattern {
     // word about the operation must be one of these. Any other wording goes to review. "рахунок" alone may be a bill.
     static let settledWord = #"^(?:uah|usd|us|грн|гривень|гривні|hrn|оплата|покупка|купівля|оплачено|сплачено|списано|списання|успішн(?:о|а|ий)|проведен(?:о|а)|виконан(?:о|а)|здійснен(?:о|а)|підтверджен(?:о|а)|завершен(?:о|а)|карт(?:ка|ки|ці|ку|кою)|рахун(?:ку|ка|ком)|кредитн(?:а|ої|ій|у|ою)|дебетов(?:а|ої|ій|у|ою)|товарів|послуг|сум(?:а|у|і)|дата|час|термінал|інтернет|mcc|код|[аaвузіо]|на|із|зі|та|об|apple|google|pay|visa|mastercard|банк|bank|пумб|pumb|отп|otp|приват|приватбанк|privatbank|monobank|монобанк|abank|purchase|paid|payment|card|account|credit|debit|amount|date|time|success(?:ful|fully)|completed|approved|confirmed|with|by|at|in|on|from|of|the|your|and|oplata|oplacheno|splacheno|pokupka|kup[iy]vl(?:ya|ia|ja)|uspishno|kartk(?:a|y|oyu|oiu))$"#
     // Only a label with its mask describes a card. "Рахунок:" without one may be a bill, so the word stays in the check.
+    // A card mask with its 1–4 digits, also after a space: "* 123", "•••• 12", "x 123", "**123", "*1234". Money is read without it.
+    // Dots and "…" count only right before the digits: "Оплата… 100 грн" keeps its amount.
+    static let cardMask = #"(?<![\p{L}\d])(?:(?:[*•●]+|[xXхХ]+)\s?|…|\.{2,})\d{1,4}(?!\d)"#
+    // The same mask with a space, right before another number: where the mask ends and the amount begins is a guess.
+    static let unclearMask = #"(?<![\p{L}\d])(?:[*•●]+|[xXхХ]+)\s\d{1,4}\s+\d"#
+    // A sign standing apart from the digits ("Оплата + 100 грн").
+    static let loosePlus = #"(?<![\p{L}\d+-])\+\s+\d"#
+    static let looseMinus = #"(?<![\p{L}\d+-])-\s+\d"#
     static let maskedCard = #"(?:(?:кредитн|дебетов)\p{L}{1,3} )?(?:карт\p{L}{1,4}|рахун\p{L}{2,4})\s*:?\s*(?:[•*●xх…]+|\.{2,})\s*\d{4}(?!\d)"#
     // Checked in the whole text as well: a status may hide where the shop name is expected.
     static let unsettled = #"(?<!\p{L})(?:не|ні|буд(?:е|уть)|відбудеться|очіку\p{L}+|запланован\p{L}+|планов\p{L}+|обробк\p{L}+|обробц\p{L}+|обробля\p{L}+|нагад\p{L}+|підтверд(?:іть|ьте|ити|ження)|потрібн\p{L}+|необхідн\p{L}+|завтра|помилк\p{L}+|неможлив\p{L}+|незаверш\p{L}+|непідтвердж\p{L}+|нездійсн\p{L}+|зупин\p{L}+|призупин\p{L}+|відклад\p{L}+|відкликан\p{L}+|до сплати|рахунок (?:на|до|за)|ne|bude|budut|ochiku\p{L}+|zaplan\p{L}+|pomylk\p{L}+|zavtra|not|never|cannot|will|pending|processing|scheduled|upcoming|reminder|unpaid|unconfirmed|unsettled|expired|reversed|reversal|estimated|awaiting|requested)(?!\p{L})|(?<=\p{L})n['’]t(?!\p{L})"#
@@ -265,6 +273,18 @@ func finamiWalletAmount(_ raw: String) -> (minor: Int64?, currency: String?) {
     guard !signed, let minor = finamiAmountMinor(token), minor > 0 else { return (nil, currencies.first) }
     return (minor, currencies.first)
 }
+/// The value after an exact "Сума:" or "Amount:" label, otherwise the whole text.
+private func finamiWalletField(_ text: String) -> String {
+    guard let match = captureMatches(#"(?i)^(?:сума|amount)\s*:\s*(.+)$"#, in: text).first else { return text }
+    return captureGroup(match, 1, in: text)
+}
+/// The sign written on a Wallet amount, also apart from the digits ("+ 125 ₴", "Сума: +125,50 ₴"): -1, 0 or 1.
+private func finamiWalletSign(_ text: String) -> Int {
+    let field = finamiWalletField(text)
+    guard let match = captureMatches(CapturePattern.walletAmount, in: field).first else { return 0 }
+    let written = captureGroup(match, 1, in: field) + captureGroup(match, 3, in: field)
+    return written.contains("-") ? -1 : written.contains("+") ? 1 : 0
+}
 // A hint is rebuilt from one amount and a known currency. The received text itself is never stored.
 private let captureHintCurrencies: Set<String> = ["UAH", "USD", "EUR", "PLN", "GBP", "CHF", "CZK", "TRY", "RON", "HUF", "BGN", "SEK", "NOK", "DKK", "CAD", "AUD", "JPY", "CNY", "GEL", "MDL", "ILS", "AED", "EGP", "THB", "KZT", "ARS"]
 private func captureHintText(_ minor: Int64, _ currency: String) -> String {
@@ -280,8 +300,9 @@ private func captureAmountHint(_ text: String) -> String? {
     }
     let labelled = finamiCaptureAmounts(text)
     guard labelled.count == 1, let amount = labelled.first, let minor = amount.minor, minor > 0 else { return nil }
-    // A written sign may mean a refund: the person sees it as it came.
-    return (amount.sign < 0 ? "-" : amount.sign > 0 ? "+" : "") + captureHintText(minor, amount.currency)
+    // A written sign may mean a refund: the person sees it as it came, also when it stands apart ("+ 125 ₴").
+    let sign = amount.sign != 0 ? amount.sign : finamiWalletSign(text)
+    return (sign < 0 ? "-" : sign > 0 ? "+" : "") + captureHintText(minor, amount.currency)
 }
 // Dedicated Shortcuts amount field: allow only one exact, anchored amount label.
 // Never extract a number from arbitrary notification text or a failed-payment sentence.
@@ -310,9 +331,7 @@ func finamiWalletPayment(amount: String?, merchant: String?, account: String?, c
                                 incoming: false, clearPurchase: supported && usable != nil)
     if !supported { event.currencyAssumed = true }
     // "+125,50 ₴" may be a refund and "-125,50 ₴" a purchase: a person picks the direction, never the sign alone.
-    if let m = captureMatches(CapturePattern.walletAmount, in: received).first, !(captureGroup(m, 1, in: received) + captureGroup(m, 3, in: received)).isEmpty {
-        event.directionUnknown = true
-    }
+    if finamiWalletSign(received) != 0 { event.directionUnknown = true }
     if usable == nil {
         event.amountMissing = true
         event.amountHint = captureAmountHint(parsed.currency == nil && !declared.isEmpty ? received + " " + declared : received)
@@ -387,7 +406,9 @@ func captureMessage(_ text: String, account: String) throws -> CapturedPayment {
     let credit = explicitIncome || captureHas(CapturePattern.credit, in: words)
     // A fee, cashback or bonus is never the purchase. When a purchase names only such an amount, its own amount was not
     // readable ("Оплата 100 … Кешбек 5 грн"), so the inbox asks for it. A message about the fee or cashback itself keeps it.
-    let sideOnly = !finamiCaptureAmounts(payment).isEmpty && finamiCaptureAmounts(captureStrip(CapturePattern.sideAmount, from: payment)).isEmpty
+    // The digits of a card mask never become the high digits of the amount ("картка * 123 100 грн" is 100 грн).
+    let money = captureStrip(CapturePattern.cardMask, from: payment)
+    let sideOnly = !finamiCaptureAmounts(money).isEmpty && finamiCaptureAmounts(captureStrip(CapturePattern.sideAmount, from: money)).isEmpty
     // "Оплата комісії 5 грн" pays the fee itself.
     let paysSide = captureHas(#"(?:покупка|купівля|оплата|сплачено|оплачено|сплата|списання|списано)\s+(?:комісі|кешб[еє]к|бонус)"#, in: words)
     let missingAmount = sideOnly && !paysSide && debit && !credit && captureHas(CapturePattern.purchase, in: captureStrip(CapturePattern.cardLabel, from: words))
@@ -395,7 +416,7 @@ func captureMessage(_ text: String, account: String) throws -> CapturedPayment {
     let reading: (amount: FinamiCaptureAmount, exact: Bool)
     if missingAmount { reading = (FinamiCaptureAmount(minor: 0, currency: "UAH", sign: 0), false) }
     else {
-        guard let found = captureOperationAmount(payment), let value = found.amount.minor, value > 0, value <= 1_000_000_000_000 else {
+        guard let found = captureOperationAmount(money), let value = found.amount.minor, value > 0, value <= 1_000_000_000_000 else {
             throw debit || credit ? CaptureError.ambiguous : CaptureError.nonPayment
         }
         reading = found
@@ -413,6 +434,9 @@ func captureMessage(_ text: String, account: String) throws -> CapturedPayment {
     if debit != credit {
         guard !(credit && sign < 0) else {throw CaptureError.ambiguous}
         incoming = credit
+        // "Оплата + 100 грн" or "Зарахування - 100 грн": the words and a sign apart from the digits disagree, so a person
+        // picks the direction. A plus alone never proves a credit.
+        if (credit && captureHas(CapturePattern.looseMinus, in: money)) || (!credit && (sign > 0 || captureHas(CapturePattern.loosePlus, in: money))) { directionUnknown = true }
     } else {
         // "Переказ", contradictory words or none at all. The text must still look like a card operation,
         // and only a written sign decides the direction. Otherwise the user chooses it during review.
@@ -462,13 +486,15 @@ func captureMessage(_ text: String, account: String) throws -> CapturedPayment {
     let purchaseWords = captureStrip(CapturePattern.cardLabel, from: words)
     let transfer = captureHas(CapturePattern.notPurchase, in: purchaseWords)
     let explicitPurchase = captureHas(CapturePattern.purchase, in: purchaseWords)
-    let foreign = captureHas(CapturePattern.foreignAmount, in: payment)
-    let plain = debit && !credit && explicitPurchase && !transfer && !foreign && reading.exact && sign <= 0 && captureSettled(details, message: readable)
+    let foreign = captureHas(CapturePattern.foreignAmount, in: money)
+    // A mask right before the amount with a space between them: the amount is read, but a person confirms it.
+    let unclearMask = captureHas(CapturePattern.unclearMask, in: payment)
+    let plain = debit && !credit && explicitPurchase && !transfer && !foreign && !unclearMask && !directionUnknown && reading.exact && sign <= 0 && captureSettled(details, message: readable)
     var event = CapturedPayment(account:account,currency:currency,minor:minor,merchant:merchant,source:"Bank message",incoming:incoming,clearPurchase:plain && !merchant.isEmpty)
     if missingAmount {
         event.amountMissing = true
         // A purchase in another currency shows what was bought, as a hint for the amount to enter.
-        let foreignAmounts = captureMatches(CapturePattern.foreignAmount, in: payment).map { captureGroup($0, 0, in: payment) }
+        let foreignAmounts = captureMatches(CapturePattern.foreignAmount, in: money).map { captureGroup($0, 0, in: money) }
         if foreignAmounts.count == 1 { event.amountHint = captureAmountHint(foreignAmounts[0]) }
     }
     if directionUnknown { event.directionUnknown = true }

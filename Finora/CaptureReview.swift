@@ -105,14 +105,15 @@ struct CaptureReview: View {
     @ViewBuilder private var amountRow: some View {
         if needsAmount {
             if let hint = event.amountHint { LabeledContent("Отримано", value: captureMasked ? "••••" : hint) }
-            if let match = FinamiCaptureBatch.possibleBankMatch(event, in: s.db), accountID == event.account {
+            // A possible duplicate is about a purchase: a credit has none.
+            if !incoming, let match = FinamiCaptureBatch.possibleBankMatch(event, in: s.db), accountID == event.account {
                 VStack(alignment: .leading, spacing: 4) {
                     Label("Можлива вже записана покупка", systemImage: "exclamationmark.circle")
                     LabeledContent("Сума за банком", value: captureMoney(match.sourceMinor ?? match.amount, event.currency))
                     Text("Збігаються рахунок, продавець і близький час. Звір з банком: якщо це та сама покупка, відхили цю подію без повторного списання. Якщо інша — введи її фактичну суму.").font(.caption).foregroundStyle(.secondary)
                 }.accessibilityIdentifier("qa.capture.bankMatch")
             }
-            FinamiField("Сума списання, " + selectedEvent.currency, text: $enteredAmount, keyboard: .decimalPad)
+            FinamiField((incoming ? "Сума зарахування, " : "Сума списання, ") + selectedEvent.currency, text: $enteredAmount, keyboard: .decimalPad)
                 .onChange(of: enteredAmount) { value in clearAccepted(); enteredCurrency = value.isEmpty ? nil : selectedEvent.currency }
             Text(event.amountHint == nil ? "Сума не надійшла. Введи її з повідомлення банку або чека." : "Отримана сума в іншій валюті або форматі. Введи суму, яку банк списав із рахунку.").font(.caption).foregroundStyle(.secondary)
         } else {
