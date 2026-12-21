@@ -490,8 +490,15 @@ final class FinamiUITests: XCTestCase {
         visible(app.navigationBars["Очікуваний дохід"])
         let name = app.textFields["qa.cash.income.name"]
         typeInto(name, "QA Advance")
+        let done = app.buttons["qa.keyboard.done"]
+        XCTAssertFalse(done.exists, "A keyboard with its own return key needs no «Готово»")
         let amount = app.textFields["Сума після комісій, ₴"]
         typeInto(amount, "12000")
+        _ = numberPadDone("income")
+        name.tap()
+        let deadline = ProcessInfo.processInfo.systemUptime + 10
+        while done.exists && ProcessInfo.processInfo.systemUptime < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.3)) }
+        XCTAssertFalse(done.exists, "«Готово» goes away with the number pad")
         app.navigationBars["Очікуваний дохід"].buttons["Зберегти"].tap()
         let income = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "qa.cash.income", "QA Advance")).firstMatch
         visible(income); capture("cash-flow-income")
@@ -1492,6 +1499,13 @@ final class FinamiUITests: XCTestCase {
         revealControl(category, title: "Категорії", scrollID: "qa.categories.scroll", collection: true, showsDock: true, requiresHit: false)
         visible(category); capture("category-persisted")
     }
+    /// «Готово» above the number pad: one, and really tappable.
+    private func numberPadDone(_ step: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let all = app.buttons.matching(identifier: "qa.keyboard.done")
+        waitHittable(all.firstMatch, "keyboard-done-" + step, file: file, line: line)
+        XCTAssertEqual(all.count, 1, "One «Готово» is expected: " + step, file: file, line: line)
+        return all.firstMatch
+    }
     private func awaitCreditFieldFocus(_ field: XCUIElement, _ expected: Bool, _ step: String, file: StaticString = #filePath, line: UInt = #line) {
         func focused() -> Bool { (field.value(forKey: "hasKeyboardFocus") as? Bool) == true }
         let deadline = ProcessInfo.processInfo.systemUptime + 10
@@ -1513,14 +1527,14 @@ final class FinamiUITests: XCTestCase {
         let used = app.textFields["Використано кредиту, UAH"]
         for _ in 0..<8 { if used.exists && used.isHittable { break }; app.swipeUp() }
         typeInto(used, "250")
+        _ = numberPadDone("first focus"); capture("keyboard-done")
         title.tap()
         awaitCreditFieldFocus(used, false, "a tap outside the field closes the keyboard")
         XCTAssertEqual(used.value as? String, "250")
         capture("keyboard-closed-by-tap")
         used.tap()
         awaitCreditFieldFocus(used, true, "the field takes the keyboard again")
-        let done = app.buttons["qa.keyboard.done"]
-        visible(done); done.tap()
+        numberPadDone("second focus").tap()
         awaitCreditFieldFocus(used, false, "«Готово» closes the number pad")
         XCTAssertEqual(used.value as? String, "250")
     }

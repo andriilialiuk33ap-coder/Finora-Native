@@ -5,10 +5,12 @@ import UIKit
 /// stayed over «Зберегти». Now a tap outside the field being edited closes the keyboard, and a number pad gets a
 /// «Готово» bar. The tap still reaches the button or row under it, and a tap in the row of the edited field (its title
 /// or its clear button) keeps the keyboard. Typed text is never changed, only the keyboard is closed.
-@MainActor final class FinamiKeyboardDismissal {
+@MainActor final class FinamiKeyboardDismissal: ObservableObject {
     static let shared = FinamiKeyboardDismissal()
     /// The field or text view being edited now, from UIKit's own begin and end notifications.
     private(set) weak var editing: UIView?
+    /// A field with a number pad is being edited, so the page shows «Готово» above it.
+    @Published private(set) var numberPad = false
     private var started = false
     private init() {}
 
@@ -26,34 +28,34 @@ import UIKit
         let center = NotificationCenter.default
         center.addObserver(forName: UITextField.textDidBeginEditingNotification, object: nil, queue: .main) { note in
             guard let field = note.object as? UITextField else { return }
-            MainActor.assumeIsolated { FinamiKeyboardDismissal.shared.began(field) }
+            MainActor.assumeIsolated { FinamiKeyboardDismissal.shared.track(field) }
         }
         center.addObserver(forName: UITextView.textDidBeginEditingNotification, object: nil, queue: .main) { note in
             guard let view = note.object as? UITextView else { return }
-            MainActor.assumeIsolated { FinamiKeyboardDismissal.shared.editing = view }
+            MainActor.assumeIsolated { FinamiKeyboardDismissal.shared.track(view) }
         }
         for name in [UITextField.textDidEndEditingNotification, UITextView.textDidEndEditingNotification] {
             center.addObserver(forName: name, object: nil, queue: .main) { note in
                 guard let view = note.object as? UIView else { return }
                 MainActor.assumeIsolated {
-                    if FinamiKeyboardDismissal.shared.editing === view { FinamiKeyboardDismissal.shared.editing = nil }
+                    if FinamiKeyboardDismissal.shared.editing === view { FinamiKeyboardDismissal.shared.track(nil) }
                 }
             }
         }
     }
 
-    private func began(_ field: UITextField) {
-        editing = field
-        // Another bar (a toolbar of the screen) is never replaced.
-        guard Self.needsDoneBar(field.keyboardType), field.inputAccessoryView == nil else { return }
-        let bar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
-        let done = UIBarButtonItem(primaryAction: UIAction(title: "Готово") { [weak field] _ in _ = field?.resignFirstResponder() })
-        done.style = .done
-        done.accessibilityIdentifier = "qa.keyboard.done"
-        bar.items = [UIBarButtonItem(systemItem: .flexibleSpace), done]
-        bar.sizeToFit()
-        field.inputAccessoryView = bar
-        field.reloadInputViews()
+    private func track(_ view: UIView?) {
+        editing = view
+        // UIKit can report this inside a SwiftUI update, and moving between two fields ends one before the other begins.
+        // So the page learns the final state right after both.
+        Task { @MainActor in
+            let shown = (editing as? UITextField).map { Self.needsDoneBar($0.keyboardType) } ?? false
+            if numberPad != shown { numberPad = shown }
+        }
+    }
+
+    func closeEditing() {
+        if let editing { close(editing) }
     }
 
     /// Only the view that was edited when the tap began; a button that moves the focus to another field keeps it.
@@ -115,4 +117,31 @@ extension View {
     func finamiKeyboardDismissal() -> some View {
         background { FinamiKeyboardProbeView().frame(width: 0, height: 0).allowsHitTesting(false).accessibilityHidden(true) }
     }
+}
+
+/// 2026-12-21: «Готово» was a UIKit bar for fields without an accessory view. SwiftUI's fields on iOS 26 already have an
+/// empty one, so the bar never appeared. The keyboard toolbar is SwiftUI's own way and works with that view.
+private struct FinamiNumberPadDone: ViewModifier {
+    @ObservedObject private var keyboard = FinamiKeyboardDismissal.shared
+    /// A page left below in the navigation must not add a second «Готово».
+    @State private var visible = false
+    func body(content: Content) -> some View {
+        content
+            .onAppear { visible = true }
+            .onDisappear { visible = false }
+            .toolbar {
+                if visible && keyboard.numberPad {
+                    ToolbarItemGroup(placement: .keyboard) {
+                        Spacer()
+                        Button("Готово") { keyboard.closeEditing() }
+                            .fontWeight(.semibold)
+                            .accessibilityIdentifier("qa.keyboard.done")
+                    }
+                }
+            }
+    }
+}
+extension View {
+    /// Only the shared page uses it (finamiPage), so every number pad gets one «Готово».
+    func finamiNumberPadDone() -> some View { modifier(FinamiNumberPadDone()) }
 }

@@ -47,7 +47,10 @@ private struct FinamiPageModifier: ViewModifier {
     }
 }
 extension View {
-    func finamiPage() -> some View { modifier(FinamiPageModifier()) }
+    /// The background of a page alone, for the list or form inside it.
+    fileprivate func finamiPageBackground() -> some View { modifier(FinamiPageModifier()) }
+    /// A whole screen, once and right before its title: the background and «Готово» above a number pad.
+    func finamiPage() -> some View { finamiPageBackground().finamiNumberPadDone() }
 }
 
 /// Rows in the colour of the design's cards. A modifier of Group reaches every section and row inside it.
@@ -87,7 +90,7 @@ struct FinamiForm<Content: View>: View {
     private let content: Content
     init(@ViewBuilder content: () -> Content) { self.content = content() }
     var body: some View {
-        Form { FinamiRows(content: content) }.finamiPage()
+        Form { FinamiRows(content: content) }.finamiPageBackground()
     }
 }
 /// List in the colours of the design.
@@ -97,11 +100,11 @@ struct FinamiList<Content: View>: View {
     init(@ViewBuilder content: () -> Content) { self.content = content() }
     var body: some View {
         if let theme, theme.design.isStudio, theme.design == .inkBalance || theme.design == .studioAtlas {
-            List { FinamiRows(content: content) }.listStyle(.plain).finamiPage()
+            List { FinamiRows(content: content) }.listStyle(.plain).finamiPageBackground()
         } else if let theme, theme.design.isStudio {
-            List { FinamiRows(content: content) }.listStyle(.insetGrouped).finamiPage()
+            List { FinamiRows(content: content) }.listStyle(.insetGrouped).finamiPageBackground()
         } else {
-            List { FinamiRows(content: content) }.finamiPage()
+            List { FinamiRows(content: content) }.finamiPageBackground()
         }
     }
 }
