@@ -48,6 +48,7 @@ bash Tests/check-build99-wallet-journal.sh
 bash Tests/check-build99-statement-match.sh
 
 bash Tests/check-build107-capture.sh
+bash Tests/check-capture-concurrency.sh
 bash Tests/check-build107-schedule.sh
 bash Tests/check-build108-capture.sh
 bash Tests/check-build108-assistant.sh
