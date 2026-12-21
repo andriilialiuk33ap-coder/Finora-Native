@@ -1,3 +1,12 @@
+# Bank messages: three more after ChatGPT's check of 3b30830 · 2026-12-21
+
+Branch `finami-merge-look`, on `2b0b56c`. ChatGPT's `ДЛЯ-Claude-перевірка-3b30830.md`; Claude reproduced all three before changing anything.
+
+- **A card mask with a space joined the amount.** «Оплата картка * 123 100 грн» was posted automatically as 123 100 грн (also «•••• 12», «x 123»). A mask with its 1–4 digits is now cut out before money is read; when such a mask stands right before the amount, the payment waits for a person. A plain «123 100 грн», a full «*1234» and an ellipsis are unchanged.
+- **A sign against the words.** «Оплата + 100 грн» was posted as a purchase. A plus beside a purchase, or a loose minus beside a credit, now asks for the direction, and an automatic purchase needs a known direction.
+- **Wallet «Сума:» with a sign.** «Сума: +125,50 ₴» and «Amount: -125.50 UAH» now ask for the direction too, and «+ 125 ₴» keeps its plus in the hint. When a credit is chosen, Вхідні say «Сума зарахування» and show no possible duplicate purchase.
+- **Checks.** `check-build107-capture` 127; `check-preview102` 21, `check-preview103` 17, `check-build135` 65, `check-build108-capture` 76 on a «Europe/Kiev» copy.
+
 # Bank messages and Вхідні: seven fixes after ChatGPT's automation check · 2026-12-21
 
 Branch `finami-merge-look`, on `fc732d9`. ChatGPT's `Перевірка-автоматизації-c946b99.md` (A1–A7); Claude checked each against the source and all seven held.

@@ -159,6 +159,24 @@ let signed = finamiWalletPayment(amount: "+125,50 ₴", merchant: "TEST", accoun
 try CaptureInbox.enqueue(signed, in: dir)
 let reread = try CaptureInbox.read(in: dir)
 check(reread.first(where: { $0.id == signed.id })?.amountHint == "+125.50 UAH", "the sign survives the inbox")
+// ChatGPT's check of 3b30830. A mask with a space never joins the amount, and such a message waits for a person.
+for text in ["Оплата картка * 123 100 грн; Магазин: TEST", "Оплата картка •••• 12 100 грн; Магазин: TEST", "Оплата картка x 123 100 грн; Магазин: TEST"] {
+    check(review(text, 10000), "spaced card mask stays out of the amount and is not posted: " + text)
+}
+check(clear("Оплата картка *1234 100 грн; Магазин: TEST", 10000) && clear("Оплата 123 100 грн; Магазин: TEST", 12310000), "a full mask and a plain 123 100 грн stay as they were")
+check(clear("Картка •••• 1234. Оплата 100 грн; Магазин: TEST", 10000) && clear("Оплата… 100 грн; Магазин: TEST", 10000), "a spaced mask away from the amount and an ellipsis change nothing")
+// A sign that contradicts the words asks for the direction.
+for text in ["Оплата + 100 грн; Магазин: TEST", "Оплата +100 грн; Магазин: TEST"] {
+    let e = read(text)
+    check(e?.minor == 10000 && e?.directionUnknown == true && e?.clearPurchase == false, "a plus beside a purchase asks for the direction: " + text)
+}
+check(read("Зарахування - 100 грн; картка *1234")?.directionUnknown == true, "a loose minus beside a credit asks for the direction")
+check(clear("Оплата - 100 грн; Магазин: TEST", 10000), "a minus beside a purchase agrees with it")
+// Wallet: «Сума:» and «Amount:» keep the choice of direction; a loose plus stays in the hint.
+for (raw, hint) in [("Сума: +125,50 ₴", "+125.50 UAH"), ("Amount: -125.50 UAH", "-125.50 UAH"), ("+ 125 ₴", "+125.00 UAH")] {
+    let e = finamiWalletPayment(amount: finamiWalletTextField(raw), merchant: "TEST", account: nil, currency: "UAH")
+    check(e.amountMissing == true && e.directionUnknown == true && e.amountHint == hint && !e.clearPurchase, "Wallet " + raw + " asks for the direction with hint " + hint)
+}
 // A7. A typed amount is never rounded; statements keep their reader.
 for bad in ["123,456", "0,009", "12 34", "12,", "-5", "1,234.56", "1 2345", "", "0"] { check(finamiTypedMinor(bad) == nil, "typed «" + bad + "» is refused") }
 check(finamiTypedMinor("1 234,5") == 123450 && finamiTypedMinor("100") == 10000 && finamiTypedMinor("0,5") == 50 && finamiTypedMinor("1\u{00A0}234.56") == 123456, "typed amounts with cents and thousands")
@@ -173,4 +191,6 @@ grep -qF 'guard let value = finamiTypedMinor(enteredAmount)' Finora/CaptureRevie
 grep -qF '(finamiTypedMinor(enteredAmount) ?? 0)' Finora/FinamiPayments.swift
 grep -qF 'private var padValid: Bool { finamiTypedMinor(padDraft) != nil }' Finora/FinamiOperations.swift
 grep -qF 'if bindCard { FinamiCaptureBatch.bindWallet(event, to: matched.account, in: &d) }' Finora/FinamiCaptureCore.swift
+grep -qF '(incoming ? "Сума зарахування, " : "Сума списання, ")' Finora/CaptureReview.swift
+grep -qF 'if !incoming, let match = FinamiCaptureBatch.possibleBankMatch(event, in: s.db)' Finora/CaptureReview.swift
 echo "PASS: the inbox and installment forms share the typed-amount rule, ask again after a currency change and keep the card choice"
