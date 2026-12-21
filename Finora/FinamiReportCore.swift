@@ -326,3 +326,13 @@ struct FinamiComparisonCache {
         return result
     }
 }
+
+/// The operations a review list shows, newest first. The inbox: everything that still needs an answer. Otherwise the chosen
+/// records that still need review; with `uncategorized`, also a captured purchase still without a category, which the home
+/// counts under «Без категорії» (2026-12-21, found by ChatGPT: the row opened an empty list).
+func finamiReviewEntries(_ operations: [Operation], ids: Set<String>, inbox: Bool, uncategorized: Bool = false, account: String?) -> [Operation] {
+    operations.filter { o in
+        let open = inbox ? o.needsCaptureAttention : ids.contains(o.id) && (o.requiresReview || (uncategorized && o.needsCaptureAttention))
+        return open && (account == nil || o.account == account)
+    }.sorted { $0.date > $1.date }
+}

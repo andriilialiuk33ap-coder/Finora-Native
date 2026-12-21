@@ -115,6 +115,17 @@ print('PASS: «Ще» — search first, four sections, every destination and ide
 assert 'padDraft = (editorMasked || s.operationAmountsMasked(o)) ? "" : amount' in ops and 'disabled(!padValid)' in ops
 assert 'FinamiRemovalPreview.after(saved' in ops and 's.operationAmountsMasked(saved)' in ops
 print('PASS: the number pad and the removal note keep hidden amounts hidden')
+# 2026-12-21, ChatGPT's review of the merge: each fix is wired where the person sees it.
+look = Path('Finora/FinamiLookHome.swift').read_text()
+assert 'maskAmounts: s.privateAmounts, uncategorized: true)' in look and 'ForEach(state.compactRows' in look and 'FinamiLookCalendar()' in look.split('ForEach(state.compactRows')[1].split('} else {')[0]
+assert 'finamiReviewEntries(s.db.operations, ids: Set(ids), inbox: showsInbox, uncategorized: uncategorized, account: account)' in Path('Finora/FinamiReports.swift').read_text()
+concept = Path('Finora/FinamiConceptViews.swift').read_text()
+assert 'collapsible: false)' in look and 'var collapsible = true' in concept and '(s.db.preferences?.collapsedDashboard ?? []).contains' not in concept and 'if collapsible { Button { toggle(item) }' in concept
+assert 'preset.appliedScheme(mode: p.mode)' in Path('Finora/IzanamiFeatures.swift').read_text()
+gallery = Path('Finora/FinamiLookGallery.swift').read_text()
+assert 'target.appliedScheme(mode: prefs.mode) ?? scheme' in gallery and 'design.appliedScheme(mode: prefs.mode) ?? scheme' in gallery and 'target.scheme ??' not in gallery
+assert 'повернення перевищили витрати' in Path('Finora/FinamiLookReports.swift').read_text()
+print('PASS: «Без категорії», the small attention block, folding, the preview theme and the refunds text use the fixed rules')
 dock = Path('Finora/FinamiFusionCrystal.swift').read_text()
 assert 'if index > 0 { Divider().padding(.leading, 46) }' in dock and 'side: 32)' in dock
 print('PASS: «Швидка дія» — one grouped card with lower rows')

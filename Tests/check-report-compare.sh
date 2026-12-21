@@ -29,6 +29,18 @@ let past = insights(elapsed: true, now: day(2027, 1, 10))
 check(past.currentCategories["Кафе"] == 27000, "a finished month counts whole")
 check(insights(elapsed: true, now: today, account: "b").currentCategories == ["Таксі": 700], "one account")
 check(FinamiReportInsights().currentCategories.isEmpty, "an empty report")
+// 2026-12-21 (found by ChatGPT): «Без категорії» opens the captured purchases it counts
+var applePay = Operation(kind: .expense, amount: 4200, date: day(2026, 12, 8), category: "Без категорії", account: "a"); applePay.captureSource = "Apple Pay"
+let manual = Operation(kind: .expense, amount: 900, date: day(2026, 12, 9), category: "Без категорії", account: "b")
+var unsure = Operation(kind: .receipt, amount: 1500, date: day(2026, 12, 10), category: "Без категорії", account: "a"); unsure.receiptTreatment = .pending
+let queue = [applePay, manual, unsure]
+check(applePay.needsCaptureAttention && !applePay.requiresReview && unsure.requiresReview && !manual.needsCaptureAttention, "the case: a captured purchase only lacks a category")
+check(finamiReviewEntries(queue, ids: [applePay.id], inbox: false, account: nil).isEmpty, "the earlier review list leaves it out")
+check(finamiReviewEntries(queue, ids: [applePay.id], inbox: false, uncategorized: true, account: nil).map(\.id) == [applePay.id], "«Без категорії» shows it")
+check(finamiReviewEntries(queue, ids: [unsure.id, applePay.id], inbox: false, account: nil).map(\.id) == [unsure.id], "«Потребують уточнення» is unchanged")
+check(finamiReviewEntries(queue, ids: [], inbox: true, account: nil).map(\.id) == [unsure.id, applePay.id], "the inbox: everything that needs an answer, newest first")
+check(finamiReviewEntries(queue, ids: [manual.id], inbox: false, uncategorized: true, account: nil).isEmpty, "a record typed by hand is not asked about")
+check(finamiReviewEntries(queue, ids: [applePay.id], inbox: false, uncategorized: true, account: "b").isEmpty, "one account")
 SWIFT
 swiftc -swift-version 5 -warnings-as-errors "$tmp/Models.swift" Finora/FinamiReportCore.swift "$tmp/main.swift" -o "$tmp/test"
 "$tmp/test"

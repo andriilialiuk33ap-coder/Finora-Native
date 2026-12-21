@@ -165,6 +165,10 @@ enum FinamiDesign: String, CaseIterable, Identifiable {
     var font: Font.Design { self == .studioPulse || self == .metroGlass || self == .canvas || self == .rose || self == .warmSand ? .rounded : .default }
     // Interface A follows the system like Apple's own apps; interface B is dark by default. Both keep both palettes.
     var scheme: ColorScheme? { switch self { case .studioOrbit, .studioPulse, .studioAtlas, .studioPrism, .finamiNight, .gptNight: return .dark; case .finamiAccent, .finamiPremium, .finamiHybrid, .gptAccent, .gptPremium, .gptHybrid, .ivoryLedger, .nordicSlate, .metroGlass, .inkBalance: return nil; case .testMain, .gridPrecision, .ledgerCompact, .studioCrisp, .bentoAnalytics, .bankClassic: return nil; case .titaniumMono, .crimsonPulse, .auroraSurface: return .dark; case .mosaic,.heatMap,.levels,.nowAndLater,.graphitePro,.sapphireBlue,.obsidianBlack,.bentoFocus,.signature,.aurora,.obsidian,.graphite,.ocean,.darkClassic,.graphiteGlass,.premiumNeon,.blackTitanium,.digitalBank,.compactPro,.liquidGlass,.emeraldAnalytics,.midnightBlue,.amethyst,.carbonRed:return .dark; default:return .light } }
+    /// The theme this style is shown in for a stored mode («system», «light», «dark», «preset»); nil follows the system.
+    func appliedScheme(mode: String?) -> ColorScheme? {
+        finamiAppliedDark(mode: mode, styleDark: scheme.map { $0 == .dark }).map { $0 ? .dark : .light }
+    }
     var description: String {
         switch self {
         case .ivoryLedger: return "Рідний iOS · сірий фон, індиго"

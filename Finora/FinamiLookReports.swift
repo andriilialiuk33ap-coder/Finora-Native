@@ -250,7 +250,7 @@ struct FinamiLookReports: View {
                         if let topIndex {
                             let label = bucket == .month ? finamiMonthName(keys[topIndex]) : finamiLookDay(keys[topIndex])
                             Text(label + " · " + finamiShortMoney(top)).font(.footnote.weight(.semibold)).foregroundStyle(look.warning)
-                        } else { Text("За цей період лише повернення.").font(.footnote.weight(.semibold)).foregroundStyle(look.positive) }
+                        } else { Text("За цей період повернення перевищили витрати.").font(.footnote.weight(.semibold)).foregroundStyle(look.positive) }
                         signedBars(bars, peak: topIndex, spacing: keys.count > 40 ? 1 : 3)
                         if bars.hasNegative {
                             Text("Нижче лінії — дні, коли повернень було більше, ніж витрат.").font(.footnote).foregroundStyle(look.muted).fixedSize(horizontal: false, vertical: true)

@@ -57,7 +57,7 @@ struct FinamiLookGallery: View {
         let width: CGFloat = 230, height: CGFloat = 420, scale = width / 390
         Group {
             if ready {
-                let previewScheme: ColorScheme = target.scheme ?? (prefs.mode == "dark" ? .dark : prefs.mode == "light" ? .light : scheme)
+                let previewScheme: ColorScheme = target.appliedScheme(mode: prefs.mode) ?? scheme
                 ZStack(alignment: .top) {
                     FinamiLookBackdrop()
                     FinamiLookHome(design: target).frame(width: 390, height: height / scale, alignment: .top)
@@ -90,8 +90,8 @@ struct FinamiLookGallery: View {
     }
     private func swatch(_ design: FinamiDesign) -> some View {
         let night = design == .finamiNight
-        // ChatGPT's skins show their own page and card in the current theme; Claude's keep their drawn swatches.
-        let gpt = FinamiDesign.gptLooks.contains(design) ? FinamiStudioTokens.resolve(design.rawValue, dark: scheme == .dark || design.scheme == .dark) : nil
+        // ChatGPT's skins show their own page and card in the theme the app will use; Claude's keep their drawn swatches.
+        let gpt = FinamiDesign.gptLooks.contains(design) ? FinamiStudioTokens.resolve(design.rawValue, dark: (design.appliedScheme(mode: prefs.mode) ?? scheme) == .dark) : nil
         let page: UInt32 = gpt?.background ?? (night ? 0x0E0F12 : 0x0D1A40), card: UInt32 = gpt?.surface ?? (night ? 0x1C1D22 : 0x18234C)
         return ZStack(alignment: .bottomTrailing) {
             RoundedRectangle(cornerRadius: 12, style: .continuous).fill(finamiPaletteColor(page))

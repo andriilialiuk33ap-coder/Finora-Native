@@ -75,6 +75,11 @@ assert 'if neobank { neoFeed(p) } else { recent(p) }' in ordered
 for name in ['ownFunds','cashflow','accounts','budget','obligations','subscriptions','categories','attention','review','reminders']:
     assert 'case .'+name+':' in ordered, name
 print('PASS: a customized home draws every block in the saved order, a single shared tile keeps the privacy of its group')
+panel = home.split('private func editPanel(')[1].split('private func ')[0]
+assert 'shared.contains($0.id) || $0.kind == .review || $0.kind == .forecast || (neobank && $0.kind == .budget)' in panel
+facts = home.split('private func neoFacts(')[1].split('private func ')[0]
+assert '.allowsHitTesting(!editing).accessibilityHidden(editing)' in facts
+print('PASS: «Змінити головну» can hide the forecast, the review and the facts-card budget; the facts card is inert while editing')
 features = Path('Finora/IzanamiFeatures.swift').read_text()
 settings = features.split('struct DashboardSettings: View {')[1].split('\nfunc finamiStudioHomeShown')[0]
 helper = features.split('func setDashboardBlock(')[1].split('\n    }\n')[0]

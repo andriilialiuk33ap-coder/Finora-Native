@@ -138,7 +138,7 @@ struct IzanamiShell: View {
     var p: AppearancePreferences { s.db.preferences ?? .init() }
     var preset: FinamiDesign { FinamiDesign(rawValue: p.design ?? "Dark Classic") ?? .darkClassic }
     var accent: Color { finamiResolvedAccent(p) }
-    var scheme: ColorScheme? { p.mode == "dark" ? .dark : p.mode == "light" ? .light : p.mode == "preset" ? preset.scheme : nil }
+    var scheme: ColorScheme? { preset.appliedScheme(mode: p.mode) }
     var design: Font.Design { p.font == "rounded" ? .rounded : p.font == "serif" ? .serif : p.font == "monospaced" ? .monospaced : p.font == "preset" ? preset.font : .default }
     var body: some View {
         Root(navigationAccent: accent).tint(accent).environment(\.finamiTheme, FinamiTheme.of(p)).preferredColorScheme(scheme).environment(\.font, .system(.body, design: design)).modifier(FinamiFontChoice(design: design)).environment(\.locale, Locale(identifier:"uk_UA"))

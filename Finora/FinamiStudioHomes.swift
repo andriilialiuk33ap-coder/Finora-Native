@@ -184,7 +184,11 @@ struct FinamiStudioHome: View {
     }
     /// The bottom of «Змінити головну»: the hidden blocks with a plus, the other blocks with a minus, then order and settings.
     private func editPanel(_ p: FinamiHomePalette) -> some View {
-        let others = otherItems.filter { $0.kind != .reminders }
+        // ChatGPT's stage 4 (taken 2026-12-21): blocks drawn inside the facts card or the hero have no minus of their own.
+        let shared = Set(otherItems.map(\.id))
+        let others = DashboardItem.studioOrder(items, collapsed: collapsed).filter {
+            shared.contains($0.id) || $0.kind == .review || $0.kind == .forecast || (neobank && $0.kind == .budget)
+        }
         let hiddenList = hiddenBlocks
         return VStack(alignment: .leading, spacing: compact ? 8 : 16) {
             if !others.isEmpty {
@@ -868,7 +872,7 @@ struct FinamiStudioHome: View {
         FinamiStudioCard(palette: p) {
             if typeSize.isAccessibilitySize { VStack(alignment: .leading, spacing: 10) { neoFactColumns(p) } }
             else { HStack(alignment: .top, spacing: 10) { neoFactColumns(p) } }
-        }.buttonStyle(.plain)
+        }.buttonStyle(.plain).allowsHitTesting(!editing).accessibilityHidden(editing)
     }
     /// The latest operations of the month up to today, newest first, grouped by calendar day.
     private func neoDays(_ limit: Int) -> [FinamiFeedDay] {

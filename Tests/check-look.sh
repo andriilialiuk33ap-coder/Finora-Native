@@ -42,6 +42,16 @@ check(attention.incoming == 2 && attention.uncategorized == 2 && attention.revie
 check(attention.caption == "5 операцій" && !attention.isEmpty, "caption")
 check(FinamiLookAttention(attention: [], review: [], pending: 0, overdue: 2).caption == "2 платежі", "only missed payments")
 check(FinamiLookAttention(attention: [], review: [], pending: -4, overdue: -1).isEmpty, "nothing to do")
+// 2026-12-21 (found by ChatGPT): the small block reaches every counted item
+check(attention.compactRows == [.operations, .overdue], "small block: operations and missed payments each open their own list")
+check(FinamiLookAttention(attention: [], review: [], pending: 0, overdue: 2).compactRows == [.overdue], "small block: only missed payments open the calendar")
+check(FinamiLookAttention(attention: ["a"], review: [], pending: 0, overdue: 0).compactRows == [.operations], "small block: only operations open the inbox")
+check(FinamiLookAttention(attention: [], review: [], pending: 0, overdue: 0).compactRows.isEmpty, "small block: nothing to open")
+// 2026-12-21 (found by ChatGPT): the preview of «Дизайн» uses the theme the app will use
+check(finamiAppliedDark(mode: "light", styleDark: true) == false, "a night style in the light theme is light, in the preview too")
+check(finamiAppliedDark(mode: "dark", styleDark: nil) == true, "the dark theme wins over a light style")
+check(finamiAppliedDark(mode: "preset", styleDark: true) == true && finamiAppliedDark(mode: "preset", styleDark: nil) == nil, "«як у стилі» takes the style's own theme")
+check(finamiAppliedDark(mode: "system", styleDark: true) == nil && finamiAppliedDark(mode: nil, styleDark: true) == nil, "the system theme follows the phone")
 check([1, 2, 5, 11, 12, 21, 22, 111, 0].map { finamiUkrainianCount($0, "a", "b", "c") } == ["a", "b", "c", "c", "c", "a", "b", "c", "c"], "Ukrainian plural forms")
 
 // Month scale

@@ -139,6 +139,9 @@ struct FinamiConceptDashboard: View {
     let items: [DashboardItem]
     // A reordered home can embed a single tile. Retain the original sheet privacy scope.
     var paymentMaskScope: [DashboardItem]? = nil
+    /// false: the new look embeds a block. It is drawn open and its title folds nothing, so the earlier homes' folded
+    /// blocks stay their own (2026-12-21, found by ChatGPT). Hidden amounts stay shared.
+    var collapsible = true
     @State private var edit: Operation?
     @State private var selectedAccount: Account?
     @State private var selectedPayment: FinamiPayment?
@@ -151,12 +154,17 @@ struct FinamiConceptDashboard: View {
     private func value(_ n: Int64, _ item: DashboardItem) -> String { masked(item) ? "••••" : s.displayed(n) }
     /// 6: «Власні кошти» without the USD rate says so instead of counting dollars as 0.
     private func ownValue(_ item: DashboardItem) -> String { !masked(item) && s.allTotalsNeedRate ? Store.needsRateText : value(s.totalOwnFunds, item) }
+    private var collapsedIDs: Set<String> { collapsible ? Set(s.db.preferences?.collapsedDashboard ?? []) : [] }
     private func toggle(_ item: DashboardItem) {
         s.changeAppearance { p in var ids = Set(p.collapsedDashboard ?? []); if !ids.insert(item.id).inserted { ids.remove(item.id) }; p.collapsedDashboard = ids.sorted() }
     }
+    private func headerTitle(_ item: DashboardItem, _ title: String, compact: Bool) -> some View {
+        Group { if compact { Text(title).font(.subheadline.weight(.semibold)) } else { Label(title,systemImage:item.kind.icon).font(.headline) } }.frame(maxWidth:.infinity,alignment:.leading)
+    }
     private func header(_ item: DashboardItem, _ title: String, compact: Bool = false) -> some View {
         HStack {
-            Button { toggle(item) } label: { Group { if compact { Text(title).font(.subheadline.weight(.semibold)) } else { Label(title,systemImage:item.kind.icon).font(.headline) } }.frame(maxWidth:.infinity,alignment:.leading) }.buttonStyle(.plain).accessibilityLabel("Згорнути " + item.kind.title)
+            if collapsible { Button { toggle(item) } label: { headerTitle(item, title, compact: compact) }.buttonStyle(.plain).accessibilityLabel("Згорнути " + item.kind.title) }
+            else { headerTitle(item, title, compact: compact).accessibilityAddTraits(.isHeader) }
             Button {
                 // Hidden by something else: this block alone cannot show its amounts again.
                 if aggregateMasked && item.hideAmounts != true { privacy = true }
@@ -377,7 +385,7 @@ struct FinamiConceptDashboard: View {
     }
     @ViewBuilder private func block(_ item: DashboardItem, compact: Bool = false) -> some View {
         Group {
-            if (s.db.preferences?.collapsedDashboard ?? []).contains(item.id) {
+            if collapsedIDs.contains(item.id) {
                 Button { toggle(item) } label: { Label(item.kind.title, systemImage: item.kind.icon).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).modifier(FinamiConceptPanel(design: design)) }.buttonStyle(.plain)
             }
             else if item.kind == .ownFunds { capital(item) }
@@ -393,7 +401,7 @@ struct FinamiConceptDashboard: View {
         var result: [[DashboardItem]] = []
         for item in items {
             let modular = (design == .bentoFocus || (design.isOriginalNext && pro)) && !typeSize.isAccessibilitySize && [.cashflow,.statistics,.budget,.savings,.fees,.accounts,.subscriptions].contains(item.kind)
-            if modular, let last = result.last, last.count == 1, !(s.db.preferences?.collapsedDashboard ?? []).contains(item.id), !(s.db.preferences?.collapsedDashboard ?? []).contains(last[0].id), ([.cashflow,.statistics,.budget,.savings,.fees].contains(last[0].kind) && [.cashflow,.statistics,.budget,.savings,.fees].contains(item.kind) || Set([last[0].kind,item.kind]) == Set([DashboardKind.accounts,.subscriptions])) { result[result.count-1].append(item) }
+            if modular, let last = result.last, last.count == 1, !collapsedIDs.contains(item.id), !collapsedIDs.contains(last[0].id), ([.cashflow,.statistics,.budget,.savings,.fees].contains(last[0].kind) && [.cashflow,.statistics,.budget,.savings,.fees].contains(item.kind) || Set([last[0].kind,item.kind]) == Set([DashboardKind.accounts,.subscriptions])) { result[result.count-1].append(item) }
             else { result.append([item]) }
         }
         return result

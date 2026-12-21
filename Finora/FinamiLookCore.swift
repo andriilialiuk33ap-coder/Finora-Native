@@ -156,9 +156,25 @@ struct FinamiLookAttention: Equatable {
     }
     var operations: Int { incoming + uncategorized + review }
     var isEmpty: Bool { operations == 0 && overdue == 0 }
+    /// The small block: operations open the inbox, missed payments the calendar, so each counted item can be reached
+    /// (2026-12-21, found by ChatGPT: «Переглянути все» counted missed payments but opened only the inbox).
+    enum Row: Equatable { case operations, overdue }
+    var compactRows: [Row] { (operations > 0 ? [.operations] : []) + (overdue > 0 ? [.overdue] : []) }
     var caption: String {
         if operations > 0 { return "\(operations) " + finamiUkrainianCount(operations, "операція", "операції", "операцій") }
         return overdue > 0 ? "\(overdue) " + finamiUkrainianCount(overdue, "платіж", "платежі", "платежів") : "усе розібрано"
+    }
+}
+
+/// The theme a style is shown in, as the app applies it (`IzanamiShell`): the person's choice first, the style's own only for
+/// «як у стилі». nil follows the system. The preview and swatches of «Дизайн» use the same rule, so a night style in the light
+/// theme looks in the preview as it will after choosing it (2026-12-21, found by ChatGPT).
+func finamiAppliedDark(mode: String?, styleDark: Bool?) -> Bool? {
+    switch mode {
+    case "dark": return true
+    case "light": return false
+    case "preset": return styleDark
+    default: return nil
     }
 }
 

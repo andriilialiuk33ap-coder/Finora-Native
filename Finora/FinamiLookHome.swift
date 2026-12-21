@@ -114,7 +114,7 @@ struct FinamiLookHome: View {
     /// A block without a new drawing: the shared view of the older homes in the colours of this look.
     @ViewBuilder private func older(_ block: FinamiLookBlock, compact: Bool, stored: [DashboardItem]) -> some View {
         if let item = stored.first(where: { $0.kind.rawValue == block.rawValue }) {
-            FinamiConceptDashboard(design: design, pro: false, date: today, items: [sized(item, compact: compact)])
+            FinamiConceptDashboard(design: design, pro: false, date: today, items: [sized(item, compact: compact)], collapsible: false)
         }
     }
     private func sized(_ item: DashboardItem, compact: Bool) -> DashboardItem {
@@ -165,13 +165,22 @@ struct FinamiLookHome: View {
                 FinamiLookHeading(title: "Потребує уваги", value: state.caption)
                 if state.isEmpty { if !compact { FinamiLookEmpty(text: "Нових операцій і прострочених платежів немає.") } }
                 else if compact {
-                    attentionRow("Переглянути все", state.operations + state.overdue, "exclamationmark", .blue, "all") { inbox }
+                    VStack(spacing: 6) {
+                        ForEach(state.compactRows, id: \.self) { row in
+                            switch row {
+                            case .operations:
+                                attentionRow(state.overdue > 0 ? "Операції" : "Переглянути все", state.operations, "exclamationmark", .blue, "all") { inbox }
+                            case .overdue:
+                                attentionRow(state.overdue == 1 ? "Прострочений платіж" : "Прострочені платежі", state.overdue, "clock", .red, "overdue") { FinamiLookCalendar() }
+                            }
+                        }
+                    }
                 } else {
                     VStack(spacing: 6) {
                         if state.incoming > 0 { attentionRow("Нові операції", state.incoming, "tray.and.arrow.down", .blue, "incoming") { inbox } }
                         if state.uncategorized > 0 {
                             attentionRow("Без категорії", state.uncategorized, "tag", .orange, "uncategorized") {
-                                FinamiReportReviewList(ids: s.attentionOperationIDs.filter { !review.contains($0) }, account: nil, maskAmounts: s.privateAmounts)
+                                FinamiReportReviewList(ids: s.attentionOperationIDs.filter { !review.contains($0) }, account: nil, maskAmounts: s.privateAmounts, uncategorized: true)
                             }
                         }
                         if state.review > 0 {

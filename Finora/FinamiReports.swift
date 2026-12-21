@@ -906,6 +906,8 @@ struct FinamiReportReviewList: View {
     let maskAmounts: Bool
     var includeInbox = false
     var inboxOnly = false
+    /// The chosen records include captured purchases that only lack a category.
+    var uncategorized = false
     private enum ReviewSheet: Identifiable {
         case operation(Operation), incoming(CapturedPayment)
         var id: String {
@@ -949,8 +951,7 @@ struct FinamiReportReviewList: View {
     }
     // Inbox and saved operations that still need an answer form one list, as the counter on the home screen promises.
     private var entries: [Operation] {
-        let selected = Set(ids)
-        return s.db.operations.filter { (showsInbox || selected.contains($0.id)) && (showsInbox ? $0.needsCaptureAttention : $0.requiresReview) && (account == nil || $0.account == account) }.sorted { $0.date > $1.date }
+        finamiReviewEntries(s.db.operations, ids: Set(ids), inbox: showsInbox, uncategorized: uncategorized, account: account)
     }
     private func reason(_ o: Operation) -> String {
         if o.kind.needsReview { return "Вибери тип операції" }
