@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(os)
+import os
+#else
+import Synchronization
+#endif
 
 /// 2026-12-15, owner: the inbox shows the event that arrived last at the top. Events queued before this build have no
 /// arrival time; they use the time of their queue file, or their payment date. Ties keep one fixed order. Only the
@@ -137,30 +142,40 @@ private enum CapturePattern {
     static let shortMask = #"(?<![\p{L}\d])(?:\d\*\d{2}(?!\d)|[*•●]+\s?\d{4}(?!\d))"#
     static let time = #"(?<![\d:])(?:[01]?\d|2[0-3]):[0-5]\d(?!\d)"#
 }
-private final class CaptureRegexCache: @unchecked Sendable {
+@available(macOS 13, *)
+private final class CaptureRegexCache: Sendable {
     static let shared = CaptureRegexCache()
-    private let lock = NSLock()
-    private var compiled: [String: NSRegularExpression] = [:]
+    #if canImport(os)
+    private let compiled = OSAllocatedUnfairLock(initialState: [String: NSRegularExpression]())
+    #else
+    private let compiled = Mutex([String: NSRegularExpression]())
+    #endif
+
     // Only pattern literals reach the cache, never message text, so it stays small and holds nothing private.
     func regex(_ pattern: String) -> NSRegularExpression? {
-        lock.lock()
-        defer { lock.unlock() }
-        if let ready = compiled[pattern] { return ready }
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
-        compiled[pattern] = regex
-        return regex
+        compiled.withLock { expressions in
+            if let ready = expressions[pattern] { return ready }
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+            expressions[pattern] = regex
+            return regex
+        }
     }
 }
+private func captureRegex(_ pattern: String) -> NSRegularExpression? {
+    // Command-line tests can target older macOS versions than the app's supported platforms.
+    if #available(macOS 13, *) { return CaptureRegexCache.shared.regex(pattern) }
+    return try? NSRegularExpression(pattern: pattern)
+}
 private func captureHas(_ pattern: String, in text: String) -> Bool {
-    CaptureRegexCache.shared.regex(pattern)?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+    captureRegex(pattern)?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
 }
 // The separator keeps the remaining parts apart, so they cannot merge into a new amount or merchant.
 private func captureStrip(_ pattern: String, from text: String) -> String {
-    guard let regex = CaptureRegexCache.shared.regex(pattern) else { return text }
+    guard let regex = captureRegex(pattern) else { return text }
     return regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: " | ")
 }
 private func captureMatches(_ pattern: String, in text: String) -> [NSTextCheckingResult] {
-    CaptureRegexCache.shared.regex(pattern)?.matches(in: text, range: NSRange(text.startIndex..., in: text)) ?? []
+    captureRegex(pattern)?.matches(in: text, range: NSRange(text.startIndex..., in: text)) ?? []
 }
 private func captureGroup(_ match: NSTextCheckingResult, _ index: Int, in text: String) -> String {
     Range(match.range(at: index), in: text).map { String(text[$0]) } ?? ""
