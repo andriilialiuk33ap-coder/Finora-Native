@@ -496,6 +496,7 @@ final class FinamiUITests: XCTestCase {
         typeInto(amount, "12000")
         _ = numberPadDone("income")
         name.tap()
+        awaitCreditFieldFocus(name, true, "the name takes the keyboard, so it is not simply closed")
         let deadline = ProcessInfo.processInfo.systemUptime + 10
         while done.exists && ProcessInfo.processInfo.systemUptime < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.3)) }
         XCTAssertFalse(done.exists, "«Готово» goes away with the number pad")
