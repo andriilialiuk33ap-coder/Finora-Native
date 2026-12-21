@@ -20,10 +20,6 @@ CLASS = 'FinamiUITests'
 # Tests whose cost is in helpers or in the system (OCR, relaunches, screenshots), not in their own lines.
 EXTRA = {
     # Weight the repeated app launches, not just the few lines calling a shared helper.
-    'testApprovedDesignMatrixScreenshots': 96,
-    'testApprovedDesignMatrixProScreenshots': 96,
-    'testApprovedDesignMatrixOriginalScreenshots': 112,
-    'testApprovedDesignMatrixOriginalProScreenshots': 112,
     'testB131StudioHomes': 90,
     'testB131GlassAndInk': 75,
     'testB131OrbitAndPulse': 90,

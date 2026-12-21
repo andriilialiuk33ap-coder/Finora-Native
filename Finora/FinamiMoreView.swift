@@ -17,7 +17,10 @@ struct More: View {
     switch kind { case .installment: return .blue; case .owe: return .orange; case .owed: return .green; case .recurring: return .purple; case .goal: return .teal }
   }
   var body: some View {
-    if FinamiDesign(rawValue: s.db.preferences?.design ?? "")?.isStudio == true {
+    let design = FinamiDesign(rawValue: s.db.preferences?.design ?? "")
+    if design?.isLook == true {
+      FinamiLookMenu()
+    } else if design?.isStudio == true {
       FinamiStudioMenu()
     } else { legacy }
   }

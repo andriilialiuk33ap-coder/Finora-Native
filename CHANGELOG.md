@@ -1,3 +1,24 @@
+# The new look, Claude's part: «Акцент» and «Нічний» · 2026-12-21
+
+Branch `finami-design-fixes`, from `finami-csv-report-fixes` (`3466132`). The owner asked Claude to code its own approved mock-ups (Головна, «Ще» and its windows, Календар, Звіти, «Дизайн») while ChatGPT codes Операції, the new operation, Premium and Hybrid; the two parts are merged later. Nothing here changes the ledger, storage, money rules or the eight Studio styles.
+
+- **Choosing it.** `FinamiDesignPolicy.looks` names four skins of one structure: Finami Accent, Finami Premium, Finami Hybrid, Finami Night. Only `readyLooks` (Accent, Night) can be chosen; a stored Premium or Hybrid opens Accent until its colours exist. Colours live in `FinamiStudioTokens` (the widget uses them too) and `FinamiLook` (`FinamiLookParts.swift`). The eight Studio styles stay as they are and stay the way back until the merge.
+- **Routing.** Only where a look is chosen: `FinamiSignatureHome` → `FinamiLookHome`, `More` → `FinamiLookMenu`, `Reports` → `FinamiLookReports` (the old page is `classic`, unchanged), the dock gets the look's surface. «Новий дизайн» at the top of «Вигляд» opens `FinamiLookGallery`.
+- **Saved home blocks.** `AppearancePreferences` reads `homeBlocks` and the new `look*` fields through `FinamiStoredBlock`: an unknown or misspelled block name is skipped instead of making the whole base unreadable. New optional fields only, at the end.
+- **Pages.** Головна with its editor (28 blocks, order, sizes); «Ще» with search, «Мої», groups, pinning and hiding; Підписки, Розстрочки, Борги, Цілі, Бюджети, Рахунки and the payment calendar as windows over the existing editors and commands (`saveSubscription`, `saveAccount` with the edit guard, `FinamiPaymentCheckout`, `restoreInstallment`, `purgeInstallment`); Звіти with the same stored period, account and comparison setting as the old page; «Дизайн» with a live preview of the person's own home. Amounts follow the same masking (`privateAmounts`, `paymentMasked`, `accountMasked`, `aggregatesMasked`); counts stay visible.
+- **`FinamiPaymentCheckout`.** New `early` (default false): «Достроково» prefills the remaining installment sum, never when the payment is hidden. Every other caller is unchanged.
+- **Tests removed (owner's decision).** Five UI tests of the old design screens; the four of today's eight styles stay until the merge. `ci-ui-shards.py`: 66 tests in 4 parts.
+- **Fixes after ChatGPT's review (2026-12-21).** Each finding was checked against the source first.
+  - *Budget limits while amounts are hidden.* «Бюджети й ліміти» opened the field with the hidden limit in it, and an empty field removed the limit. Now the field opens empty while amounts are hidden; left empty it keeps the limit, and «0» removes it (`finamiLimitInput`). The classic `Budgets` page from the base is unchanged.
+  - *«Що оплатити» and the block's eye.* The list, the payment details and the checkout opened from a hidden block now hide the same sums (`\.finamiMask`).
+  - *An incomplete schedule.* The «Що оплатити» window says the schedule could not be calculated instead of «До кінця місяця платежів немає».
+  - *Choosing a skin.* The gallery no longer applies the style blueprint: `AppearancePreferences.chooseLook` changes the skin only, so font, accent, layout, the simple home, theme, hidden amounts and charts stay.
+  - *Refunds in the day chart.* A day with more refunds than spending goes below a zero line instead of showing nothing (`finamiSignedBars`). Totals and the ledger are unchanged.
+  - *«Найбільше змінилось».* Categories are compared over the same days as the totals: `FinamiReportInsights.currentCategories`, so a later date of this month does not count yet when «ті самі дні» is on.
+  - *Home block sizes.* The size of a block of a newer version is kept when the home is saved again.
+  - The classic `Reports` page has the same chart and category issues; they are left to its owner (ChatGPT), with these helpers available.
+- **Checks.** New `Tests/check-look.sh` (77), `Tests/check-home-blocks-compat.sh` (12) and `Tests/check-report-compare.sh` (6), all in `run-regression.sh`; `check-build132` expects the ready looks among the selectable styles. Run on Windows: check-look 77, check-report-compare 6, check-home-blocks-compat 12, build131 53, build132 172, home-redesign 47, studio-hidden-blocks 21, architecture-guards 4, report-chart 12, export-report 20, check-61 24, check-62 36, build126 2, `ci-ui-shards.py --check`, `ci-source-manifest.py`. A type check of the whole app against Windows stand-ins gives the same 162 known stand-in errors as before the change and no new one. Not run: Xcode, the simulator, UI tests, screenshots, an iPhone.
+
 # CSV amounts open in a Ukrainian Excel, and the spending strip shows long periods · 2026-12-20
 
 Branch `finami-csv-report-fixes`, from `finami-keyboard-close` (`4db0098`). Found by Claude in the full check of 2026-12-20, both fixes approved by the owner.

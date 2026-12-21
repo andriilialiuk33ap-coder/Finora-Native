@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# The rules of the new look: stored home blocks, figures, «Ще», reports and the colours of the ready skins.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+{ echo 'import Foundation'; sed -n '/^struct AppearancePreferences:/,/^struct IzanamiTheme:/p' Finora/IzanamiFeatures.swift | sed '$d'; } > "$tmp/Preferences.swift"
+cat > "$tmp/main.swift" <<'SWIFT'
+import Foundation
+func check(_ value: @autoclosure () -> Bool, _ label: String) { precondition(value(), label); print("PASS: " + label) }
+var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "UTC")!
+func day(_ y: Int, _ m: Int, _ d: Int) -> Date { calendar.date(from: DateComponents(year: y, month: m, day: d, hour: 12))! }
+
+// Home blocks
+var home = FinamiLookHomeLayout(stored: nil, compact: nil)
+check(home.shown == [.balance, .attention, .reminders, .subscriptions, .toPay, .withDebts, .cashflow], "the approved order of a fresh home")
+check(home.compact == [.withDebts] && home.hiddenCount == 20, "one compact block and twenty hidden ones, as in the mock-up")
+let grouped = FinamiLookBlockGroup.all.flatMap(\.blocks)
+check(grouped.count == FinamiLookBlock.allCases.count && Set(grouped).count == grouped.count, "every block is offered in exactly one group")
+home.hide(.reminders); check(!home.shown.contains(.reminders) && home.hiddenGroups.first?.blocks == [.reminders], "a hidden main block can be added again")
+home.show(.reminders); check(home.shown == FinamiLookBlock.main, "a main block returns to its place")
+home.show(.recent); home.show(.recent); check(home.shown.last == .recent && home.shown.count == 8, "another block goes to the end, once")
+home.move(from: IndexSet(integer: 7), to: 0); check(home.shown.first == .recent && home.shown.count == 8, "moved to the top")
+home.move(from: IndexSet(integer: 0), to: 3); check(Array(home.shown.prefix(3)) == [.balance, .attention, .recent], "moved down like a list does")
+let before = home; home.move(from: IndexSet(integer: 40), to: 0); home.move(from: IndexSet(integer: 0), to: 99); check(home == before, "a move outside the list changes nothing")
+home.step(.balance, by: -1); check(home == before, "the first block cannot go higher")
+home.step(.recent, by: -1); check(home.shown[1] == .recent, "one step for VoiceOver")
+home.setCompact(.balance, true); home.setCompact(.withDebts, false); check(home.storedCompact == ["balance"], "sizes")
+let again = FinamiLookHomeLayout(stored: home.storedBlocks, compact: home.storedCompact); check(again == home, "the home survives saving")
+let old = FinamiLookHomeLayout(stored: ["recurring", "obligations", "review", "attention", "fromTheFuture", "balance", "balance"], compact: ["fromTheFuture"])
+check(old.shown == [.obligations, .attention, .balance], "repeated old blocks open as the ones that replaced them, without repeats")
+check(old.storedBlocks == ["obligations", "attention", "balance", "fromTheFuture"], "a block of a newer version is kept")
+check(FinamiLookHomeLayout(stored: [], compact: nil).shown.isEmpty, "a home where everything is hidden stays empty")
+var newer = FinamiLookHomeLayout(stored: ["balance", "fromTheFuture"], compact: ["fromTheFuture", "balance", "fromTheFuture"])
+newer.setCompact(.withDebts, true)
+check(newer.storedCompact == ["balance", "withDebts", "fromTheFuture"], "the size of a block of a newer version survives saving again")
+check(FinamiLookHomeLayout(stored: nil, compact: ["fromTheFuture"]).storedCompact == ["fromTheFuture"], "also on a home that keeps the usual order")
+home.reset(); check(home == FinamiLookHomeLayout(stored: nil, compact: nil), "reset")
+
+// Attention
+let attention = FinamiLookAttention(attention: ["a", "b", "c"], review: ["b", "b"], pending: 2, overdue: 1)
+check(attention.incoming == 2 && attention.uncategorized == 2 && attention.review == 1 && attention.overdue == 1 && attention.operations == 5, "every operation is counted once")
+check(attention.caption == "5 операцій" && !attention.isEmpty, "caption")
+check(FinamiLookAttention(attention: [], review: [], pending: 0, overdue: 2).caption == "2 платежі", "only missed payments")
+check(FinamiLookAttention(attention: [], review: [], pending: -4, overdue: -1).isEmpty, "nothing to do")
+check([1, 2, 5, 11, 12, 21, 22, 111, 0].map { finamiUkrainianCount($0, "a", "b", "c") } == ["a", "b", "c", "c", "c", "a", "b", "c", "c"], "Ukrainian plural forms")
+
+// Month scale
+check(finamiScaleFraction(day: 1, days: 31) == 0 && finamiScaleFraction(day: 31, days: 31) == 1 && finamiScaleFraction(day: 16, days: 31) == 0.5, "the ends and the middle of the scale")
+check(finamiScaleFraction(day: 40, days: 30) == 1 && finamiScaleFraction(day: -3, days: 30) == 0 && finamiScaleFraction(day: 1, days: 0) == 0, "days outside the month")
+check(finamiScaleMarks(days: [20, 3, 21, 28]) == [.init(day: 3, items: [1]), .init(day: 20, items: [0, 2]), .init(day: 28, items: [3])], "near days share a mark")
+check(finamiScaleMarks(days: []).isEmpty, "no subscriptions, no marks")
+
+// Sums
+let debts = finamiWithDebts(own: 1_245_000, owed: [200_000], owe: [50_000])!
+check(debts.total == 1_395_000 && debts.owed == 200_000 && debts.owe == 50_000, "together with debts")
+check(finamiWithDebts(own: .max, owed: [1], owe: []) == nil && finamiWithDebts(own: 0, owed: [.max, 1], owe: []) == nil, "an overflow is not shown as a number")
+check(finamiShare(5, of: 0) == 0 && finamiShare(-5, of: 10) == 0 && finamiShare(20, of: 10) == 1 && finamiShare(5, of: 10) == 0.5, "bars stay between 0 and 1")
+check(finamiPercent(220_000, of: 200_000) == 110 && finamiPercent(1, of: 0) == nil, "an overrun keeps its percentage")
+
+// Windows
+check(calendar.component(.month, from: finamiLastPaymentDate(next: day(2026, 12, 24), remaining: 735_000, monthly: 245_000, schedule: nil, calendar: calendar)!) == 2, "three payments from December end in February")
+check(finamiLastPaymentDate(next: day(2026, 12, 24), remaining: 245_000, monthly: 245_000, schedule: nil, calendar: calendar) == day(2026, 12, 24), "the last payment is the next one")
+check(finamiLastPaymentDate(next: day(2026, 12, 24), remaining: 1, monthly: 0, schedule: nil, calendar: calendar) == nil, "no monthly sum, no date")
+check(finamiLastPaymentDate(next: day(2026, 12, 24), remaining: 1, monthly: 0, schedule: [day(2027, 1, 2), day(2027, 5, 2)], calendar: calendar) == day(2027, 5, 2), "the bank's schedule comes first")
+check(finamiGoalMonthly(remaining: 100_001, until: day(2027, 2, 10), now: day(2026, 12, 20), calendar: calendar) == 50_001, "a goal is rounded up")
+check(finamiGoalMonthly(remaining: 100, until: day(2026, 12, 28), now: day(2026, 12, 20), calendar: calendar) == 100, "a goal of this month needs all of it")
+check(finamiGoalMonthly(remaining: 100, until: day(2026, 12, 1), now: day(2026, 12, 20), calendar: calendar) == nil && finamiGoalMonthly(remaining: 0, until: day(2027, 1, 1), now: day(2026, 12, 20), calendar: calendar) == nil, "a past or finished goal has no monthly sum")
+check(finamiMonthlyPrice(120_000, perYear: 1) == 10_000 && finamiMonthlyPrice(1_000, perYear: 52) == 4_333 && finamiMonthlyPrice(.max, perYear: 52) == nil, "monthly price")
+
+// «Ще»
+let inMenu = FinamiLookPlaceGroup.menu.flatMap(\.places) + FinamiLookPlaceGroup.settings.flatMap(\.places)
+check(Set(inMenu) == Set(FinamiLookPlace.allCases) && inMenu.count == FinamiLookPlace.allCases.count, "every destination has exactly one place")
+var menu = FinamiLookMenuLayout(pins: nil, hidden: nil, toggled: nil)
+check(menu.pins == [.inbox, .calendar, .statements, .debts], "usual pins")
+menu.togglePin(.debts); menu.togglePin(.goals); menu.movePin(.goals, by: -1); check(menu.pins == [.inbox, .calendar, .goals, .statements], "pins")
+for place in FinamiLookPlace.allCases { if !menu.pins.contains(place) { menu.togglePin(place) } }
+check(menu.pins.count == FinamiLookMenuLayout.mostPins && !menu.canPin, "no more than eight pins")
+let payments = FinamiLookPlaceGroup.menu[0], data = FinamiLookPlaceGroup.menu[3]
+check(menu.isOpen(payments) && !menu.isOpen(data), "usual groups"); menu.toggle(data); menu.toggle(payments); check(!menu.isOpen(payments) && menu.isOpen(data), "opened and closed")
+menu.toggleHidden(.reminders); check(!menu.visible(payments).contains(.reminders) && finamiLookSearch("нагад") == [.reminders], "a hidden place is still found")
+check(FinamiLookMenuLayout(pins: menu.storedPins, hidden: menu.storedHidden, toggled: menu.storedToggled) == menu, "«Ще» survives saving")
+check(FinamiLookMenuLayout(pins: ["later", "goals", "goals"], hidden: ["later"], toggled: nil).pins == [.goals], "unknown and repeated names are left out")
+check(finamiLookSearch("  ").isEmpty && finamiLookSearch("зобов'язання") == [.commitments] && finamiLookSearch("тема") == [.design], "search")
+
+// Reports
+check(finamiSpendingSentence(current: 88, previous: 100, period: "1–17 листопада") == "Витрати на 12% менші, ніж за 1–17 листопада.", "less")
+check(finamiSpendingSentence(current: 150, previous: 100, period: "листопад") == "Витрати на 50% більші, ніж за листопад.", "more")
+check(finamiSpendingSentence(current: 100, previous: 100, period: "листопад") == "Витрати майже такі самі, як за листопад.", "the same")
+check(finamiSpendingSentence(current: 100, previous: 0, period: "листопад") == nil, "nothing to compare with")
+let shifts = finamiCategoryShifts(current: ["Кафе": 300, "Таксі": 100, "Дім": 50], previous: ["Кафе": 100, "Таксі": 100, "Одяг": 500])
+check(shifts.map(\.category) == ["Одяг", "Кафе", "Дім"] && shifts[0].percent == -100 && shifts[1].percent == 200 && shifts[2].percent == nil, "what changed most")
+
+let instrumental = (1...12).map { finamiLookMonthInstrumental(day(2026, $0, 15), calendar: calendar) }
+check(instrumental.first == "січнем" && instrumental[10] == "листопадом" && instrumental.last == "груднем" && Set(instrumental).count == 12, "«з листопадом»: every month in its own form")
+
+// Limits
+let parse: (String) -> Int64? = { Int64($0).map { $0 * 100 } }
+check(finamiLimitInput("", masked: true, parse: parse) == .keep && finamiLimitInput("  ", masked: true, parse: parse) == .keep, "hidden amounts: an empty field keeps the limit")
+check(finamiLimitInput("", masked: false, parse: parse) == .set(0), "visible amounts: an empty field removes the limit, as before")
+check(finamiLimitInput("0", masked: true, parse: parse) == .set(0) && finamiLimitInput(" 250 ", masked: true, parse: parse) == .set(25_000), "a typed sum is saved either way")
+check(finamiLimitInput("abc", masked: false, parse: parse) == .invalid && finamiLimitInput("-5", masked: true, parse: parse) == .invalid, "not a sum")
+
+// Bars around zero
+let refund = finamiSignedBars([100, -30])!
+check(abs(refund.above - 100.0 / 130) < 1e-9 && abs(refund.heights[1] + 30.0 / 130) < 1e-9 && refund.hasNegative, "a refund day goes below the line")
+let onlyRefunds = finamiSignedBars([0, -30])!
+check(onlyRefunds.above == 0 && onlyRefunds.heights == [0, -1], "only refunds: everything below the line")
+check(finamiSignedBars([0, 0]) == nil && finamiSignedBars([]) == nil, "nothing to draw")
+check(finamiSignedBars([10, 40])!.heights == [0.25, 1] && !finamiSignedBars([10, 40])!.hasNegative, "spending only")
+let extreme = finamiSignedBars([Int64.max, Int64.min])!
+check(extreme.above > 0.49 && extreme.above < 0.51, "the widest range does not overflow")
+
+// Choosing a skin keeps the person's settings
+var chosen = AppearancePreferences()
+chosen.selectStudioLayout("Finami Accent")
+chosen.font = "rounded"; chosen.designAccent = "rose"; chosen.designLayout = "grid"; chosen.modernAccountGrid = true
+chosen.simpleHome = true; chosen.mode = "dark"; chosen.hideAmounts = true; chosen.noCharts = true
+chosen.setDesignStyle("minimal", for: "editor")
+check(chosen.chooseLook("Finami Night") && chosen.design == "Finami Night", "the skin changes")
+check(chosen.font == "rounded" && chosen.designAccent == "rose" && chosen.designLayout == "grid" && chosen.modernAccountGrid == true, "font, accent and layout stay")
+check(chosen.simpleHome == true && chosen.mode == "dark" && chosen.hideAmounts == true && chosen.noCharts == true, "simple home, theme, hidden amounts and charts stay")
+check(chosen.designStyle(for: "editor") == "minimal", "a chosen screen layout stays")
+check(!chosen.chooseLook("Finami Night") && !chosen.chooseLook("Finami Premium") && !chosen.chooseLook("Ivory Ledger"), "the same skin, one without colours or an older style is not a skin choice")
+
+// Skins
+check(FinamiDesignPolicy.readyLooks.allSatisfy { FinamiDesignPolicy.looks.contains($0) && FinamiDesignPolicy.currentDesign($0) == $0 }, "ready skins can be chosen")
+for name in FinamiDesignPolicy.looks where !FinamiDesignPolicy.readyLooks.contains(name) { check(FinamiDesignPolicy.currentDesign(name) == "Finami Accent", "a skin without colours opens the main one: " + name) }
+for name in FinamiDesignPolicy.readyLooks { for dark in [false, true] {
+    let t = FinamiStudioTokens.resolve(name, dark: dark)!
+    let pairs = [(t.ink, t.background), (t.ink, t.surface), (t.muted, t.background), (t.muted, t.surface), (t.accent, t.surface), (t.accent, t.background), (t.onAccent, t.accent), (t.onSoft, t.soft)]
+    check(pairs.allSatisfy { FinamiStudioTokens.contrast($0.0, $0.1) >= 4.5 }, "text contrast " + name + (dark ? " dark" : " light"))
+} }
+SWIFT
+swiftc -warnings-as-errors WidgetShared/FinamiStudioTokens.swift Finora/FinamiDesignPolicy.swift Finora/FinamiLookCore.swift "$tmp/Preferences.swift" "$tmp/main.swift" -o "$tmp/test" 2>"$tmp/errors" || { cat "$tmp/errors" >&2; exit 1; }
+"$tmp/test"

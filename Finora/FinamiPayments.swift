@@ -191,7 +191,10 @@ struct FinamiPaymentCheckout: View {
     @EnvironmentObject private var s: Store
     @Environment(\.dismiss) private var dismiss
     let payment: FinamiPayment
+    /// Opened as an early repayment: the whole remainder is already in the field (never when amounts are hidden).
+    var early = false
     let onComplete: () -> Void
+    @State private var prepared = false
     @State private var accountID = ""
     @State private var selectedMode = ""
     // Exactly as it was chosen. If it changes later, it has to be chosen again.
@@ -380,7 +383,11 @@ struct FinamiPaymentCheckout: View {
             confirmSection
         }.accessibilityIdentifier("qa.payment.scroll").finamiSaving(saving).finamiPage().navigationTitle("Записати оплату").toolbar { ToolbarItem(placement:.cancellationAction){Button("Скасувати"){dismiss()}.disabled(saving)} }
         .interactiveDismissDisabled(saving)
-        .onAppear { paymentKind = payment.subscription || payment.kind == "Регулярний платіж" ? .expense : .creditRepayment }
+        .onAppear {
+            paymentKind = payment.subscription || payment.kind == "Регулярний платіж" ? .expense : .creditRepayment
+            if !prepared, early, !hidePayment, payment.kind == "Розстрочка", let remaining = payment.remaining, remaining > 0 { enteredAmount = amountText(remaining) }
+            prepared = true
+        }
         .onChange(of:accountID) { _ in chosen=nil;accepted=[] }
         .onChange(of:paidDate) { _ in chosen=nil;accepted=[] }
         .onChange(of:enteredAmount) { _ in chosen=nil;accepted=[] }

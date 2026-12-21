@@ -10,11 +10,19 @@ enum FinamiDesignPolicy {
     static let navigationAccessibleHeight: CGFloat = 82
     static let paymentGlyphCorner: CGFloat = 12
     // B132: the only selectable designs. The raw keys of earlier releases remain decodable.
-    static let activeDesigns = ["Ivory Ledger", "Nordic Slate", "Metro Glass", "Ink Balance", "Studio Orbit", "Studio Pulse", "Studio Atlas", "Studio Prism"]
+    static let studioDesigns = ["Ivory Ledger", "Nordic Slate", "Metro Glass", "Ink Balance", "Studio Orbit", "Studio Pulse", "Studio Atlas", "Studio Prism"]
+    /// The skins of the new look (decision 20, 2026-12-17). Until both assistants' parts are merged the eight designs above
+    /// stay selectable as «Попередні вигляди», so the owner can always return.
+    static let looks = ["Finami Accent", "Finami Premium", "Finami Hybrid", "Finami Night"]
+    /// The skins whose colours are in FinamiStudioTokens. «Premium» and «Hybrid» join here when ChatGPT adds theirs.
+    static let readyLooks = ["Finami Accent", "Finami Night"]
+    static let activeDesigns = studioDesigns + readyLooks
     static func currentDesign(_ name: String?) -> String {
         guard let name else { return "Ivory Ledger" }
         if activeDesigns.contains(name) { return name }
         switch name {
+        // A skin whose colours this version does not have yet opens as the main skin of the new look.
+        case "Finami Premium", "Finami Hybrid": return "Finami Accent"
         case "Dark Classic", "Original Graphite Pro", "Original Obsidian Black", "Black Titanium", "Titanium Mono", "Obsidian", "Graphite", "Graphite Glass": return "Ink Balance"
         case "Wallet Stack", "Digital Bank", "Original Sapphire Blue", "Bank Classic", "Midnight Blue", "Ocean", "Aurora Surface": return "Studio Orbit"
         case "Bento Focus", "Bento Analytics", "Emerald Analytics", "Mosaic", "Levels", "Heat Map": return "Studio Atlas"
@@ -39,7 +47,7 @@ enum FinamiDesignPolicy {
 
     static func paradigm(for designName: String?) -> DesignParadigm {
         switch currentDesign(designName) {
-        case "Studio Orbit", "Studio Pulse", "Studio Atlas", "Studio Prism":
+        case "Studio Orbit", "Studio Pulse", "Studio Atlas", "Studio Prism", "Finami Night":
             return .studioProTelemetry
         default:
             return .clarityBento
@@ -62,6 +70,8 @@ enum FinamiDesignPolicy {
         case "Studio Orbit": return .init(panelPadding: 16, rowSpacing: 9, metricSerif: false, rail: false, menuColumns: 2)
         case "Studio Pulse": return .init(panelPadding: 17, rowSpacing: 12, metricSerif: false, rail: false, menuColumns: 2)
         case "Studio Atlas": return .init(panelPadding: 12, rowSpacing: 8, metricSerif: false, rail: true, menuColumns: 3)
+        case "Finami Accent": return .init(panelPadding: 14, rowSpacing: 11, metricSerif: false, rail: false, menuColumns: 1)
+        case "Finami Night": return .init(panelPadding: 16, rowSpacing: 10, metricSerif: false, rail: false, menuColumns: 1)
         default: return .init(panelPadding: 15, rowSpacing: 10, metricSerif: false, rail: true, menuColumns: 2)
         }
     }
@@ -88,7 +98,8 @@ enum FinamiDesignPolicy {
         case "Original Soft Glass": return ("list", "premium", false, "Glass", true)
         case "Original Sapphire Blue": return ("list", "analytics", false, "Gradient", true)
         case "Original Obsidian Black": return ("list", "compact", true, "Minimal", true)
-        case "Ivory Ledger", "Nordic Slate", "Metro Glass", "Ink Balance", "Studio Orbit", "Studio Pulse", "Studio Atlas", "Studio Prism":
+        case "Ivory Ledger", "Nordic Slate", "Metro Glass", "Ink Balance", "Studio Orbit", "Studio Pulse", "Studio Atlas", "Studio Prism",
+             "Finami Accent", "Finami Premium", "Finami Hybrid", "Finami Night":
             return ("list", "premium", true, "За дизайном", true)
         case "Grid Precision", "Ledger Compact", "Titanium Mono", "Studio Crisp", "Crimson Pulse", "Aurora Surface", "Bento Analytics", "Bank Classic":
             return ("list", "premium", true, "За дизайном", true)
@@ -164,16 +175,16 @@ extension AppearancePreferences {
         let layouts: [String: String] = ["Nordic Slate": "grid", "Metro Glass": "cards", "Studio Atlas": "grid"]
         designLayout = layouts[name] ?? "list"; modernAccountGrid = designLayout == "grid"
         let journal: [String: String] = ["Ivory Ledger": "compactLedger", "Nordic Slate": "dailyJournal", "Metro Glass": "merchantCards", "Ink Balance": "compactLedger", "Studio Orbit": "classicPremium", "Studio Pulse": "dailyJournal", "Studio Atlas": "merchantCards", "Studio Prism": "dailyJournal"]
-        setDesignStyle(journal[name], for: "operations")
+        setDesignStyle(journal[name] ?? "compactLedger", for: "operations")
         setDesignStyle(name == "Metro Glass" ? "auroraCard" : name == "Studio Orbit" ? "creditRing" : "bankingSplit", for: "accounts")
         setDesignStyle(name == "Studio Atlas" ? "analyticsBento" : name == "Ink Balance" ? "minimalReports" : "financePro", for: "reports")
         setDesignStyle(name == "Studio Prism" ? "agendaTimeline" : name == "Studio Pulse" ? "heatmap" : "calendarPro", for: "calendar")
         let editor: [String: String] = ["Ivory Ledger": "minimal", "Nordic Slate": "quickEntry", "Metro Glass": "bankingPro", "Ink Balance": "minimal", "Studio Orbit": "smartEntry", "Studio Pulse": "quickEntry", "Studio Atlas": "smartEntry", "Studio Prism": "bankingPro"]
         let subscription: [String: String] = ["Ivory Ledger": "compactList", "Nordic Slate": "billingCycle", "Metro Glass": "premiumCards", "Ink Balance": "compactList", "Studio Orbit": "subscriptionPro", "Studio Pulse": "billingCycle", "Studio Atlas": "subscriptionPro", "Studio Prism": "premiumCards"]
         let upcoming: [String: String] = ["Ivory Ledger": "paymentTimeline", "Nordic Slate": "paymentFocus", "Metro Glass": "bankingPro", "Ink Balance": "paymentTimeline", "Studio Orbit": "bankingPro", "Studio Pulse": "paymentFocus", "Studio Atlas": "paymentFocus", "Studio Prism": "paymentTimeline"]
-        setDesignStyle(editor[name], for: "editor")
-        setDesignStyle(subscription[name], for: "subscriptions")
-        setDesignStyle(upcoming[name], for: "upcoming")
+        setDesignStyle(editor[name] ?? "minimal", for: "editor")
+        setDesignStyle(subscription[name] ?? "compactList", for: "subscriptions")
+        setDesignStyle(upcoming[name] ?? "paymentTimeline", for: "upcoming")
         setDesignStyle("timelineProgressPro", for: "installments")
     }
     // Only appearance. Never restore privacy, filters or account visibility from a style preset.

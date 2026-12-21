@@ -199,7 +199,10 @@ struct FinamiSignatureHome: View {
     /// migration at launch), so a failed or skipped migration never leaves the home empty.
     private var shown: FinamiDesign { design.isStudio ? design : (design.replacement ?? .ivoryLedger) }
     var body: some View {
-        FinamiStudioHome(design: shown, items: items)
+        Group {
+            // The new look has its own home; the eight Studio layouts keep theirs until the merge.
+            if shown.isLook { FinamiLookHome(design: shown) } else { FinamiStudioHome(design: shown, items: items) }
+        }
         .toolbar(.hidden, for: .navigationBar)
         // Names the back button of the screens opened from here.
         .finamiPage().navigationTitle("Головна")

@@ -307,7 +307,7 @@ struct FinamiConceptNavigation: View {
             }.buttonStyle(.plain).accessibilityLabel("Додати операцію").accessibilityIdentifier("qa.concept.add")
             studioTab(3, palette); studioTab(4, palette)
         }
-        .modifier(FinamiStudioDockSurface(palette: palette, floating: design.isFinanceStudio, corner: design.corner))
+        .modifier(FinamiStudioDockSurface(palette: palette, floating: design.isFinanceStudio || design.isLook, corner: design.isLook ? 18 : design.corner, look: design.isLook))
     }
     @ViewBuilder private var dock: some View {
         if let palette = FinamiHomePalette.of(design, scheme) {
@@ -385,8 +385,17 @@ struct FinamiStudioDockSurface: ViewModifier {
     let palette: FinamiHomePalette
     let floating: Bool
     let corner: CGFloat
+    /// The new look: its own dock colour on the end colour of its page.
+    var look = false
+    @Environment(\.finamiLook) private var finamiLook
     @ViewBuilder func body(content: Content) -> some View {
-        if floating {
+        if look {
+            content.padding(.horizontal, 6).padding(.vertical, 4)
+                .background(finamiLook.dock, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay { RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(finamiLook.line).allowsHitTesting(false) }
+                .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 4)
+                .background(finamiLook.pageEnd, ignoresSafeAreaEdges: .bottom)
+        } else if floating {
             content.padding(.horizontal, 6).padding(.vertical, 4)
                 .background(palette.surface, in: RoundedRectangle(cornerRadius: min(corner + 6, 30), style: .continuous))
                 .padding(.horizontal, 12).padding(.top, 6).padding(.bottom, 4)

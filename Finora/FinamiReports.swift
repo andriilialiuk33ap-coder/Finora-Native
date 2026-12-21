@@ -112,6 +112,10 @@ struct Reports: View {
         }
     }
     var body: some View {
+        // The new look has its own Reports page with the same stored period and account.
+        if FinamiDesign(rawValue: prefs.design ?? "")?.isLook == true { FinamiLookReports() } else { classic }
+    }
+    @ViewBuilder private var classic: some View {
         let snapshot = makeSnapshot()
         ScrollView {
             LazyVStack(alignment: .leading, spacing: (s.db.preferences ?? .init()).finamiInterfaceSpacing) {

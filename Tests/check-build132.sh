@@ -6,7 +6,8 @@ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 cat > "$tmp/main.swift" <<'SWIFT'
 import Foundation
 func check(_ c: @autoclosure () -> Bool, _ name: String) { precondition(c(), name); print("PASS: " + name) }
-check(Set(FinamiDesignPolicy.activeDesigns) == Set(FinamiStudioTokens.clarity + FinamiStudioTokens.finance), "eight selectable design keys")
+check(Set(FinamiDesignPolicy.activeDesigns) == Set(FinamiStudioTokens.clarity + FinamiStudioTokens.finance + FinamiDesignPolicy.readyLooks), "selectable design keys: eight Studio and the ready new looks")
+check(FinamiDesignPolicy.readyLooks.allSatisfy(FinamiDesignPolicy.looks.contains) && FinamiDesignPolicy.looks.filter { !FinamiDesignPolicy.readyLooks.contains($0) }.allSatisfy { FinamiDesignPolicy.currentDesign($0) == "Finami Accent" }, "a look that is not ready opens Accent")
 for (old, new) in [("Dark Classic","Ink Balance"),("Bank Classic","Studio Orbit"),("Wallet Stack","Studio Orbit"),("Bento Focus","Studio Atlas"),("Horizon","Studio Prism"),("Daily Limit","Studio Pulse"),("Original Neo Classic","Ivory Ledger"),("Grid Precision","Nordic Slate"),("Aurora Glass","Metro Glass"),("unknown","Ivory Ledger")] { check(FinamiDesignPolicy.currentDesign(old) == new, "migration " + old) }
 check(FinamiDesignPolicy.currentDesign(nil) == "Ivory Ledger", "fresh installation")
 let profiles = FinamiDesignPolicy.activeDesigns.map(FinamiDesignPolicy.interfaceProfile)

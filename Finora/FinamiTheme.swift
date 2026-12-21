@@ -26,7 +26,12 @@ private struct FinamiPageModifier: ViewModifier {
     @Environment(\.finamiTheme) private var theme
     @Environment(\.colorScheme) private var scheme
     @ViewBuilder func body(content: Content) -> some View {
-        if let theme, theme.design.isStudio, let palette = FinamiHomePalette.of(theme.design, scheme) {
+        if let theme, theme.design.isLook {
+            // The new look: a gradient of its own. The bar stays clear until something scrolls under it.
+            content.scrollContentBackground(.hidden)
+                .background { FinamiLookBackdrop().ignoresSafeArea() }
+                .navigationBarTitleDisplayMode(.inline)
+        } else if let theme, theme.design.isStudio, let palette = FinamiHomePalette.of(theme.design, scheme) {
             content.scrollContentBackground(.hidden)
                 .background(palette.background.ignoresSafeArea())
                 .navigationBarTitleDisplayMode(.inline)

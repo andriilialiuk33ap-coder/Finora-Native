@@ -90,6 +90,9 @@ bash Tests/check-inbox-order.sh
 bash Tests/check-planned-privacy.sh
 bash Tests/check-studio-hidden-blocks.sh
 bash Tests/check-home-redesign.sh
+bash Tests/check-home-blocks-compat.sh
+bash Tests/check-look.sh
+bash Tests/check-report-compare.sh
 bash Tests/check-keyboard-dismiss.sh
 
 # B1: every UI test is in exactly one of the four CI parts.

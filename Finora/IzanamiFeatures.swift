@@ -93,6 +93,14 @@ struct AppearancePreferences: Codable {
     var designReportBlockStyles: [String: String]? = nil
     /// 2026-12-10: what the main figure of a Studio home shows (`FinamiHeroFigure`). nil = «Власні кошти сьогодні».
     var homeHeroFigure: String? = nil
+    // 2026-12-20: the new look keeps its own choices, so the older looks and their home stay as they were.
+    // FinamiLookCore.swift is the only place that gives these values a meaning. nil = the usual state.
+    var lookHomeBlocks: [String]? = nil
+    var lookHomeCompact: [String]? = nil
+    var lookBackground: String? = nil
+    var lookMenuPins: [String]? = nil
+    var lookMenuHidden: [String]? = nil
+    var lookMenuToggled: [String]? = nil
 }
 /// 2026-12-10 (owner's request): the main figure at the top of a Studio home can be replaced or left out.
 /// Display only: every choice reads the same ledger and follows its own block's privacy.
@@ -175,6 +183,12 @@ struct AppearanceView: View {
 
     var body: some View {
         FinamiForm {
+            Section {
+                // 2026-12-20: the new look (Акцент, Нічний; Premium and Hybrid later) has its own page.
+                NavigationLink { FinamiLookGallery() } label: {
+                    LabeledContent("Новий дизайн", value: "Акцент · Нічний")
+                }.accessibilityIdentifier("qa.design.newLook")
+            }
             Section {
                 // P3: the family cards draw their own surface, so the form row stays clear.
                 FinamiDesignGallery(chosen: $studioChosen, pro: $studioPro)
@@ -373,6 +387,27 @@ extension DashboardItem {
             guard places.contains(item.id), let id = next.next(), let moved = byID[id] else { return item }
             return moved
         }
+    }
+}
+/// 2026-12-20: home blocks are a display setting, so a block this version does not know never blocks the financial data.
+/// A newer version, or a branch with its own blocks, can write a kind or a size that is unknown here. An unknown or damaged
+/// entry is left out; a known block with an unreadable option keeps its switch, and amounts it may have hidden stay hidden.
+private struct FinamiStoredBlock: Decodable {
+    let item: DashboardItem?
+    private enum Key: String, CodingKey { case kind, enabled, size, hideAmounts }
+    init(from decoder: Decoder) throws {
+        if let whole = try? DashboardItem(from: decoder) { item = whole; return }
+        guard let values = try? decoder.container(keyedBy: Key.self), let kind = try? values.decode(DashboardKind.self, forKey: .kind) else { item = nil; return }
+        var known = DashboardItem(kind: kind, enabled: (try? values.decode(Bool.self, forKey: .enabled)) ?? false,
+                                  size: (try? values.decode(DashboardSize.self, forKey: .size)) ?? .medium)
+        do { known.hideAmounts = try values.decodeIfPresent(Bool.self, forKey: .hideAmounts) } catch { known.hideAmounts = true }
+        item = known
+    }
+}
+extension KeyedDecodingContainer {
+    /// `Database` reads its home blocks through this overload: for this type the compiler prefers it to the generic method.
+    func decodeIfPresent(_ type: [DashboardItem].Type, forKey key: Key) throws -> [DashboardItem]? {
+        (try? decode([FinamiStoredBlock].self, forKey: key))?.compactMap(\.item)
     }
 }
 struct DashboardSettings: View {

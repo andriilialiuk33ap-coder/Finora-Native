@@ -259,6 +259,9 @@ func finamiComparableTotals(operations: [Operation], current: DateInterval, prev
 struct FinamiReportInsights: Equatable {
     /// Expense per category in the previous period; cut to the same number of days while the current one is still running.
     var previousCategories: [String: Int64] = [:]
+    /// Expense per category in the current period, within the same bounds as `previousCategories` and the comparable
+    /// totals: while the period runs and «ті самі дні» is on, up to the end of today, so later dates do not count yet.
+    var currentCategories: [String: Int64] = [:]
     /// Income per category in the current period.
     var incomeSources: [String: Int64] = [:]
     /// Net expense per day passed so far; nil when no day has passed.
@@ -270,12 +273,14 @@ struct FinamiReportInsights: Equatable {
         guard current.duration > 0, previous.duration > 0 else { return }
         var previousEnd = previous.end
         var currentEnd = current.end
+        var comparedEnd = current.end
         if current.start <= now && now < current.end {
             let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now
             currentEnd = min(current.end, tomorrow)
             if elapsed {
                 let passed = calendar.dateComponents([.day], from: current.start, to: currentEnd).day ?? 0
                 previousEnd = min(previous.end, calendar.date(byAdding: .day, value: passed, to: previous.start) ?? previous.end)
+                comparedEnd = currentEnd
             }
         } else if now < current.start { currentEnd = current.start }
         days = max(0, calendar.dateComponents([.day], from: current.start, to: currentEnd).day ?? 0)
@@ -284,6 +289,9 @@ struct FinamiReportInsights: Equatable {
             guard account == nil || o.account == account || (o.kind == .transfer && o.destination == account) else { continue }
             if o.date >= previous.start && o.date < previousEnd && o.expenseValue != 0 {
                 previousCategories[o.expenseGroup, default: 0] += o.expenseValue
+            }
+            if o.date >= current.start && o.date < comparedEnd && o.expenseValue != 0 {
+                currentCategories[o.expenseGroup, default: 0] += o.expenseValue
             }
             if o.date >= current.start && o.date < current.end && o.incomeValue != 0 && (account == nil || o.account == account) {
                 let name = o.category.trimmingCharacters(in: .whitespacesAndNewlines)

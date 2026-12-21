@@ -1,0 +1,271 @@
+import SwiftUI
+
+// The payments calendar of the new look: filters, overdue payments on top, the month with sums by day, the chosen day and the
+// next reminders. The dates and sums come from Store.calendarEvents, the same source as the old calendar.
+
+/// A day's sum as short as it can be read in a small cell: «2 450», «12 тис». Whole hryvnias, never more than shown.
+func finamiLookDaySum(_ minor: Int64, _ code: String) -> String {
+    let units = minor / 100
+    let text = units >= 10_000 ? "\(units / 1000) тис" : units.formatted(.number.grouping(.automatic).locale(Locale(identifier: "uk_UA")))
+    return code == "UAH" ? text : (code == "USD" ? "$" : code + " ") + text
+}
+
+struct FinamiLookCalendar: View {
+    private enum DayState { case none, paid, planned, overdue }
+    @EnvironmentObject private var s: Store
+    @Environment(\.finamiLook) private var look
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var today = Calendar.current.startOfDay(for: Date())
+    @State private var month = Date()
+    @State private var selected = Calendar.current.startOfDay(for: Date())
+    @State private var kind = "all"
+    @State private var status = "all"
+    @State private var account = "all"
+    @State private var dayOpen = false
+    @State private var info = false
+    @State private var payment: FinamiPayment?
+    @State private var adding: FinamiLookNew?
+
+    private var cal: Calendar { var c = Calendar(identifier: .gregorian); c.locale = Locale(identifier: "uk_UA"); c.firstWeekday = 2; c.timeZone = .current; return c }
+    private static let kinds: [(String, String)] = [("all", "Усі типи"), (ObligationKind.installment.title, "Розстрочки"), ("Підписка", "Підписки"),
+                                                    (ObligationKind.recurring.title, "Регулярні"), (ObligationKind.owe.title, "Борги")]
+    private static let states: [(String, String)] = [("all", "Усі стани"), ("open", "До сплати"), ("paid", "Сплачено")]
+
+    private func masked(_ event: FinamiCalendarEvent) -> Bool { s.privateAmounts || s.paymentMasked(event.paymentID) || s.accountMasked(event.accountID) }
+    private func keep(_ event: FinamiCalendarEvent) -> Bool {
+        (kind == "all" || event.kind == kind) && (status == "all" || (status == "paid") == event.paid)
+            && (account == "all" || (account == "unknown" ? event.accountID == nil : event.accountID == account))
+    }
+    private func move(_ step: Int) {
+        guard let start = cal.dateInterval(of: .month, for: month)?.start, let next = cal.date(byAdding: .month, value: step, to: start) else { return }
+        month = next
+        selected = cal.isDate(next, equalTo: today, toGranularity: .month) ? today : next
+    }
+    /// «400 ₴» or «400 ₴ + $10». nil: a sum does not fit.
+    private func sum(_ events: [FinamiCalendarEvent]) -> String? {
+        var parts: [String] = []
+        for code in Array(Set(events.map(\.currency))).sorted(by: { $0 == "UAH" || ($1 != "UAH" && $0 < $1) }) {
+            guard let total = finamiSafeSum(events.filter { $0.currency == code }.map(\.amount)) else { return nil }
+            parts.append(finamiShortMoney(total, code))
+        }
+        return parts.isEmpty ? finamiShortMoney(0) : parts.joined(separator: " + ")
+    }
+
+    // MARK: Filters and overdue payments
+
+    private func chip(_ title: String, active: Bool) -> some View {
+        HStack(spacing: 4) {
+            Text(title).lineLimit(1)
+            Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).accessibilityHidden(true)
+        }.font(.footnote.weight(active ? .semibold : .regular)).foregroundStyle(active ? look.onAccent : look.ink)
+            .padding(.horizontal, 12).frame(minHeight: 36).background(active ? look.accent : look.control, in: Capsule())
+            .frame(minHeight: 44).contentShape(Rectangle())
+    }
+    private var filters: some View {
+        let accountName = account == "all" ? "Усі рахунки" : account == "unknown" ? "Не визначено" : s.db.accounts.first { $0.id == account }?.name ?? "Усі рахунки"
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                Menu { Picker("Тип", selection: $kind) { ForEach(Self.kinds, id: \.0) { Text($0.1).tag($0.0) } } } label: { chip(Self.kinds.first { $0.0 == kind }?.1 ?? "Усі типи", active: kind != "all") }
+                    .accessibilityLabel("Тип платежів").accessibilityIdentifier("qa.look.calendar.kind")
+                Menu { Picker("Стан", selection: $status) { ForEach(Self.states, id: \.0) { Text($0.1).tag($0.0) } } } label: { chip(Self.states.first { $0.0 == status }?.1 ?? "Усі стани", active: status != "all") }
+                    .accessibilityLabel("Стан платежів")
+                Menu {
+                    Picker("Рахунок", selection: $account) {
+                        Text("Усі рахунки").tag("all"); Text("Не визначено").tag("unknown")
+                        ForEach(finamiOrderedAccounts(s.db.accounts)) { Text($0.name).tag($0.id) }
+                    }
+                } label: { chip(accountName, active: account != "all") }.accessibilityLabel("Рахунок")
+            }
+        }
+    }
+    @ViewBuilder private var overdue: some View {
+        let late = s.lookOverdue(today).filter { (kind == "all" || $0.payment.kind == kind) && status != "paid" && (account == "all" || account == "unknown") }
+        ForEach(Array(late.prefix(3)), id: \.occurrence.id) { item in
+            let hidden = s.privateAmounts || s.paymentMasked(item.payment.id)
+            Button { payment = item.payment } label: {
+                HStack(spacing: 10) {
+                    FinamiLookIcon(symbol: "exclamationmark", mark: .red, side: 28)
+                    Text("Прострочено: \(item.payment.name) · \(finamiLookDay(item.occurrence.date))").font(.subheadline).foregroundStyle(look.ink).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                    Text(hidden ? "••••" : finamiShortMoney(item.occurrence.amount, item.payment.currency)).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(look.danger)
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(look.muted).accessibilityHidden(true)
+                }.padding(.horizontal, 14).frame(minHeight: 52)
+                    .background(look.mark(.red).fill.opacity(0.55), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(look.danger.opacity(0.5)) }
+            }.buttonStyle(.plain).accessibilityIdentifier("qa.look.calendar.overdue")
+        }
+        if late.count > 3 { Text("Ще прострочено: \(late.count - 3)").font(.footnote).foregroundStyle(look.danger) }
+    }
+
+    // MARK: The month
+
+    private func state(_ events: [FinamiCalendarEvent]) -> DayState {
+        if events.isEmpty { return .none }
+        if events.contains(where: { !$0.paid && $0.date < today }) { return .overdue }
+        return events.allSatisfy(\.paid) ? .paid : .planned
+    }
+    private func cellSum(_ events: [FinamiCalendarEvent]) -> String? {
+        guard !events.isEmpty else { return nil }
+        if events.contains(where: masked) { return "•" }
+        let code = events.contains { $0.currency == "UAH" } ? "UAH" : events[0].currency
+        guard let total = finamiSafeSum(events.filter { $0.currency == code }.map(\.amount)) else { return "•" }
+        return (state(events) == .paid ? "✓ " : "") + finamiLookDaySum(total, code)
+    }
+    private func cell(_ date: Date, events: [FinamiCalendarEvent]) -> some View {
+        let chosen = cal.isDate(date, inSameDayAs: selected), isToday = cal.isDate(date, inSameDayAs: today), state = state(events)
+        let fill: Color = chosen ? look.accent : state == .overdue ? look.mark(.red).fill : state == .paid ? look.mark(.green).fill : state == .planned ? look.row : .clear
+        let ink: Color = chosen ? look.onAccent : look.ink
+        let note: Color = chosen ? look.onAccent : state == .overdue ? look.danger : state == .paid ? look.positive : look.muted
+        return Button { selected = date } label: {
+            VStack(spacing: 1) {
+                Text("\(cal.component(.day, from: date))").font(.subheadline.weight(chosen || isToday ? .bold : .regular)).foregroundStyle(ink)
+                Text(cellSum(events) ?? " ").font(.caption2.weight(.medium)).monospacedDigit().foregroundStyle(note).lineLimit(1).minimumScaleFactor(0.7)
+            }.frame(maxWidth: .infinity, minHeight: 48).background(fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay { if isToday && !chosen { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(look.today, lineWidth: 2) } }
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+            .accessibilityLabel(date.formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "uk_UA"))) + (events.isEmpty ? "" : ", платежів: \(events.count)") + (isToday ? ", сьогодні" : ""))
+            .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+    private func grid(_ interval: DateInterval, events: [FinamiCalendarEvent]) -> some View {
+        let offset = (cal.component(.weekday, from: interval.start) + 5) % 7
+        let count = cal.range(of: .day, in: .month, for: interval.start)?.count ?? 30
+        let cells = ((count + offset + 6) / 7) * 7
+        let byDay = Dictionary(grouping: events) { cal.component(.day, from: $0.date) }
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 7), spacing: 3) {
+            ForEach(["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Нд"], id: \.self) { Text($0).font(.footnote).foregroundStyle(look.muted).accessibilityHidden(true) }
+            ForEach(0..<cells, id: \.self) { index in
+                let day = index - offset + 1
+                if day >= 1 && day <= count, let date = cal.date(byAdding: .day, value: day - 1, to: interval.start) { cell(date, events: byDay[day] ?? []) }
+                else { Color.clear.frame(minHeight: 48).accessibilityHidden(true) }
+            }
+        }
+    }
+    @ViewBuilder private func totals(_ events: [FinamiCalendarEvent], complete: Bool) -> some View {
+        let hidden = s.aggregatesMasked || events.contains(where: masked)
+        let paid = events.filter(\.paid), open = events.filter { !$0.paid }
+        HStack(alignment: .firstTextBaseline) {
+            (Text("Сплачено ").foregroundColor(look.muted) + Text(hidden ? "••••" : sum(paid) ?? "—").fontWeight(.semibold).foregroundColor(look.positive))
+            Spacer(minLength: 8)
+            (Text("до сплати ").foregroundColor(look.muted) + Text(hidden ? "••••" : !complete ? "—" : sum(open) ?? "—").fontWeight(.semibold).foregroundColor(look.ink))
+        }.font(.subheadline).monospacedDigit()
+        if !hidden && complete && Set(events.map(\.currency)).count == 1, let paidSum = finamiSafeSum(paid.map(\.amount)), let all = finamiSafeSum(events.map(\.amount)), all > 0 {
+            FinamiLookBar(share: finamiShare(paidSum, of: all), color: look.incomeBar)
+        }
+        if !complete {
+            NavigationLink { FinamiHealthView() } label: {
+                Text("Не вдалося порахувати всі графіки, тому суму до сплати не показано. Знайти причину ›").font(.footnote).foregroundStyle(look.warning).multilineTextAlignment(.leading)
+            }.buttonStyle(.plain)
+        }
+    }
+    private var legend: some View {
+        HStack(spacing: 12) {
+            Label { Text("сплачено") } icon: { Circle().fill(look.positive).frame(width: 8, height: 8) }
+            Label { Text("прострочено") } icon: { Circle().fill(look.danger).frame(width: 8, height: 8) }
+            Label { Text("до сплати") } icon: { Circle().fill(look.muted).frame(width: 8, height: 8) }
+            Spacer(minLength: 0)
+            Button { info = true } label: { Image(systemName: "info.circle").frame(width: 44, height: 44).contentShape(Rectangle()) }
+                .buttonStyle(.plain).accessibilityLabel("Що означають суми")
+        }.font(.footnote).foregroundStyle(look.muted).labelStyle(.titleAndIcon)
+    }
+    private func monthCard(_ interval: DateInterval, events: [FinamiCalendarEvent], complete: Bool) -> some View {
+        FinamiLookCard {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Button { move(-1) } label: { FinamiLookRound(symbol: "chevron.left", side: 40) }.accessibilityLabel("Попередній місяць")
+                    Spacer()
+                    Text(finamiMonthName(interval.start).capitalized + " " + String(cal.component(.year, from: interval.start))).font(.headline).foregroundStyle(look.ink)
+                    Spacer()
+                    Button { move(1) } label: { FinamiLookRound(symbol: "chevron.right", side: 40) }.accessibilityLabel("Наступний місяць")
+                }.buttonStyle(.plain)
+                totals(events, complete: complete)
+                grid(interval, events: events)
+                legend
+            }
+        }
+    }
+
+    // MARK: The chosen day and reminders
+
+    private func eventRow(_ event: FinamiCalendarEvent) -> some View {
+        let hidden = masked(event)
+        let detail = [event.kind, event.statusTitle.lowercased(), event.accountID.flatMap { id in s.db.accounts.first { $0.id == id }?.name }].compactMap { $0 }.joined(separator: " · ")
+        let face = FinamiLookLine(event.name, detail: detail, value: hidden ? "••••" : finamiShortMoney(event.amount, event.currency), valueColor: event.paid ? look.positive : nil) {
+            FinamiLookIcon(symbol: event.paid ? "checkmark" : event.kind == "Підписка" ? "repeat" : "calendar", mark: event.paid ? .green : event.kind == "Підписка" ? .violet : .blue)
+        }
+        return Group {
+            if let target = event.payment ?? s.upcomingPayments.first(where: { $0.id == event.paymentID }) { Button { payment = target } label: { face }.buttonStyle(.plain) }
+            else { face }
+        }
+    }
+    private func day(_ events: [FinamiCalendarEvent]) -> some View {
+        let rows = events.filter { cal.isDate($0.date, inSameDayAs: selected) }, hidden = rows.contains(where: masked)
+        let title = selected.formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "uk_UA")))
+        let count = rows.isEmpty ? "немає платежів" : "\(rows.count) " + finamiUkrainianCount(rows.count, "платіж", "платежі", "платежів")
+        return FinamiLookCard(padding: 6) {
+            VStack(alignment: .leading, spacing: 0) {
+                Button { dayOpen.toggle() } label: {
+                    HStack(spacing: 8) {
+                        (Text(title).foregroundColor(look.ink) + Text(" · " + count).foregroundColor(look.muted)).font(.subheadline)
+                        Spacer(minLength: 8)
+                        if !rows.isEmpty { Text(hidden ? "••••" : sum(rows) ?? "—").font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(look.ink) }
+                        if !rows.isEmpty { Image(systemName: dayOpen ? "chevron.up" : "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(look.muted).accessibilityHidden(true) }
+                    }.padding(.horizontal, 8).frame(minHeight: 52).contentShape(Rectangle())
+                }.buttonStyle(.plain).disabled(rows.isEmpty).accessibilityValue(rows.isEmpty ? "" : dayOpen ? "Розгорнуто" : "Згорнуто").accessibilityIdentifier("qa.look.calendar.day")
+                if dayOpen { ForEach(rows) { eventRow($0).padding(.horizontal, 8) } }
+            }
+        }
+    }
+    private var reminders: some View {
+        let dates = s.reminderNextDates(now: today)
+        let next = (s.db.reminders ?? []).compactMap { reminder in dates[reminder.id].map { (reminder, $0) } }.sorted { $0.1 < $1.1 }
+        let payments = Dictionary(s.upcomingPayments.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return FinamiLookCard(.reminders) {
+            VStack(alignment: .leading, spacing: 8) {
+                NavigationLink { ReminderList() } label: { FinamiLookHeading(title: "Нагадування", value: next.isEmpty ? "немає · ›" : "\(next.count) · Усі ›").frame(minHeight: 44).contentShape(Rectangle()) }
+                    .buttonStyle(.plain)
+                ForEach(Array(next.prefix(2)), id: \.0.id) { reminder, date in
+                    let linked = reminder.linkedID.flatMap { payments[$0] }
+                    NavigationLink { ReminderEditor(.saved(reminder)) } label: {
+                        FinamiLookLine(reminder.hideDetails || s.privateAmounts ? "Нагадування" : reminder.title, detail: finamiDaysUntilText(date, now: today) + " · " + finamiLookDay(date),
+                                       value: linked.map { s.privateAmounts || s.paymentMasked($0.id) ? "••••" : finamiShortMoney($0.amount, $0.currency) } ?? "") {
+                            FinamiLookIcon(symbol: linked?.subscription == true ? "repeat" : linked == nil ? "bell" : "calendar", mark: linked?.subscription == true ? .violet : .blue)
+                        }
+                    }.buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    var body: some View {
+        let interval = cal.dateInterval(of: .month, for: month) ?? DateInterval(start: today, duration: 86_400 * 30)
+        let found = s.calendarEvents(interval: interval), events = found.events.filter(keep)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                filters
+                if account != "all" { Text("Рахунок майбутнього платежу стає відомим лише після оплати.").font(.footnote).foregroundStyle(look.muted) }
+                overdue
+                monthCard(interval, events: events, complete: found.complete)
+                day(events)
+                reminders
+            }.padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 24)
+        }
+        .accessibilityIdentifier("qa.calendar.grid")
+        .finamiPage().navigationTitle("Календар платежів").navigationBarTitleDisplayMode(.large)
+        .toolbar {
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                FinamiHideAmountsButton(compact: true)
+                Button { adding = .paymentChoice } label: { Image(systemName: "plus") }.accessibilityLabel("Додати платіж").accessibilityIdentifier("qa.look.calendar.add")
+            }
+        }
+        .finamiDay($today)
+        .onChange(of: selected) { _ in dayOpen = false }
+        .onChange(of: kind) { _ in dayOpen = false }
+        .onChange(of: status) { _ in dayOpen = false }
+        .onChange(of: account) { _ in dayOpen = false }
+        .alert("Що означають суми", isPresented: $info) { Button("Зрозуміло", role: .cancel) {} } message: {
+            Text("У клітинці — сума платежів цього дня в гривнях, без копійок. «✓» — уже сплачено. Червоне — прострочено. Майбутні повторення — прогноз, а не операції. Коли частину сум сховано, замість суми видно «•».")
+        }
+        .sheet(item: $payment) { FinamiPaymentDetails(payment: $0).environment(\.finamiMask, s.paymentMasked($0.id)).environmentObject(s) }
+        .finamiLookAdd($adding)
+    }
+}

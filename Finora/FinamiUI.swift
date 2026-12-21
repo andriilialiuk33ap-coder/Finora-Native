@@ -30,7 +30,12 @@ enum FinamiDesign: String, CaseIterable, Identifiable {
     static let clarity: [Self] = [.ivoryLedger, .nordicSlate, .metroGlass, .inkBalance]
     static let financeStudio: [Self] = [.studioOrbit, .studioPulse, .studioAtlas, .studioPrism]
     static let studioDesigns = clarity + financeStudio
-    var isStudio: Bool { Self.studioDesigns.contains(self) }
+    // 2026-12-20: the new look. One structure, four skins. FinamiDesignPolicy.readyLooks says which are offered.
+    case finamiAccent = "Finami Accent", finamiPremium = "Finami Premium", finamiHybrid = "Finami Hybrid", finamiNight = "Finami Night"
+    static let looks: [Self] = [.finamiAccent, .finamiPremium, .finamiHybrid, .finamiNight]
+    static let readyLooks = looks.filter { FinamiDesignPolicy.readyLooks.contains($0.rawValue) }
+    var isLook: Bool { Self.readyLooks.contains(self) }
+    var isStudio: Bool { Self.studioDesigns.contains(self) || isLook }
     var isFinanceStudio: Bool { Self.financeStudio.contains(self) }
     // «Потік» and «Модулі». The stored names never change.
     case horizon = "Horizon", monthRoute = "Month Route", monthStack = "Month Stack", accountBars = "Account Bars"
@@ -44,7 +49,7 @@ enum FinamiDesign: String, CaseIterable, Identifiable {
     static let expressive: [Self] = [.crimsonPulse, .auroraSurface, .bentoAnalytics, .bankClassic]
     var isReference: Bool { Self.structured.contains(self) || Self.expressive.contains(self) }
     // Designs with their own home screen and dock.
-    static let ownHomes: [Self] = [.dailyLimit, .walletStack, .testMain] + flow + modules + structured + expressive + studioDesigns
+    static let ownHomes: [Self] = [.dailyLimit, .walletStack, .testMain] + flow + modules + structured + expressive + studioDesigns + looks
     var hasOwnHome: Bool { Self.ownHomes.contains(self) }
     // Four tabs around a centred "+". Reports open from the home screen and from «Ще».
     var reportsInMenu: Bool { usesConceptLayout && (!hasOwnHome || isFlowHome || self == .testMain) }
@@ -59,6 +64,10 @@ enum FinamiDesign: String, CaseIterable, Identifiable {
         case .studioPulse: return "Корал"
         case .studioAtlas: return "Ліс"
         case .studioPrism: return "Бурштин"
+        case .finamiAccent: return "Акцент"
+        case .finamiPremium: return "Premium"
+        case .finamiHybrid: return "Hybrid"
+        case .finamiNight: return "Нічний"
         case .testMain: return "ТЕСТ ОСНОВНИЙ"
         case .gridPrecision, .ledgerCompact, .titaniumMono, .studioCrisp, .crimsonPulse, .auroraSurface, .bentoAnalytics, .bankClassic: return rawValue
         case .horizon: return "Горизонт"
@@ -91,7 +100,7 @@ enum FinamiDesign: String, CaseIterable, Identifiable {
             return finamiAdaptivePaletteColor(light: light.accent, dark: dark.accent)
         }
         switch self {
-        case .ivoryLedger, .nordicSlate, .metroGlass, .inkBalance, .studioOrbit, .studioPulse, .studioAtlas, .studioPrism: return .accentColor
+        case .ivoryLedger, .nordicSlate, .metroGlass, .inkBalance, .studioOrbit, .studioPulse, .studioAtlas, .studioPrism, .finamiAccent, .finamiPremium, .finamiHybrid, .finamiNight: return .accentColor
         case .neoClassic: return finamiAdaptivePaletteColor(light: 0x8D6426, dark: 0xD4AF73)
         case .graphitePro: return finamiAdaptivePaletteColor(light: 0x8D6426, dark: 0xD4AF73)
         case .softGlass: return finamiAdaptivePaletteColor(light: 0xA13F5A, dark: 0xEE9CB4)
@@ -143,11 +152,11 @@ enum FinamiDesign: String, CaseIterable, Identifiable {
         }
     }
     var corner: CGFloat {
-        switch self { case .ivoryLedger: return 20; case .nordicSlate: return 14; case .metroGlass: return 26; case .inkBalance: return 16; case .studioOrbit: return 18; case .studioPulse: return 28; case .studioAtlas: return 22; case .studioPrism: return 14; case .pure,.cleanLight,.whiteStudio: return 16; case .canvas,.rose: return 24; case .pulse,.nord,.graphite,.compactPro: return 14; case .obsidian,.darkClassic,.blackTitanium: return 18; case .graphiteGlass,.liquidGlass: return 22; case .premiumNeon,.midnightBlue: return 20; case .warmSand,.amethyst: return 24; case .carbonRed,.nordicWhite: return 14; default: return 20 }
+        switch self { case .ivoryLedger: return 20; case .nordicSlate: return 14; case .metroGlass: return 26; case .inkBalance: return 16; case .studioOrbit: return 18; case .studioPulse: return 28; case .studioAtlas: return 22; case .studioPrism: return 14; case .finamiAccent, .finamiPremium, .finamiHybrid: return 20; case .finamiNight: return 22; case .pure,.cleanLight,.whiteStudio: return 16; case .canvas,.rose: return 24; case .pulse,.nord,.graphite,.compactPro: return 14; case .obsidian,.darkClassic,.blackTitanium: return 18; case .graphiteGlass,.liquidGlass: return 22; case .premiumNeon,.midnightBlue: return 20; case .warmSand,.amethyst: return 24; case .carbonRed,.nordicWhite: return 14; default: return 20 }
     }
     var font: Font.Design { self == .studioPulse || self == .metroGlass || self == .canvas || self == .rose || self == .warmSand ? .rounded : .default }
     // Interface A follows the system like Apple's own apps; interface B is dark by default. Both keep both palettes.
-    var scheme: ColorScheme? { switch self { case .studioOrbit, .studioPulse, .studioAtlas, .studioPrism: return .dark; case .ivoryLedger, .nordicSlate, .metroGlass, .inkBalance: return nil; case .testMain, .gridPrecision, .ledgerCompact, .studioCrisp, .bentoAnalytics, .bankClassic: return nil; case .titaniumMono, .crimsonPulse, .auroraSurface: return .dark; case .mosaic,.heatMap,.levels,.nowAndLater,.graphitePro,.sapphireBlue,.obsidianBlack,.bentoFocus,.signature,.aurora,.obsidian,.graphite,.ocean,.darkClassic,.graphiteGlass,.premiumNeon,.blackTitanium,.digitalBank,.compactPro,.liquidGlass,.emeraldAnalytics,.midnightBlue,.amethyst,.carbonRed:return .dark; default:return .light } }
+    var scheme: ColorScheme? { switch self { case .studioOrbit, .studioPulse, .studioAtlas, .studioPrism, .finamiNight: return .dark; case .finamiAccent, .finamiPremium, .finamiHybrid, .ivoryLedger, .nordicSlate, .metroGlass, .inkBalance: return nil; case .testMain, .gridPrecision, .ledgerCompact, .studioCrisp, .bentoAnalytics, .bankClassic: return nil; case .titaniumMono, .crimsonPulse, .auroraSurface: return .dark; case .mosaic,.heatMap,.levels,.nowAndLater,.graphitePro,.sapphireBlue,.obsidianBlack,.bentoFocus,.signature,.aurora,.obsidian,.graphite,.ocean,.darkClassic,.graphiteGlass,.premiumNeon,.blackTitanium,.digitalBank,.compactPro,.liquidGlass,.emeraldAnalytics,.midnightBlue,.amethyst,.carbonRed:return .dark; default:return .light } }
     var description: String {
         switch self {
         case .ivoryLedger: return "Рідний iOS · сірий фон, індиго"
@@ -158,6 +167,9 @@ enum FinamiDesign: String, CaseIterable, Identifiable {
         case .studioPulse: return "Необанк · сливовий, кораловий акцент"
         case .studioAtlas: return "Необанк · глибокий зелений, смарагд"
         case .studioPrism: return "Необанк · теплий чорний, бурштин"
+        case .finamiAccent: return "кольоровий акцент на кожному блоці"
+        case .finamiPremium, .finamiHybrid: return "готує ChatGPT"
+        case .finamiNight: return "майже чорний, м'ятний акцент"
         case .neoClassic: return "Кремовий · тепле золото"
         case .graphitePro: return "Графіт · металеве золото"
         case .softGlass: return "Перламутр · рожеве скло"

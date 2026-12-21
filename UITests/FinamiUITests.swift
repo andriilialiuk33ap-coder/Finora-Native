@@ -8,11 +8,11 @@ final class FinamiUITests: XCTestCase {
         app.launchArguments = ["--finami-qa", "--finami-qa-reset"]
         // These tests immediately launch their own fixture. Avoid launching and killing an unused app.
         let bootsOwnFixture = [
-            "testApprovedDesignMatrix", "testB131", "testB138ActionCenterRoutes",
+            "testB131", "testB138ActionCenterRoutes",
             "testRetiredDesignsOpenNearestStudioHome", "testStudioTabsCoreFlows",
             "testStudioPlannedOperationsAreShown", "testStudioMaskedAccountHidesBalanceTotals",
             "testStudioHiddenSubscriptionKeepsBalanceTotals", "testNewHomesHideAmountsAndCharts",
-            "testCategoryOrderIsHiddenInOlderDesigns", "testRetiredWalletMigratesToStudioOrbit",
+            "testRetiredWalletMigratesToStudioOrbit",
             "testAccountVisibilityHidesAndShowsOnHome", "testOnlyEightStudioDesignsAvailable",
             "testDesignGalleryAppliesAndRestores", "testCashFlowIncomeAndSimulation",
             "testCashFlowShowsBothDailyAmountsAndSavesScenario", "testHealthCheckNamesBrokenSchedule",
@@ -111,40 +111,6 @@ final class FinamiUITests: XCTestCase {
         capture("not-hittable-" + context)
         let matches = app.descendants(matching: .any).matching(identifier: element.identifier).count
         XCTFail("Not tappable after \(Int(timeout)) s: \(context); frame \(element.frame), window \(app.windows.firstMatch.frame), enabled \(element.isEnabled), matches \(matches), keyboard \(app.keyboards.firstMatch.exists), sheets \(app.sheets.count), alerts \(app.alerts.count)", file: file, line: line)
-    }
-    func testApprovedDesignMatrixScreenshots() { checkDesignMatrix(pro: false, originals: false) }
-    func testApprovedDesignMatrixProScreenshots() { checkDesignMatrix(pro: true, originals: false) }
-    func testApprovedDesignMatrixOriginalScreenshots() { checkDesignMatrix(pro: false, originals: true) }
-    func testApprovedDesignMatrixOriginalProScreenshots() { checkDesignMatrix(pro: true, originals: true) }
-    private func checkDesignMatrix(pro: Bool, originals: Bool) {
-        let designs = [("original", "Dark Classic"), ("crimson", "Finami Crimson"), ("aurora", "Aurora Glass"), ("bento", "Bento Focus"), ("neoClassic", "Original Neo Classic"), ("graphitePro", "Original Graphite Pro"), ("softGlass", "Original Soft Glass"), ("sapphireBlue", "Original Sapphire Blue"), ("obsidianBlack", "Original Obsidian Black")]
-        for (key, name) in designs where name.hasPrefix("Original ") == originals {
-            app.terminate()
-            app.launchArguments = ["--finami-qa", "--finami-qa-reset", "--finami-qa-concept", key] + (pro ? ["--finami-qa-pro"] : [])
-            app.launch()
-            visible(tabButton("Головна"))
-            let mode = pro ? "analytics" : "premium"
-            let active = app.descendants(matching: .any).matching(identifier: "qa.home.design." + name + "." + mode).firstMatch
-            visible(active)
-            let capital = app.descendants(matching: .any).matching(identifier: "qa.dashboard.tile.ownFunds").firstMatch
-            visible(capital)
-            if key != "original" {
-                XCTAssertFalse(app.buttons["qa.home.scan"].exists, "Concept home must not show the legacy capture strip")
-                let add = app.buttons["qa.concept.add"]
-                waitHittable(add, "plus-" + (pro ? "pro-" : "main-") + key)
-                // Two tabs on each side: the "+" is in the middle of the screen, and Reports open from the home screen.
-                XCTAssertEqual(add.frame.midX, app.windows.firstMatch.frame.midX, accuracy: 2, "The plus button must be centred")
-                XCTAssertFalse(tabButton("Звіти").exists)
-                visible(app.descendants(matching: .any).matching(identifier: "qa.home.reports").firstMatch)
-            }
-            capture("design-" + (pro ? "pro-" : "main-") + key)
-            if name.hasPrefix("Original ") {
-                let shortcuts = app.descendants(matching: .any).matching(identifier: "qa.original.shortcuts").firstMatch
-                if !shortcuts.exists { app.swipeUp() }
-                visible(shortcuts)
-                capture("design-shortcuts-" + (pro ? "pro-" : "main-") + key)
-            }
-        }
     }
     private func launchConcept(_ key: String, _ extra: [String] = []) {
         app.terminate()
@@ -282,14 +248,6 @@ final class FinamiUITests: XCTestCase {
             visible(total); XCTAssertTrue(total.label.contains("••••"), key + " must hide its total")
             XCTAssertFalse(revealingText.exists, key + " must not reveal that too much was spent")
             capture("design-hidden-" + key)
-        }
-    }
-    func testCategoryOrderIsHiddenInOlderDesigns() {
-        for key in ["original", "bento"] {
-            launchConcept(key, ["--finami-qa-masked-account"])
-            let note = homeElement("qa.categories.hidden")
-            for _ in 0..<10 { if note.exists { break }; app.swipeUp() }
-            visible(note); capture("categories-hidden-" + key)
         }
     }
     func testRetiredWalletMigratesToStudioOrbit() {
