@@ -235,16 +235,26 @@ func finamiPercent(_ part: Int64, of whole: Int64) -> Int? {
     return Int(value)
 }
 
+// MARK: - Report periods
+
+/// Whether a report period is the one running now. Half-open: the next period starts where this one ends and is not it.
+func finamiIsCurrentPeriod(start: Date, unit: Calendar.Component, now: Date, calendar: Calendar = .current) -> Bool {
+    guard let current = calendar.dateInterval(of: unit, for: now) else { return true }
+    return current.start <= start && start < current.end
+}
+/// The custom report period, compared by calendar days. A pair the wrong way round falls back to this month so far.
+func finamiCustomRange(from: Date?, to: Date?, today: Date, calendar: Calendar = .current) -> (from: Date, to: Date) {
+    let start = calendar.dateInterval(of: .month, for: today)?.start ?? today
+    let a = from ?? start, b = to ?? today
+    return calendar.startOfDay(for: a) <= calendar.startOfDay(for: b) ? (a, b) : (start, today)
+}
+/// A new «Від» day: the end moves to it only when the end would be an earlier day; nil keeps the end as it is.
+func finamiCustomEnd(afterFrom new: Date, to end: Date, calendar: Calendar = .current) -> Date? {
+    calendar.startOfDay(for: end) < calendar.startOfDay(for: new) ? new : nil
+}
+
 // MARK: - Figures of the windows
 
-/// The date of the last payment of a contract: its confirmed schedule, or whole months after the next payment.
-func finamiLastPaymentDate(next: Date, remaining: Int64, monthly: Int64, schedule: [Date]?, calendar: Calendar = .current) -> Date? {
-    if let schedule { return schedule.max() }
-    guard remaining > 0, monthly > 0 else { return nil }
-    let months = (remaining - 1) / monthly
-    guard months <= 600 else { return nil }
-    return calendar.date(byAdding: .month, value: Int(months), to: next)
-}
 /// «Треба щомісяця ≈»: the rest divided by the months until the date, this month included, rounded up to a kopiyka.
 func finamiGoalMonthly(remaining: Int64, until due: Date, now: Date, calendar: Calendar = .current) -> Int64? {
     guard remaining > 0, due > now, let a = calendar.dateInterval(of: .month, for: now)?.start, let b = calendar.dateInterval(of: .month, for: due)?.start,

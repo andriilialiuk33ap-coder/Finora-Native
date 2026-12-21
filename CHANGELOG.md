@@ -1,3 +1,19 @@
+# Payments and Звіти: nine fixes after ChatGPT's check · 2026-12-21
+
+Branch `finami-merge-look`, on `c946b99`. ChatGPT checked the functions behind the new look (`Додаткова-перевірка-c946b99.md`); Claude checked each finding against the source, all nine held, and the owner approved the fixes. Nothing new is stored; the ledger, storage and money rules are unchanged.
+
+- **Календар opened another payment date.** A paid date and a forecast found their payment by id (`upcomingPayments.first`), which is always the earliest unpaid date, so its details showed another date and sum. Now, as in the old calendar, only the earliest unpaid date opens the payment; a paid date opens the operation that paid it (`FinamiCalendarEvent.operationID`, from the paid record), a forecast opens nothing.
+- **The debt in the payment form stayed visible.** «Достроково» or «Підставити всю суму боргу» put the whole remainder in the field; choosing an account with hidden amounts afterwards left it readable. Now a remainder the app filled in (`filledAmount`) is shown as «•••• · уся сума боргу» while amounts are hidden, with «Ввести суму вручну». An amount the person typed stays as typed, and the field is never emptied by itself, since an empty field means the planned payment.
+- **Звіти: the order gave hidden sums away.** With hidden amounts the account and category rows were still ranked by sum. Now they keep the accounts' own order and the categories go by name, inside a group too (`finamiBreakdown(masked:fixed:)`), so the order and the «Топ» say nothing about them.
+- **Звіти: refunds disappeared from the breakdown.** Rows with more refunds than spending were dropped, and with only refunds the list was empty. They now follow under «Повернень більше, ніж витрат · не входять у відсотки» as negative sums, without a share or a bar, so the rows add up to the net total.
+- **Розстрочки: the last date.** The card counted whole months from the next date and missed a partly paid payment and the agreed day (29–31). It now takes the last date from the calendar's own dates (`FinamiPayment.lastDate`); a bank schedule keeps the bank's last date. `finamiLastPaymentDate` is removed.
+- **Розстрочки: «2/3» when paid off.** `finamiPaymentCount` counts every payment done once the contract is paid in full, and the ring shows a tick and «Погашено». The earlier homes and the import use the same count.
+- **Звіти: the daily average.** A payment already written for a later date was spread over the days passed. While the period runs, only what was spent in those days is spread (`FinamiReportInsights`); the old Звіти use the same figure.
+- **Звіти: «До поточного періоду».** It vanished one step ahead, because the next period starts where the current one ends. `finamiIsCurrentPeriod` compares half-open.
+- **Звіти: changing «Від».** The handler read the end after writing the start, got this month instead and left the pair inverted. Now it reads the end first and compares calendar days (`finamiCustomRange`, `finamiCustomEnd`).
+- **Not done here.** ChatGPT's ideas (an installment's own «Ще сплатити цього місяця», expanding all missed payments in the calendar) wait for the owner. Its note on bank messages (`Перевірка-автоматизації-c946b99.md`, A1–A7) was checked: all seven hold; they are a separate change.
+- **Checks.** `check-look` 124, `check-report-compare` 23, `check-build127` 21 and the rest unchanged; whole-app type check unchanged against the stand-ins. Xcode, the simulator, UI tests and a device were not run.
+
 # The merge, after ChatGPT's review: six fixes · 2026-12-21
 
 Branch `finami-merge-look`, on `29d3ff0`. ChatGPT reviewed the merge (`Огляд-Claude-29d3ff0.md`); Claude checked each finding against the source, all six held, and the owner approved the fixes. The ledger, storage and money rules are unchanged.

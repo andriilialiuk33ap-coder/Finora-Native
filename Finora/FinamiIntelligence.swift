@@ -91,6 +91,8 @@ struct FinamiCalendarEvent: Identifiable {
     let payment: FinamiPayment?
     var accountID: String? = nil
     var bankSchedule: Bool = false
+    /// A paid date: the operation that paid it, when one is linked.
+    var operationID: String? = nil
     var statusTitle: String { paid ? "Сплачено" : bankSchedule ? "За графіком банку" : projected ? "Прогноз" : "Очікує оплати" }
     var tint: Color { paid ? .green : kind == "Підписка" ? .purple : kind == ObligationKind.installment.title ? .blue : .teal }
 }
@@ -108,7 +110,7 @@ struct FinamiCalendarEvent: Identifiable {
             let sub = db.subscriptions?.first { $0.id == r.paymentID }
             let obligation = db.obligations.first { $0.id == r.paymentID }
             let name = sub?.name ?? obligation?.name ?? "Архівний платіж"
-            events.append(.init(id: "paid-" + r.id, paymentID: r.paymentID, date: r.paidDate, name: name, currency: r.currency, amount: r.amount, kind: sub != nil ? "Підписка" : obligation?.kind.title ?? "Платіж", projected: false, paid: true, payment: nil, accountID: r.accountID))
+            events.append(.init(id: "paid-" + r.id, paymentID: r.paymentID, date: r.paidDate, name: name, currency: r.currency, amount: r.amount, kind: sub != nil ? "Підписка" : obligation?.kind.title ?? "Платіж", projected: false, paid: true, payment: nil, accountID: r.accountID, operationID: r.operationID))
         }
         return (events.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date < $1.date }, complete)
     }

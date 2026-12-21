@@ -205,6 +205,8 @@ struct FinamiPaymentCheckout: View {
     @State private var accepted: Set<FinamiSimilarRecord> = []
     @State private var saving = false
     @State private var enteredAmount = ""
+    /// The remainder the app put in the field itself. Anything typed makes the field the person's own again.
+    @State private var filledAmount: String?
     @State private var searchDays = 7
     @State private var openedOperation: Operation?
     // Payments written by hand that can be this one. Filled when the person confirms, for the question about them.
@@ -221,6 +223,8 @@ struct FinamiPaymentCheckout: View {
         s.db.subscriptions?.first(where:{$0.id == id})?.name ?? s.db.obligations.first(where:{$0.id == id})?.name ?? "Платіж з історії"
     }
     private var hidePayment: Bool { masked || s.paymentMasked(payment.id) || s.accountMasked(accountID) }
+    /// The field still holds the remainder the app filled in. It is hidden once amounts are, e.g. after choosing a hidden account.
+    private var amountFilledByApp: Bool { filledAmount != nil && filledAmount == enteredAmount }
     private func displayedAmount(_ amount: Int64, currency: String, account: String?, operation: Operation? = nil, linkedID: String? = nil) -> String {
         if hidePayment || s.accountMasked(account) { return "••••" }
         if let linkedID, s.paymentMasked(linkedID) { return "••••" }
@@ -292,7 +296,7 @@ struct FinamiPaymentCheckout: View {
     }
     var body: some View {
         NavigationStack { FinamiForm {
-            Section { LabeledContent("Платіж",value:payment.name); LabeledContent("Плановий платіж",value:displayedAmount(payment.amount,currency:payment.currency,account:accountID)); if payment.kind == "Розстрочка" { FinamiField("Фактично сплачено (порожньо = планова сума)",text:$enteredAmount,keyboard:.decimalPad); Text(payment.confirmedSchedule == nil ? "Часткова оплата залишає поточну дату; дострокова оплата зменшує борг. Графік банку перевір окремо." : "Підтверджений графік: сплати частину внеску, поточний внесок або весь борг. Для іншої дострокової суми спочатку онови графік банку.").font(.caption) }; DatePicker("Дата оплати",selection:$paidDate,in:...Date(),displayedComponents:.date) }
+            Section { LabeledContent("Платіж",value:payment.name); LabeledContent("Плановий платіж",value:displayedAmount(payment.amount,currency:payment.currency,account:accountID)); if payment.kind == "Розстрочка" { if hidePayment && amountFilledByApp { LabeledContent("Фактично сплачено", value: "•••• · уся сума боргу").accessibilityElement(children: .ignore).accessibilityLabel("Фактично сплачено: уся сума боргу, сума прихована").accessibilityIdentifier("qa.payment.filledHidden"); Button("Ввести суму вручну") { enteredAmount = ""; filledAmount = nil } } else { FinamiField("Фактично сплачено (порожньо = планова сума)",text:$enteredAmount,keyboard:.decimalPad) }; Text(payment.confirmedSchedule == nil ? "Часткова оплата залишає поточну дату; дострокова оплата зменшує борг. Графік банку перевір окремо." : "Підтверджений графік: сплати частину внеску, поточний внесок або весь борг. Для іншої дострокової суми спочатку онови графік банку.").font(.caption) }; DatePicker("Дата оплати",selection:$paidDate,in:...Date(),displayedComponents:.date) }
             if payment.kind == "Розстрочка", let remaining = payment.remaining, remaining > 0, !hidePayment {
                 Section("Залишок за договором") {
                     if amount <= 0 || amount > remaining {
@@ -304,7 +308,7 @@ struct FinamiPaymentCheckout: View {
                             .accessibilityIdentifier("qa.payment.preview")
                     }
                     if remaining != amount {
-                        Button("Підставити всю суму боргу") { enteredAmount = amountText(remaining) }
+                        Button("Підставити всю суму боргу") { enteredAmount = amountText(remaining); filledAmount = enteredAmount }
                             .accessibilityIdentifier("qa.payment.fullAmount")
                     }
                     Text("Оцінка за даними Finami. Перед достроковим погашенням звір суму з банком.").font(.caption)
@@ -385,7 +389,7 @@ struct FinamiPaymentCheckout: View {
         .interactiveDismissDisabled(saving)
         .onAppear {
             paymentKind = payment.subscription || payment.kind == "Регулярний платіж" ? .expense : .creditRepayment
-            if !prepared, early, !hidePayment, payment.kind == "Розстрочка", let remaining = payment.remaining, remaining > 0 { enteredAmount = amountText(remaining) }
+            if !prepared, early, !hidePayment, payment.kind == "Розстрочка", let remaining = payment.remaining, remaining > 0 { enteredAmount = amountText(remaining); filledAmount = enteredAmount }
             prepared = true
         }
         .onChange(of:accountID) { _ in chosen=nil;accepted=[] }

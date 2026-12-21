@@ -244,7 +244,7 @@ struct FinamiLookInstallments: View {
         finamiPaymentCount(target: o.target, paid: o.paid, monthly: o.monthly, confirmedSchedule: o.confirmedSchedule != nil)
     }
     private func until(_ o: Obligation) -> String? {
-        finamiLastPaymentDate(next: o.due, remaining: o.remaining, monthly: o.monthly, schedule: o.confirmedSchedule?.map(\.date)).map {
+        s.lookPayment(o.id, subscription: false)?.lastDate.map {
             "до " + $0.formatted(.dateTime.day().month(.abbreviated).year().locale(Locale(identifier: "uk_UA")))
         }
     }

@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-{ echo 'import Foundation'; sed -n '/^struct FinamiScheduleRow:/,/^}/p' Finora/FinamiScanCore.swift; sed -n '/^struct FinamiPayment:/,/^\/\/\/ One unpaid date/p' Finora/FinamiPaymentPlan.swift | sed '$d'; } > "$tmp/Payment.swift"
+{ echo 'import Foundation'; sed -n '/^struct FinamiScheduleRow:/,/^}/p' Finora/FinamiScanCore.swift; sed -n '/^struct FinamiPayment:/,/^\/\/\/ One unpaid date/p' Finora/FinamiPaymentPlan.swift | sed '$d'; sed -n '/^func finamiPaymentCount/,/^}/p' Finora/FinamiRedesignParts.swift; } > "$tmp/Payment.swift"
 cat > "$tmp/main.swift" <<'SWIFT'
 import Foundation
 func check(_ value: @autoclosure () -> Bool, _ name: String) { precondition(value(), name); print("PASS: " + name) }
@@ -20,6 +20,22 @@ var damaged = weekly; damaged.step = 0
 check(finamiReferenceSubscriptionTotals([damaged, usd], before: end) == nil, "invalid recurrence never yields a partial subtotal")
 var huge = weekly; huge.amount = Int64.max
 check(finamiReferenceSubscriptionTotals([huge], before: end) == nil, "checked subtotal overflow")
+// The last installment date comes from the calendar's own dates (ChatGPT, c946b99 №4).
+func on(_ y: Int, _ m: Int, _ d: Int) -> Date { cal.date(from: DateComponents(year: y, month: m, day: d))! }
+let partly = FinamiPayment(id: "i", name: "Installment", kind: "Розстрочка", date: on(2027, 1, 15), amount: 40_000, currency: "UAH", remaining: 190_000, subscription: false, recurringAmount: 100_000, agreedDay: 15)
+check(partly.lastDate == on(2027, 3, 15), "600 of the first 1 000 paid: 400, 1 000 and 500 end in March, not February")
+let endOfMonth = FinamiPayment(id: "e", name: "Installment", kind: "Розстрочка", date: on(2026, 2, 28), amount: 100_000, currency: "UAH", remaining: 200_000, subscription: false, recurringAmount: 100_000, agreedDay: 31)
+check(endOfMonth.lastDate == on(2026, 3, 31), "the agreed 31st comes back after February")
+check(weekly.lastDate == nil, "a subscription has no last date")
+var bank = partly; bank.confirmedSchedule = [FinamiScheduleRow(date: on(2027, 1, 15), amount: 40_000), FinamiScheduleRow(date: on(2027, 6, 2), amount: 150_000)]
+check(bank.lastDate == on(2027, 6, 2), "a bank schedule keeps the bank's last date")
+let endless = FinamiPayment(id: "t", name: "Tiny", kind: "Розстрочка", date: on(2027, 1, 15), amount: 1, currency: "UAH", remaining: 1_000_000_000, subscription: false, recurringAmount: 1)
+check(endless.lastDate == nil, "dates that never reach the remainder give no date")
+// A contract paid in full has every payment done (ChatGPT, c946b99 №5).
+check(finamiPaymentCount(target: 250_000, paid: 250_000, monthly: 100_000, confirmedSchedule: false).map { [$0.paid, $0.total] } == [3, 3], "paid in full is 3 of 3, not 2 of 3")
+check(finamiPaymentCount(target: 250_000, paid: 200_000, monthly: 100_000, confirmedSchedule: false).map { [$0.paid, $0.total] } == [2, 3], "two whole payments of three")
+check(finamiPaymentCount(target: 250_000, paid: 60_000, monthly: 100_000, confirmedSchedule: false).map { [$0.paid, $0.total] } == [0, 3], "a part of the first payment is not a payment yet")
+check(finamiPaymentCount(target: 250_000, paid: 250_000, monthly: 100_000, confirmedSchedule: true) == nil, "a bank schedule gives no count")
 SWIFT
 swiftc "$tmp/Payment.swift" Finora/FinamiRecurrence.swift "$tmp/main.swift" -o "$tmp/test"
 TZ=Europe/Kyiv "$tmp/test"

@@ -28,6 +28,24 @@ check(whole.currentCategories["Кафе"] == 27000 && whole.previousCategories["
 let past = insights(elapsed: true, now: day(2027, 1, 10))
 check(past.currentCategories["Кафе"] == 27000, "a finished month counts whole")
 check(insights(elapsed: true, now: today, account: "b").currentCategories == ["Таксі": 700], "one account")
+// The daily average spreads only what was spent in the days passed (ChatGPT, c946b99 №6).
+for elapsed in [true, false] {
+    let running = FinamiReportInsights(operations: ops, current: december, previous: november, account: nil, expense: 27700, now: today, elapsed: elapsed, calendar: calendar)
+    check(running.days == 17 && running.averagePerDay == 7700 / 17, "a payment written for 23 December does not raise the average on the 17th (elapsed \(elapsed))")
+}
+check(FinamiReportInsights(operations: ops, current: december, previous: november, account: nil, expense: 27700, now: day(2027, 1, 10), elapsed: true, calendar: calendar).averagePerDay == 27700 / 31, "a finished month spreads its whole spending")
+check(FinamiReportInsights(operations: ops, current: december, previous: november, account: nil, expense: 27700, now: day(2026, 11, 20), elapsed: true, calendar: calendar).averagePerDay == nil, "a month that has not started has no average")
+// Breakdown rows (ChatGPT, c946b99 №3 and №7)
+let rows: [(name: String, value: Int64)] = [("A", 10000), ("B", -3000), ("C", 0), ("D", 20000)]
+let open = finamiBreakdown(rows, amount: \.value, name: \.name, masked: false)
+check(open.spent.map(\.name) == ["D", "A"] && open.refunded.map(\.name) == ["B"], "spending largest first, a refund row stays as a negative row, a zero row is left out")
+check(open.spent.map(\.value).reduce(0, +) + open.refunded.map(\.value).reduce(0, +) == 27000, "the rows add up to the net total")
+let hidden = finamiBreakdown(rows, amount: \.value, name: \.name, masked: true, fixed: ["B", "A", "D"])
+check(hidden.spent.map(\.name) == ["B", "A", "D"] && hidden.refunded.isEmpty, "hidden sums: the fixed order, nothing apart for negative rows")
+let changed: [(name: String, value: Int64)] = [("A", 2000), ("B", 30000), ("C", 0), ("D", -10)]
+check(finamiBreakdown(changed, amount: \.value, name: \.name, masked: true, fixed: ["B", "A", "D"]).spent.map(\.name) == hidden.spent.map(\.name), "hidden sums: changing them does not change the order")
+check(finamiBreakdown(rows, amount: \.value, name: \.name, masked: true).spent.map(\.name) == ["A", "B", "D"], "hidden sums without an order of their own: by name")
+check(finamiBreakdown(rows, amount: \.value, name: \.name, masked: true, fixed: ["D"]).spent.map(\.name) == ["D", "A", "B"], "unknown names follow the fixed ones, by name")
 check(FinamiReportInsights().currentCategories.isEmpty, "an empty report")
 // 2026-12-21 (found by ChatGPT): «Без категорії» opens the captured purchases it counts
 var applePay = Operation(kind: .expense, amount: 4200, date: day(2026, 12, 8), category: "Без категорії", account: "a"); applePay.captureSource = "Apple Pay"

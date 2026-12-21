@@ -24,6 +24,7 @@ struct FinamiLookCalendar: View {
     @State private var dayOpen = false
     @State private var info = false
     @State private var payment: FinamiPayment?
+    @State private var operation: Operation?
     @State private var adding: FinamiLookNew?
 
     private var cal: Calendar { var c = Calendar(identifier: .gregorian); c.locale = Locale(identifier: "uk_UA"); c.firstWeekday = 2; c.timeZone = .current; return c }
@@ -192,8 +193,11 @@ struct FinamiLookCalendar: View {
         let face = FinamiLookLine(event.name, detail: detail, value: hidden ? "••••" : finamiShortMoney(event.amount, event.currency), valueColor: event.paid ? look.positive : nil) {
             FinamiLookIcon(symbol: event.paid ? "checkmark" : event.kind == "Підписка" ? "repeat" : "calendar", mark: event.paid ? .green : event.kind == "Підписка" ? .violet : .blue)
         }
+        // Like the old calendar: only the earliest unpaid date opens the payment, because its details and payment are about
+        // that date. A paid date opens the operation that paid it; a forecast opens nothing.
         return Group {
-            if let target = event.payment ?? s.upcomingPayments.first(where: { $0.id == event.paymentID }) { Button { payment = target } label: { face }.buttonStyle(.plain) }
+            if let target = event.payment { Button { payment = target } label: { face }.buttonStyle(.plain) }
+            else if let id = event.operationID, let paid = s.db.operations.first(where: { $0.id == id }) { Button { operation = paid } label: { face }.buttonStyle(.plain) }
             else { face }
         }
     }
@@ -266,6 +270,7 @@ struct FinamiLookCalendar: View {
             Text("У клітинці — сума платежів цього дня в гривнях, без копійок. «✓» — уже сплачено. Червоне — прострочено. Майбутні повторення — прогноз, а не операції. Коли частину сум сховано, замість суми видно «•».")
         }
         .sheet(item: $payment) { FinamiPaymentDetails(payment: $0).environment(\.finamiMask, s.paymentMasked($0.id)).environmentObject(s) }
+        .sheet(item: $operation) { OpEditor(.saved($0)).environmentObject(s) }
         .finamiLookAdd($adding)
     }
 }

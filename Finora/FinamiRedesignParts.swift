@@ -24,7 +24,8 @@ func finamiPaymentCount(target: Int64, paid: Int64, monthly: Int64, confirmedSch
     let (whole, rest) = target.quotientAndRemainder(dividingBy: monthly)
     let total = whole + (rest > 0 ? 1 : 0)
     guard total >= 1, total <= 600 else { return nil }
-    let done = min(total, paid / monthly)
+    // A contract paid in full has every payment done, even when the last one was smaller or it was closed early.
+    let done = paid >= target ? total : min(total, paid / monthly)
     return (Int(done), Int(total))
 }
 

@@ -32,6 +32,21 @@ struct FinamiPayment: Identifiable {
         }
         return finamiPlannedOccurrences(id:id,start:date,amount:amount,remaining:remaining,subsequentAmount:recurringAmount,component:component,step:step,interval:interval,day:agreedDay)
     }
+    /// The date of the last unpaid payment, from the same dates as the calendar: a partly paid payment, the agreed day and a
+    /// bank schedule all count. nil for a payment without an end, or when its dates do not reach the whole remainder.
+    var lastDate: Date? {
+        guard remaining != nil || confirmedSchedule != nil, FinamiRecurrence.valid(firstDate),
+              let end = Calendar.current.date(byAdding: .year, value: 60, to: firstDate),
+              let rows = occurrences(in: DateInterval(start: firstDate, end: end)), let last = rows.last else { return nil }
+        if confirmedSchedule != nil { return rows.map(\.date).max() }
+        var total: Int64 = 0
+        for row in rows {
+            let (next, overflow) = total.addingReportingOverflow(row.amount)
+            guard !overflow else { return nil }
+            total = next
+        }
+        return total >= (remaining ?? 0) ? last.date : nil
+    }
     var overdue:Bool { Calendar.current.startOfDay(for:date) < Calendar.current.startOfDay(for:Date()) }
 }
 /// Reference-home tile: unpaid subscription occurrences before the horizon, including overdue dates.

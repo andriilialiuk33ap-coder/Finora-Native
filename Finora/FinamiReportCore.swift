@@ -204,6 +204,26 @@ struct FinamiReportSnapshot {
         categories.filter { $0.value != 0 }.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
     }
 }
+/// The rows of a report breakdown in reading order. Spending first, largest first; then the rows where refunds were larger,
+/// as negative sums, so the rows add up to the net total. Zero rows are left out. With hidden sums the order may not depend on
+/// them: every non-zero row in one list, in `fixed` order and then by name, with no separate place for the negative ones.
+func finamiBreakdown<Row>(_ rows: [Row], amount: (Row) -> Int64, name: (Row) -> String, masked: Bool, fixed: [String] = []) -> (spent: [Row], refunded: [Row]) {
+    let shown = rows.filter { amount($0) != 0 }
+    if masked {
+        let rank = Dictionary(fixed.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        return (shown.sorted { a, b in
+            switch (rank[name(a)], rank[name(b)]) {
+            case let (x?, y?): return x < y
+            case (.some, nil): return true
+            case (nil, .some): return false
+            case (nil, nil): return name(a).localizedStandardCompare(name(b)) == .orderedAscending
+            }
+        }, [])
+    }
+    let spent = shown.filter { amount($0) > 0 }.sorted { amount($0) == amount($1) ? name($0) < name($1) : amount($0) > amount($1) }
+    let refunded = shown.filter { amount($0) < 0 }.sorted { amount($0) == amount($1) ? name($0) < name($1) : amount($0) < amount($1) }
+    return (spent, refunded)
+}
 // Reorder a visible subset without dropping or moving hidden items out of their slots.
 func finamiReorderSubset(_ all: [String], orderedSubset: [String]) -> [String] {
     let selected = Set(orderedSubset)
@@ -264,7 +284,7 @@ struct FinamiReportInsights: Equatable {
     var currentCategories: [String: Int64] = [:]
     /// Income per category in the current period.
     var incomeSources: [String: Int64] = [:]
-    /// Net expense per day passed so far; nil when no day has passed.
+    /// Net expense per day passed so far, of what was spent in those days; nil when no day has passed.
     var averagePerDay: Int64? = nil
     /// Days the average is spread over.
     var days = 0
@@ -284,9 +304,12 @@ struct FinamiReportInsights: Equatable {
             }
         } else if now < current.start { currentEnd = current.start }
         days = max(0, calendar.dateComponents([.day], from: current.start, to: currentEnd).day ?? 0)
-        averagePerDay = days > 0 ? expense / Int64(days) : nil
+        // While the period runs, the days are those passed so far, so only what was spent in them is spread over them:
+        // a payment already written for a later date does not raise the average.
+        var passed = FinamiReportTotals()
         for o in operations {
             guard account == nil || o.account == account || (o.kind == .transfer && o.destination == account) else { continue }
+            if currentEnd < current.end && o.date >= current.start && o.date < currentEnd { passed.add(o, account: account) }
             if o.date >= previous.start && o.date < previousEnd && o.expenseValue != 0 {
                 previousCategories[o.expenseGroup, default: 0] += o.expenseValue
             }
@@ -298,6 +321,7 @@ struct FinamiReportInsights: Equatable {
                 incomeSources[name.isEmpty ? "Без категорії" : name, default: 0] += o.incomeValue
             }
         }
+        averagePerDay = days > 0 ? (currentEnd < current.end ? passed.expense : expense) / Int64(days) : nil
     }
     /// Change of one category against the previous period, as a fraction; nil when there is nothing to compare with.
     func change(_ category: String, current: Int64) -> Double? {

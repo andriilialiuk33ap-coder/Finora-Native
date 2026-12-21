@@ -411,8 +411,12 @@ struct FinamiLookRing: View {
                 Circle().trim(from: 0, to: share).stroke(look.incomeBar, style: .init(lineWidth: width, lineCap: .round))
             }
         }.rotationEffect(.degrees(-90)).padding(width / 2).frame(width: side, height: side)
-            .overlay { Text("\(paid)/\(total)").font(.system(size: side * 0.22, weight: .bold)).monospacedDigit().foregroundStyle(look.ink).minimumScaleFactor(0.6).lineLimit(1) }
-            .accessibilityElement(children: .ignore).accessibilityLabel("Сплачено \(paid) з \(total)")
+            .overlay {
+                // A contract paid off early may have fewer real payments than planned, so it says «Погашено», not a count.
+                if total > 0 && paid >= total { Image(systemName: "checkmark").font(.system(size: side * 0.26, weight: .bold)).foregroundStyle(look.ink) }
+                else { Text("\(paid)/\(total)").font(.system(size: side * 0.22, weight: .bold)).monospacedDigit().foregroundStyle(look.ink).minimumScaleFactor(0.6).lineLimit(1) }
+            }
+            .accessibilityElement(children: .ignore).accessibilityLabel(total > 0 && paid >= total ? "Погашено" : "Сплачено \(paid) з \(total)")
     }
 }
 /// Decision 8: the same small card for an account everywhere. Credit is black with a gold edge, cash is green with «₴».

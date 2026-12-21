@@ -68,10 +68,24 @@ check(finamiShare(5, of: 0) == 0 && finamiShare(-5, of: 10) == 0 && finamiShare(
 check(finamiPercent(220_000, of: 200_000) == 110 && finamiPercent(1, of: 0) == nil, "an overrun keeps its percentage")
 
 // Windows
-check(calendar.component(.month, from: finamiLastPaymentDate(next: day(2026, 12, 24), remaining: 735_000, monthly: 245_000, schedule: nil, calendar: calendar)!) == 2, "three payments from December end in February")
-check(finamiLastPaymentDate(next: day(2026, 12, 24), remaining: 245_000, monthly: 245_000, schedule: nil, calendar: calendar) == day(2026, 12, 24), "the last payment is the next one")
-check(finamiLastPaymentDate(next: day(2026, 12, 24), remaining: 1, monthly: 0, schedule: nil, calendar: calendar) == nil, "no monthly sum, no date")
-check(finamiLastPaymentDate(next: day(2026, 12, 24), remaining: 1, monthly: 0, schedule: [day(2027, 1, 2), day(2027, 5, 2)], calendar: calendar) == day(2027, 5, 2), "the bank's schedule comes first")
+// The last installment date now comes from the calendar's own dates (FinamiPayment.lastDate, check-build127).
+// Report periods (ChatGPT, c946b99 №8–9)
+check(finamiIsCurrentPeriod(start: calendar.dateInterval(of: .month, for: day(2026, 12, 20))!.start, unit: .month, now: day(2026, 12, 20), calendar: calendar), "this month is the current period")
+for unit in [Calendar.Component.weekOfYear, .month, .year] {
+    let now = calendar.dateInterval(of: unit, for: day(2026, 12, 20))!
+    check(!finamiIsCurrentPeriod(start: now.end, unit: unit, now: day(2026, 12, 20), calendar: calendar), "one step ahead is not the current period: \(unit)")
+    check(!finamiIsCurrentPeriod(start: calendar.dateInterval(of: unit, for: now.start.addingTimeInterval(-1))!.start, unit: unit, now: day(2026, 12, 20), calendar: calendar), "one step back is not the current period: \(unit)")
+}
+let march21 = day(2026, 3, 21)
+let feb = finamiCustomRange(from: day(2026, 2, 1), to: day(2026, 2, 7), today: march21, calendar: calendar)
+check(feb.from == day(2026, 2, 1) && feb.to == day(2026, 2, 7), "a valid custom period is kept")
+check(finamiCustomEnd(afterFrom: day(2026, 2, 12), to: feb.to, calendar: calendar) == day(2026, 2, 12), "a later start moves the end with it")
+check(finamiCustomEnd(afterFrom: day(2026, 2, 3), to: feb.to, calendar: calendar) == nil, "an earlier start keeps the end")
+check(finamiCustomRange(from: day(2026, 2, 12), to: day(2026, 2, 12), today: march21, calendar: calendar).from == day(2026, 2, 12), "the moved pair stays in February, not this month")
+let sameDay = calendar.date(from: DateComponents(year: 2026, month: 2, day: 12, hour: 9))!
+check(finamiCustomRange(from: day(2026, 2, 12), to: sameDay, today: march21, calendar: calendar).to == sameDay, "the same day at an earlier hour is still a valid pair")
+let fallback = finamiCustomRange(from: day(2026, 2, 12), to: day(2026, 2, 7), today: march21, calendar: calendar)
+check(fallback.from == calendar.dateInterval(of: .month, for: march21)!.start && fallback.to == march21, "a pair the wrong way round falls back to this month so far")
 check(finamiGoalMonthly(remaining: 100_001, until: day(2027, 2, 10), now: day(2026, 12, 20), calendar: calendar) == 50_001, "a goal is rounded up")
 check(finamiGoalMonthly(remaining: 100, until: day(2026, 12, 28), now: day(2026, 12, 20), calendar: calendar) == 100, "a goal of this month needs all of it")
 check(finamiGoalMonthly(remaining: 100, until: day(2026, 12, 1), now: day(2026, 12, 20), calendar: calendar) == nil && finamiGoalMonthly(remaining: 0, until: day(2027, 1, 1), now: day(2026, 12, 20), calendar: calendar) == nil, "a past or finished goal has no monthly sum")
@@ -161,3 +175,24 @@ for name in FinamiDesignPolicy.readyLooks { for dark in [false, true] {
 SWIFT
 swiftc -warnings-as-errors WidgetShared/FinamiStudioTokens.swift Finora/FinamiDesignPolicy.swift Finora/FinamiLookCore.swift "$tmp/Preferences.swift" "$tmp/main.swift" -o "$tmp/test" 2>"$tmp/errors" || { cat "$tmp/errors" >&2; exit 1; }
 "$tmp/test"
+
+# ChatGPT's review of c946b99: wiring that the pure checks above cannot reach (source checks).
+python3 - <<'PY'
+from pathlib import Path
+def text(name): return Path('Finora/' + name).read_text(encoding='utf-8')
+calendar, payments, reports, parts, windows = text('FinamiLookCalendar.swift'), text('FinamiPayments.swift'), text('FinamiLookReports.swift'), text('FinamiLookParts.swift'), text('FinamiLookWindows.swift')
+checks = {
+    "a calendar row never opens another payment date": 'upcomingPayments.first(where: { $0.id == event.paymentID })' not in calendar and 'if let target = event.payment {' in calendar,
+    "a paid calendar date opens its operation": 'event.operationID' in calendar and '.sheet(item: $operation) { OpEditor(.saved($0))' in calendar and 'operationID: r.operationID' in text('FinamiIntelligence.swift'),
+    "a remainder the app filled in is hidden with the account": 'hidePayment && amountFilledByApp' in payments and payments.count('filledAmount = enteredAmount') == 2,
+    "report rows keep their own order when sums are hidden": reports.count('finamiBreakdown(') == 2 and 'fixed: s.db.accounts.map(\\.id)' in reports and 'masked ? group.categories.sorted' in reports,
+    "refund rows stay in the breakdown": 'groups.refunded' in reports and 'rows.refunded' in reports and '.filter { $0.amount > 0 }' not in reports and '$0.value.expense > 0 }' not in reports,
+    "the current period is compared half-open": 'finamiIsCurrentPeriod(' in reports and '.contains(interval.start)' not in reports,
+    "a new start reads the end first": 'finamiCustomEnd(afterFrom:' in reports and 'finamiCustomRange(' in reports,
+    "a paid-off ring says so": '"Погашено"' in parts,
+    "the last installment date is the calendar's": '?.lastDate' in windows,
+}
+for name, ok in checks.items():
+    assert ok, name
+    print('PASS: ' + name)
+PY
