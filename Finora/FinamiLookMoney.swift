@@ -189,7 +189,7 @@ struct FinamiLookCategoryOperations: View {
                 if rows.isEmpty { FinamiLookEmpty(text: "Операцій цього місяця немає.", icon: "tray") }
                 ForEach(rows) { row($0) }
             }.padding(16)
-        }.background(look.sheet.ignoresSafeArea()).navigationTitle(category).navigationBarTitleDisplayMode(.inline)
+        }.background(look.sheet.ignoresSafeArea()).finamiPage().navigationTitle(category).navigationBarTitleDisplayMode(.inline)
             .sheet(item: $edit) { OpEditor(.saved($0)).environmentObject(s) }
     }
 }

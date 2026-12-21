@@ -591,7 +591,7 @@ struct FinamiLookHomeEditor: View {
     var body: some View {
         let layout = s.lookHome, hidden = layout.hiddenGroups
         NavigationStack {
-            List {
+            FinamiList {
                 Section {
                     FinamiLookSegments(options: [(Part.order, "Порядок"), (.sizes, "Розміри"), (.add, "Додати")], selection: $part, identifier: "qa.look.edit.part")
                     if part == .order { Text("Тягни за ≡, щоб переставити · «−» ховає блок").font(.footnote).foregroundStyle(look.muted) }
@@ -615,10 +615,9 @@ struct FinamiLookHomeEditor: View {
                     }.listRowBackground(plainRow).listRowSeparator(.hidden).listRowInsets(.init(top: 8, leading: 4, bottom: 4, trailing: 4))
                 }
             }
-            .listStyle(.insetGrouped).scrollContentBackground(.hidden)
+            .listStyle(.insetGrouped)
             .environment(\.editMode, .constant(part == .order ? .active : .inactive))
-            .background { FinamiLookBackdrop().ignoresSafeArea() }
-            .navigationTitle("Блоки головної").navigationBarTitleDisplayMode(.inline)
+            .finamiPage().navigationTitle("Блоки головної").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() }.fontWeight(.semibold).accessibilityIdentifier("qa.look.edit.done") } }
             .confirmationDialog("Повернути звичайний порядок?", isPresented: $confirmReset, titleVisibility: .visible) {
                 Button("Повернути як було") { s.changeLookHome { $0.reset() } }

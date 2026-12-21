@@ -1112,7 +1112,7 @@ struct OpEditor: View {
             FinamiDesignKeyboard(amount: $padDraft, haptics: s.db.preferences?.designEditorHaptics != false)
             Button("Очистити") { padDraft = "" }.frame(minHeight: 44)
           }.padding()
-        }.navigationTitle("Сума").navigationBarTitleDisplayMode(.inline)
+        }.finamiPage().navigationTitle("Сума").navigationBarTitleDisplayMode(.inline)
           .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Скасувати") { numberPad = false } }
             ToolbarItem(placement: .confirmationAction) { Button("Готово") { amount = padDraft; numberPad = false }.disabled(!padValid) }
@@ -1200,7 +1200,7 @@ private struct FinamiOperationDateField: View {
               DatePicker("Дата", selection: $draft, displayedComponents: .date).datePickerStyle(.graphical)
               DatePicker("Час", selection: $draft, displayedComponents: .hourAndMinute)
             }.padding()
-          }.navigationTitle("Дата й час").navigationBarTitleDisplayMode(.inline)
+          }.finamiPage().navigationTitle("Дата й час").navigationBarTitleDisplayMode(.inline)
             .toolbar {
               ToolbarItem(placement: .cancellationAction) { Button("Скасувати") { showing = false } }
               ToolbarItem(placement: .confirmationAction) { Button("Готово") { date = draft; showing = false } }
