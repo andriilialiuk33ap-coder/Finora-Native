@@ -38,6 +38,22 @@ check(moved[balanceIndex].kind == .balance, "the retired block keeps its place")
 check(DashboardItem.reordering(stored, shown: shown, to: Array(order.dropLast())).map(\.id) == stored.map(\.id), "a short order changes nothing")
 check(DashboardItem.reordering(stored, shown: shown, to: Array(order.dropLast()) + [order[0]]).map(\.id) == stored.map(\.id), "a duplicated id changes nothing")
 check(DashboardItem.reordering(stored, shown: ["missing"], to: ["missing"]).map(\.id) == stored.map(\.id), "an unknown id changes nothing")
+// ChatGPT's stage 2 (taken in the 2026-12-21 merge): a customized home follows the saved order
+let kinds: [DashboardKind] = [.ownFunds, .recent, .paymentCalendar, .reminders, .accounts, .budget, .forecast, .cashflow]
+let original = kinds.map { DashboardItem(kind: $0, enabled: true, size: .medium) }
+let ids = original.map(\.id)
+let reorderedHome = DashboardItem.reordering(original, shown: ids, to: Array(ids.reversed()))
+let restored = try JSONDecoder().decode([DashboardItem].self, from: JSONEncoder().encode(reorderedHome))
+let visible = DashboardItem.studioOrder(restored, collapsed: [])
+check(visible.map(\.id) == Array(ids.reversed()), "home follows saved order across native and shared blocks after reload")
+let retired = DashboardItem(kind: .balance, enabled: true, size: .large)
+let off = DashboardItem(kind: .goals, enabled: false, size: .medium)
+let reduced = DashboardItem.studioOrder(original + [retired, off, original[0]], collapsed: [ids[3]])
+check(reduced.map(\.id) == ids.filter { $0 != ids[3] }, "hidden, retired and duplicate items never reappear")
+check(DashboardItem.studioFactsAnchor(visible, focused: false) == .forecast, "combined card uses the first active component")
+check(DashboardItem.studioFactsAnchor(visible, focused: true) == .budget, "account focus skips global forecast")
+check(DashboardItem.studioFactsAnchor([original[7]], focused: false) == .cashflow, "monthly summary fallback")
+check(DashboardItem.studioFactsAnchor([], focused: false) == nil, "empty list has no anchor")
 SWIFT
 swiftc "$tmp/Models.swift" "$tmp/main.swift" -o "$tmp/test"
 "$tmp/test"
@@ -50,6 +66,15 @@ assert 'else { reminderAccess(p, limit: 3) }' not in reminders and reminders.cou
 print('PASS: the reminders card follows its switch')
 assert 'DashboardItem.studioOthers(items, collapsed: collapsed' in home
 print('PASS: the Studio home uses the pure selector')
+assert 'if s.db.dashboard != nil' in home and 'orderedLayout(p)' in home
+ordered = home.split('private func orderedLayout(')[1].split('private func backdrop(')[0]
+assert 'DashboardItem.studioOrder(items, collapsed: collapsed)' in ordered and 'ForEach(visible)' in ordered
+assert 'items: [item], paymentMaskScope: shared' in ordered and 'orderedBlock(item.kind, p)' in ordered
+assert '(paymentMaskScope ?? items).contains' in Path('Finora/FinamiConceptViews.swift').read_text()
+assert 'if neobank { neoFeed(p) } else { recent(p) }' in ordered
+for name in ['ownFunds','cashflow','accounts','budget','obligations','subscriptions','categories','attention','review','reminders']:
+    assert 'case .'+name+':' in ordered, name
+print('PASS: a customized home draws every block in the saved order, a single shared tile keeps the privacy of its group')
 features = Path('Finora/IzanamiFeatures.swift').read_text()
 settings = features.split('struct DashboardSettings: View {')[1].split('\nfunc finamiStudioHomeShown')[0]
 helper = features.split('func setDashboardBlock(')[1].split('\n    }\n')[0]

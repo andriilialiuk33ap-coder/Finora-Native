@@ -110,6 +110,11 @@ for ident in ('qa.commitments.open', 'qa.more.credits', 'qa.studio.inbox', 'qa.s
     assert menu.count(ident) == 1, ident
 assert 'Toggle("Дрібні іконки"' in menu and '"Конвертер", "arrow.triangle.2.circlepath"' in menu
 print('PASS: «Ще» — search first, four sections, every destination and identifier kept once')
+# ChatGPT's editor (taken in the 2026-12-21 merge): the number pad starts empty when the amount is hidden, a removal shows
+# the balances only when nothing is hidden.
+assert 'padDraft = (editorMasked || s.operationAmountsMasked(o)) ? "" : amount' in ops and 'disabled(!padValid)' in ops
+assert 'FinamiRemovalPreview.after(saved' in ops and 's.operationAmountsMasked(saved)' in ops
+print('PASS: the number pad and the removal note keep hidden amounts hidden')
 dock = Path('Finora/FinamiFusionCrystal.swift').read_text()
 assert 'if index > 0 { Divider().padding(.leading, 46) }' in dock and 'side: 32)' in dock
 print('PASS: «Швидка дія» — one grouped card with lower rows')

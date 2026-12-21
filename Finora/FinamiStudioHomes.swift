@@ -950,6 +950,50 @@ struct FinamiStudioHome: View {
         default: capital(p); quick(p); recent(p)
         }
     }
+    @ViewBuilder private func reviewLink() -> some View {
+        if !editing && active(.review) && !active(.attention) { FinamiAttentionLink(color: accent) }
+    }
+
+    /// From ChatGPT's stage 2: keep the original first-launch composition. After customization, the editor
+    /// and the home use the same stable IDs, including shared and customized tiles.
+    @ViewBuilder private func orderedLayout(_ p: FinamiHomePalette) -> some View {
+        let visible = DashboardItem.studioOrder(items, collapsed: collapsed)
+        let shared = otherItems
+        let sharedIDs = Set(shared.map(\.id))
+        let facts = DashboardItem.studioFactsAnchor(visible, focused: focusAccount != nil)
+        ForEach(visible) { item in
+            if sharedIDs.contains(item.id) {
+                if !editing {
+                    FinamiConceptDashboard(design: design, pro: false, date: today,
+                                           items: [item], paymentMaskScope: shared)
+                }
+            } else {
+                orderedBlock(item.kind, p)
+            }
+            if neobank && item.kind == facts { neoFacts(p) }
+        }
+        if neobank && facts == nil { neoFacts(p) }
+    }
+
+    @ViewBuilder private func orderedBlock(_ kind: DashboardKind, _ p: FinamiHomePalette) -> some View {
+        switch kind {
+        case .ownFunds: capital(p)
+        case .cashflow: monthFlow(p)
+        case .accounts: accounts(p)
+        case .recent:
+            if neobank { neoFeed(p) } else { recent(p) }
+        case .budget:
+            if !neobank { budget(p) }
+        case .obligations: payments(p)
+        case .subscriptions: subscriptionsBlock(p)
+        case .categories: categoriesBlock(p)
+        case .attention: attention(p)
+        case .review: reviewLink()
+        case .reminders: reminders(p)
+        default: EmptyView() // Forecast is embedded in the hero or the facts card.
+        }
+    }
+
     /// Скло: a soft wash from the tinted fill into the page colour; every other style keeps its flat background.
     @ViewBuilder private func backdrop(_ p: FinamiHomePalette) -> some View {
         if design == .metroGlass {
@@ -1045,15 +1089,20 @@ struct FinamiStudioHome: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: compact ? 8 : 16) {
                             if !editing { filterChips(p); introduction(p) }
-                            layout(p)
-                            // 2026-12-09: «Потребує уваги» is an ordinary block, switched on and off in «Блоки головної».
-                            attention(p)
-                            // 2026-12-10 (approved mock-up): the card already counts the inbox, so the separate
-                            // «Потребують уточнення» line shows only when that card is off.
-                            if !editing && active(.review) && !active(.attention) { FinamiAttentionLink(color: accent) }
+                            // ChatGPT's stage 2 (Д1–Д2): once the person has arranged the blocks, every style follows that order.
+                            if s.db.dashboard != nil {
+                                orderedLayout(p)
+                            } else {
+                                layout(p)
+                                // 2026-12-09: «Потребує уваги» is an ordinary block, switched on and off in «Блоки головної».
+                                attention(p)
+                                // 2026-12-10 (approved mock-up): the card already counts the inbox, so the separate
+                                // «Потребують уточнення» line shows only when that card is off.
+                                reviewLink()
+                                if !editing && !otherItems.isEmpty { FinamiConceptDashboard(design: design, pro: false, date: today, items: otherItems.filter { $0.kind != .reminders }) }
+                                reminders(p)
+                            }
                             if editing { editPanel(p) }
-                            else if !otherItems.isEmpty { FinamiConceptDashboard(design: design, pro: false, date: today, items: otherItems.filter { $0.kind != .reminders }) }
-                            reminders(p)
                         }.padding(.horizontal, 14).padding(.vertical, 8).padding(.bottom, 8)
                     }.accessibilityIdentifier("qa.studio.scroll")
                 }.foregroundStyle(p.ink).background(backdrop(p).ignoresSafeArea())

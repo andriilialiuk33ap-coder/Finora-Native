@@ -2,7 +2,8 @@ import SwiftUI
 
 // «Дизайн» of the new look: a big preview of the person's own home in the chosen style, the four styles, «Застосувати», and
 // the settings that belong to the look (theme, background, accent, small icons, brand icons). The eight older styles stay
-// reachable under «Попередні вигляди» until the merge. Premium and Hybrid are shown but cannot be applied until they are ready.
+// reachable under «Попередні вигляди». Claude's four come first, then ChatGPT's four (2026-12-21). Claude's Premium and Hybrid
+// are shown but cannot be applied until they are ready.
 
 struct FinamiLookGallery: View {
     @EnvironmentObject private var s: Store
@@ -68,7 +69,7 @@ struct FinamiLookGallery: View {
                 VStack(spacing: 10) {
                     Image(systemName: "paintbrush.pointed").font(.system(size: 34, weight: .semibold)).foregroundStyle(look.muted)
                     Text("«\(target.title)» ще готується").font(.headline).foregroundStyle(look.ink)
-                    Text("Цей стиль з’явиться, коли його закінчать. Поки можна вибрати «Акцент» або «Нічний».").font(.footnote).foregroundStyle(look.muted).multilineTextAlignment(.center)
+                    Text("Цей стиль з’явиться, коли його закінчать. Поки можна вибрати будь-який інший стиль без позначки «скоро».").font(.footnote).foregroundStyle(look.muted).multilineTextAlignment(.center)
                 }.padding(20).frame(width: width, height: height).background(look.row)
             }
         }
@@ -89,26 +90,48 @@ struct FinamiLookGallery: View {
     }
     private func swatch(_ design: FinamiDesign) -> some View {
         let night = design == .finamiNight
+        // ChatGPT's skins show their own page and card in the current theme; Claude's keep their drawn swatches.
+        let gpt = FinamiDesign.gptLooks.contains(design) ? FinamiStudioTokens.resolve(design.rawValue, dark: scheme == .dark || design.scheme == .dark) : nil
+        let page: UInt32 = gpt?.background ?? (night ? 0x0E0F12 : 0x0D1A40), card: UInt32 = gpt?.surface ?? (night ? 0x1C1D22 : 0x18234C)
         return ZStack(alignment: .bottomTrailing) {
-            RoundedRectangle(cornerRadius: 12, style: .continuous).fill(night ? finamiPaletteColor(0x0E0F12) : finamiPaletteColor(0x0D1A40))
-            RoundedRectangle(cornerRadius: 6, style: .continuous).fill(night ? finamiPaletteColor(0x1C1D22) : finamiPaletteColor(0x18234C)).padding(8)
+            RoundedRectangle(cornerRadius: 12, style: .continuous).fill(finamiPaletteColor(page))
+            RoundedRectangle(cornerRadius: 6, style: .continuous).fill(finamiPaletteColor(card)).padding(8)
             Circle().fill(design.tint).frame(width: 12, height: 12).padding(6)
         }.frame(width: 52, height: 52)
     }
+    /// The name under a swatch: the row already says whose style it is.
+    private func name(_ design: FinamiDesign) -> String {
+        switch design {
+        case .gptAccent: return "Акцент"
+        case .gptPremium: return "Premium"
+        case .gptHybrid: return "Hybrid"
+        case .gptNight: return "Нічний"
+        default: return design.title
+        }
+    }
     private var styles: some View {
-        HStack(spacing: 6) {
-            ForEach(FinamiDesign.looks, id: \.self) { design in
-                let selected = design == target, ready = FinamiDesign.readyLooks.contains(design)
-                Button { chosen = design } label: {
-                    VStack(spacing: 5) {
-                        swatch(design).opacity(ready ? 1 : 0.5)
-                            .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(selected ? look.accent : .clear, lineWidth: 2.5).padding(-3) }
-                        Text(design.title).font(.footnote.weight(selected ? .semibold : .regular)).foregroundStyle(look.ink).lineLimit(1).minimumScaleFactor(0.8)
-                        Text(ready ? (design == current ? "зараз" : " ") : "скоро").font(.caption2).foregroundStyle(look.muted)
-                    }.frame(maxWidth: .infinity, minHeight: 88).contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                    .accessibilityLabel(design.title + (ready ? "" : ", ще готується") + (design == current ? ", обрано зараз" : ""))
-                    .accessibilityAddTraits(selected ? .isSelected : []).accessibilityIdentifier("qa.look.design.\(design.rawValue)")
+        VStack(alignment: .leading, spacing: 10) {
+            styleRow("Claude", FinamiDesign.claudeLooks)
+            styleRow("ChatGPT", FinamiDesign.gptLooks)
+        }
+    }
+    private func styleRow(_ title: String, _ designs: [FinamiDesign]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption.weight(.semibold)).foregroundStyle(look.muted).padding(.leading, 4).accessibilityAddTraits(.isHeader)
+            HStack(spacing: 6) {
+                ForEach(designs, id: \.self) { design in
+                    let selected = design == target, ready = FinamiDesign.readyLooks.contains(design)
+                    Button { chosen = design } label: {
+                        VStack(spacing: 5) {
+                            swatch(design).opacity(ready ? 1 : 0.5)
+                                .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(selected ? look.accent : .clear, lineWidth: 2.5).padding(-3) }
+                            Text(name(design)).font(.footnote.weight(selected ? .semibold : .regular)).foregroundStyle(look.ink).lineLimit(1).minimumScaleFactor(0.8)
+                            Text(ready ? (design == current ? "зараз" : " ") : "скоро").font(.caption2).foregroundStyle(look.muted)
+                        }.frame(maxWidth: .infinity, minHeight: 88).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                        .accessibilityLabel(design.title + (ready ? "" : ", ще готується") + (design == current ? ", обрано зараз" : ""))
+                        .accessibilityAddTraits(selected ? .isSelected : []).accessibilityIdentifier("qa.look.design.\(design.rawValue)")
+                }
             }
         }
     }

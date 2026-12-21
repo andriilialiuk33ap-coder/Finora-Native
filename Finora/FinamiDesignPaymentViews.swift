@@ -150,7 +150,11 @@ struct FinamiDesignKeyboard: View {
     var body: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3)) {
             ForEach(["1","2","3","4","5","6","7","8","9",",","0","⌫"], id: \.self) { key in
-                Button { if haptics { UISelectionFeedbackGenerator().selectionChanged() }; if key == "⌫" { if !amount.isEmpty { amount.removeLast() } } else if key == "," { if !amount.contains(",") && !amount.contains(".") { amount += amount.isEmpty ? "0," : "," } } else if amount.count < 18 { amount += key } } label: {
+                Button { if haptics { UISelectionFeedbackGenerator().selectionChanged() }; if key == "⌫" { if !amount.isEmpty { amount.removeLast() } } else if key == "," { if !amount.contains(",") && !amount.contains(".") { amount += amount.isEmpty ? "0," : "," } } else if amount.count < 18 {
+                    if let separator = amount.lastIndex(where: { $0 == "," || $0 == "." }),
+                       amount.distance(from: separator, to: amount.endIndex) > 2 { return }
+                    amount += key
+                } } label: {
                     Text(key).font(.title3.weight(.medium)).frame(maxWidth: .infinity, minHeight: 44).background(Color.secondary.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
                 }.buttonStyle(.plain)
             }

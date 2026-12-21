@@ -184,9 +184,9 @@ struct AppearanceView: View {
     var body: some View {
         FinamiForm {
             Section {
-                // 2026-12-20: the new look (Акцент, Нічний; Premium and Hybrid later) has its own page.
+                // 2026-12-20: the new look has its own page: Claude's skins, then ChatGPT's (2026-12-21).
                 NavigationLink { FinamiLookGallery() } label: {
-                    LabeledContent("Новий дизайн", value: "Акцент · Нічний")
+                    LabeledContent("Новий дизайн", value: "Claude · ChatGPT")
                 }.accessibilityIdentifier("qa.design.newLook")
             }
             Section {
@@ -367,6 +367,21 @@ extension DashboardItem {
     /// 2026-12-10 (owner's request): blocks the Studio homes neither draw nor offer. The kind and its stored settings
     /// stay readable for migration and the legacy QA fixtures; only the Studio pages leave them out.
     static let retiredOnStudio: Set<DashboardKind> = [.balance]
+    /// From ChatGPT's stage 2 (block order on the earlier homes, 2026-12-21 merge): the blocks a customized Studio home
+    /// draws, in the order the editor saved, each once, never a hidden, collapsed or retired one.
+    static func studioOrder(_ items: [Self], collapsed: Set<String>) -> [Self] {
+        var seen = Set<String>()
+        return items.filter {
+            seen.insert($0.id).inserted && $0.enabled && !collapsed.contains($0.id)
+                && !retiredOnStudio.contains($0.kind)
+        }
+    }
+    /// The neobank combines budget, operation count and forecast in one card.
+    /// Use its first visible component; with neither, retain the monthly summary.
+    static func studioFactsAnchor(_ visible: [Self], focused: Bool) -> DashboardKind? {
+        visible.first { $0.kind == .budget || ($0.kind == .forecast && !focused) }?.kind
+            ?? visible.first { $0.kind == .cashflow }?.kind
+    }
     /// Pure: the enabled blocks a Studio home hands to the shared block view — those it does not draw itself (or whose
     /// payment options it does not draw), never a collapsed or retired one. Order is kept.
     static func studioOthers(_ items: [Self], collapsed: Set<String>, drawnByStudio: Set<DashboardKind>, customized: (Self) -> Bool) -> [Self] {

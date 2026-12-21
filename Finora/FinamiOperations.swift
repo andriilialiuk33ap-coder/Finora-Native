@@ -17,13 +17,24 @@ struct OperationRow: View {
   private var studioRow: Bool { FinamiDesign(rawValue: s.db.preferences?.design ?? "")?.isStudio == true }
   /// The day is the section title and the sign is in the amount, so a Studio row says only the category and the account.
   private var subtitle: String {
-    studioRow ? (o.kind == .transfer ? "Переказ" : o.category) + " · " + s.accountName(o.account)
+    if studioRow && o.kind == .transfer && !o.destination.isEmpty {
+      return s.accountName(o.account) + " → " + s.accountName(o.destination)
+    }
+    if studioRow && merchantTitle == o.category { return s.accountName(o.account) }
+    return studioRow ? (o.kind == .transfer ? "Переказ" : o.category) + " · " + s.accountName(o.account)
       : "\(o.displayKindTitle) · \(s.accountName(o.account)) · \(o.date.formatted(.dateTime.day().month(.abbreviated).year().locale(Locale(identifier: "uk_UA"))))"
   }
   private var emoji: String? { studioRow && o.kind == .expense ? finamiLeadingEmoji(o.category) : nil }
+  private var merchantTitle: String {
+    let text = o.note.trimmingCharacters(in: .whitespacesAndNewlines)
+    if text.isEmpty || text.lowercased() == "bank message" {
+      return o.kind == .transfer ? "Переказ" : o.category == "Без категорії" ? o.displayKindTitle : o.category
+    }
+    return finamiMerchantDisplay(text)
+  }
   private var details: some View {
     VStack(alignment:.leading,spacing:3) {
-      Text(o.note.isEmpty ? (o.kind == .transfer ? "Переказ" : o.category) : finamiMerchantDisplay(o.note)).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+      Text(merchantTitle).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
       Text(subtitle)
         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       if !studioRow && style != "compactLedger" && size != "S" { Text(o.sourceLabel).font(.caption2).foregroundStyle(.secondary) }
@@ -84,6 +95,8 @@ struct Operations: View {
   @State private var settledSearch = ""
   @State private var edit: FinamiEdit<Operation>?
   @State private var operationSettings = false
+  @State private var inspectedRecord: Operation?
+  @State private var pendingEditor: FinamiEdit<Operation>?
   @State private var batchCategories = false
   var filter: String { s.db.preferences?.operationsFilter ?? "all" }
   var sort: OperationSort { OperationSort(rawValue:s.db.preferences?.operationsSort ?? "") ?? .newest }
@@ -138,10 +151,60 @@ struct Operations: View {
       VStack(spacing: 6) { FinamiIconTile(icon: icon, tint: tint, side: 40); Text(title).font(.caption.weight(.medium)) }.frame(maxWidth: .infinity).padding(.vertical, 6)
     }.buttonStyle(.plain)
   }
+  private func presentEditor(_ value: FinamiEdit<Operation>) {
+    pendingEditor = value
+    inspectedRecord = nil
+  }
+  private func operationDetails(_ operation: Operation) -> some View {
+    NavigationStack {
+      ScrollView {
+        if let live = s.db.operations.first(where: { $0.id == operation.id }) {
+          VStack(alignment: .leading, spacing: 14) {
+            OperationRow(o: live)
+            Divider()
+            LabeledContent("Дата й час", value: live.date.formatted(FinamiDateText.dayTime))
+            LabeledContent("Тип", value: live.displayKindTitle)
+            LabeledContent("Рахунок", value: s.accountName(live.account))
+            if live.kind == .transfer {
+              LabeledContent("Куди", value: s.accountName(live.destination))
+            } else if live.kind.isReportCategory {
+              LabeledContent("Категорія", value: live.category)
+            }
+            Divider()
+            Button { presentEditor(.saved(live)) } label: {
+              Label("Редагувати", systemImage: "pencil").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }
+            if let copy = FinamiRepeatDraft.make(live, accounts: s.db.accounts, masked: s.operationAmountsMasked(live)) {
+              Button { presentEditor(.new(copy)) } label: {
+                Label("Створити копію", systemImage: "doc.on.doc").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+              }
+              Menu {
+                ForEach([1, 7, 14, 30], id: \.self) { days in
+                  if let day = Calendar.current.date(byAdding: .day, value: days, to: copy.date) {
+                    Button(day.formatted(FinamiDateText.dayTime)) {
+                      var dated = copy
+                      dated.date = day
+                      presentEditor(.new(dated))
+                    }
+                  }
+                }
+              } label: {
+                Label("Повторити на дату", systemImage: "calendar.badge.plus").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+              }
+              Text("Відкриється нова чернетка. Перевір дату й суму перед збереженням.")
+                .font(.caption).foregroundStyle(.secondary)
+            }
+          }.padding(18)
+        } else { Text("Запис більше недоступний").padding() }
+      }.finamiPage().navigationTitle("Деталі операції").navigationBarTitleDisplayMode(.inline)
+        .toolbar { Button("Закрити") { inspectedRecord = nil } }
+    }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+  }
   func operationList(_ values: [Operation]) -> some View {
     let style = s.db.preferences?.designStyle(for: "operations") ?? (FinamiDesignPolicy.activeDesigns.contains(s.db.preferences?.design ?? "") ? "compactLedger" : "classicPremium")
     return LazyVStack(spacing: style == "merchantCards" ? 6 : 0) {
       ForEach(values) { o in
+        HStack(spacing: 0) {
         Button { edit = .saved(o) } label: { OperationRow(o: o).padding(.vertical, style == "compactLedger" ? 4 : s.db.preferences?.modernCompactSpacing == true ? 7 : 12).padding(.horizontal, 12).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityIdentifier("qa.operations.record." + o.id)
           .contextMenu {
             if let draft = FinamiRepeatDraft.make(o, accounts: s.db.accounts, masked: s.operationAmountsMasked(o)) {
@@ -149,6 +212,13 @@ struct Operations: View {
             }
             Button { edit = .saved(o) } label: { Label("Редагувати", systemImage: "pencil") }
           }
+        if studio {
+          Button { inspectedRecord = o } label: {
+            Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
+          }.buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Деталі операції")
+            .accessibilityIdentifier("qa.operations.details." + o.id)
+        }
+        }
         if o.id != values.last?.id && style != "merchantCards" { Divider().padding(.leading, 62) }
       }
     }.modifier(FinamiCardStyle(tint:.teal))
@@ -207,28 +277,28 @@ struct Operations: View {
       .foregroundStyle(selected ? Color(uiColor: .systemBackground) : Color.primary)
       .background(selected ? Color.primary : Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
   }
-  /// 2026-12-10 (owner): «Витрати», «Доходи», «Перекази» moved into «Фільтри». The page keeps one «Фільтри» capsule
-  /// and shows the chosen type as its own capsule with ✕, so the list never looks unfiltered.
-  private var typeChips: some View {
-    ScrollView(.horizontal, showsIndicators: false) {
-      HStack(spacing: 8) {
-        Button { operationSettings = true } label: {
-          Label(activeFilters == 0 ? "Фільтри" : "Фільтри · \(activeFilters)", systemImage: "line.3.horizontal.decrease.circle")
-            .font(.subheadline.weight(.medium)).padding(.horizontal, 14).frame(minHeight: 36)
-            .foregroundStyle(activeFilters == 0 ? Color.primary : Color(uiColor: .systemBackground))
-            .background(activeFilters == 0 ? Color(uiColor: .secondarySystemGroupedBackground) : Color.accentColor, in: Capsule())
-        }.buttonStyle(.plain).accessibilityIdentifier("qa.operations.filters")
-        if filter != "all" {
-          Button { filterBinding.wrappedValue = "all" } label: {
-            HStack(spacing: 6) { Text(typeTitle); Image(systemName: "xmark").font(.caption2.weight(.bold)) }
-              .font(.subheadline.weight(.medium)).padding(.horizontal, 14).frame(minHeight: 36)
-              .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
-          }.buttonStyle(.plain).accessibilityLabel("Прибрати фільтр " + typeTitle).accessibilityIdentifier("qa.operations.type.clear")
-        }
-      }
+  @ViewBuilder private var journalSearch: some View {
+    HStack(spacing: 8) {
+      searchField
+      Button { operationSettings = true } label: {
+        Image(systemName: "slider.horizontal.3").font(.headline)
+          .frame(width: 46, height: 46)
+          .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
+          .overlay(alignment: .topTrailing) {
+            if activeFilters > 0 {
+              Text(String(activeFilters)).font(.caption2.bold()).padding(4)
+                .background(Color.accentColor, in: Circle()).foregroundStyle(Color(uiColor: .systemBackground))
+            }
+          }
+      }.buttonStyle(.plain).accessibilityLabel("Фільтри").accessibilityValue(String(activeFilters))
+        .accessibilityIdentifier("qa.operations.filters")
+    }
+    if filter != "all" {
+      Button { filterBinding.wrappedValue = "all" } label: {
+        Label(typeTitle, systemImage: "xmark.circle.fill").font(.subheadline).frame(minHeight: 44)
+      }.accessibilityLabel("Прибрати фільтр " + typeTitle).accessibilityIdentifier("qa.operations.type.clear")
     }
   }
-  /// 2026-12-10 (approved mock-up): every filter on one sheet — type, period, account, category, «лише непереглянуті».
   private var studioFilters: some View {
     NavigationStack {
       FinamiForm {
@@ -331,8 +401,7 @@ struct Operations: View {
         if studio {
           // 2026-12-09 · Operations A: search first, type capsules, the inbox as one strip, days with their sums.
           // The card «Журнал» with its add buttons was removed: the round «+» of the bottom menu adds (voice and screenshot too).
-          searchField
-          typeChips
+          journalSearch
           studioInbox
         } else {
         VStack(alignment: .leading, spacing: 12) {
@@ -412,6 +481,9 @@ struct Operations: View {
           Button { edit = .new(Operation(account: s.db.accounts.first?.id ?? cash)) } label: { Image(systemName: "plus.circle.fill") }.accessibilityLabel("Додати операцію")
         }
       }.sheet(item: $edit) { OpEditor($0) }
+      .sheet(item: $inspectedRecord, onDismiss: {
+        if let next = pendingEditor { pendingEditor = nil; edit = next }
+      }) { operationDetails($0) }
       .sheet(isPresented: $batchCategories) { FinamiBatchCategoriesView() }
       .sheet(isPresented: $voice) { FinamiVoice() }
       .sheet(isPresented: $scan) { FinamiScanView().finamiInSheet("Закрити") { scan = false } }
@@ -441,6 +513,7 @@ struct OpEditor: View {
   @State var o: Operation
   private let bankIncoming: Bool?
   @State var amount: String
+  @Environment(\.finamiMask) private var editorMasked
   @State private var confirm = false
   @State private var learnRule = true
   @State private var compensationSearch = ""
@@ -457,6 +530,8 @@ struct OpEditor: View {
   @State private var extraExpanded = false
   @State private var initialConfigured = false
   @State private var calculator = false
+  @State private var numberPad = false
+  @State private var padDraft = ""
   @State private var calculatorInput = ""
   @State private var calculatorMode = "+"
   private var repeatCandidate: Operation? {
@@ -624,7 +699,10 @@ struct OpEditor: View {
       && (editorChoice != .withdrawal || o.kind != .transfer || cashAccounts.contains { $0.id == o.destination })
       && (o.kind != .transfer || (o.account != o.destination && s.db.accounts.contains { $0.id == o.destination } && (received ?? 0)>0 && entryCurrency == sourceCode))
   }
-  private var editorStyle: String { s.db.preferences?.designStyle(for: "editor") ?? "original" }
+  private var editorStyle: String {
+    if let choice = s.db.preferences?.designStyle(for: "editor") { return choice }
+    return FinamiDesign(rawValue: s.db.preferences?.design ?? "")?.isStudio == true ? "bankingPro" : "original"
+  }
   private func rememberAccount() { if s.db.preferences?.designEditorLastAccountEnabled == true && o.sourceBank == nil { s.changeAppearance { $0.designEditorLastAccount = o.account } } }
   private func selectCategory(_ category: String) {
     o.category = category; selectedLearningCategory = category
@@ -684,7 +762,23 @@ struct OpEditor: View {
       if saved { dismiss() }
     }
   }
+  private var removalSummary: String {
+    guard confirm, let saved = conflicts.opened, !financialLocked,
+          s.db.operations.first(where: { $0.id == saved.id }) == saved else {
+      return "Запис змінився. Відкрий його знову."
+    }
+    let affected = s.db.accounts.filter { $0.id == saved.account || (saved.kind == .transfer && $0.id == saved.destination) }
+    let hidden = editorMasked || s.operationAmountsMasked(saved) || affected.contains { s.accountMasked($0.id) }
+    let lines = affected.map { account -> String in
+      guard !hidden else { return account.name + "  ••••" }
+      let before = s.nativeBalance(account)
+      guard let after = FinamiRemovalPreview.after(saved, account: account, balance: before) else { return account.name + "  —" }
+      return account.name + "  " + s.visibleMoney(before, account.code) + " → " + s.visibleMoney(after, account.code)
+    }
+    return (["Залишки з урахуванням усіх дат"] + lines).joined(separator: "\n")
+  }
   private func removeOperation() {
+    guard !financialLocked else { return }
     guard !savingOperation else { return }
     savingOperation = s.perform(.removeOperation(o.id, conflicts)) { removed in
       savingOperation = false
@@ -695,7 +789,17 @@ struct OpEditor: View {
     if editorStyle != "original" {
       VStack(alignment: .leading, spacing: 8) {
         Text(o.displayKindTitle).font(.caption).foregroundStyle(.secondary)
-        Text(s.operationAmountsMasked(o) ? "••••" : amount.isEmpty ? "0" : amount).font(editorStyle == "minimal" ? .title2.bold() : .largeTitle.bold()).monospacedDigit()
+        Button {
+          padDraft = (editorMasked || s.operationAmountsMasked(o)) ? "" : amount
+          numberPad = true
+        } label: {
+          HStack {
+            Text((editorMasked || s.operationAmountsMasked(o)) ? "••••" : amount.isEmpty ? "0" : amount)
+              .font(.largeTitle.bold()).monospacedDigit().minimumScaleFactor(0.6).lineLimit(1)
+            Text(entryCurrency).font(.headline).foregroundStyle(.secondary)
+            if !financialLocked { Image(systemName: "number.square").foregroundStyle(Color.accentColor) }
+          }.frame(minHeight: 48)
+        }.buttonStyle(.plain).disabled(financialLocked).accessibilityIdentifier("qa.editor.amount.pad")
         if editorStyle == "bankingPro" { Label(s.accountName(o.account), systemImage: "wallet.pass") }
         if editorStyle == "smartEntry" { Label("Категорія: " + s.smartCategory(o.note, kind: o.kind), systemImage: "sparkles").font(.caption) }
       }.frame(maxWidth: .infinity, alignment: editorStyle == "minimal" ? .leading : .center).padding(8)
@@ -708,8 +812,10 @@ struct OpEditor: View {
     if o.kind.needsReview { Text("Не входить у доходи чи витрати до уточнення. Баланс враховує рух коштів.").font(.caption) }
   }
   @ViewBuilder private var editorAmountFields: some View {
-    FinamiField("Сума, \(entryCurrency)", text: $amount, keyboard: .decimalPad).disabled(financialLocked)
+    if editorStyle == "original" {
+      FinamiField("Сума, \(entryCurrency)", text: $amount, keyboard: .decimalPad).disabled(financialLocked)
     if !financialLocked && s.db.preferences?.designEditorKeyboard == true { FinamiDesignKeyboard(amount: $amount, haptics: s.db.preferences?.designEditorHaptics != false) }
+    }
     if !financialLocked && !savedOperation && editorStyle == "quickEntry" && sourceCode == "UAH", let recent = repeatCandidate {
       Button("Повторити останню ручну операцію") { amount = amountText(recent.amount); entryCurrency = "UAH"; if categories.contains(recent.category) { o.category = recent.category }; o.note = recent.note; tagsText = (recent.tags ?? []).joined(separator: ", "); linkedPaymentID = "" }.font(.caption)
     }
@@ -738,8 +844,17 @@ struct OpEditor: View {
       if let n = converted { LabeledContent("Сума у гривнях", value: s.operationAmountsMasked(o) ? "••••" : money(n)) }
     }
     if supportsExactUAH && (o.kind == .income || o.kind == .receipt) {FinamiField("Фактично отримано UAH (необов’язково)",text:$exactReceived,keyboard:.decimalPad).disabled(financialLocked)}
-    DatePicker("Дата і час", selection: $o.date, displayedComponents: [.date,.hourAndMinute]).disabled(financialLocked)
+    if editorStyle == "original" {
+      DatePicker("Дата і час", selection: $o.date, displayedComponents: [.date,.hourAndMinute]).disabled(financialLocked)
+    } else {
+      FinamiOperationDateField(date: $o.date).disabled(financialLocked)
+    }
     FinamiOperationAccountPicker(title: "Рахунок", identifier: "qa.editor.account", accounts: s.db.accounts.filter { o.sourceBank == nil || $0.code == "UAH" }, selection: $o.account).disabled(financialLocked)
+  }
+  private func recentCategories(_ allowed: Set<String>) -> [String] {
+    var seen = Set<String>()
+    let rows = s.db.operations.suffix(150).filter { $0.kind == o.kind && allowed.contains($0.category) }
+    return rows.sorted { $0.date > $1.date }.compactMap { seen.insert($0.category).inserted ? $0.category : nil }
   }
   @ViewBuilder private var editorCategoryFields: some View {
     if o.kind == .transfer {
@@ -757,7 +872,7 @@ struct OpEditor: View {
       if editorStyle != "original" && editorStyle != "minimal" {
         let allowed = Set(categories)
         let favorites = (s.db.preferences?.designEditorFavorites ?? []).filter { allowed.contains($0) }
-        let recent = Array(Set(s.db.operations.suffix(150).filter { $0.kind == o.kind && allowed.contains($0.category) }.map(\.category))).sorted()
+        let recent = recentCategories(allowed)
         ScrollView(.horizontal, showsIndicators: false) { HStack {
           ForEach(Array((favorites + recent.filter { !favorites.contains($0) }).prefix(10)), id: \.self) { category in
             Button { selectCategory(category) } label: { Label(category, systemImage: favorites.contains(category) ? "star.fill" : "clock").font(.caption).padding(8).frame(minHeight:44).background(Color.accentColor.opacity(o.category == category ? 0.18 : 0.05),in: RoundedRectangle(cornerRadius: 8)) }.buttonStyle(.plain)
@@ -961,6 +1076,10 @@ struct OpEditor: View {
       o.destination = cashAccounts.first(where: { $0.code == sourceCode })?.id ?? cashAccounts.first?.id ?? ""
     } else if o.kind == .transfer && o.account == o.destination { o.destination = "" }
   }
+  private var padValid: Bool {
+    let digits = padDraft.split(whereSeparator: { $0 == "." || $0 == "," })
+    return (digits.count < 2 || digits[1].count <= 2) && (bankMinor(padDraft) ?? 0) > 0
+  }
   private var configuredEditor: some View {
     titledEditor.onAppear {
     if !initialConfigured {
@@ -972,6 +1091,29 @@ struct OpEditor: View {
     }
     }
     .alert("Підтвердити збереження?", isPresented: $confirmSave) { Button("Зберегти") { saveOperation() }; Button("Скасувати", role: .cancel) {} }
+    .sheet(isPresented: $numberPad) {
+      NavigationStack {
+        ScrollView {
+          VStack(spacing: 16) {
+            if editorMasked || s.operationAmountsMasked(o) {
+              Text("Початкову суму приховано. Введи нову суму або скасуй зміну.").font(.caption).foregroundStyle(.secondary)
+            }
+            Text(padDraft.isEmpty ? "0" : padDraft)
+              .font(.largeTitle.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.55)
+              .accessibilityLabel("Сума, " + entryCurrency + " " + padDraft)
+            if !padDraft.isEmpty && !padValid {
+              Text("Введи додатну суму з точністю до копійок або центів.").font(.caption).foregroundStyle(.secondary)
+            }
+            FinamiDesignKeyboard(amount: $padDraft, haptics: s.db.preferences?.designEditorHaptics != false)
+            Button("Очистити") { padDraft = "" }.frame(minHeight: 44)
+          }.padding()
+        }.navigationTitle("Сума").navigationBarTitleDisplayMode(.inline)
+          .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Скасувати") { numberPad = false } }
+            ToolbarItem(placement: .confirmationAction) { Button("Готово") { amount = padDraft; numberPad = false }.disabled(!padValid) }
+          }
+      }.presentationDetents([.medium, .large])
+    }
     .sheet(isPresented: $calculator) { calculatorSheet }
     .sheet(isPresented: $reviewExpense) { duplicateReview }
   }
@@ -1002,7 +1144,63 @@ struct OpEditor: View {
         if !categories.contains(o.category) { o.category = categories.first ?? "Інше" }
       }.confirmationDialog("Видалити запис?", isPresented: $confirm, titleVisibility: .visible) {
         Button("Видалити", role: .destructive, action: removeOperation)
-      }
+        Button("Скасувати", role: .cancel) {}
+      } message: { Text(removalSummary) }
     }
+  }
+}
+
+enum FinamiRemovalPreview {
+  static func after(_ saved: Operation, account: Account, balance: Int64) -> Int64? {
+    let anchor = account.reconciliationNet == nil ? nil : account.reconciliationDate
+    let movement = FinamiLedgerIndex.movement(saved, account: account.id, after: anchor, until: nil)
+    let result = balance.subtractingReportingOverflow(movement)
+    return result.overflow ? nil : result.partialValue
+  }
+}
+
+private struct FinamiOperationDateField: View {
+  @Binding var date: Date
+  @State private var draft = Date()
+  @State private var showing = false
+  private var cal: Calendar { Calendar.autoupdatingCurrent }
+
+  private func selectDay(_ offset: Int) {
+    let now = Date()
+    guard let day = cal.date(byAdding: .day, value: offset, to: now),
+          let changed = cal.date(bySettingHour: cal.component(.hour, from: draft),
+                                 minute: cal.component(.minute, from: draft), second: 0, of: day),
+          cal.isDate(day, inSameDayAs: changed) else { return }
+    draft = changed
+  }
+
+  var body: some View {
+    Button { draft = date; showing = true } label: {
+      HStack {
+        Label("Дата й час", systemImage: "calendar")
+        Spacer()
+        Text(date.formatted(FinamiDateText.dayTime)).foregroundStyle(.secondary)
+        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+      }.frame(minHeight: 44).contentShape(Rectangle())
+    }.buttonStyle(.plain).accessibilityIdentifier("qa.editor.date")
+      .sheet(isPresented: $showing) {
+        NavigationStack {
+          ScrollView {
+            VStack(spacing: 14) {
+              HStack {
+                Button("Вчора") { selectDay(-1) }
+                Button("Сьогодні") { selectDay(0) }
+                Button("Зараз") { draft = Date() }
+              }.buttonStyle(.bordered)
+              DatePicker("Дата", selection: $draft, displayedComponents: .date).datePickerStyle(.graphical)
+              DatePicker("Час", selection: $draft, displayedComponents: .hourAndMinute)
+            }.padding()
+          }.navigationTitle("Дата й час").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+              ToolbarItem(placement: .cancellationAction) { Button("Скасувати") { showing = false } }
+              ToolbarItem(placement: .confirmationAction) { Button("Готово") { date = draft; showing = false } }
+            }
+        }.environment(\.locale, Locale(identifier: "uk_UA"))
+      }
   }
 }

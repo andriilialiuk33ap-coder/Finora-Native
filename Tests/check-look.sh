@@ -122,6 +122,24 @@ check(chosen.simpleHome == true && chosen.mode == "dark" && chosen.hideAmounts =
 check(chosen.designStyle(for: "editor") == "minimal", "a chosen screen layout stays")
 check(!chosen.chooseLook("Finami Night") && !chosen.chooseLook("Finami Premium") && !chosen.chooseLook("Ivory Ledger"), "the same skin, one without colours or an older style is not a skin choice")
 
+// ChatGPT's four skins (mock-up v9) live on keys of their own; the eight earlier styles stay as they were
+check(FinamiDesignPolicy.gptLooks.count == 4 && FinamiDesignPolicy.gptLooks.allSatisfy { FinamiDesignPolicy.readyLooks.contains($0) && FinamiDesignPolicy.looks.contains($0) }, "ChatGPT's four skins can be chosen")
+check(Set(FinamiDesignPolicy.gptLooks).isDisjoint(with: FinamiDesignPolicy.studioDesigns) && Set(FinamiDesignPolicy.gptLooks).isDisjoint(with: FinamiDesignPolicy.claudeLooks), "ChatGPT's keys are new, not the earlier eight or Claude's")
+check(FinamiDesignPolicy.studioDesigns.allSatisfy { FinamiDesignPolicy.currentDesign($0) == $0 && FinamiDesignPolicy.activeDesigns.contains($0) }, "the eight earlier styles are still there to go back to")
+check(FinamiDesignPolicy.looks == FinamiDesignPolicy.claudeLooks + FinamiDesignPolicy.gptLooks, "Claude's four first, then ChatGPT's")
+for (gpt, earlier) in [("Finami GPT Night", "Studio Orbit"), ("Finami GPT Accent", "Ivory Ledger"), ("Finami GPT Premium", "Nordic Slate"), ("Finami GPT Hybrid", "Metro Glass")] {
+    check(FinamiStudioTokens.resolve(earlier, dark: false) != nil && FinamiStudioTokens.resolve(gpt, dark: true) != nil, "colours of " + gpt + " and of " + earlier)
+}
+check(FinamiStudioTokens.resolve("Studio Orbit", dark: true) == FinamiStudioTokens.resolve("Finami GPT Night", dark: true), "ChatGPT's night keeps the colours of Orbit, as in its mock-up")
+check(FinamiStudioTokens.resolve("Finami GPT Accent", dark: false)!.accent == 0x155CAA && FinamiStudioTokens.resolve("Finami GPT Premium", dark: true)!.background == 0x08142B && FinamiStudioTokens.resolve("Finami GPT Hybrid", dark: false)!.accent == 0x534797, "colours taken from the mock-up")
+var gptChoice = AppearancePreferences()
+gptChoice.selectStudioLayout("Finami Night")
+gptChoice.font = "rounded"; gptChoice.mode = "light"; gptChoice.hideAmounts = true; gptChoice.simpleHome = true
+check(gptChoice.chooseLook("Finami GPT Hybrid") && gptChoice.design == "Finami GPT Hybrid" && gptChoice.font == "rounded" && gptChoice.mode == "light" && gptChoice.hideAmounts == true && gptChoice.simpleHome == true, "a ChatGPT skin is chosen like Claude's, settings stay")
+let gptStored = try! JSONDecoder().decode(AppearancePreferences.self, from: JSONEncoder().encode(gptChoice))
+check(gptStored.design == "Finami GPT Hybrid" && FinamiDesignPolicy.currentDesign(gptStored.design) == "Finami GPT Hybrid", "a ChatGPT skin survives saving")
+check(FinamiDesignPolicy.paradigm(for: "Finami GPT Night") == .studioProTelemetry && FinamiDesignPolicy.paradigm(for: "Finami GPT Accent") == .clarityBento, "ChatGPT's night behaves like the night skins")
+
 // Skins
 check(FinamiDesignPolicy.readyLooks.allSatisfy { FinamiDesignPolicy.looks.contains($0) && FinamiDesignPolicy.currentDesign($0) == $0 }, "ready skins can be chosen")
 for name in FinamiDesignPolicy.looks where !FinamiDesignPolicy.readyLooks.contains(name) { check(FinamiDesignPolicy.currentDesign(name) == "Finami Accent", "a skin without colours opens the main one: " + name) }

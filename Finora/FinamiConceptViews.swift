@@ -137,6 +137,8 @@ struct FinamiConceptDashboard: View {
     let pro: Bool
     let date: Date
     let items: [DashboardItem]
+    // A reordered home can embed a single tile. Retain the original sheet privacy scope.
+    var paymentMaskScope: [DashboardItem]? = nil
     @State private var edit: Operation?
     @State private var selectedAccount: Account?
     @State private var selectedPayment: FinamiPayment?
@@ -456,7 +458,7 @@ struct FinamiConceptDashboard: View {
             FinamiConceptAccountDetails(account: account, date: date, masked: items.first(where: { $0.kind == .accounts })?.hideAmounts == true)
         }
         .sheet(item: $selectedPayment) { payment in
-            FinamiPaymentDetails(payment: payment).environment(\.finamiMask, aggregateMasked || items.contains { [.obligations,.subscriptions,.installments,.recurring].contains($0.kind) && $0.hideAmounts == true })
+            FinamiPaymentDetails(payment: payment).environment(\.finamiMask, aggregateMasked || (paymentMaskScope ?? items).contains { [.obligations,.subscriptions,.installments,.recurring].contains($0.kind) && $0.hideAmounts == true })
         }
     }
 }

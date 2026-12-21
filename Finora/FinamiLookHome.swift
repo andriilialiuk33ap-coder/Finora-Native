@@ -298,7 +298,7 @@ struct FinamiLookHome: View {
             let x: (Double) -> CGFloat = { side / 2 + width * CGFloat($0) }
             ZStack(alignment: .topLeading) {
                 Capsule().fill(look.track).frame(height: 3).offset(y: 38)
-                Capsule().fill(look.skin == .night ? look.accent : look.dayBar.opacity(0.7)).frame(width: x(place), height: 3).offset(y: 38)
+                Capsule().fill(look.skin.flat ? look.accent : look.dayBar.opacity(0.7)).frame(width: x(place), height: 3).offset(y: 38)
                 Capsule().fill(look.today).frame(width: 3, height: 23).position(x: x(place), y: 39.5)
                 Text("сьогодні").font(.system(size: 11)).foregroundStyle(look.today).fixedSize()
                     .position(x: min(max(x(place), 26), box.size.width - 26), y: 8)

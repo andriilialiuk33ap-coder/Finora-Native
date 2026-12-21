@@ -3,16 +3,42 @@ import SwiftUI
 // The new look (approved 2026-12-17): one structure, four skins. This file is the only place with its colours, cards and
 // buttons. A screen asks for a role («overdue», «card of subscriptions»), never for a colour, so a new skin changes nothing
 // in the screens. To add «Premium» or «Hybrid»: colours in FinamiStudioTokens, the name in FinamiDesignPolicy.readyLooks,
-// and the cases of FinamiLook below.
+// and the cases of FinamiLook below. ChatGPT's four skins (mock-up v9) are flat: cards, rows and buttons come from the palette.
 
-enum FinamiLookSkin {
+enum FinamiLookSkin: CaseIterable {
     case accent, premium, hybrid, night
+    case gptAccent, gptPremium, gptHybrid, gptNight
     init(_ design: FinamiDesign) {
         switch design {
         case .finamiPremium: self = .premium
         case .finamiHybrid: self = .hybrid
         case .finamiNight: self = .night
+        case .gptAccent: self = .gptAccent
+        case .gptPremium: self = .gptPremium
+        case .gptHybrid: self = .gptHybrid
+        case .gptNight: self = .gptNight
         default: self = .accent
+        }
+    }
+    var isGPT: Bool {
+        switch self {
+        case .gptAccent, .gptPremium, .gptHybrid, .gptNight: return true
+        case .accent, .premium, .hybrid, .night: return false
+        }
+    }
+    /// Cards, rows and buttons are painted from the palette instead of the tinted blocks of «Акцент».
+    var flat: Bool { self == .night || isGPT }
+    /// Mint on near-black: bars, today and income use the accent.
+    var mint: Bool { self == .night || self == .gptNight }
+    /// The corner of a card. ChatGPT's values are the radii of its mock-up.
+    var corner: CGFloat {
+        switch self {
+        case .night: return 22
+        case .gptAccent: return 19
+        case .gptPremium: return 25
+        case .gptHybrid: return 18
+        case .gptNight: return 24
+        case .accent, .premium, .hybrid: return 20
         }
     }
 }
@@ -56,22 +82,22 @@ struct FinamiLook {
 
     var ink: Color { palette.ink }
     var muted: Color { palette.muted }
-    var corner: CGFloat { skin == .night ? 22 : 20 }
-    var cardPadding: CGFloat { skin == .night ? 16 : 14 }
+    var corner: CGFloat { skin.corner }
+    var cardPadding: CGFloat { skin.flat ? 16 : 14 }
     private func shade(_ onDark: UInt32, _ onLight: UInt32) -> Color { finamiPaletteColor(dark ? onDark : onLight) }
 
     // Text that keeps its meaning: at least 4.5:1 on every card of both themes.
-    var positive: Color { skin == .night ? shade(0x2EE6C5, 0x00665A) : shade(0x8FF0C4, 0x0B7A50) }
+    var positive: Color { skin.mint ? shade(0x2EE6C5, 0x00665A) : skin.isGPT ? shade(0x82E7BF, 0x0A7157) : shade(0x8FF0C4, 0x0B7A50) }
     var warning: Color { shade(0xFFD2A6, 0x9C4F0A) }
     var danger: Color { shade(0xFFB0B4, 0xB3262E) }
-    var today: Color { skin == .night ? accent : shade(0xFFD27A, 0x7D4F00) }
+    var today: Color { skin.flat ? accent : shade(0xFFD27A, 0x7D4F00) }
     // Bars and lines: no text on them.
-    var incomeBar: Color { skin == .night ? accent : shade(0x4FDC9F, 0x13834F) }
+    var incomeBar: Color { skin.mint ? accent : shade(0x4FDC9F, 0x13834F) }
     var expenseBar: Color { shade(0xFFB36B, 0xB9600F) }
     var dangerBar: Color { shade(0xFF6B72, 0xC62A33) }
     var dayBar: Color { shade(0x8FB4FF, 0x2456C4) }
-    var track: Color { skin == .night ? palette.track : dark ? .white.opacity(0.14) : finamiPaletteColor(0x102050).opacity(0.10) }
-    var line: Color { skin == .night ? palette.line : dark ? .white.opacity(0.10) : finamiPaletteColor(0x102050).opacity(0.10) }
+    var track: Color { skin.flat ? palette.track : dark ? .white.opacity(0.14) : finamiPaletteColor(0x102050).opacity(0.10) }
+    var line: Color { skin.flat ? palette.line : dark ? .white.opacity(0.10) : finamiPaletteColor(0x102050).opacity(0.10) }
 
     /// The middle of the background, for places that need one opaque colour.
     var solid: Color {
@@ -88,15 +114,36 @@ struct FinamiLook {
         if isGradient {
             LinearGradient(stops: [.init(color: shade(0x152F70, 0xDBE5F6), location: 0), .init(color: shade(0x0D1A40, 0xE9EFF8), location: 0.45),
                                    .init(color: shade(0x090F24, 0xF3F6FB), location: 1)], startPoint: .init(x: 0.42, y: 0), endPoint: .init(x: 0.58, y: 1))
+        } else if background == nil, skin == .gptPremium {
+            // ChatGPT · Premium: a light of the accent at the top fading into the page.
+            LinearGradient(stops: [.init(color: shade(0x233C5D, 0xE1E9F1), location: 0), .init(color: solid, location: 0.27)],
+                           startPoint: .init(x: 0.3, y: 0), endPoint: .init(x: 0.7, y: 1))
+        } else if background == nil, skin == .gptHybrid {
+            // ChatGPT · Hybrid: two soft glows, violet at the top and teal at the bottom, over the page.
+            ZStack {
+                solid
+                RadialGradient(colors: [finamiPaletteColor(0x9475CF).opacity(0.19), .clear], center: .init(x: 0.1, y: 0), startRadius: 0, endRadius: 380)
+                RadialGradient(colors: [finamiPaletteColor(0x60AAC0).opacity(0.17), .clear], center: .init(x: 1, y: 0.8), startRadius: 0, endRadius: 380)
+            }
         } else { solid }
     }
     /// Under the tab bar, where the page ends.
     var pageEnd: Color { isGradient ? shade(0x090F24, 0xF3F6FB) : solid }
-    var sheet: Color { skin == .night || background == .black || background == .graphite ? shade(0x17181D, 0xF5F7FB) : shade(0x18234C, 0xF5F7FB) }
-    var dock: Color { skin == .night ? palette.surface : shade(0x121C3E, 0xFFFFFF) }
+    var sheet: Color {
+        if skin.isGPT, background == nil { return palette.surface }
+        return skin == .night || background == .black || background == .graphite ? shade(0x17181D, 0xF5F7FB) : shade(0x18234C, 0xF5F7FB)
+    }
+    var dock: Color { skin.flat ? palette.surface : shade(0x121C3E, 0xFFFFFF) }
 
     func card(_ tone: Tone) -> (fill: Color, border: Color?) {
         if skin == .night { return (tone == .balance ? .clear : palette.surface, nil) }
+        if skin.isGPT {
+            switch skin {
+            case .gptPremium where tone == .balance: return (palette.fill(1).color, nil)
+            case .gptHybrid: return (palette.surface.opacity(dark ? 0.92 : 0.81), dark ? finamiPaletteColor(0xAAA7E5).opacity(0.22) : .white.opacity(0.85))
+            default: return (palette.surface, nil)
+            }
+        }
         let fill: (UInt32, Double), border: (UInt32, Double)
         switch tone {
         case .balance: fill = (0x5A8CFF, 0.16); border = (0x8CB4FF, 0.38)
@@ -111,14 +158,23 @@ struct FinamiLook {
         return (finamiPaletteColor(fill.0).opacity(fill.1), finamiPaletteColor(border.0).opacity(dark ? border.1 : 0.75))
     }
     /// A row inside a card.
-    var row: Color { skin == .night ? (dark ? finamiPaletteColor(0x1F2026) : finamiPaletteColor(0xF1F4F7)) : dark ? .white.opacity(0.07) : .white.opacity(0.92) }
+    var row: Color { skin.isGPT ? wash : skin == .night ? (dark ? finamiPaletteColor(0x1F2026) : finamiPaletteColor(0xF1F4F7)) : dark ? .white.opacity(0.07) : .white.opacity(0.92) }
     /// A round button, a chip or a secondary button.
-    var control: Color { skin == .night ? (dark ? finamiPaletteColor(0x26272E) : finamiPaletteColor(0xE6EBF0)) : dark ? .white.opacity(0.10) : finamiPaletteColor(0x102050).opacity(0.07) }
+    var control: Color { skin.isGPT ? wash : skin == .night ? (dark ? finamiPaletteColor(0x26272E) : finamiPaletteColor(0xE6EBF0)) : dark ? .white.opacity(0.10) : finamiPaletteColor(0x102050).opacity(0.07) }
+    /// ChatGPT's quiet fill for rows and buttons (its «wash»).
+    private var wash: Color {
+        switch skin {
+        case .gptPremium: return shade(0x1B3355, 0xD5E5F6)
+        case .gptHybrid: return shade(0x302F49, 0xE3E3F2)
+        case .gptNight: return shade(0x24262D, 0xE4E9EF)
+        default: return shade(0x202E40, 0xE1E9F4)
+        }
+    }
     var overdueStrip: Color { finamiPaletteColor(0xFFA046).opacity(dark ? 0.18 : 0.20) }
 
     /// Fill and glyph of a mark; every pair keeps 4.5:1 for the numbers on it.
     func mark(_ mark: Mark) -> (fill: Color, ink: Color) {
-        if skin == .night, mark != .red { return (palette.fill(1).color, palette.fill(1).ink) }
+        if skin.flat, mark != .red { return (palette.fill(1).color, palette.fill(1).ink) }
         switch mark {
         case .blue: return (finamiPaletteColor(0x3A68D8), .white)
         case .orange: return (finamiPaletteColor(0x9A5A08), .white)
@@ -128,9 +184,9 @@ struct FinamiLook {
         }
     }
     /// A number beside a row. The night skin puts it on the bright accent.
-    func counter(_ mark: Mark) -> (fill: Color, ink: Color) { skin == .night && mark != .red ? (accent, onAccent) : self.mark(mark) }
+    func counter(_ mark: Mark) -> (fill: Color, ink: Color) { skin.flat && mark != .red ? (accent, onAccent) : self.mark(mark) }
     /// The main button of a card or a window.
-    func action(_ mark: Mark = .violet) -> (fill: Color, ink: Color) { skin == .night && mark != .red ? (accent, onAccent) : self.mark(mark) }
+    func action(_ mark: Mark = .violet) -> (fill: Color, ink: Color) { skin.flat && mark != .red ? (accent, onAccent) : self.mark(mark) }
 }
 
 extension EnvironmentValues {

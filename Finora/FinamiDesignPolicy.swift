@@ -13,9 +13,12 @@ enum FinamiDesignPolicy {
     static let studioDesigns = ["Ivory Ledger", "Nordic Slate", "Metro Glass", "Ink Balance", "Studio Orbit", "Studio Pulse", "Studio Atlas", "Studio Prism"]
     /// The skins of the new look (decision 20, 2026-12-17). Until both assistants' parts are merged the eight designs above
     /// stay selectable as «Попередні вигляди», so the owner can always return.
-    static let looks = ["Finami Accent", "Finami Premium", "Finami Hybrid", "Finami Night"]
-    /// The skins whose colours are in FinamiStudioTokens. «Premium» and «Hybrid» join here when ChatGPT adds theirs.
-    static let readyLooks = ["Finami Accent", "Finami Night"]
+    static let claudeLooks = ["Finami Accent", "Finami Premium", "Finami Hybrid", "Finami Night"]
+    /// ChatGPT's four skins (mock-up v9, 2026-12-21), written on keys of their own so the eight designs above stay as they were.
+    static let gptLooks = ["Finami GPT Accent", "Finami GPT Premium", "Finami GPT Hybrid", "Finami GPT Night"]
+    static let looks = claudeLooks + gptLooks
+    /// The skins whose colours are in FinamiStudioTokens. Claude's «Premium» and «Hybrid» join when their colours exist.
+    static let readyLooks = ["Finami Accent", "Finami Night"] + gptLooks
     static let activeDesigns = studioDesigns + readyLooks
     static func currentDesign(_ name: String?) -> String {
         guard let name else { return "Ivory Ledger" }
@@ -47,7 +50,7 @@ enum FinamiDesignPolicy {
 
     static func paradigm(for designName: String?) -> DesignParadigm {
         switch currentDesign(designName) {
-        case "Studio Orbit", "Studio Pulse", "Studio Atlas", "Studio Prism", "Finami Night":
+        case "Studio Orbit", "Studio Pulse", "Studio Atlas", "Studio Prism", "Finami Night", "Finami GPT Night":
             return .studioProTelemetry
         default:
             return .clarityBento
@@ -72,6 +75,10 @@ enum FinamiDesignPolicy {
         case "Studio Atlas": return .init(panelPadding: 12, rowSpacing: 8, metricSerif: false, rail: true, menuColumns: 3)
         case "Finami Accent": return .init(panelPadding: 14, rowSpacing: 11, metricSerif: false, rail: false, menuColumns: 1)
         case "Finami Night": return .init(panelPadding: 16, rowSpacing: 10, metricSerif: false, rail: false, menuColumns: 1)
+        case "Finami GPT Accent": return .init(panelPadding: 15, rowSpacing: 11, metricSerif: false, rail: false, menuColumns: 1)
+        case "Finami GPT Premium": return .init(panelPadding: 17, rowSpacing: 11, metricSerif: false, rail: false, menuColumns: 1)
+        case "Finami GPT Hybrid": return .init(panelPadding: 14, rowSpacing: 10, metricSerif: false, rail: false, menuColumns: 1)
+        case "Finami GPT Night": return .init(panelPadding: 16, rowSpacing: 9, metricSerif: false, rail: false, menuColumns: 1)
         default: return .init(panelPadding: 15, rowSpacing: 10, metricSerif: false, rail: true, menuColumns: 2)
         }
     }
@@ -99,7 +106,8 @@ enum FinamiDesignPolicy {
         case "Original Sapphire Blue": return ("list", "analytics", false, "Gradient", true)
         case "Original Obsidian Black": return ("list", "compact", true, "Minimal", true)
         case "Ivory Ledger", "Nordic Slate", "Metro Glass", "Ink Balance", "Studio Orbit", "Studio Pulse", "Studio Atlas", "Studio Prism",
-             "Finami Accent", "Finami Premium", "Finami Hybrid", "Finami Night":
+             "Finami Accent", "Finami Premium", "Finami Hybrid", "Finami Night",
+             "Finami GPT Accent", "Finami GPT Premium", "Finami GPT Hybrid", "Finami GPT Night":
             return ("list", "premium", true, "За дизайном", true)
         case "Grid Precision", "Ledger Compact", "Titanium Mono", "Studio Crisp", "Crimson Pulse", "Aurora Surface", "Bento Analytics", "Bank Classic":
             return ("list", "premium", true, "За дизайном", true)

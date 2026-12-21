@@ -167,7 +167,8 @@ for name in ['FinamiAccountViews','FinamiReports','FinamiBudgetViews','FinamiRem
 assert 'FinamiScreenIntro(' not in r('Finora/FinamiMoreView.swift')
 # 2026-12-09 · Operations A (owner-approved): the Studio page starts with the search instead of the «Журнал» card.
 ops=r('Finora/FinamiOperations.swift')
-assert 'FinamiScreenIntro(' not in ops and 'searchField' in ops and 'typeChips' in ops and 'qa.operations.inbox' in ops
+# ChatGPT's journal (2026-12-21 merge): the filter button sits beside the search; the amount opens the number pad.
+assert 'FinamiScreenIntro(' not in ops and 'searchField' in ops and 'journalSearch' in ops and 'qa.editor.amount.pad' in ops and 'amount = padDraft' in ops and 'qa.editor.date' in ops and 'date = draft; showing = false' in ops and 'qa.operations.inbox' in ops
 assert 'calendarMode ? searched.filter' in r('Finora/FinamiUpcomingPaymentsView.swift')
 assert 'qa.budgets.limitFilter' in r('Finora/FinamiBudgetViews.swift')
 assert 'typeSize.isAccessibilitySize' in r('Finora/FinamiReports.swift')
