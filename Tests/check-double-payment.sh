@@ -105,6 +105,11 @@ check(result(link(first, renamed, separate: [FinamiSimilarRecord(first)]), renam
 var oldExpense = renamed
 oldExpense.operations[0].kind = .expense
 check(result(link(oldExpense.operations[0], oldExpense), oldExpense) == nil, "renamed recurring debit also needs an answer")
+var anonymous = renamed
+anonymous.operations[0].note = ""
+check(result(link(anonymous.operations[0], anonymous), anonymous) == nil, "unrecorded paid amount still requires confirmation with an empty note")
+anonymous.obligations[0].paid = 0
+check(result(link(anonymous.operations[0], anonymous), anonymous)?.obligations[0].paid == 10_000, "default category and empty note alone are not a previous payment")
 var noPriorPayment = renamed
 noPriorPayment.obligations[0].paid = 0
 noPriorPayment.operations[0].bankKey = "QA|statement"

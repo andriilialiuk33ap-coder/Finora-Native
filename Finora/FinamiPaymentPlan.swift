@@ -194,6 +194,9 @@ func finamiMaybeCounted(_ operation: Operation, for payment: FinamiPayment, in d
     guard !payment.subscription else { return false }
     if finamiCanAttachHistory(operation, for: payment, in: db) { return true }
     guard operation.category == "Інше", operation.kind == .creditRepayment || operation.kind == .expense else { return false }
+    // The contract editor requires a name and copies it into the note. An empty
+    // note with the default category alone cannot identify a renamed contract.
+    guard !operation.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
     if operation.note == payment.name { return true }
     return operation.kind == .creditRepayment && operation.sourceBank == nil && operation.bankKey == nil
         && operation.captureSource == nil && operation.importBatch == nil

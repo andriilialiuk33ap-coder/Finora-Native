@@ -1354,6 +1354,17 @@ final class FinamiUITests: XCTestCase {
         revealControl(confirm, title: "Записати оплату", scrollID: "qa.payment.scroll", collection: true)
         XCTAssertFalse(confirm.isEnabled, "A preview cannot commit a payment without a mode")
     }
+    private func confirmUncountedDebit(_ id: String, title: String, scrollID: String) {
+        let answer = app.switches[id]
+        revealControl(answer, title: title, scrollID: scrollID, collection: true, requiresHit: false)
+        XCTAssertEqual(answer.value as? String, "0")
+        XCTAssertTrue(answer.isEnabled)
+        // Target the switch itself even if SwiftUI exposes the whole row as its frame.
+        let width = answer.frame.width
+        guard width > 0 else { return XCTFail("Missing payment confirmation switch") }
+        answer.coordinate(withNormalizedOffset: CGVector(dx: 1 - min(24, width / 2) / width, dy: 0.5)).tap()
+        awaitValue(answer, "1")
+    }
     func testUseExistingDebitFromCheckout() {
         openInstallmentCheckout()
         chooseNewDebit()
@@ -1366,6 +1377,10 @@ final class FinamiUITests: XCTestCase {
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "QA existing debit")).firstMatch
         visible(row); row.tap()
         let confirm = app.buttons["qa.payment.confirm"]
+        // The fixture already contains one unlinked installment of this exact amount.
+        revealControl(confirm, title: "Записати оплату", scrollID: "qa.payment.scroll", collection: true, requiresHit: false)
+        XCTAssertFalse(confirm.isEnabled, "An ambiguous debit must wait for an explicit answer")
+        confirmUncountedDebit("qa.payment.notCounted", title: "Записати оплату", scrollID: "qa.payment.scroll")
         revealControl(confirm, title: "Записати оплату", scrollID: "qa.payment.scroll", collection: true)
         XCTAssertTrue(confirm.isEnabled); confirm.tap()
         visible(app.navigationBars["Розстрочка"])
@@ -1393,7 +1408,11 @@ final class FinamiUITests: XCTestCase {
         visible(picker); picker.tap()
         let loan = app.buttons["qa.operation.payment.option.qa-loan"]
         revealSelectionOption(loan, title: "Розстрочка, кредит або підписка", identifier: "qa.operation.payment"); loan.tap()
-        let save = app.navigationBars.buttons["Зберегти"]; visible(save); XCTAssertTrue(save.isEnabled); save.tap()
+        let save = app.navigationBars.buttons["Зберегти"]
+        visible(save)
+        XCTAssertFalse(save.isEnabled, "An ambiguous debit cannot be linked silently in the editor")
+        confirmUncountedDebit("qa.operation.notCounted", title: "Операція", scrollID: "qa.editor.scroll")
+        XCTAssertTrue(save.isEnabled); save.tap()
         visible(debit); XCTAssertEqual(app.staticTexts.matching(identifier: "QA existing debit").count, 1)
         app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch()
         visible(tab); tab.tap(); visible(debit); debit.tap()

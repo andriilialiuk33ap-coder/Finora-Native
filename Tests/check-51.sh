@@ -125,10 +125,15 @@ import Foundation
         store.db.operations.append(other)
         check(!store.confirmPayment(next,mode:.existing,accountID:account.id,operationID:other.id,paidDate:date,kind:.expense),"reject existing operation from wrong account")
         check(!store.confirmPayment(next,mode:.newOperation,accountID:otp.id,operationID:"",paidDate:date,kind:.expense),"similar existing operation blocks new debit without explicit override")
+        // The initial paid amount predates the ledger. The debit could already be part of it.
+        check(!store.confirmPayment(next,mode:.existing,accountID:otp.id,operationID:other.id,paidDate:date,kind:.expense),
+              "ambiguous debit requires an explicit answer")
+        check(store.db.obligations[0].remaining == 10_000 && store.db.paidRecords?.count == 1 && store.db.operations.count == 2,
+              "no answer leaves the schedule, history and ledger untouched")
         store.failWrite=true
-        check(!store.confirmPayment(next,mode:.existing,accountID:otp.id,operationID:other.id,paidDate:date,kind:.expense) && store.db.obligations[0].remaining==10_000,"failed write leaves schedule and ledger unchanged")
+        check(!store.confirmPayment(next,mode:.existing,accountID:otp.id,operationID:other.id,paidDate:date,kind:.expense,allowSeparate:true) && store.db.obligations[0].remaining==10_000,"failed write leaves schedule and ledger unchanged")
         store.failWrite=false
-        check(store.confirmPayment(next,mode:.existing,accountID:otp.id,operationID:other.id,paidDate:date,kind:.expense) && store.db.operations.count==2 && store.db.obligations[0].remaining==0,"existing bank operation linked without new debit; final installment closes")
+        check(store.confirmPayment(next,mode:.existing,accountID:otp.id,operationID:other.id,paidDate:date,kind:.expense,allowSeparate:true) && store.db.operations.count==2 && store.db.obligations[0].remaining==0,"existing bank operation linked without new debit; final installment closes")
         check(finamiEligiblePaymentOperations(store.db.operations,records:store.db.paidRecords ?? [],account:otp.id,currency:"UAH",amount:10_000,date:date).isEmpty,"already linked operation excluded")
         store.db.obligations.append(Obligation(kind:.recurring,name:"Utilities",target:5000,monthly:5000,due:date))
         check(store.confirmPayment(store.upcomingPayments[0],mode:.markOnly,accountID:"",operationID:"",paidDate:date,kind:.expense) && store.db.operations.count==2,"mark only does not touch ledger")
