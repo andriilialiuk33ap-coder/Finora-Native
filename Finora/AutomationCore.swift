@@ -473,6 +473,11 @@ func captureMessage(_ text: String, account: String) throws -> CapturedPayment {
         directionUnknown = credit
             ? sign < 0 || captureHas(CapturePattern.looseMinus, in: main)
             : sign > 0 || captureHas(CapturePattern.loosePlus, in: main)
+        // A negative credit on its own is ambiguous. Only a separate bank detail
+        // justifies keeping it for manual direction selection.
+        if credit && directionUnknown && !(hasCard || hasBalance || hasTime) {
+            throw CaptureError.ambiguous
+        }
     } else {
         // "Переказ", contradictory words or none at all. The text must still look like a card operation,
         // and only a written sign decides the direction. Otherwise the user chooses it during review.

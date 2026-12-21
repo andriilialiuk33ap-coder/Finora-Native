@@ -223,7 +223,11 @@ for prefix in ["*", "••••", "x", "XXXX", "х", "…", "..", "4*", "4**",
     }
 }
 check(maskCases == 288, "card-mask matrix, adjacent and separated suffixes")
-for text in ["Оплата+ 100 грн; Магазин: TEST", "Зарахування -100 грн; картка *1234"] {
+for text in ["Поповнення -100 грн", "Поповнення - 100 грн", "Зарахування -100 грн"] {
+    check(refusal(text) == .ambiguous, "negative credit without bank details rejected: " + text)
+}
+for text in ["Оплата+ 100 грн; Магазин: TEST", "Зарахування -100 грн; картка *1234",
+             "Поповнення -100 грн; Баланс 500 грн", "Поповнення - 100 грн; 12:45"] {
     let e = read(text)
     check(e?.minor == 10000 && e?.directionUnknown == true && e?.clearPurchase == false, "contradictory sign: " + text)
 }
