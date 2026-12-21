@@ -54,6 +54,9 @@ for text in ["Оплата картка 4* 35 500.00 UAH", "Оплата кар�
     let result = batch([message])
     check(result.staged.operations.isEmpty && result.pending.map(\.id) == [message.id], "uncertain purchase waits without a debit: " + text)
 }
+let twoCurrencies = try captureMessage("Оплата 412,30 UAH (10,00 USD) NETFLIX.COM *1234", account: a.id)
+let fxReview = batch([twoCurrencies])
+check(fxReview.staged.operations.isEmpty && fxReview.pending.first?.amountMissing == true && fxReview.accepted.isEmpty, "no automatic entry from either value or a currency conversion")
 var previousParser = try captureMessage("Оплата 35 500 грн; Магазин: TEST", account: a.id)
 previousParser.rules = 109
 let priorBatch = batch([previousParser])

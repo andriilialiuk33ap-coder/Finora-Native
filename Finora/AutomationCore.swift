@@ -293,9 +293,27 @@ private func captureHintText(_ minor: Int64, _ currency: String) -> String {
     let cents = minor % 100
     return String(minor / 100) + (cents < 10 ? ".0" : ".") + String(cents) + " " + currency
 }
+// A bank may show the debit and the price in either order. The pair is a hint only.
+// Neither amount nor an inferred exchange rate is posted before review.
+private func capturePurchasePair(_ text: String) -> (currency: String, hint: String)? {
+    guard text.contains("("), text.contains(")") else { return nil }
+    let pattern = #"(?i)(?<![\p{L}\d.,])(\#(CapturePattern.money))\s*\(\s*(\#(CapturePattern.money))\s*\)"#
+    guard let match = captureMatches(pattern, in: text).first else { return nil }
+    let pair = captureGroup(match, 0, in: text)
+    guard !captureHas(#"\d(?:[ -]?\d){8,}"#, in: pair) else { return nil }
+    let all = finamiCaptureAmounts(text)
+    guard all.count == 2, all.allSatisfy({ $0.minor != nil }),
+          let a = finamiCaptureAmounts(captureGroup(match, 1, in: text)).first,
+          let b = finamiCaptureAmounts(captureGroup(match, 2, in: text)).first,
+          a.currency != b.currency, let first = a.minor, first > 0, let second = b.minor, second > 0,
+          all.contains(a), all.contains(b) else { return nil }
+    return (a.currency, captureHintText(first, a.currency) + " (" + captureHintText(second, b.currency) + ")")
+}
 private func captureAmountHint(_ text: String) -> String? {
     // A long digit group may be a card or account number; its last digits must not look like an amount.
     guard text.count <= 64, !captureHas(#"\d(?:[ -]?\d){8,}"#, in: text) else { return nil }
+    // On reopening the queue, accept only the two canonical values, never other notification text.
+    if let pair = capturePurchasePair(text), pair.hint == text { return pair.hint }
     // Parse the sign only for display. Signed Wallet values still require a human decision.
     // The bank-message fallback below knows only UAH and USD, while Wallet also sends EUR, PLN, etc.
     let field = finamiWalletField(text)
@@ -421,10 +439,15 @@ func captureMessage(_ text: String, account: String) throws -> CapturedPayment {
     let sideOnly = !finamiCaptureAmounts(money).isEmpty && finamiCaptureAmounts(captureStrip(CapturePattern.sideAmount, from: money)).isEmpty
     // "Оплата комісії 5 грн" pays the fee itself.
     let paysSide = captureHas(#"(?:покупка|купівля|оплата|сплачено|оплачено|сплата|списання|списано)\s+(?:комісі|кешб[еє]к|бонус)"#, in: words)
-    let missingAmount = sideOnly && !paysSide && debit && !credit && captureHas(CapturePattern.purchase, in: captureStrip(CapturePattern.cardLabel, from: words))
+    let purchaseWords = captureStrip(CapturePattern.cardLabel, from: words)
+    let transfer = captureHas(CapturePattern.notPurchase, in: purchaseWords)
+    let explicitPurchase = captureHas(CapturePattern.purchase, in: purchaseWords)
+    let purchase = debit && !credit && explicitPurchase
+    let pair = purchase && !transfer && !captureHas(CapturePattern.sideAmount, in: money) ? capturePurchasePair(money) : nil
+    let missingAmount = pair != nil || (sideOnly && !paysSide && purchase)
     // Several different operation amounts still require manual entry.
     let reading: (amount: FinamiCaptureAmount, exact: Bool)
-    if missingAmount { reading = (FinamiCaptureAmount(minor: 0, currency: "UAH", sign: 0), false) }
+    if missingAmount { reading = (FinamiCaptureAmount(minor: 0, currency: pair?.currency ?? "UAH", sign: 0), false) }
     else {
         guard let found = captureOperationAmount(money), let value = found.amount.minor, value > 0, value <= 1_000_000_000_000 else {
             throw debit || credit ? CaptureError.ambiguous : CaptureError.nonPayment
@@ -496,15 +519,15 @@ func captureMessage(_ text: String, account: String) throws -> CapturedPayment {
         transactionDate = bankDate(captureGroup(m, 0, in: payment).replacingOccurrences(of: "-", with: "."))
     }
     // Automatic posting needs one plain purchase: one amount in one currency, no transfer, loan, cash or fee.
-    let purchaseWords = captureStrip(CapturePattern.cardLabel, from: words)
-    let transfer = captureHas(CapturePattern.notPurchase, in: purchaseWords)
-    let explicitPurchase = captureHas(CapturePattern.purchase, in: purchaseWords)
     let foreign = captureHas(CapturePattern.foreignAmount, in: money)
     // A mask right before the amount with a space between them: the amount is read, but a person confirms it.
     let unclearMask = captureHas(CapturePattern.unclearMask, in: payment)
-    let plain = debit && !credit && explicitPurchase && !transfer && !foreign && !unclearMask && !directionUnknown && reading.exact && sign <= 0 && captureSettled(details, message: readable)
+    let plain = purchase && !missingAmount && !transfer && !foreign && !unclearMask && !directionUnknown && reading.exact && sign <= 0 && captureSettled(details, message: readable)
     var event = CapturedPayment(account:account,currency:currency,minor:minor,merchant:merchant,source:"Bank message",incoming:incoming,clearPurchase:plain && !merchant.isEmpty)
-    if missingAmount {
+    if let pair {
+        event.amountMissing = true
+        event.amountHint = pair.hint
+    } else if missingAmount {
         event.amountMissing = true
         // A purchase in another currency shows what was bought, as a hint for the amount to enter.
         let foreignAmounts = captureMatches(CapturePattern.foreignAmount, in: money).map { captureGroup($0, 0, in: money) }

@@ -118,6 +118,21 @@ check((try? CaptureInbox.enqueue(invalid, in: dir)) == nil, "zero amount without
 invalid = blank; invalid.clearPurchase = true
 check((try? CaptureInbox.enqueue(invalid, in: dir)) == nil, "incomplete payment can never be posted automatically")
 
+// Two currencies are presented together for review without storing the message or choosing a debit.
+for (text, expected) in [
+    ("Оплата 412,30 UAH (10,00 USD) NETFLIX.COM *1234", "412.30 UAH (10.00 USD)"),
+    ("Покупка 10 USD (412,30 грн); картка *1234; Баланс 800 грн", "10.00 USD (412.30 UAH)"),
+    ("Оплата UAH 412.30 (10 USD); Магазин: TEST", "412.30 UAH (10.00 USD)")
+] {
+    let e = try captureMessage(text, account: "card")
+    check(e.amountMissing == true && e.minor == 0 && !e.clearPurchase && e.amountHint == expected, "two-currency purchase needs manual debit: " + expected)
+    try CaptureInbox.enqueue(e, in: dir)
+    let saved = try CaptureInbox.read(in: dir).first { $0.id == e.id }
+    check(saved?.amountHint == expected && saved?.amountMissing == true, "only the two normalized values survive reopening")
+}
+check(refusal("Оплата 100 грн (20 грн)") == .ambiguous, "two different amounts in one currency remain ambiguous")
+check(refusal("Оплата 100 грн (2 USD) 80 грн") == .ambiguous, "a third amount cannot be silently ignored")
+check(refusal("Оплата 100 грн (2 USD) відхилена") == .ignored, "declined payments are not queued")
 // Both journals keep only time and status.
 let journal = dir.appendingPathComponent("journal")
 try FinamiNotificationJournal.append(.ambiguous, in: journal)
