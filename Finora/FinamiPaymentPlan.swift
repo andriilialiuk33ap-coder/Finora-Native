@@ -164,6 +164,37 @@ struct FinamiPaymentRequest {
     var learnCategory = false
 }
 
+/// A payment entered in the editor of a contract together with its operation.
+struct FinamiEditorPayment {
+    /// The contract with everything changed in the editor except this payment. A cancelled payment returns to it.
+    let before: Obligation
+    let operation: Operation
+}
+/// The record that keeps this operation from being offered as one more payment. Someone else's debt and a goal are never
+/// paid with a linked debit, so they have none.
+func finamiEditorPaymentRecord(_ payment: FinamiEditorPayment, after: Obligation, reminders: [PersonalReminder]) throws -> FinamiPaidRecord? {
+    let before = payment.before, operation = payment.operation
+    let amount = operation.sourceMinor ?? operation.amount
+    let (paid, overflow) = before.paid.addingReportingOverflow(amount)
+    guard before.id == after.id, before.kind == after.kind, amount > 0, !overflow, after.paid == paid else { throw FinamiEditConflict.changed }
+    guard [.installment, .owe, .recurring].contains(after.kind) else { return nil }
+    // The editor leaves the reminders of a contract as they are.
+    let linked = reminders.filter { $0.linkedID == after.id }
+    return FinamiPaidRecord(paymentID: after.id, scheduledDate: before.due, paidDate: operation.date, amount: amount, currency: "UAH",
+                            accountID: operation.account, operationID: operation.id,
+                            obligationUndo: .init(beforePaid: before.paid, beforeDue: before.due, beforeProgress: before.currentDuePaid,
+                                                  afterPaid: after.paid, afterDue: after.due, afterProgress: after.currentDuePaid,
+                                                  target: after.target, monthly: after.monthly, priorReminders: linked, renewedReminders: linked,
+                                                  beforeSchedule: before.confirmedSchedule, afterSchedule: after.confirmedSchedule,
+                                                  dueDay: .init(before: before.dueDay, after: after.dueDay)))
+}
+/// Until 21.12.2026 the editor of a contract saved its operation without a record, although the payment was already
+/// counted. Such an operation still has the name of the contract and this category. Only a person can say whether it was.
+func finamiMaybeCounted(_ operation: Operation, for payment: FinamiPayment) -> Bool {
+    !payment.subscription && operation.category == "Інше" && operation.note == payment.name
+        && (operation.kind == .creditRepayment || operation.kind == .expense)
+}
+
 private func finamiPlacePaymentOperation(_ added: Operation, learn: Bool, in d: inout Database) {
     d.operations.removeAll { $0.id == added.id }
     d.operations.append(added)
@@ -249,6 +280,11 @@ func finamiConfirmPayment(_ request: FinamiPaymentRequest, in d: inout Database)
         }
     }
     let linked = added ?? existing
+    // The operation as it is saved now: the person has answered about this one.
+    if let saved = linked.flatMap({ operation in d.operations.first { $0.id == operation.id } }), finamiMaybeCounted(saved, for: payment),
+       !request.separate.contains(FinamiSimilarRecord(saved)) {
+        throw FinamiEditConflict.related("Можливо, це списання вже враховано в сплаченій сумі. Перевір її та підтвердь, що це ще не врахована оплата.")
+    }
     let paidDate = existing?.date ?? request.paidDate
 
     // An entry written by hand has already closed its period. Without an answer the same payment would close another one.

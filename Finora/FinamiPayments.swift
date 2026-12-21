@@ -143,6 +143,11 @@ struct FinamiPaymentDetails:View {
     } }
 }
 
+/// The same words wherever a debit may already be part of the paid amount.
+enum FinamiCountedText {
+    static let notCounted = "Ця оплата ще не врахована"
+    static let detail = "Схоже, це списання створено разом із платежем у редакторі. Тоді воно вже є в сплаченій сумі, і прив’язувати його ще раз не треба. Увімкни, лише якщо суму ще не враховано."
+}
 /// The same words wherever a debit can belong to a payment that was already written by hand.
 enum FinamiUnlinkedText {
     static func question(_ found: [SubscriptionPayment], amount: String) -> String {
@@ -239,6 +244,20 @@ struct FinamiPaymentCheckout: View {
         return Set(recentPayments.filter { !asked.contains($0.id) }.map { FinamiSimilarRecord($0) }).union(operations.map { FinamiSimilarRecord($0) })
     }
     private var selected: Operation? { chosen.flatMap { candidates.contains($0) ? $0 : nil } }
+    /// A debit that the editor of this contract may have counted already. Nothing is linked before the answer.
+    private var maybeCounted: FinamiSimilarRecord? {
+        guard mode == .existing, let selected, finamiMaybeCounted(selected, for: payment) else { return nil }
+        return FinamiSimilarRecord(selected)
+    }
+    private var notCounted: Binding<Bool> {
+        Binding(get: { maybeCounted.map { accepted.contains($0) } ?? false }, set: { value in accepted = value ? Set([maybeCounted].compactMap { $0 }) : [] })
+    }
+    @ViewBuilder private var countedQuestion: some View {
+        if maybeCounted != nil {
+            Toggle(FinamiCountedText.notCounted, isOn: notCounted).accessibilityIdentifier("qa.payment.notCounted")
+            Text(FinamiCountedText.detail).font(.caption).foregroundStyle(.orange)
+        }
+    }
     private var selection: Binding<String> {
         Binding(get: { selected?.id ?? "" }, set: { id in chosen = candidates.first(where: { $0.id == id }) })
     }
@@ -291,7 +310,7 @@ struct FinamiPaymentCheckout: View {
         if payment.confirmedSchedule != nil && amount > payment.amount && amount != payment.remaining { return false }
         if mode == .markOnly { return similar.isSubset(of: accepted) }
         guard accounts.contains(where:{$0.id==accountID}) else { return false }
-        if mode == .existing { return selected != nil }
+        if mode == .existing { return selected != nil && (maybeCounted == nil || notCounted.wrappedValue) }
         return (payment.currency != "USD" || s.currentRate != nil) && similar.isSubset(of: accepted)
     }
     var body: some View {
@@ -350,6 +369,7 @@ struct FinamiPaymentCheckout: View {
                             Text("Обрати існуючу").tag("")
                             ForEach(candidates) { o in Text((o.note.isEmpty ? "Списання" : o.note) + " · " + displayedAmount(o.sourceMinor ?? o.amount,currency:payment.currency,account:o.account,operation:o) + " · " + o.date.formatted(FinamiDateText.dayTime)).tag(o.id) }
                         }.accessibilityIdentifier("qa.payment.existing")
+                        countedQuestion
                         Button("Показати вибране списання") { openedOperation=selected }.disabled(selected == nil)
                         if chosen != nil && selected == nil { Text("Вибране списання змінилося. Перевір його та обери ще раз.").font(.caption).foregroundStyle(.orange) }
                     } else if accountID.isEmpty { Text("Спочатку обери рахунок, з якого списано кошти.").font(.caption) }

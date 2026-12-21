@@ -145,6 +145,34 @@ func finamiInstallmentMode(_ o: Obligation, amount: Int64, date: Date, tracked: 
     return .historical
 }
 
+/// Every way this debit can belong to the contract. It can be an earlier payment whenever it fits completely into the part
+/// of the paid amount without a record, also near the due date and after the last payment (Codex, 21.12). When it can be
+/// the current payment as well, only a person can say which.
+func finamiInstallmentModes(_ o: Obligation, amount: Int64, date: Date, tracked: Int64) -> [FinamiInstallmentMode] {
+    guard o.kind == .installment, amount > 0 else { return [] }
+    var modes: [FinamiInstallmentMode] = []
+    if finamiInstallmentMode(o, amount: amount, date: date, tracked: tracked) == .current { modes.append(.current) }
+    if tracked >= 0, tracked <= o.paid, amount <= o.paid - tracked { modes.append(.historical) }
+    return modes
+}
+/// The contract of a statement row and what the person has said about it.
+struct FinamiInstallmentChoice: Equatable {
+    let contract: String
+    let mode: FinamiInstallmentMode
+}
+/// The ways left for this row. The other rows of the statement count too: one payment can be the current one, and the
+/// part without records covers only as many debits as fit into it.
+func finamiInstallmentModes(_ o: Obligation, row: BankRow, rows: [BankRow], choices: [String: FinamiInstallmentChoice], records: [FinamiPaidRecord]) -> [FinamiInstallmentMode] {
+    var tracked = records.filter { $0.paymentID == o.id }.reduce(Int64(0)) { $0 + $1.amount }
+    var taken = false
+    for other in rows where other.id != row.id {
+        guard let choice = choices[other.id], choice.contract == o.id else { continue }
+        if choice.mode == .current { taken = true } else { tracked += abs(other.signed) }
+    }
+    let modes = finamiInstallmentModes(o, amount: abs(row.signed), date: row.date, tracked: tracked)
+    return taken ? modes.filter { $0 != .current } : modes
+}
+
 /// Contracts whose payment this debit can be: the same contract digits when both are known, the planned amount otherwise.
 /// Sorted by how close the due date is.
 func finamiInstallmentCandidates(row: BankRow, kind: Kind, obligations: [Obligation], records: [FinamiPaidRecord]) -> [Obligation] {
@@ -153,7 +181,7 @@ func finamiInstallmentCandidates(row: BankRow, kind: Kind, obligations: [Obligat
     let found = FinamiContractIdentity(bank: row.source, suffix: row.creditContractSuffix)
     return obligations.filter { o in
         let tracked = records.filter { $0.paymentID == o.id }.reduce(Int64(0)) { $0 + $1.amount }
-        guard finamiInstallmentMode(o, amount: amount, date: row.date, tracked: tracked) != nil else { return false }
+        guard !finamiInstallmentModes(o, amount: amount, date: row.date, tracked: tracked).isEmpty else { return false }
         let expected = FinamiContractIdentity(bank: o.creditBank, suffix: o.creditContractSuffix)
         switch expected.relation(to: found) {
         case .same: return true

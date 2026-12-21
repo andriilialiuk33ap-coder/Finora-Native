@@ -101,7 +101,7 @@ base.reminders = [PersonalReminder(id: "r1", title: "Phone", date: december, lin
 var changedLoan = loan
 changedLoan.paid = 30_000
 let payment = Operation(id: "payment", kind: .creditRepayment, amount: 10_000, date: december, account: cash)
-let pay = FinamiCommand.saveObligation(changedLoan, payment: payment, editor(loan, base.obligations))
+let pay = FinamiCommand.saveObligation(changedLoan, payment: FinamiEditorPayment(before: loan, operation: payment), editor(loan, base.obligations))
 let payed = result(pay, base)!
 check(payed.obligations == [changedLoan, goal], "a contract is saved")
 check(payed.operations == [payment], "together with its payment")

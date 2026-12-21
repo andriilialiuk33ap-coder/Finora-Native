@@ -572,6 +572,21 @@ struct OpEditor: View {
   }
   private var selectedPayment: FinamiPayment? { paymentChoices.first { $0.id == linkedPaymentID } }
   private var nativeAmount: Int64? { sourceCode == "USD" ? bankMinor(amount) : converted }
+  /// This saved operation, when the editor of the chosen contract may have counted it already.
+  private var countedOperation: Operation? {
+    guard let payment = selectedPayment, let saved = s.db.operations.first(where: { $0.id == o.id }), finamiMaybeCounted(saved, for: payment) else { return nil }
+    return saved
+  }
+  // Typed separately: the form of this editor is already long for the compiler.
+  @ViewBuilder private var similarQuestion: some View {
+    if countedOperation != nil {
+      Toggle(FinamiCountedText.notCounted, isOn: separatePayment).accessibilityIdentifier("qa.operation.notCounted")
+      Text(FinamiCountedText.detail).font(.caption).foregroundStyle(.orange)
+    } else if !similarPayments.isEmpty {
+      Toggle("Це окрема нова оплата", isOn: separatePayment)
+      Text("Є схожа або вже записана оплата. Підтвердь лише якщо це інший платіж.").font(.caption).foregroundStyle(.orange)
+    }
+  }
   // Everything that looks like this payment now. A saved operation does not look like itself.
   private var similarPayments: Set<FinamiSimilarRecord> {
     guard let payment = selectedPayment else { return [] }
@@ -580,6 +595,7 @@ struct OpEditor: View {
       let operations = s.paymentLookup.matches(account: o.account, currency: payment.currency, amount: nativeAmount ?? payment.amount, date: o.date, used: false)
       found.formUnion(operations.map { FinamiSimilarRecord($0) })
     }
+    if let countedOperation { found.insert(FinamiSimilarRecord(countedOperation)) }
     if payment.subscription, let amount = nativeAmount {
       // A payment only marked as paid is answered by the question below (same or different), not by this switch,
       // as in the payment sheet and in finamiConfirmPayment (ChatGPT, 16.12).
@@ -963,7 +979,7 @@ struct OpEditor: View {
         if let payment = selectedPayment {
           Button("Підставити суму платежу") { amount = amountText(payment.amount); entryCurrency = sourceCode }.disabled(o.sourceBank != nil)
           if nativeAmount != payment.amount { Text(payment.kind == "Розстрочка" ? "Часткова або дострокова оплата: перевір графік банку." : "Сума має дорівнювати плановому платежу.").font(.caption).foregroundStyle(.orange) }
-          if !similarPayments.isEmpty { Toggle("Це окрема нова оплата", isOn: separatePayment); Text("Є схожа або вже записана оплата. Підтвердь лише якщо це інший платіж.").font(.caption).foregroundStyle(.orange) }
+          similarQuestion
           unlinkedQuestion(payment)
           Text("Збереження оновить рахунок, залишок договору, наступну дату та нагадування одним записом.").font(.caption)
           if o.kind == .transfer { Text("Прив’язуй переказ лише якщо це фактична оплата договору, а не звичайне поповнення кредитної картки.").font(.caption).foregroundStyle(.orange) }

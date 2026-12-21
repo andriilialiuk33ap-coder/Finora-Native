@@ -387,7 +387,7 @@ struct BankReview: View {
     @State private var pendingTransfers: [String: String] = [:]
     @State private var notTransfers: Set<String> = []
     /// Step B: an installment payment linked after the import is saved (row → contract).
-    @State private var installmentLinks: [String: String] = [:]
+    @State private var installmentLinks: [String: FinamiInstallmentChoice] = [:]
     @State private var newInstallments: [String: InstallmentDraft] = [:]
     @State private var installmentSheet: BankRow?
     struct InstallmentDraft: Equatable { var name: String; var total: Int; var paidCount: Int }
@@ -522,42 +522,58 @@ struct BankReview: View {
             }
         }.padding(.top, 4)
     }
-    private func installmentTracked(_ id: String) -> Int64 {
-        (s.db.paidRecords ?? []).filter { $0.paymentID == id }.reduce(Int64(0)) { $0 + $1.amount }
-    }
     /// Only one row can be the payment due now; older payments of the same contract stay history.
-    private func currentTaken(_ o: Obligation, except row: BankRow) -> Bool {
-        let tracked = installmentTracked(o.id)
-        return batch.rows.contains { other in
-            other.id != row.id && installmentLinks[other.id] == o.id &&
-            finamiInstallmentMode(o, amount: abs(other.signed), date: other.date, tracked: tracked) == .current
-        }
+    private func installmentModes(_ o: Obligation, row: BankRow) -> [FinamiInstallmentMode] {
+        finamiInstallmentModes(o, row: row, rows: batch.rows, choices: installmentLinks, records: s.db.paidRecords ?? [])
     }
-    private func installmentButtonTitle(_ o: Obligation, row: BankRow) -> String? {
-        switch finamiInstallmentMode(o, amount: abs(row.signed), date: row.date, tracked: installmentTracked(o.id)) {
-        case .current?:
-            if currentTaken(o, except: row) { return nil }
+    private func chooseInstallment(_ o: Obligation, _ mode: FinamiInstallmentMode, row: BankRow) {
+        installmentLinks[row.id] = FinamiInstallmentChoice(contract: o.id, mode: mode)
+        newInstallments.removeValue(forKey: row.id)
+        setSelected(row, true)
+    }
+    private func installmentTitle(_ o: Obligation, _ mode: FinamiInstallmentMode) -> String {
+        switch mode {
+        case .current:
             if let n = finamiPaymentCount(target: o.target, paid: o.paid, monthly: o.monthly, confirmedSchedule: o.confirmedSchedule != nil), n.paid < n.total { return "Зарахувати як платіж \(n.paid + 1) з \(n.total)" }
             return "Зарахувати як платіж"
-        case .historical?: return "Позначити як уже врахований платіж"
-        case nil: return nil
+        case .historical: return "Позначити як уже врахований платіж"
+        }
+    }
+    /// What each answer does to the debt and the next date.
+    private func installmentEffect(_ o: Obligation, _ mode: FinamiInstallmentMode, row: BankRow) -> String {
+        var after = o
+        let day = Date.FormatStyle.dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA"))
+        guard mode == .current, finamiApplyInstallment(&after, scheduled: o.due, amount: abs(row.signed)) else {
+            return "Борг \(subscriptionMoney(o.remaining, "UAH", id: o.id)) і дата \(o.due.formatted(day)) не зміняться, списання додасться до історії."
+        }
+        let left = subscriptionMoney(after.remaining, "UAH", id: o.id)
+        return after.remaining > 0 ? "Борг стане \(left), наступна дата \(after.due.formatted(day))." : "Борг стане \(left), розстрочку буде сплачено."
+    }
+    @ViewBuilder private func installmentQuestion(_ o: Obligation, _ modes: [FinamiInstallmentMode], row: BankRow) -> some View {
+        Text("Це новий платіж чи він уже є в сплаченій сумі?").font(.caption.weight(.medium))
+        ForEach(modes, id: \.self) { mode in
+            Button(installmentTitle(o, mode)) { chooseInstallment(o, mode, row: row) }.buttonStyle(.bordered).font(.caption)
+                .accessibilityIdentifier("qa.statement.installment." + (mode == .current ? "current." : "counted.") + row.id)
+            Text(installmentEffect(o, mode, row: row)).font(.caption2).foregroundStyle(.secondary)
         }
     }
     @ViewBuilder private func installmentCard(_ row: BankRow, _ found: [Obligation]) -> some View {
         // A contract whose current payment is already chosen in another row is not offered again.
-        let candidates = found.filter { installmentButtonTitle($0, row: row) != nil }
-        let others = s.db.obligations.filter { o in o.kind == .installment && !found.contains(where: { $0.id == o.id }) && installmentButtonTitle(o, row: row) != nil }
+        let candidates = found.filter { !installmentModes($0, row: row).isEmpty }
+        let others = s.db.obligations.filter { o in o.kind == .installment && !found.contains(where: { $0.id == o.id }) && !installmentModes(o, row: row).isEmpty }
         VStack(alignment: .leading, spacing: 6) {
             if let draft = newInstallments[row.id] {
                 Label("Буде створено розстрочку «\(draft.name)»: \(draft.total) платежів, сплачено \(draft.paidCount)", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.green)
                 Button("Скасувати") { newInstallments.removeValue(forKey: row.id) }.font(.caption).buttonStyle(.borderless)
-            } else if let id = installmentLinks[row.id], let o = s.db.obligations.first(where: { $0.id == id }) {
-                Label("«\(o.name)»: \(installmentButtonTitle(o, row: row)?.lowercased() ?? "платіж")", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.green)
+            } else if let choice = installmentLinks[row.id], let o = s.db.obligations.first(where: { $0.id == choice.contract }) {
+                Label("«\(o.name)»: \(installmentTitle(o, choice.mode).lowercased())", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.green)
                 Button("Скасувати") { installmentLinks.removeValue(forKey: row.id) }.font(.caption).buttonStyle(.borderless)
-            } else if let o = candidates.first, let title = installmentButtonTitle(o, row: row) {
+            } else if let o = candidates.first, let mode = installmentModes(o, row: row).first {
+                let modes = installmentModes(o, row: row)
                 Label("Платіж за розстрочкою", systemImage: "calendar.badge.clock").font(.caption.weight(.semibold)).foregroundStyle(.blue)
                 Text("Схоже на вашу розстрочку «\(o.name)» — \(subscriptionMoney(o.monthly, "UAH", id: o.id))/міс, платіж \(o.due.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA")))).").font(.caption)
-                Button(title) { installmentLinks[row.id] = o.id; setSelected(row, true) }.buttonStyle(.borderedProminent).font(.caption).accessibilityIdentifier("qa.statement.installment." + row.id)
+                if modes.count > 1 { installmentQuestion(o, modes, row: row) }
+                else { Button(installmentTitle(o, mode)) { chooseInstallment(o, mode, row: row) }.buttonStyle(.borderedProminent).font(.caption).accessibilityIdentifier("qa.statement.installment." + row.id) }
                 if candidates.count + others.count > 1 { otherInstallmentMenu(row, Array(candidates.dropFirst()) + others) }
             } else if let o = found.first {
                 Label("Платіж за розстрочкою «\(o.name)»", systemImage: "calendar.badge.clock").font(.caption.weight(.semibold)).foregroundStyle(.blue)
@@ -576,7 +592,12 @@ struct BankReview: View {
     }
     private func otherInstallmentMenu(_ row: BankRow, _ list: [Obligation]) -> some View {
         Menu("Інша розстрочка…") {
-            ForEach(list) { o in Button(o.name) { installmentLinks[row.id] = o.id; newInstallments.removeValue(forKey: row.id); setSelected(row, true) } }
+            ForEach(list) { o in
+                let modes = installmentModes(o, row: row)
+                ForEach(modes, id: \.self) { mode in
+                    Button(modes.count > 1 ? o.name + (mode == .current ? ": новий платіж" : ": уже враховано") : o.name) { chooseInstallment(o, mode, row: row) }
+                }
+            }
         }.font(.caption)
     }
     private func rowView(_ row: BankRow, matches: [Operation], earlier: [Operation], otherKeys:Set<String>, transfer: FinamiTransferSuggestion?, installments: [Obligation]) -> some View {
@@ -897,7 +918,7 @@ struct BankReview: View {
     }
     /// Step B: after the import is saved, each chosen payment is linked by the same rules as a payment confirmed by hand.
     /// A payment that cannot be linked stays an ordinary credit repayment; the summary says so.
-    private func linkInstallments(_ rows: [BankRow], links: [String: String], drafts: [String: InstallmentDraft], queue: inout [FinamiStatementLink<FinamiPaymentRequest>]) -> String {
+    private func linkInstallments(_ rows: [BankRow], links: [String: FinamiInstallmentChoice], drafts: [String: InstallmentDraft], queue: inout [FinamiStatementLink<FinamiPaymentRequest>]) -> String {
         var notes: [String] = []
         for row in rows {
             guard let op = s.db.operations.first(where: { $0.account == account && $0.bankKey == row.key && $0.kind == .creditRepayment }) else { continue }
@@ -908,16 +929,20 @@ struct BankReview: View {
                     notes.append("Розстрочку «\(draft.name)» не створено. Створи її вручну в розділі розстрочок."); continue
                 }
                 notes.append("Створено розстрочку «\(contract.name)».")
-            } else if let id = links[row.id], let contract = s.db.obligations.first(where: { $0.id == id }) {
+            } else if let choice = links[row.id], let contract = s.db.obligations.first(where: { $0.id == choice.contract }) {
+                let id = contract.id
                 let tracked = (s.db.paidRecords ?? []).filter { $0.paymentID == id }.reduce(Int64(0)) { $0 + $1.amount }
-                switch finamiInstallmentMode(contract, amount: op.amount, date: op.date, tracked: tracked) {
+                // Checked again with what the earlier rows have just written. The answer itself is never replaced by another one.
+                let possible = finamiInstallmentModes(contract, amount: op.amount, date: op.date, tracked: tracked)
+                switch possible.first(where: { $0 == choice.mode }) {
                 case .historical?:
                     guard let record = finamiHistoricalPaymentRecord(obligation: contract, operation: op, accounts: s.db.accounts, records: s.db.paidRecords ?? []),
                           s.change({ d in d.paidRecords = (d.paidRecords ?? []) + [record] }) else { notes.append("Платіж не прив’язано до «\(contract.name)»."); continue }
                     notes.append("Платіж прив’язано до «\(contract.name)» як уже врахований.")
                 case .current?:
                     guard let payment = finamiUpcomingPayments(s.db).first(where: { $0.id == id && !$0.subscription }) else { notes.append("Платіж не прив’язано до «\(contract.name)»."); continue }
-                    let request = FinamiPaymentRequest(payment: payment, mode: .existing, paidDate: op.date, accountID: account, existing: op, kind: .creditRepayment, amount: op.amount)
+                    let request = FinamiPaymentRequest(payment: payment, mode: .existing, paidDate: op.date, accountID: account, existing: op, kind: .creditRepayment, amount: op.amount,
+                                                       separate: [FinamiSimilarRecord(op)])
                     queue.append(.init(request: request, success: "Платіж зараховано до «\(contract.name)».",
                                        failure: "Платіж не зараховано до «\(contract.name)». Операцію записано, прив’яжи її в розстрочці вручну."))
                 case nil:

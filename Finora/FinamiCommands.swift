@@ -16,8 +16,8 @@ enum FinamiCommand {
     case saveSubscription(SubscriptionRecord, FinamiEditConflictGuard<SubscriptionRecord>)
     case removeSubscription(String, FinamiEditConflictGuard<SubscriptionRecord>)
     case saveAccount(Account, balance: FinamiBankBalance?, FinamiEditConflictGuard<Account>)
-    /// payment: the operation for a payment entered in the editor of the contract.
-    case saveObligation(Obligation, payment: Operation?, FinamiEditConflictGuard<Obligation>)
+    /// payment: a payment entered in the editor of the contract, when its operation is recorded too.
+    case saveObligation(Obligation, payment: FinamiEditorPayment?, FinamiEditConflictGuard<Obligation>)
     /// An installment moves to the archive.
     case removeObligation(String, FinamiEditConflictGuard<Obligation>)
     /// currencies: the accounts of the operation and the currencies its amounts were calculated for.
@@ -73,12 +73,17 @@ enum FinamiCommand {
             try Self.save(account, balance: balance, conflicts, in: &d)
         case .saveObligation(let obligation, let payment, let conflicts):
             try conflicts.save(obligation, in: &d.obligations)
-            guard let payment else { return }
+            guard let entered = payment else { return }
+            let payment = entered.operation
             guard d.accounts.contains(where: { $0.id == payment.account && $0.code == "UAH" }) else {
                 throw FinamiEditConflict.related("Гривневого рахунку для операції вже немає. Вибери інший рахунок.")
             }
             guard !d.operations.contains(where: { $0.id == payment.id }) else { throw FinamiEditConflict.changed }
             d.operations.append(payment)
+            // The same link as in the payment sheet: one debit is never offered as another payment.
+            if let record = try finamiEditorPaymentRecord(entered, after: obligation, reminders: d.reminders ?? []) {
+                d.paidRecords = (d.paidRecords ?? []) + [record]
+            }
         case .removeObligation(let id, let conflicts):
             guard let index = try conflicts.place(of: id, in: d.obligations) else { throw FinamiEditConflict.removed }
             if d.obligations[index].kind == .installment {

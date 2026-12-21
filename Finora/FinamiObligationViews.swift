@@ -186,19 +186,23 @@ struct ObligationEditor: View {
     // Only this copy changes. After a failed save, the next attempt must not move the date once more.
     var o = self.o
     let extra = cents(payment) ?? 0
-    if o.target != t || o.paid != p || o.monthly != m || extra > 0 || conflicts.opened?.due != o.due { o.currentDuePaid = nil }
+    if o.target != t || o.paid != p || o.monthly != m || conflicts.opened?.due != o.due { o.currentDuePaid = nil }
     o.target = t
-    o.paid = p + extra
+    o.paid = p
     o.monthly = m
+    // The contract without the payment: the payment can be cancelled later.
+    let before = o
+    if extra > 0 { o.currentDuePaid = nil }
+    o.paid = p + extra
     if extra > 0 && (o.kind == .installment || o.kind == .recurring) {
       let agreedDay = FinamiRecurrence.dayToKeep(o.dueDay, for: o.due)
       o.due = FinamiRecurrence.nextDue(after: o.due, adding: .month, step: 1, day: o.dueDay) ?? o.due
       o.dueDay = agreedDay
     }
-    var operation: Operation?
+    var operation: FinamiEditorPayment?
     if extra > 0 && log && o.kind != .goal {
       let kind: Kind = o.kind == .owed ? .movementIn : o.kind == .recurring ? .expense : .creditRepayment
-      operation = Operation(kind: kind, amount: extra, category: "Інше", note: o.name, account: account)
+      operation = FinamiEditorPayment(before: before, operation: Operation(kind: kind, amount: extra, category: "Інше", note: o.name, account: account))
     }
     saving = s.perform(.saveObligation(o, payment: operation, conflicts)) { saved in
       saving = false

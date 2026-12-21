@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+# One debit never closes two payments: the operation of a payment entered in the editor of a contract is linked to it,
+# and a statement row that can already be part of the paid amount needs an answer. All data is invented.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+
+# Rules for the source itself: the screens ask through the same rules as the save.
+grep -q 'FinamiEditorPayment(before: before, operation:' Finora/FinamiObligationViews.swift
+grep -q 'finamiMaybeCounted(selected, for: payment)' Finora/FinamiPayments.swift
+grep -q 'finamiMaybeCounted(saved, for: payment)' Finora/FinamiOperations.swift
+if grep -nE 'finamiInstallmentMode\(' Finora/BankImport.swift; then
+  echo "FAIL: the import offers every possible answer (finamiInstallmentModes), not one guess"; exit 1
+fi
+echo "PASS: the editor, the payment sheet, the operation and the import use the shared rules"
+
+source Tests/model-safety-fixture.sh
+{
+  finami_safety_models | grep -vE '^struct (PersonalReminder|CapturePreferences):'
+  sed -n '/^enum ReminderRepeat:/,/^enum SubscriptionPeriod:/p' Finora/IzanamiFeatures.swift | sed '$d'
+} > "$tmp/Models.swift"
+cat > "$tmp/main.swift" <<'SWIFT'
+import Foundation
+func check(_ ok: @autoclosure () -> Bool, _ label: String) { precondition(ok(), label); print("PASS: " + label) }
+func result(_ command: FinamiCommand, _ d: Database) -> Database? {
+    var copy = d
+    // The reason is printed, so a refusal that was not expected says why.
+    do { try command.apply(to: &copy); try FinamiDatabaseSafety.validate(copy) } catch { print("  refused: \(error)"); return nil }
+    // The same checks as every write of the store.
+    guard finamiLinkedOperationsPreserved(before: d, after: copy),
+          finamiPaymentIntegrityPreserved(beforeOperations: d.operations, beforeAccounts: d.accounts, beforeRecords: d.paidRecords ?? [],
+                                          afterOperations: copy.operations, afterAccounts: copy.accounts, afterRecords: copy.paidRecords ?? []) else { return nil }
+    return copy
+}
+let day: TimeInterval = 86_400
+// Rounded down: a payment can never be dated in the future (Codex, 21.12).
+let now = Date(timeIntervalSinceReferenceDate: Date().timeIntervalSinceReferenceDate.rounded(.down))
+var empty = Database()
+empty.accounts.append(Account(id: "card", name: "Card", opening: 1_000_000))
+func upcoming(_ d: Database) -> FinamiPayment { finamiUpcomingPayments(d).first { $0.id == "debt" }! }
+func eligible(_ d: Database) -> [String] {
+    finamiEligiblePaymentOperations(d.operations, records: d.paidRecords ?? [], account: "card", currency: "UAH", amount: 10_000, date: now).map(\.id)
+}
+func link(_ op: Operation, _ d: Database, separate: Set<FinamiSimilarRecord> = []) -> FinamiCommand {
+    .confirmPayment(FinamiPaymentRequest(payment: upcoming(d), mode: .existing, paidDate: now, accountID: "card", existing: op, separate: separate))
+}
+
+// 1. A payment with an operation from the editor of a contract.
+for kind in [ObligationKind.recurring, .owe, .installment] {
+    let debt = Obligation(id: "debt", kind: kind, name: "Debt", target: 60_000, paid: 5_000, monthly: 10_000, due: now.addingTimeInterval(-day))
+    var after = debt
+    after.paid += 10_000
+    after.due = debt.due.addingTimeInterval(30 * day)
+    let op = Operation(id: "op", kind: .creditRepayment, amount: 10_000, date: now.addingTimeInterval(-60), category: "Інше", note: "Debt", account: "card")
+    var base = empty
+    base.obligations = [debt]
+    base.reminders = [PersonalReminder(id: "r", title: "Debt", date: now.addingTimeInterval(day), linkedID: "debt")]
+    let saved = result(.saveObligation(after, payment: FinamiEditorPayment(before: debt, operation: op), FinamiEditConflictGuard(saved: debt)), base)!
+    let records = saved.paidRecords ?? []
+    check(saved.operations.map(\.id) == ["op"] && records.count == 1 && records[0].operationID == "op" && records[0].amount == 10_000 && records[0].paymentID == "debt",
+          "\(kind): the operation is linked to its payment")
+    check(eligible(saved).isEmpty && result(link(op, saved, separate: [FinamiSimilarRecord(op)]), saved) == nil, "\(kind): it cannot become the next payment")
+    check(!finamiLinkedOperationsPreserved(before: saved, after: base), "\(kind): and cannot disappear silently")
+    // The payment can be cancelled, then the debit is free again.
+    let undone = result(.undoPayment(records[0].id), saved)!
+    check(undone.obligations == [debt] && (undone.paidRecords ?? []).isEmpty && undone.operations.map(\.id) == ["op"] && undone.reminders?.count == 1,
+          "\(kind): a cancelled payment returns the contract and keeps the debit")
+    check(eligible(undone) == ["op"], "\(kind): which can be linked again")
+    // An amount that is not the payment is an error.
+    var wrong = after
+    wrong.paid += 1
+    check(result(.saveObligation(wrong, payment: FinamiEditorPayment(before: debt, operation: op), FinamiEditConflictGuard(saved: debt)), base) == nil, "\(kind): the paid amount and the debit have to agree")
+}
+// A new contract with its first payment.
+let fresh = Obligation(id: "debt", kind: .owe, name: "Debt", target: 60_000, monthly: 10_000, due: now)
+var paidFresh = fresh
+paidFresh.paid = 10_000
+let first = Operation(id: "op", kind: .creditRepayment, amount: 10_000, date: now.addingTimeInterval(-60), category: "Інше", note: "Debt", account: "card")
+let created = result(.saveObligation(paidFresh, payment: FinamiEditorPayment(before: fresh, operation: first), FinamiEditConflictGuard(FinamiEdit.new(fresh))), empty)!
+check(created.paidRecords?.first?.operationID == "op" && eligible(created).isEmpty, "a new contract links its first payment too")
+// Money that comes back to the owner is not a debit.
+let lent = Obligation(id: "debt", kind: .owed, name: "Friend", target: 60_000, due: now)
+var returned = lent
+returned.paid = 10_000
+let incoming = Operation(id: "in", kind: .movementIn, amount: 10_000, date: now.addingTimeInterval(-60), category: "Інше", note: "Friend", account: "card")
+var friend = empty
+friend.obligations = [lent]
+let back = result(.saveObligation(returned, payment: FinamiEditorPayment(before: lent, operation: incoming), FinamiEditConflictGuard(saved: lent)), friend)!
+check(back.operations.map(\.id) == ["in"] && (back.paidRecords ?? []).isEmpty, "a returned loan keeps its income without a payment record")
+
+// 2. Debits saved by the editor before this rule have no record. They are linked only after an answer.
+var old = empty
+old.obligations = [Obligation(id: "debt", kind: .recurring, name: "Debt", target: 60_000, paid: 10_000, monthly: 10_000, due: now)]
+old.operations = [first]
+check(finamiMaybeCounted(first, for: upcoming(old)), "an old debit of the editor is recognized")
+check(result(link(first, old), old) == nil, "it is not linked without an answer")
+let answered = result(link(first, old, separate: [FinamiSimilarRecord(first)]), old)!
+check(answered.obligations[0].paid == 20_000 && answered.paidRecords?.count == 1, "the answer «not counted yet» links it")
+let editorLink = FinamiPaymentRequest(payment: upcoming(old), mode: .newOperation, paidDate: first.date, accountID: "card", kind: .creditRepayment, draft: first)
+check(result(.linkPayment(editorLink, currencies: ["card": "UAH"], FinamiEditConflictGuard(saved: first)), old) == nil, "the editor of the operation asks as well")
+for (name, change) in [("another name", { (o: inout Operation) in o.note = "Shop" }), ("another category", { $0.category = "Без категорії" })] {
+    var other = first
+    change(&other)
+    var d = old
+    d.operations = [other]
+    check(result(link(other, d), d)?.obligations[0].paid == 20_000, "\(name): an ordinary debit needs no answer")
+}
+
+// 3. A statement row for an installment.
+let due = bankDate("2026-12-05 12:00:00")!
+let laptop = Obligation(id: "laptop", kind: .installment, name: "Laptop", target: 400_000, paid: 120_000, monthly: 40_000, due: due)
+func modes(_ days: Double, tracked: Int64, amount: Int64 = 40_000, of o: Obligation = laptop) -> [FinamiInstallmentMode] {
+    finamiInstallmentModes(o, amount: amount, date: due.addingTimeInterval(-days * day), tracked: tracked)
+}
+for days in [15.0, 14, 1, 0, -3] { check(modes(days, tracked: 0) == [.current, .historical], "\(days) days before the due date: a debit that fits into the paid amount needs an answer") }
+for days in [30.0, 16] { check(modes(days, tracked: 0) == [.historical], "\(days) days before: history only, the limit of 15 days stays") }
+check(modes(1, tracked: 80_000) == [.current, .historical], "exactly the part without records is still possible")
+check(modes(1, tracked: 80_001) == [.current] && modes(1, tracked: 120_000) == [.current], "a debit that does not fit completely is the current payment")
+check(modes(30, tracked: 120_000).isEmpty, "and an old one does not fit at all")
+var done = laptop
+done.paid = done.target
+check(modes(1, tracked: 0, of: done) == [.historical] && modes(-40, tracked: 0, of: done) == [.historical], "a paid contract can still take its earlier payments as history")
+check(modes(1, tracked: done.target, of: done).isEmpty, "but not more than were paid")
+var last = laptop
+last.paid = last.target - 10_000
+check(modes(1, tracked: 0, of: last) == [.historical], "a debit above the remaining debt is history only")
+var unpaid = laptop
+unpaid.paid = 0
+check(modes(1, tracked: 0, of: unpaid) == [.current], "nothing is paid yet: no question")
+var planned = laptop
+planned.confirmedSchedule = [FinamiScheduleRow(date: due, amount: 280_000)]
+check(modes(1, tracked: 0, amount: 300_000, of: planned).isEmpty, "an amount above the debt still fits nothing")
+
+// Several rows of the same installment.
+func row(_ days: Double, _ amount: Int64 = 40_000) -> BankRow {
+    BankRow(source: "Test", date: due.addingTimeInterval(-days * day), signed: -amount, note: "Payment", original: amount, currency: "UAH", fee: 0)
+}
+let a = row(14), b = row(1), c = row(0)
+var partly = laptop
+partly.paid = 40_000
+func left(_ r: BankRow, _ choices: [String: FinamiInstallmentChoice], records: [FinamiPaidRecord] = []) -> [FinamiInstallmentMode] {
+    finamiInstallmentModes(partly, row: r, rows: [a, b, c], choices: choices, records: records)
+}
+let counted = FinamiInstallmentChoice(contract: "laptop", mode: .historical), current = FinamiInstallmentChoice(contract: "laptop", mode: .current)
+check(left(b, [:]) == [.current, .historical], "the first row has both answers")
+check(left(b, [a.id: counted]) == [.current], "one counted payment is not used by two rows")
+check(left(b, [a.id: current]) == [.historical], "one current payment is not used by two rows")
+check(left(c, [a.id: counted, b.id: current]).isEmpty, "a third row has no place left")
+check(left(b, [b.id: current]) == [.current, .historical], "a row does not block itself")
+check(left(b, [a.id: FinamiInstallmentChoice(contract: "other", mode: .current)]) == [.current, .historical], "another contract does not matter")
+let known = FinamiPaidRecord(paymentID: "laptop", scheduledDate: due, paidDate: due, amount: 40_000, currency: "UAH", accountID: "card", operationID: "x")
+check(left(b, [:], records: [known]) == [.current], "a recorded payment fills the paid amount")
+
+// The answer decides what the save does.
+let recent = Operation(id: "bank", kind: .creditRepayment, amount: 40_000, date: now.addingTimeInterval(-day), note: "Payment", account: "card")
+var bank = empty
+bank.obligations = [Obligation(id: "debt", kind: .installment, name: "Laptop", target: 400_000, paid: 40_000, monthly: 40_000, due: now.addingTimeInterval(5 * day))]
+bank.operations = [recent]
+let history = finamiHistoricalPaymentRecord(obligation: bank.obligations[0], operation: recent, accounts: bank.accounts, records: [])!
+var kept = bank
+kept.paidRecords = [history]
+check(kept.obligations[0].paid == 40_000 && result(link(recent, kept), kept) == nil, "«already counted»: the debt stays and the debit is used")
+check(result(link(recent, bank), bank)!.obligations[0].paid == 80_000, "«current payment»: the debt becomes smaller once")
+print("PASS: one debit, one payment")
+SWIFT
+swiftc -swift-version 5 "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiScanCore.swift Finora/AutomationCore.swift Finora/FinamiDatabaseSafety.swift Finora/FinamiRecurrence.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiPaymentCore.swift Finora/FinamiBalanceCore.swift Finora/FinamiNextCore.swift Finora/FinamiCaptureLearning.swift Finora/FinamiEditConflict.swift Finora/FinamiSimilarRecord.swift Finora/FinamiCategoryRule.swift Finora/FinamiCaptureCore.swift Finora/FinamiPaymentPlan.swift Finora/FinamiCommands.swift Finora/FinamiContractIdentity.swift Finora/FinamiAuditCore.swift Finora/FinamiStatementMatch.swift Finora/FinamiStatementLinks.swift "$tmp/main.swift" -o "$tmp/double"
+"$tmp/double"
