@@ -79,6 +79,17 @@ var linked = beforeWallet
 try link.apply(to: &linked)
 check(linked.operations.count == 1 && linked.operations[0].amount == manual.amount && linked.operations[0].id == manual.id && linked.operations[0].matchedCaptureSources?[valid.id] == "Apple Pay", "link without inserting or changing money")
 check(batch([valid], linked).finished.count == 1, "linked event is not requeued")
+// Linking keeps the person's card choice, never over an existing binding (ChatGPT A6).
+var keyed = valid; keyed.walletKey = "wallet:test-card"
+var bound = beforeWallet
+try FinamiCaptureAnswer(event: keyed, operation: nil, bindCard: true, matched: manual).apply(to: &bound)
+check(bound.capturePreferences?.walletBindings?["wallet:test-card"] == a.id && bound.operations[0].matchedCaptureSources?[keyed.id] == "Apple Pay", "linking binds the chosen Apple Pay card")
+var taken = beforeWallet; taken.capturePreferences?.walletBindings = ["wallet:test-card": b.id]
+try FinamiCaptureAnswer(event: keyed, operation: nil, bindCard: true, matched: manual).apply(to: &taken)
+check(taken.capturePreferences?.walletBindings?["wallet:test-card"] == b.id, "linking never replaces an existing binding")
+var unbound = beforeWallet
+try FinamiCaptureAnswer(event: keyed, operation: nil, matched: manual).apply(to: &unbound)
+check(unbound.capturePreferences?.walletBindings?["wallet:test-card"] == nil, "no binding without the switch")
 let encodedLinked = try JSONEncoder().encode(linked.operations)
 let decodedLinked = try JSONDecoder().decode([Operation].self, from: encodedLinked)
 check(decodedLinked == linked.operations, "linked sources survive reopening")

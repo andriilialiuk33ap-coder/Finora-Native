@@ -125,6 +125,52 @@ let entries = try FinamiNotificationJournal.read(in: journal)
 let keys = try JSONSerialization.jsonObject(with: JSONEncoder().encode(entries[0])) as? [String: Any]
 check(entries.map(\.status) == [.ambiguous] && Set(keys.map { Array($0.keys) } ?? []) == ["id", "date", "status"], "notification journal has no message content")
 check(FinamiWalletAttemptStatus.display("invalidAmount") == FinamiWalletAttemptStatus.invalidAmount.label && FinamiWalletAttemptStatus.queuedWithoutAmount.accepted, "Wallet diagnostics show the real status")
+
+// ChatGPT's check of the automation (A1–A4, A7). Every message is invented.
+// A1. The bank is never read from the shop's name.
+let shopLikeBank = read("Оплата 100 грн; Магазин: Приват Маркет; картка *1234")
+check(shopLikeBank?.bankHint == nil && shopLikeBank?.merchant == "Приват Маркет", "a shop named like a bank is not the bank")
+check(read("ПриватБанк: Оплата 100 грн; Магазин: TEST; картка *1234")?.bankHint == "privat", "the bank's own name still counts")
+let pumbShop = finamiPrepareNotification(title: "Купівля", body: "20.00UAH EASYPAY*PRIVAT MARKET KYIV UA 26-11-2026 09:47 Кредитна картка: *1234", account: "auto", bank: "ПУМБ")
+check(pumbShop.status == .queued && pumbShop.event?.bankHint == "pumb" && pumbShop.event?.ambiguousCard == nil, "a PUMB shop line named Privat stays PUMB's")
+let twoBanks = finamiPrepareNotification(title: nil, body: "ПриватБанк: Оплата 100 грн; Магазин: TEST; картка *1234", account: "auto", bank: "ПУМБ")
+check(twoBanks.status == .queued && twoBanks.event?.ambiguousCard == true && twoBanks.event?.minor == 10000, "two banks: a person picks the account instead of losing the payment")
+// A2. A fee, cashback or bonus is never the purchase.
+let cashbackOnly = read("Оплата 100 Магазин: TEST Кешбек 5 грн")
+check(cashbackOnly?.amountMissing == true && cashbackOnly?.minor == 0 && cashbackOnly?.merchant == "TEST" && cashbackOnly?.clearPurchase == false, "only a cashback amount: the inbox asks for the purchase")
+let feeOnly = read("Оплата 10 EUR; Комісія 5 грн; Магазин: Test")
+check(feeOnly?.amountMissing == true && feeOnly?.amountHint == "10.00 EUR", "only a fee in hryvnias: the euro purchase is a hint, not 5 грн")
+check(read("Оплата 10 EUR; Кешбек 2 грн; Магазин: Test")?.amountMissing == true, "cashback beside a euro purchase is not the purchase")
+check(read("Оплата комісії 5 грн; картка *1234")?.minor == 500, "a paid fee is still the operation")
+check(review("Оплата 100 грн; Магазин: TEST; Кешбек 5 грн", 10000), "the purchase amount wins over cashback")
+// A3. A card mask never joins the amount, and two or three digits pick no account.
+for mask in ["x123", "x12", "ХХХХ123", "**123", "х1234"] {
+    check(read("Оплата картка " + mask + " 100 грн; Магазин: TEST")?.minor == 10000, "card mask " + mask + " stays out of the amount")
+}
+check(read("Оплата картка x123 100 грн; Магазин: TEST")?.cardSuffix == nil, "a short mask picks no account")
+check(read("Оплата 1 234,56 грн; Магазин: TEST")?.minor == 123456, "thousands with spaces still read")
+// A4. A written sign on a Wallet amount: a person picks the direction.
+for raw in ["+125,50 ₴", "-125,50 ₴"] {
+    let e = finamiWalletPayment(amount: raw, merchant: "TEST", account: nil, currency: nil)
+    check(e.amountMissing == true && e.directionUnknown == true && e.amountHint == String(raw.prefix(1)) + "125.50 UAH" && !e.clearPurchase, "signed Wallet amount " + raw + " keeps its sign and asks for the direction")
+}
+check(finamiWalletPayment(amount: "125,50 ₴", merchant: "TEST", account: nil, currency: nil).directionUnknown == nil, "an unsigned Wallet amount stays a purchase")
+let signed = finamiWalletPayment(amount: "+125,50 ₴", merchant: "TEST", account: nil, currency: nil)
+try CaptureInbox.enqueue(signed, in: dir)
+let reread = try CaptureInbox.read(in: dir)
+check(reread.first(where: { $0.id == signed.id })?.amountHint == "+125.50 UAH", "the sign survives the inbox")
+// A7. A typed amount is never rounded; statements keep their reader.
+for bad in ["123,456", "0,009", "12 34", "12,", "-5", "1,234.56", "1 2345", "", "0"] { check(finamiTypedMinor(bad) == nil, "typed «" + bad + "» is refused") }
+check(finamiTypedMinor("1 234,5") == 123450 && finamiTypedMinor("100") == 10000 && finamiTypedMinor("0,5") == 50 && finamiTypedMinor("1\u{00A0}234.56") == 123456, "typed amounts with cents and thousands")
+check(bankMinor("123,456") == 12346, "statement amounts keep their reader")
 SWIFT
 swiftc -warnings-as-errors Finora/BankCore.swift Finora/AutomationCore.swift "$tmp/main.swift" -o "$tmp/test"
 TZ=Europe/Kyiv "$tmp/test"
+# A5–A7 in the forms: a new account currency asks for the amount again, linking keeps the card choice, one typed-amount rule.
+grep -qF 'typed != selectedEvent.currency { enteredAmount = ""; enteredCurrency = nil }' Finora/CaptureReview.swift
+grep -qF 'operation: nil, bindCard: bindCard && event.walletKey != nil, matched: saved' Finora/CaptureReview.swift
+grep -qF 'guard let value = finamiTypedMinor(enteredAmount)' Finora/CaptureReview.swift
+grep -qF '(finamiTypedMinor(enteredAmount) ?? 0)' Finora/FinamiPayments.swift
+grep -qF 'private var padValid: Bool { finamiTypedMinor(padDraft) != nil }' Finora/FinamiOperations.swift
+grep -qF 'if bindCard { FinamiCaptureBatch.bindWallet(event, to: matched.account, in: &d) }' Finora/FinamiCaptureCore.swift
+echo "PASS: the inbox and installment forms share the typed-amount rule, ask again after a currency change and keep the card choice"

@@ -1,3 +1,16 @@
+# Bank messages and Вхідні: seven fixes after ChatGPT's automation check · 2026-12-21
+
+Branch `finami-merge-look`, on `fc732d9`. ChatGPT's `Перевірка-автоматизації-c946b99.md` (A1–A7); Claude checked each against the source and all seven held.
+
+- **A1. A shop named like a bank.** The bank is read without the merchant field (and without the PUMB shop line), so «Магазин: Приват Маркет» is not PrivatBank. When the message names another bank than the one set in Shortcuts, the payment is no longer dropped: it waits in Вхідні for a person to pick the account.
+- **A2. A fee, cashback or bonus is never the purchase.** When a purchase names only such an amount, Вхідні ask for the purchase amount; a foreign purchase amount is shown as the hint. «Оплата комісії 5 грн» still pays the fee itself, and a cashback credit stays a credit.
+- **A3. Card masks.** «x123», «ХХХХ12» and the like never join the amount; two or three digits pick no account.
+- **A4. A signed Wallet amount.** «+125,50 ₴» keeps its sign in the hint and asks for the direction instead of guessing a purchase.
+- **A5. Another account currency.** A typed amount is cleared when an account in another currency is chosen in Вхідні.
+- **A6. Linking keeps the card choice.** «Пов’язати без нового списання» binds the Apple Pay card when the switch is on, never over an existing binding (`FinamiCaptureBatch.bindWallet`).
+- **A7. Typed amounts are never rounded.** `finamiTypedMinor`: at most two decimals and spaces only between thousands, for Вхідні, the installment field and the number pad. Statements and rates keep `bankMinor`.
+- **Checks.** `check-build107-capture` 115, `check-build135` 65, `check-build108-capture` 76, `check-preview103` 17 — the last three on a copy with «Europe/Kiev», because Foundation on Windows stops on «Europe/Kyiv» (the same on the code before this change).
+
 # Payments: three more after ChatGPT's check of the nine · 2026-12-21
 
 Branch `finami-merge-look`, on `bf6da2f`. ChatGPT checked the nine fixes (`Перевірка-Claude-bf6da2f.md`) and found three more places; Claude checked them against the source and all three held.
