@@ -20,7 +20,9 @@ require(handle("Оплата", "100 грн відхилена") == .ignored, "de
 require(handle("Оплата", "100 грн / 2 USD") == .ambiguous, "multiple currencies not queued")
 require(handle(nil, "20.00UAH\nEASYPAY*LIFECELL KYIV UA\n26-11-2026 09:47\nКредитна картка: *1234") == .missingPaymentType, "missing notification title not guessed")
 require(handle("Оплата", "100000000000.00 UAH") == .ambiguous, "oversize payment not queued")
-require(handle("Оплата", "ПУМБ 20 грн", "auto", "Приват") == .ambiguous, "conflicting bank not queued")
+// Two banks no longer lose the payment: it waits in Вхідні for a person to pick the account (ChatGPT A1, 21.12).
+let conflict = finamiPrepareNotification(title: "Оплата", body: "ПУМБ 20 грн", account: "auto", bank: "Приват")
+require(conflict.status == .queued && conflict.event?.ambiguousCard == true, "conflicting bank waits for a person to pick the account")
 require(writes == 0 && !FileManager.default.fileExists(atPath: dir.path), "rejected events never touch inbox")
 let body = "20.00UAH\nEASYPAY*LIFECELL KYIV UA\n26-11-2026 09:47\nКредитна картка: *1234"
 require(handle("Купівля", body, " Auto ", "ПУМБ") == .queued, "split PUMB notification accepted")
