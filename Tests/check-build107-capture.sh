@@ -177,6 +177,45 @@ for (raw, hint) in [("Сума: +125,50 ₴", "+125.50 UAH"), ("Amount: -125.50 
     let e = finamiWalletPayment(amount: finamiWalletTextField(raw), merchant: "TEST", account: nil, currency: "UAH")
     check(e.amountMissing == true && e.directionUnknown == true && e.amountHint == hint && !e.clearPurchase, "Wallet " + raw + " asks for the direction with hint " + hint)
 }
+// ChatGPT's check of e36d59a: a leading-digit mask and labelled dots, a sign beside a currency, the Wallet hint.
+for text in ["Оплата картка 4* 35 500.00 UAH; Магазин: TEST", "Оплата картка … 123 100 грн; Магазин: TEST", "Оплата картка .. 123 100 грн; Магазин: TEST"] {
+    let e = read(text)
+    check(e.map { $0.minor == (text.contains("500") ? 50000 : 10000) && !$0.clearPurchase } ?? false, "mask digits stay out of the amount and wait for a person: " + text)
+}
+check(clear("Оплата картка 4*35 500.00 UAH; Магазин: TEST", 50000) && clear("Картка … 1234. Оплата 100 грн; Магазин: TEST", 10000), "an attached short mask and a labelled mask away from the amount stay automatic")
+for text in ["Оплата + ₴100; Магазин: TEST", "Оплата + UAH 100; Магазин: TEST", "Оплата UAH + 100; Магазин: TEST"] {
+    let e = read(text)
+    check(e?.minor == 10000 && e?.directionUnknown == true && e?.clearPurchase == false, "a plus beside a currency asks for the direction: " + text)
+}
+check(clear("Оплата ₴100; Магазин: TEST", 10000) && clear("Оплата UAH 100; Магазин: TEST", 10000), "a currency before the amount without a sign stays automatic")
+check(read("Оплата 100 грн; Кешбек + 5 грн; Магазин: TEST").map { $0.minor == 10000 && $0.directionUnknown == nil && !$0.clearPurchase } ?? false, "a plus beside cashback does not question the purchase")
+for (raw, hint) in [("Сума: + 125 ₴", "+125.00 UAH"), ("Amount: - 125.50 UAH", "-125.50 UAH")] {
+    let e = finamiWalletPayment(amount: finamiWalletTextField(raw), merchant: "TEST", account: nil, currency: "UAH")
+    check(e.directionUnknown == true && e.amountHint == hint, "Wallet " + raw + " keeps the sign in the hint")
+}
+// The mask boundary must be identical for amount extraction and automatic posting.
+var maskCases = 0
+for prefix in ["*", "••••", "x", "XXXX", "х", "…", "..", "4*", "4**", "4x", "4••", "4…", "4***", "4149****", "••", "***"] {
+    for suffix in ["12", "123", "1234"] {
+        for gap in ["", " "] {
+            for (value, expected) in [("100", Int64(10000)), ("1 200,50", 120050), ("500.00", 50000)] {
+                let text = "Оплата картка \(prefix)\(gap)\(suffix) \(value) грн; Магазин: TEST"
+                let event = read(text)
+                precondition(event?.minor == expected && (gap.isEmpty || event?.clearPurchase == false), text)
+                maskCases += 1
+            }
+        }
+    }
+}
+check(maskCases == 288, "card-mask matrix, adjacent and separated suffixes")
+for text in ["Оплата+ 100 грн; Магазин: TEST", "Зарахування -100 грн; картка *1234"] {
+    let e = read(text)
+    check(e?.minor == 10000 && e?.directionUnknown == true && e?.clearPurchase == false, "contradictory sign: " + text)
+}
+let signedEuro = finamiWalletPayment(amount: finamiWalletTextField("Сума: + 125,50 EUR"), merchant: "TEST", account: "card", currency: "UAH")
+try CaptureInbox.enqueue(signedEuro, in: dir)
+let reopenedEuro = try CaptureInbox.read(in: dir).first { $0.id == signedEuro.id }
+check(reopenedEuro?.amountHint == "+125.50 EUR" && reopenedEuro?.amountMissing == true && reopenedEuro?.directionUnknown == true && reopenedEuro?.clearPurchase == false, "a signed original currency remains a hint after reopening")
 // A7. A typed amount is never rounded; statements keep their reader.
 for bad in ["123,456", "0,009", "12 34", "12,", "-5", "1,234.56", "1 2345", "", "0"] { check(finamiTypedMinor(bad) == nil, "typed «" + bad + "» is refused") }
 check(finamiTypedMinor("1 234,5") == 123450 && finamiTypedMinor("100") == 10000 && finamiTypedMinor("0,5") == 50 && finamiTypedMinor("1\u{00A0}234.56") == 123456, "typed amounts with cents and thousands")
@@ -193,4 +232,5 @@ grep -qF 'private var padValid: Bool { finamiTypedMinor(padDraft) != nil }' Fino
 grep -qF 'if bindCard { FinamiCaptureBatch.bindWallet(event, to: matched.account, in: &d) }' Finora/FinamiCaptureCore.swift
 grep -qF '(incoming ? "Сума зарахування, " : "Сума списання, ")' Finora/CaptureReview.swift
 grep -qF 'if !incoming, let match = FinamiCaptureBatch.possibleBankMatch(event, in: s.db)' Finora/CaptureReview.swift
+grep -qF 'Введи суму, яку банк зарахував на рахунок.' Finora/CaptureReview.swift
 echo "PASS: the inbox and installment forms share the typed-amount rule, ask again after a currency change and keep the card choice"

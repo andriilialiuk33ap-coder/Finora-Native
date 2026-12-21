@@ -49,6 +49,15 @@ func batch(_ events: [CapturedPayment], _ database: Database = db) -> FinamiCapt
     var scan = CaptureInbox.Scan(); scan.events = events
     return FinamiCaptureBatch(scan, database: database, auto: true, rate: nil, category: { _,_ in "Без категорії" })
 }
+for text in ["Оплата картка 4* 35 500.00 UAH", "Оплата картка … 123 100 грн", "Оплата картка 4… 12 100 грн", "Оплата + ₴100", "Оплата+ 100 грн"] {
+    let message = try captureMessage(text + "; Магазин: TEST", account: a.id)
+    let result = batch([message])
+    check(result.staged.operations.isEmpty && result.pending.map(\.id) == [message.id], "uncertain purchase waits without a debit: " + text)
+}
+var previousParser = try captureMessage("Оплата 35 500 грн; Магазин: TEST", account: a.id)
+previousParser.rules = 109
+let priorBatch = batch([previousParser])
+check(previousParser.clearPurchase && priorBatch.staged.operations.isEmpty && priorBatch.pending.map(\.id) == [previousParser.id], "pre-fix queue cannot post a misread amount after upgrade")
 let bankFirst = batch([bank, missing]); check(bankFirst.staged.operations.count == 1 && bankFirst.pending.map(\.id) == [missing.id], "bank books once; missing Wallet remains reviewable")
 check(FinamiCaptureBatch.possibleBankMatch(missing, in: bankFirst.staged)?.sourceMinor == 2500, "missing Wallet sees confirmed bank candidate")
 check(FinamiCaptureBatch.possibleBankMatch(missing, in: db) == nil, "no suggestion without bank operation")

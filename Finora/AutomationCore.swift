@@ -52,7 +52,8 @@ struct CapturedPayment: Codable, Identifiable, Equatable, Sendable {
     // as nil, like rules below; the queue scan then uses the time of their file.
     var receivedAt: Date? = Date()
     // Which rules marked this event. Events queued by an older build decode as nil and always need a person.
-    static let currentRules = 109
+    // Older queued amounts may include card digits. Keep them for review, never post them automatically.
+    static let currentRules = 110
     var rules: Int? = CapturedPayment.currentRules
     // The balance reported by the bank is in the old currency, so it cannot follow the event into another one.
     mutating func changeCurrency(to code: String) {
@@ -119,18 +120,15 @@ private enum CapturePattern {
     // word about the operation must be one of these. Any other wording goes to review. "рахунок" alone may be a bill.
     static let settledWord = #"^(?:uah|usd|us|грн|гривень|гривні|hrn|оплата|покупка|купівля|оплачено|сплачено|списано|списання|успішн(?:о|а|ий)|проведен(?:о|а)|виконан(?:о|а)|здійснен(?:о|а)|підтверджен(?:о|а)|завершен(?:о|а)|карт(?:ка|ки|ці|ку|кою)|рахун(?:ку|ка|ком)|кредитн(?:а|ої|ій|у|ою)|дебетов(?:а|ої|ій|у|ою)|товарів|послуг|сум(?:а|у|і)|дата|час|термінал|інтернет|mcc|код|[аaвузіо]|на|із|зі|та|об|apple|google|pay|visa|mastercard|банк|bank|пумб|pumb|отп|otp|приват|приватбанк|privatbank|monobank|монобанк|abank|purchase|paid|payment|card|account|credit|debit|amount|date|time|success(?:ful|fully)|completed|approved|confirmed|with|by|at|in|on|from|of|the|your|and|oplata|oplacheno|splacheno|pokupka|kup[iy]vl(?:ya|ia|ja)|uspishno|kartk(?:a|y|oyu|oiu))$"#
     // Only a label with its mask describes a card. "Рахунок:" without one may be a bill, so the word stays in the check.
-    // A card mask with its 1–4 digits, also after a space: "* 123", "•••• 12", "x 123", "**123", "*1234". Money is read without it.
-    // Dots and "…" count only right before the digits: "Оплата… 100 грн" keeps its amount.
-    // A leading digit is part of a short mask too: "4*35", "4* 35".
-    static let cardMask = #"(?<![\p{L}\d])(?:(?:[*•●]+|[xXхХ]+|\d[*•●])\s?|…|\.{2,})\d{1,4}(?!\d)"#
-    // Dots or "…" and a space before the digits are a mask only after a card or account label: "картка … 123".
-    static let labelledDots = #"(?i)(?<!\p{L})(?:карт\p{L}{0,4}|рахун\p{L}{2,4}|card|account)\s*:?\s*(?:…|\.{2,})\s+\d{1,4}(?!\d)"#
-    // The same mask with a space, right before another number: where the mask ends and the amount begins is a guess.
-    static let unclearMask = #"(?i)(?:(?<![\p{L}\d])(?:[*•●]+|[xXхХ]+|\d[*•●])|(?<!\p{L})(?:карт\p{L}{0,4}|рахун\p{L}{2,4}|card|account)\s*:?\s*(?:…|\.{2,}))\s\d{1,4}\s+\d"#
+    // Share the prefix between amount extraction and the auto-post guard. Dots separated from
+    // the suffix need a card label or leading digits, so "Оплата… 100 грн" keeps its amount.
+    static let maskPrefix = #"(?<![\p{L}\d])(?:\d{0,6}[*•●xх]+|(?:\d{1,6}|(?:карт\p{L}{0,4}|рахун\p{L}{2,4}|card|account)\s*:?\s*)(?:…|\.{2,}))"#
+    static let cardMask = #"(?i)(?:\#(maskPrefix)\s?|(?<![\p{L}\d])(?:…|\.{2,}))\d{1,4}(?!\d)"#
+    static let unclearMask = #"(?i)\#(maskPrefix)\s\d{1,4}\s+\d"#
     // A sign standing apart from the digits ("Оплата + 100 грн").
     // Also before a currency sign: "+ ₴100", "+ UAH 100".
-    static let loosePlus = #"(?i)(?<![\p{L}\d+-])\+(?:\s+|\s*\#(currency)\s*)\d"#
-    static let looseMinus = #"(?i)(?<![\p{L}\d+-])-(?:\s+|\s*\#(currency)\s*)\d"#
+    static let loosePlus = #"(?i)\+\s*(?:\#(currency)\s*)?\d"#
+    static let looseMinus = #"(?i)(?<![\d+-])-(?:\s+|\s*\#(currency)\s*)\d"#
     static let maskedCard = #"(?:(?:кредитн|дебетов)\p{L}{1,3} )?(?:карт\p{L}{1,4}|рахун\p{L}{2,4})\s*:?\s*(?:[•*●xх…]+|\.{2,})\s*\d{4}(?!\d)"#
     // Checked in the whole text as well: a status may hide where the shop name is expected.
     static let unsettled = #"(?<!\p{L})(?:не|ні|буд(?:е|уть)|відбудеться|очіку\p{L}+|запланован\p{L}+|планов\p{L}+|обробк\p{L}+|обробц\p{L}+|обробля\p{L}+|нагад\p{L}+|підтверд(?:іть|ьте|ити|ження)|потрібн\p{L}+|необхідн\p{L}+|завтра|помилк\p{L}+|неможлив\p{L}+|незаверш\p{L}+|непідтвердж\p{L}+|нездійсн\p{L}+|зупин\p{L}+|призупин\p{L}+|відклад\p{L}+|відкликан\p{L}+|до сплати|рахунок (?:на|до|за)|ne|bude|budut|ochiku\p{L}+|zaplan\p{L}+|pomylk\p{L}+|zavtra|not|never|cannot|will|pending|processing|scheduled|upcoming|reminder|unpaid|unconfirmed|unsettled|expired|reversed|reversal|estimated|awaiting|requested)(?!\p{L})|(?<=\p{L})n['’]t(?!\p{L})"#
@@ -298,14 +296,20 @@ private func captureHintText(_ minor: Int64, _ currency: String) -> String {
 private func captureAmountHint(_ text: String) -> String? {
     // A long digit group may be a card or account number; its last digits must not look like an amount.
     guard text.count <= 64, !captureHas(#"\d(?:[ -]?\d){8,}"#, in: text) else { return nil }
-    let exact = finamiWalletAmount(text)
+    // Parse the sign only for display. Signed Wallet values still require a human decision.
+    // The bank-message fallback below knows only UAH and USD, while Wallet also sends EUR, PLN, etc.
+    let field = finamiWalletField(text)
+    let writtenSign = finamiWalletSign(field)
+    let unsigned = writtenSign == 0 ? field : field.filter { $0 != "+" && $0 != "-" }
+    let exact = finamiWalletAmount(unsigned)
     if let minor = exact.minor, let currency = exact.currency {
-        return captureHintCurrencies.contains(currency) ? captureHintText(minor, currency) : nil
+        guard captureHintCurrencies.contains(currency) else { return nil }
+        return (writtenSign < 0 ? "-" : writtenSign > 0 ? "+" : "") + captureHintText(minor, currency)
     }
     let labelled = finamiCaptureAmounts(text)
     guard labelled.count == 1, let amount = labelled.first, let minor = amount.minor, minor > 0 else { return nil }
     // A written sign may mean a refund: the person sees it as it came, also when it stands apart ("+ 125 ₴").
-    let sign = amount.sign != 0 ? amount.sign : finamiWalletSign(text)
+    let sign = amount.sign != 0 ? amount.sign : writtenSign
     return (sign < 0 ? "-" : sign > 0 ? "+" : "") + captureHintText(minor, amount.currency)
 }
 // Dedicated Shortcuts amount field: allow only one exact, anchored amount label.
@@ -313,8 +317,8 @@ private func captureAmountHint(_ text: String) -> String? {
 func finamiWalletTextField(_ raw: String?) -> String? {
     guard let raw else { return nil }
     let text = finamiCaptureReadable(bankClean(raw))
-    guard let match = captureMatches(#"(?i)^(?:сума|amount)\s*:\s*(.+)$"#, in: text).first else { return text }
-    let amount = captureGroup(match, 1, in: text)
+    let amount = finamiWalletField(text)
+    guard amount != text else { return text }
     return finamiWalletAmount(amount).minor != nil ? amount : text
 }
 
@@ -413,7 +417,7 @@ func captureMessage(_ text: String, account: String) throws -> CapturedPayment {
     // A fee, cashback or bonus is never the purchase. When a purchase names only such an amount, its own amount was not
     // readable ("Оплата 100 … Кешбек 5 грн"), so the inbox asks for it. A message about the fee or cashback itself keeps it.
     // The digits of a card mask never become the high digits of the amount ("картка * 123 100 грн" is 100 грн).
-    let money = captureStrip(CapturePattern.cardMask, from: captureStrip(CapturePattern.labelledDots, from: payment))
+    let money = captureStrip(CapturePattern.cardMask, from: payment)
     let sideOnly = !finamiCaptureAmounts(money).isEmpty && finamiCaptureAmounts(captureStrip(CapturePattern.sideAmount, from: money)).isEmpty
     // "Оплата комісії 5 грн" pays the fee itself.
     let paysSide = captureHas(#"(?:покупка|купівля|оплата|сплачено|оплачено|сплата|списання|списано)\s+(?:комісі|кешб[еє]к|бонус)"#, in: words)
@@ -438,13 +442,14 @@ func captureMessage(_ text: String, account: String) throws -> CapturedPayment {
     let incoming: Bool
     var directionUnknown = false
     if debit != credit {
-        guard !(credit && sign < 0) else {throw CaptureError.ambiguous}
         incoming = credit
         // "Оплата + 100 грн" or "Зарахування - 100 грн": the words and a sign apart from the digits disagree, so a person
         // picks the direction. A plus alone never proves a credit.
         // A sign beside a cashback or fee ("Кешбек + 5 грн") is about that amount, not the operation.
         let main = captureStrip(CapturePattern.sideAmount, from: money)
-        if (credit && captureHas(CapturePattern.looseMinus, in: main)) || (!credit && (sign > 0 || captureHas(CapturePattern.loosePlus, in: main))) { directionUnknown = true }
+        directionUnknown = credit
+            ? sign < 0 || captureHas(CapturePattern.looseMinus, in: main)
+            : sign > 0 || captureHas(CapturePattern.loosePlus, in: main)
     } else {
         // "Переказ", contradictory words or none at all. The text must still look like a card operation,
         // and only a written sign decides the direction. Otherwise the user chooses it during review.
