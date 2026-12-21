@@ -39,7 +39,10 @@ check(FinamiReportInsights(operations: ops, current: december, previous: novembe
 let rows: [(name: String, value: Int64)] = [("A", 10000), ("B", -3000), ("C", 0), ("D", 20000)]
 let open = finamiBreakdown(rows, amount: \.value, name: \.name, masked: false)
 check(open.spent.map(\.name) == ["D", "A"] && open.refunded.map(\.name) == ["B"], "spending largest first, a refund row stays as a negative row, a zero row is left out")
-check(open.spent.map(\.value).reduce(0, +) + open.refunded.map(\.value).reduce(0, +) == 27000, "the rows add up to the net total")
+let spentTotal = open.spent.reduce(Int64(0)) { $0 + $1.value }
+let refundTotal = open.refunded.reduce(Int64(0)) { $0 + $1.value }
+check(spentTotal == 30000 && refundTotal == -3000, "spending and signed refunds are grouped separately")
+check(spentTotal + refundTotal == 27000, "the rows add up to the net total")
 let hidden = finamiBreakdown(rows, amount: \.value, name: \.name, masked: true, fixed: ["B", "A", "D"])
 check(hidden.spent.map(\.name) == ["B", "A", "D"] && hidden.refunded.isEmpty, "hidden sums: the fixed order, nothing apart for negative rows")
 let changed: [(name: String, value: Int64)] = [("A", 2000), ("B", 30000), ("C", 0), ("D", -10)]
