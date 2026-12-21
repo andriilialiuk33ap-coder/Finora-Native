@@ -146,7 +146,7 @@ struct FinamiPaymentDetails:View {
 /// The same words wherever a debit may already be part of the paid amount.
 enum FinamiCountedText {
     static let notCounted = "Ця оплата ще не врахована"
-    static let detail = "Схоже, це списання створено разом із платежем у редакторі. Тоді воно вже є в сплаченій сумі, і прив’язувати його ще раз не треба. Увімкни, лише якщо суму ще не враховано."
+    static let detail = "Це списання може вже входити до сплаченої суми. Увімкни перемикач, лише якщо потрібно зарахувати нову оплату."
 }
 /// The same words wherever a debit can belong to a payment that was already written by hand.
 enum FinamiUnlinkedText {
@@ -246,7 +246,7 @@ struct FinamiPaymentCheckout: View {
     private var selected: Operation? { chosen.flatMap { candidates.contains($0) ? $0 : nil } }
     /// A debit that the editor of this contract may have counted already. Nothing is linked before the answer.
     private var maybeCounted: FinamiSimilarRecord? {
-        guard mode == .existing, let selected, finamiMaybeCounted(selected, for: payment) else { return nil }
+        guard mode == .existing, let selected, finamiMaybeCounted(selected, for: payment, in: s.db) else { return nil }
         return FinamiSimilarRecord(selected)
     }
     private var notCounted: Binding<Bool> {
@@ -254,6 +254,12 @@ struct FinamiPaymentCheckout: View {
     }
     @ViewBuilder private var countedQuestion: some View {
         if maybeCounted != nil {
+            if let selected, finamiCanAttachHistory(selected, for: payment, in: s.db) {
+                Button("Уже враховано — додати лише до історії") { confirm(alreadyCounted: true) }
+                    .disabled(saving || notCounted.wrappedValue)
+                    .accessibilityIdentifier("qa.payment.historyOnly")
+                Text("Сума боргу й дата наступної оплати залишаться без змін.").font(.caption)
+            }
             Toggle(FinamiCountedText.notCounted, isOn: notCounted).accessibilityIdentifier("qa.payment.notCounted")
             Text(FinamiCountedText.detail).font(.caption).foregroundStyle(.orange)
         }
@@ -265,8 +271,8 @@ struct FinamiPaymentCheckout: View {
     private var separate: Binding<Bool> {
         Binding(get: { !similar.isEmpty && similar.isSubset(of: accepted) }, set: { value in accepted = value ? similar : [] })
     }
-    private func confirm(_ answer: FinamiUnlinkedAnswer? = nil) {
-        guard !saving, let mode, valid else { return }
+    private func confirm(_ answer: FinamiUnlinkedAnswer? = nil, alreadyCounted: Bool = false) {
+        guard !saving, let mode, valid || (alreadyCounted && mode == .existing && selected != nil && !notCounted.wrappedValue) else { return }
         if payment.subscription {
             let date = mode == .existing ? selected?.date ?? paidDate : paidDate
             let found = finamiUnlinkedPayments(subscription: payment.id, currency: payment.currency, amount: amount, date: date, in: s.db)
@@ -279,7 +285,7 @@ struct FinamiPaymentCheckout: View {
             if mode == .markOnly, case .same? = answer { dismiss(); return }
         }
         let request = FinamiPaymentRequest(payment: payment, mode: mode, paidDate: paidDate, accountID: accountID, existing: mode == .existing ? selected : nil,
-                                           kind: paymentKind, amount: amount, searchDays: searchDays, separate: accepted, unlinked: answer)
+                                           kind: paymentKind, amount: amount, searchDays: searchDays, separate: alreadyCounted ? [] : accepted, unlinked: answer, alreadyCounted: alreadyCounted)
         saving = s.perform(.confirmPayment(request)) { saved in
             saving = false
             if saved { onComplete() }

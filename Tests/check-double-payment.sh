@@ -7,8 +7,8 @@ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 
 # Rules for the source itself: the screens ask through the same rules as the save.
 grep -q 'FinamiEditorPayment(before: before, operation:' Finora/FinamiObligationViews.swift
-grep -q 'finamiMaybeCounted(selected, for: payment)' Finora/FinamiPayments.swift
-grep -q 'finamiMaybeCounted(saved, for: payment)' Finora/FinamiOperations.swift
+grep -q 'finamiMaybeCounted(selected, for: payment, in: s.db)' Finora/FinamiPayments.swift
+grep -q 'finamiMaybeCounted(saved, for: payment, in: s.db)' Finora/FinamiOperations.swift
 if grep -nE 'finamiInstallmentMode\(' Finora/BankImport.swift; then
   echo "FAIL: the import offers every possible answer (finamiInstallmentModes), not one guess"; exit 1
 fi
@@ -92,18 +92,51 @@ check(back.operations.map(\.id) == ["in"] && (back.paidRecords ?? []).isEmpty, "
 var old = empty
 old.obligations = [Obligation(id: "debt", kind: .recurring, name: "Debt", target: 60_000, paid: 10_000, monthly: 10_000, due: now)]
 old.operations = [first]
-check(finamiMaybeCounted(first, for: upcoming(old)), "an old debit of the editor is recognized")
+check(finamiMaybeCounted(first, for: upcoming(old), in: old), "an old debit of the editor is recognized")
 check(result(link(first, old), old) == nil, "it is not linked without an answer")
 let answered = result(link(first, old, separate: [FinamiSimilarRecord(first)]), old)!
 check(answered.obligations[0].paid == 20_000 && answered.paidRecords?.count == 1, "the answer «not counted yet» links it")
 let editorLink = FinamiPaymentRequest(payment: upcoming(old), mode: .newOperation, paidDate: first.date, accountID: "card", kind: .creditRepayment, draft: first)
 check(result(.linkPayment(editorLink, currencies: ["card": "UAH"], FinamiEditConflictGuard(saved: first)), old) == nil, "the editor of the operation asks as well")
-for (name, change) in [("another name", { (o: inout Operation) in o.note = "Shop" }), ("another category", { $0.category = "Без категорії" })] {
-    var other = first
-    change(&other)
-    var d = old
-    d.operations = [other]
-    check(result(link(other, d), d)?.obligations[0].paid == 20_000, "\(name): an ordinary debit needs no answer")
+var renamed = old
+renamed.obligations[0].name = "New name"
+check(result(link(first, renamed), renamed) == nil, "renamed contract still needs an answer")
+check(result(link(first, renamed, separate: [FinamiSimilarRecord(first)]), renamed)?.obligations[0].paid == 20_000, "a different payment can be confirmed after a rename")
+var oldExpense = renamed
+oldExpense.operations[0].kind = .expense
+check(result(link(oldExpense.operations[0], oldExpense), oldExpense) == nil, "renamed recurring debit also needs an answer")
+var noPriorPayment = renamed
+noPriorPayment.obligations[0].paid = 0
+noPriorPayment.operations[0].bankKey = "QA|statement"
+check(result(link(noPriorPayment.operations[0], noPriorPayment), noPriorPayment)?.obligations[0].paid == 10_000, "a statement debit with nothing paid is not a manual repayment")
+for kind in [ObligationKind.recurring, .owe] {
+    var base = empty
+    var debt = old.obligations[0]
+    debt.kind = kind
+    debt.paid = 0
+    base.obligations = [debt]
+    var paid = debt
+    paid.paid = 10_000
+    var noLog = result(.saveObligation(paid, payment: nil, FinamiEditConflictGuard(saved: debt)), base)!
+    var bankDebit = first
+    bankDebit.note = "Bank debit"
+    bankDebit.category = "Без категорії"
+    bankDebit.bankKey = "QA|1"
+    bankDebit.kind = .expense
+    noLog.operations = [bankDebit]
+    check(result(link(bankDebit, noLog), noLog) == nil, "no second payment without an answer")
+    let history = FinamiPaymentRequest(payment: upcoming(noLog), mode: .existing, paidDate: now, accountID: "card", existing: bankDebit, alreadyCounted: true)
+    var attached = result(.confirmPayment(history), noLog)!
+    check(attached.obligations[0].paid == paid.paid && attached.obligations[0].due == paid.due && attached.operations.count == 1, "attach without changing amount, date or ledger")
+    check(result(.confirmPayment(history), attached) == nil, "history cannot be reused")
+    var other = bankDebit
+    other.id = "second"
+    attached.operations.append(other)
+    let stale = FinamiPaymentRequest(payment: upcoming(attached), mode: .existing, paidDate: now, accountID: "card", existing: other, alreadyCounted: true)
+    check(result(.confirmPayment(stale), attached) == nil, "recheck the unrecorded amount before attaching")
+    check(result(link(other, attached), attached)?.obligations[0].paid == 20_000, "a debit with no unrecorded amount needs no answer")
+    try finamiUndoPayment(history.id, in: &attached)
+    check(attached.obligations[0].paid == paid.paid && attached.obligations[0].due == paid.due && attached.paidRecords?.isEmpty == true, "undo removes only the historical link")
 }
 
 // 3. A statement row for an installment.
@@ -160,7 +193,8 @@ let history = finamiHistoricalPaymentRecord(obligation: bank.obligations[0], ope
 var kept = bank
 kept.paidRecords = [history]
 check(kept.obligations[0].paid == 40_000 && result(link(recent, kept), kept) == nil, "«already counted»: the debt stays and the debit is used")
-check(result(link(recent, bank), bank)!.obligations[0].paid == 80_000, "«current payment»: the debt becomes smaller once")
+check(result(link(recent, bank), bank) == nil, "ambiguous installment needs an answer")
+check(result(link(recent, bank, separate: [FinamiSimilarRecord(recent)]), bank)?.obligations[0].paid == 80_000, "«current payment»: the debt becomes smaller once")
 print("PASS: one debit, one payment")
 SWIFT
 swiftc -swift-version 5 "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiScanCore.swift Finora/AutomationCore.swift Finora/FinamiDatabaseSafety.swift Finora/FinamiRecurrence.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiPaymentCore.swift Finora/FinamiBalanceCore.swift Finora/FinamiNextCore.swift Finora/FinamiCaptureLearning.swift Finora/FinamiEditConflict.swift Finora/FinamiSimilarRecord.swift Finora/FinamiCategoryRule.swift Finora/FinamiCaptureCore.swift Finora/FinamiPaymentPlan.swift Finora/FinamiCommands.swift Finora/FinamiContractIdentity.swift Finora/FinamiAuditCore.swift Finora/FinamiStatementMatch.swift Finora/FinamiStatementLinks.swift "$tmp/main.swift" -o "$tmp/double"

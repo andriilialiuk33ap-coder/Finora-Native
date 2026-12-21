@@ -162,6 +162,7 @@ struct FinamiPaymentRequest {
     /// The complete operation from its editor. It becomes the payment.
     var draft: Operation? = nil
     var learnCategory = false
+    var alreadyCounted = false
 }
 
 /// A payment entered in the editor of a contract together with its operation.
@@ -188,11 +189,32 @@ func finamiEditorPaymentRecord(_ payment: FinamiEditorPayment, after: Obligation
                                                   beforeSchedule: before.confirmedSchedule, afterSchedule: after.confirmedSchedule,
                                                   dueDay: .init(before: before.dueDay, after: after.dueDay)))
 }
-/// Until 21.12.2026 the editor of a contract saved its operation without a record, although the payment was already
-/// counted. Such an operation still has the name of the contract and this category. Only a person can say whether it was.
-func finamiMaybeCounted(_ operation: Operation, for payment: FinamiPayment) -> Bool {
-    !payment.subscription && operation.category == "Інше" && operation.note == payment.name
-        && (operation.kind == .creditRepayment || operation.kind == .expense)
+/// A manual repayment from an older editor can keep the previous contract name.
+func finamiMaybeCounted(_ operation: Operation, for payment: FinamiPayment, in db: Database) -> Bool {
+    guard !payment.subscription else { return false }
+    if finamiCanAttachHistory(operation, for: payment, in: db) { return true }
+    guard operation.category == "Інше", operation.kind == .creditRepayment || operation.kind == .expense else { return false }
+    if operation.note == payment.name { return true }
+    return operation.kind == .creditRepayment && operation.sourceBank == nil && operation.bankKey == nil
+        && operation.captureSource == nil && operation.importBatch == nil
+}
+
+/// Only the part of the paid total without a record can absorb an existing debit.
+func finamiCanAttachHistory(_ op: Operation, for payment: FinamiPayment, in db: Database) -> Bool {
+    guard !payment.subscription, payment.currency == "UAH",
+          let contract = db.obligations.first(where: { $0.id == payment.id }),
+          [.owe, .recurring, .installment].contains(contract.kind) else { return false }
+    let amount = op.sourceMinor ?? op.amount
+    var available = contract.paid
+    guard amount > 0, available >= amount else { return false }
+    for record in db.paidRecords ?? [] {
+        if record.operationID == op.id { return false }
+        if record.paymentID == contract.id {
+            guard record.amount >= 0, record.amount <= available else { return false }
+            available -= record.amount
+        }
+    }
+    return amount <= available
 }
 
 private func finamiPlacePaymentOperation(_ added: Operation, learn: Bool, in d: inout Database) {
@@ -279,9 +301,25 @@ func finamiConfirmPayment(_ request: FinamiPaymentRequest, in d: inout Database)
             throw FinamiEditConflict.related("Операцію вже використано або вона не відповідає платежу.")
         }
     }
+    if request.alreadyCounted {
+        guard let op = existing, request.mode == .existing, request.separate.isEmpty,
+              finamiCanAttachHistory(op, for: payment, in: d),
+              let o = d.obligations.first(where: { $0.id == payment.id }) else { throw changed }
+        // Undo removes just this link. Neither action advances the schedule or changes the balance.
+        let reminders = (d.reminders ?? []).filter { $0.linkedID == o.id }
+        let undo = FinamiObligationUndo(beforePaid: o.paid, beforeDue: o.due, beforeProgress: o.currentDuePaid,
+                                        afterPaid: o.paid, afterDue: o.due, afterProgress: o.currentDuePaid,
+                                        target: o.target, monthly: o.monthly, priorReminders: reminders, renewedReminders: reminders,
+                                        beforeSchedule: o.confirmedSchedule, afterSchedule: o.confirmedSchedule,
+                                        dueDay: .init(before: o.dueDay, after: o.dueDay))
+        d.paidRecords = records + [FinamiPaidRecord(id: request.id, paymentID: o.id, scheduledDate: op.date, paidDate: op.date,
+                                                   amount: amount, currency: payment.currency, accountID: op.account,
+                                                   operationID: op.id, obligationUndo: undo, historicalOnly: true)]
+        return
+    }
     let linked = added ?? existing
     // The operation as it is saved now: the person has answered about this one.
-    if let saved = linked.flatMap({ operation in d.operations.first { $0.id == operation.id } }), finamiMaybeCounted(saved, for: payment),
+    if let saved = linked.flatMap({ operation in d.operations.first { $0.id == operation.id } }), finamiMaybeCounted(saved, for: payment, in: d),
        !request.separate.contains(FinamiSimilarRecord(saved)) {
         throw FinamiEditConflict.related("Можливо, це списання вже враховано в сплаченій сумі. Перевір її та підтвердь, що це ще не врахована оплата.")
     }

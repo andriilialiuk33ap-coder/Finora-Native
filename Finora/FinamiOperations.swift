@@ -574,7 +574,7 @@ struct OpEditor: View {
   private var nativeAmount: Int64? { sourceCode == "USD" ? bankMinor(amount) : converted }
   /// This saved operation, when the editor of the chosen contract may have counted it already.
   private var countedOperation: Operation? {
-    guard let payment = selectedPayment, let saved = s.db.operations.first(where: { $0.id == o.id }), finamiMaybeCounted(saved, for: payment) else { return nil }
+    guard let payment = selectedPayment, let saved = s.db.operations.first(where: { $0.id == o.id }), finamiMaybeCounted(saved, for: payment, in: s.db) else { return nil }
     return saved
   }
   // Typed separately: the form of this editor is already long for the compiler.

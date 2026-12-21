@@ -194,7 +194,11 @@ struct ObligationEditor: View {
     let before = o
     if extra > 0 { o.currentDuePaid = nil }
     o.paid = p + extra
-    if extra > 0 && (o.kind == .installment || o.kind == .recurring) {
+    if extra > 0 && o.kind == .owe && before.monthly > 0 && extra == before.nextCharge {
+      var advanced = before
+      guard finamiAdvanceObligation(&advanced, scheduled: before.due, amount: extra) else { return }
+      o = advanced
+    } else if extra > 0 && (o.kind == .installment || o.kind == .recurring) {
       let agreedDay = FinamiRecurrence.dayToKeep(o.dueDay, for: o.due)
       o.due = FinamiRecurrence.nextDue(after: o.due, adding: .month, step: 1, day: o.dueDay) ?? o.due
       o.dueDay = agreedDay
