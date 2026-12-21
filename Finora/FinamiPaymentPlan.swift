@@ -38,7 +38,8 @@ struct FinamiPayment: Identifiable {
         guard remaining != nil || confirmedSchedule != nil, FinamiRecurrence.valid(firstDate),
               let end = Calendar.current.date(byAdding: .year, value: 60, to: firstDate),
               let rows = occurrences(in: DateInterval(start: firstDate, end: end)), let last = rows.last else { return nil }
-        if confirmedSchedule != nil { return rows.map(\.date).max() }
+        // A bank schedule ends on its own last date, however far that is.
+        if let schedule = confirmedSchedule { return schedule.map(\.date).max() }
         var total: Int64 = 0
         for row in rows {
             let (next, overflow) = total.addingReportingOverflow(row.amount)
@@ -75,6 +76,8 @@ func finamiReferenceSubscriptionTotals(_ payments: [FinamiPayment], before end: 
 struct FinamiDuePayment {
     let payment: FinamiPayment
     let occurrence: FinamiPlannedOccurrence
+    /// Only the earliest unpaid date opens the payment and can be paid: its details and its payment are about that date.
+    var isFirstUnpaid: Bool { occurrence.date == payment.firstDate }
 }
 
 /// Unpaid payments of contracts and subscriptions, the earliest first.

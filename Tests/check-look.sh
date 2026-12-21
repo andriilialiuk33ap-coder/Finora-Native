@@ -191,6 +191,8 @@ checks = {
     "a new start reads the end first": 'finamiCustomEnd(afterFrom:' in reports and 'finamiCustomRange(' in reports,
     "a paid-off ring says so": '"Погашено"' in parts,
     "the last installment date is the calendar's": '?.lastDate' in windows,
+    "a later missed or planned date opens nothing": 'if item.isFirstUnpaid { Button { payment = item.payment }' in calendar and 'Button { payment = item.payment } label: {\n' not in calendar and text('FinamiLookHome.swift').count('if row.isFirstUnpaid {') == 3,
+    "the classic editor never shows a hidden sum in its field": 'if editorMasked || s.operationAmountsMasked(o) {\n        // Hidden amounts' in text('FinamiOperations.swift') and '!(editorMasked || s.operationAmountsMasked(o)) && s.db.preferences?.designEditorKeyboard' in text('FinamiOperations.swift'),
 }
 for name, ok in checks.items():
     assert ok, name

@@ -1,3 +1,12 @@
+# Payments: three more after ChatGPT's check of the nine · 2026-12-21
+
+Branch `finami-merge-look`, on `bf6da2f`. ChatGPT checked the nine fixes (`Перевірка-Claude-bf6da2f.md`) and found three more places; Claude checked them against the source and all three held.
+
+- **A later date still opened the earliest one.** The missed payments above the calendar grid, the planned rows of «До сплати» and the list «Що оплатити» opened the payment from any of its dates, so a second missed date showed the first one. Now, as with the pay button, only the earliest unpaid date opens it (`FinamiDuePayment.isFirstUnpaid`); a later date is a plain row without the arrow.
+- **The classic editor showed a hidden sum.** With the «original» editor style, the amount field held the saved sum even when amounts were hidden; the new path from a paid calendar date led there. Now the field shows «••••» and a new sum is typed on the number pad, as in the other styles; the custom keys stay off a hidden sum.
+- **A far bank schedule.** `FinamiPayment.lastDate` cut a confirmed schedule to 60 years; it now takes the schedule's own last date.
+- **Checks.** `check-look` 126, `check-build127` 23; the rest unchanged.
+
 # Payments and Звіти: nine fixes after ChatGPT's check · 2026-12-21
 
 Branch `finami-merge-look`, on `c946b99`. ChatGPT checked the functions behind the new look (`Додаткова-перевірка-c946b99.md`); Claude checked each finding against the source, all nine held, and the owner approved the fixes. Nothing new is stored; the ledger, storage and money rules are unchanged.

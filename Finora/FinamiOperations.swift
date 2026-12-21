@@ -813,8 +813,15 @@ struct OpEditor: View {
   }
   @ViewBuilder private var editorAmountFields: some View {
     if editorStyle == "original" {
-      FinamiField("Сума, \(entryCurrency)", text: $amount, keyboard: .decimalPad).disabled(financialLocked)
-    if !financialLocked && s.db.preferences?.designEditorKeyboard == true { FinamiDesignKeyboard(amount: $amount, haptics: s.db.preferences?.designEditorHaptics != false) }
+      if editorMasked || s.operationAmountsMasked(o) {
+        // Hidden amounts: the saved sum never sits in a text field. A new one is typed on the pad, as in the other styles.
+        Button { padDraft = ""; numberPad = true } label: { LabeledContent("Сума, \(entryCurrency)", value: "••••") }
+          .disabled(financialLocked).accessibilityLabel("Сума, \(entryCurrency): прихована").accessibilityIdentifier("qa.editor.amount.hidden")
+      } else {
+        FinamiField("Сума, \(entryCurrency)", text: $amount, keyboard: .decimalPad).disabled(financialLocked)
+      }
+    // With hidden amounts the keys would add to a sum nobody can see, so the pad above takes them instead.
+    if !financialLocked && !(editorMasked || s.operationAmountsMasked(o)) && s.db.preferences?.designEditorKeyboard == true { FinamiDesignKeyboard(amount: $amount, haptics: s.db.preferences?.designEditorHaptics != false) }
     }
     if !financialLocked && !savedOperation && editorStyle == "quickEntry" && sourceCode == "UAH", let recent = repeatCandidate {
       Button("Повторити останню ручну операцію") { amount = amountText(recent.amount); entryCurrency = "UAH"; if categories.contains(recent.category) { o.category = recent.category }; o.note = recent.note; tagsText = (recent.tags ?? []).joined(separator: ", "); linkedPaymentID = "" }.font(.caption)

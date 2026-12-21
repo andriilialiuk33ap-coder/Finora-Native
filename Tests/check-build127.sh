@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-{ echo 'import Foundation'; sed -n '/^struct FinamiScheduleRow:/,/^}/p' Finora/FinamiScanCore.swift; sed -n '/^struct FinamiPayment:/,/^\/\/\/ One unpaid date/p' Finora/FinamiPaymentPlan.swift | sed '$d'; sed -n '/^func finamiPaymentCount/,/^}/p' Finora/FinamiRedesignParts.swift; } > "$tmp/Payment.swift"
+{ echo 'import Foundation'; sed -n '/^struct FinamiScheduleRow:/,/^}/p' Finora/FinamiScanCore.swift; sed -n '/^struct FinamiPayment:/,/^\/\/\/ One unpaid date/p' Finora/FinamiPaymentPlan.swift | sed '$d'; sed -n '/^func finamiPaymentCount/,/^}/p' Finora/FinamiRedesignParts.swift; sed -n '/^struct FinamiDuePayment/,/^}/p' Finora/FinamiPaymentPlan.swift; } > "$tmp/Payment.swift"
 cat > "$tmp/main.swift" <<'SWIFT'
 import Foundation
 func check(_ value: @autoclosure () -> Bool, _ name: String) { precondition(value(), name); print("PASS: " + name) }
@@ -29,6 +29,11 @@ check(endOfMonth.lastDate == on(2026, 3, 31), "the agreed 31st comes back after 
 check(weekly.lastDate == nil, "a subscription has no last date")
 var bank = partly; bank.confirmedSchedule = [FinamiScheduleRow(date: on(2027, 1, 15), amount: 40_000), FinamiScheduleRow(date: on(2027, 6, 2), amount: 150_000)]
 check(bank.lastDate == on(2027, 6, 2), "a bank schedule keeps the bank's last date")
+var far = partly; far.confirmedSchedule = [FinamiScheduleRow(date: on(2026, 1, 15), amount: 40_000), FinamiScheduleRow(date: on(2086, 2, 15), amount: 150_000)]
+check(far.lastDate == on(2086, 2, 15), "a bank schedule ends on its own last date, however far (ChatGPT, bf6da2f №3)")
+// Only the earliest unpaid date opens the payment (ChatGPT, bf6da2f №1).
+let late = partly.occurrences(in: DateInterval(start: on(2027, 1, 1), end: on(2027, 3, 1)))!.map { FinamiDuePayment(payment: partly, occurrence: $0) }
+check(late.map(\.isFirstUnpaid) == [true, false], "of two missed dates of one contract only the earliest opens it")
 let endless = FinamiPayment(id: "t", name: "Tiny", kind: "Розстрочка", date: on(2027, 1, 15), amount: 1, currency: "UAH", remaining: 1_000_000_000, subscription: false, recurringAmount: 1)
 check(endless.lastDate == nil, "dates that never reach the remainder give no date")
 // A contract paid in full has every payment done (ChatGPT, c946b99 №5).

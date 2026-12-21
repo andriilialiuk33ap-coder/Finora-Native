@@ -389,11 +389,11 @@ struct FinamiLookHome: View {
                 if !compact, let planned, !planned.isEmpty {
                     VStack(spacing: 0) {
                         ForEach(planned.prefix(3), id: \.occurrence.id) { row in
-                            Button { openPayment(row.payment, hidden) } label: {
-                                FinamiLookPair(hidden || s.paymentMasked(row.payment.id) ? "••••" : finamiShortMoney(row.occurrence.amount, row.payment.currency)) {
-                                    Text(row.payment.name) + Text(" · " + finamiLookDay(row.occurrence.date)).foregroundColor(look.muted)
-                                }.font(.subheadline).padding(.horizontal, 10).frame(minHeight: 36).contentShape(Rectangle())
-                            }
+                            let face = FinamiLookPair(hidden || s.paymentMasked(row.payment.id) ? "••••" : finamiShortMoney(row.occurrence.amount, row.payment.currency)) {
+                                Text(row.payment.name) + Text(" · " + finamiLookDay(row.occurrence.date)).foregroundColor(look.muted)
+                            }.font(.subheadline).padding(.horizontal, 10).frame(minHeight: 36).contentShape(Rectangle())
+                            // A later date of the same payment opens nothing: the details are about the earliest unpaid one.
+                            if row.isFirstUnpaid { Button { openPayment(row.payment, hidden) } label: { face } } else { face }
                         }
                         if planned.count > 3 {
                             Button { openPayList(hidden) } label: { Text("Ще \(planned.count - 3) ›").font(.footnote).foregroundStyle(look.muted).padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 36, alignment: .leading).contentShape(Rectangle()) }
@@ -475,15 +475,16 @@ struct FinamiLookPayList: View {
             Text(title).font(.footnote.weight(.semibold)).foregroundStyle(late ? look.warning : look.muted).padding(.top, 6)
             ForEach(rows, id: \.occurrence.id) { row in
                 HStack(spacing: 8) {
-                    Button { details = row.payment } label: {
+                    let face = Group {
                         FinamiLookLine(row.payment.name, detail: finamiLookDay(row.occurrence.date) + " · " + (late ? "прострочено" : finamiDaysUntilText(row.occurrence.date, now: Date())),
                                        value: blockMasked || s.paymentMasked(row.payment.id) ? "••••" : finamiShortMoney(row.occurrence.amount, row.payment.currency)) {
                             if row.payment.subscription { FinamiSubscriptionTile(id: row.payment.id, name: row.payment.name, tint: look.accent, side: 34) }
                             else { FinamiLookIcon(symbol: "creditcard", mark: late ? .red : .violet) }
                         }.frame(minHeight: 52).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                    // The app confirms only the earliest unpaid date of a payment, so later dates wait for their turn.
-                    if row.occurrence.date == row.payment.firstDate {
+                    }
+                    // The app opens and confirms only the earliest unpaid date of a payment, so later dates wait for their turn.
+                    if row.isFirstUnpaid { Button { details = row.payment } label: { face }.buttonStyle(.plain) } else { face }
+                    if row.isFirstUnpaid {
                         Button { checkout = row.payment } label: { FinamiLookRound(symbol: "checkmark", side: 36, mark: .green) }.buttonStyle(.plain)
                             .accessibilityLabel("Сплачено: \(row.payment.name)").accessibilityIdentifier("qa.look.pay." + row.payment.id)
                     } else { Color.clear.frame(width: 44, height: 44) }

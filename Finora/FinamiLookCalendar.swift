@@ -79,20 +79,23 @@ struct FinamiLookCalendar: View {
             }
         }
     }
+    private func overdueRow(_ item: FinamiDuePayment, opens: Bool) -> some View {
+        let hidden = s.privateAmounts || s.paymentMasked(item.payment.id)
+        return HStack(spacing: 10) {
+            FinamiLookIcon(symbol: "exclamationmark", mark: .red, side: 28)
+            Text("Прострочено: \(item.payment.name) · \(finamiLookDay(item.occurrence.date))").font(.subheadline).foregroundStyle(look.ink).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+            Text(hidden ? "••••" : finamiShortMoney(item.occurrence.amount, item.payment.currency)).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(look.danger)
+            if opens { Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(look.muted).accessibilityHidden(true) }
+        }.padding(.horizontal, 14).frame(minHeight: 52)
+            .background(look.mark(.red).fill.opacity(0.55), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(look.danger.opacity(0.5)) }
+    }
     @ViewBuilder private var overdue: some View {
         let late = s.lookOverdue(today).filter { (kind == "all" || $0.payment.kind == kind) && status != "paid" && (account == "all" || account == "unknown") }
         ForEach(Array(late.prefix(3)), id: \.occurrence.id) { item in
-            let hidden = s.privateAmounts || s.paymentMasked(item.payment.id)
-            Button { payment = item.payment } label: {
-                HStack(spacing: 10) {
-                    FinamiLookIcon(symbol: "exclamationmark", mark: .red, side: 28)
-                    Text("Прострочено: \(item.payment.name) · \(finamiLookDay(item.occurrence.date))").font(.subheadline).foregroundStyle(look.ink).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-                    Text(hidden ? "••••" : finamiShortMoney(item.occurrence.amount, item.payment.currency)).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(look.danger)
-                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(look.muted).accessibilityHidden(true)
-                }.padding(.horizontal, 14).frame(minHeight: 52)
-                    .background(look.mark(.red).fill.opacity(0.55), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(look.danger.opacity(0.5)) }
-            }.buttonStyle(.plain).accessibilityIdentifier("qa.look.calendar.overdue")
+            // A later missed date of the same payment waits for the earliest one, so it opens nothing.
+            if item.isFirstUnpaid { Button { payment = item.payment } label: { overdueRow(item, opens: true) }.buttonStyle(.plain).accessibilityIdentifier("qa.look.calendar.overdue") }
+            else { overdueRow(item, opens: false).accessibilityIdentifier("qa.look.calendar.overdue") }
         }
         if late.count > 3 { Text("Ще прострочено: \(late.count - 3)").font(.footnote).foregroundStyle(look.danger) }
     }
