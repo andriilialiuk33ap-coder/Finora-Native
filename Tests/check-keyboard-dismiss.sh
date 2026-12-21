@@ -16,5 +16,6 @@ grep -q 'current is UITextField || current is UITextView' "$f" || fail "a tap in
 grep -q 'if editing === view' "$f" || fail "a field focused by the tapped button would lose its keyboard"
 grep -q 'qa.keyboard.done' "$f" || fail "the bar has no identifier for the UI test"
 grep -q 'func testNumberPadKeyboardCloses()' UITests/FinamiUITests.swift || fail "no UI test"
+grep -qF '"testNumberPadKeyboardCloses":"--finami-qa-design-fixture"' UITests/FinamiUITests.swift || fail "keyboard test needs the QA credit card"
 if command -v swiftc >/dev/null; then swiftc -parse "$f" UITests/FinamiUITests.swift; fi
 echo "PASS: keyboard closing (source checks)"

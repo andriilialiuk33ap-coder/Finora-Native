@@ -37,6 +37,7 @@ final class FinamiUITests: XCTestCase {
                         "testAccountReportFieldsIndependentAndPersist":"--finami-qa-reports-fixture",
                         "testCompactAccountGridAlignmentAndDetails":"--finami-qa-design-fixture",
                         "testBalanceReconciliationPersists":"--finami-qa-design-fixture",
+                        "testNumberPadKeyboardCloses":"--finami-qa-design-fixture",
                         "testInstallmentPaidFromSelectedAccount":"--finami-qa-payment-fixture",
                         "testInstallmentCollapsePersists":"--finami-qa-payment-fixture",
                         "testExistingOperationLinksToInstallment":"--finami-qa-link-fixture",
@@ -1491,6 +1492,12 @@ final class FinamiUITests: XCTestCase {
         revealControl(category, title: "Категорії", scrollID: "qa.categories.scroll", collection: true, showsDock: true, requiresHit: false)
         visible(category); capture("category-persisted")
     }
+    private func awaitCreditFieldFocus(_ field: XCUIElement, _ expected: Bool, _ step: String, file: StaticString = #filePath, line: UInt = #line) {
+        func focused() -> Bool { (field.value(forKey: "hasKeyboardFocus") as? Bool) == true }
+        let deadline = ProcessInfo.processInfo.systemUptime + 10
+        while focused() != expected && ProcessInfo.processInfo.systemUptime < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.3)) }
+        XCTAssertEqual(focused(), expected, step, file: file, line: line)
+    }
     // 2026-12-17 (owner): a number pad had no key and no other way to close it. A tap outside the field and «Готово»
     // close the keyboard; the typed amount stays.
     func testNumberPadKeyboardCloses() {
@@ -1505,22 +1512,16 @@ final class FinamiUITests: XCTestCase {
         let card = app.buttons["QA Credit Card"]; visible(card); card.tap()
         let used = app.textFields["Використано кредиту, UAH"]
         for _ in 0..<8 { if used.exists && used.isHittable { break }; app.swipeUp() }
-        func focused() -> Bool { (used.value(forKey: "hasKeyboardFocus") as? Bool) == true }
-        func awaitFocus(_ expected: Bool, _ step: String) {
-            let deadline = ProcessInfo.processInfo.systemUptime + 10
-            while focused() != expected && ProcessInfo.processInfo.systemUptime < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.3)) }
-            XCTAssertEqual(focused(), expected, step)
-        }
         typeInto(used, "250")
         title.tap()
-        awaitFocus(false, "a tap outside the field closes the keyboard")
+        awaitCreditFieldFocus(used, false, "a tap outside the field closes the keyboard")
         XCTAssertEqual(used.value as? String, "250")
         capture("keyboard-closed-by-tap")
         used.tap()
-        awaitFocus(true, "the field takes the keyboard again")
+        awaitCreditFieldFocus(used, true, "the field takes the keyboard again")
         let done = app.buttons["qa.keyboard.done"]
         visible(done); done.tap()
-        awaitFocus(false, "«Готово» closes the number pad")
+        awaitCreditFieldFocus(used, false, "«Готово» closes the number pad")
         XCTAssertEqual(used.value as? String, "250")
     }
     func testBalanceReconciliationPersists() {
@@ -1545,6 +1546,10 @@ final class FinamiUITests: XCTestCase {
         let used = app.textFields["Використано кредиту, UAH"]
         for _ in 0..<8 { if used.exists && used.isHittable { break }; app.swipeUp() }
         typeInto(used, "250")
+        // Finish entering the amount before locating the save row and opening the confirmation.
+        app.navigationBars["Звірити баланс"].tap()
+        awaitCreditFieldFocus(used, false, "the keyboard closes before saving")
+        awaitValue(used, "250")
         let save = app.buttons["qa.reconcile.save"]
         for _ in 0..<10 { if save.exists && save.isHittable { break }; app.swipeUp() }
         visible(save); save.tap()
