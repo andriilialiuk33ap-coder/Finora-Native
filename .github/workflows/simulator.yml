@@ -127,6 +127,8 @@ jobs:
           PYTHON
       - uses: actions/upload-artifact@v6
         if: always()
+        # Only a log for people: a network error of GitHub here must not fail a job whose tests passed.
+        continue-on-error: true
         with:
           name: Finami-Simulator-Build-Log
           path: simulator-results/
@@ -424,6 +426,8 @@ jobs:
       - name: Keep original result bundles for failures and retries
         if: failure() || (success() && hashFiles('simulator-results/retried-tests.txt') != '')
         uses: actions/upload-artifact@v6
+        # Only a log for people: a network error of GitHub here must not fail a job whose tests passed.
+        continue-on-error: true
         with:
           name: Finami-XCResult-${{ matrix.shard }}
           path: simulator-results/*.xcresult/
@@ -456,6 +460,8 @@ jobs:
           PART: ${{ matrix.shard }}
       - uses: actions/upload-artifact@v6
         if: always()
+        # Only a log for people: a network error of GitHub here must not fail a job whose tests passed.
+        continue-on-error: true
         with:
           name: Finami-Simulator-Results-${{ matrix.shard }}
           path: |
@@ -505,6 +511,8 @@ jobs:
           PYTHON
       - uses: actions/upload-artifact@v6
         if: always()
+        # Only a log for people: a network error of GitHub here must not fail a job whose tests passed.
+        continue-on-error: true
         with:
           name: Finami-Regression-Results
           path: regression-results/

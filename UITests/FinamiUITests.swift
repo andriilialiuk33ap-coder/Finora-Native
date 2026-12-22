@@ -113,6 +113,22 @@ final class FinamiUITests: XCTestCase {
         let matches = app.descendants(matching: .any).matching(identifier: element.identifier).count
         XCTFail("Not tappable after \(Int(timeout)) s: \(context); frame \(element.frame), window \(app.windows.firstMatch.frame), enabled \(element.isEnabled), matches \(matches), keyboard \(app.keyboards.firstMatch.exists), sheets \(app.sheets.count), alerts \(app.alerts.count)", file: file, line: line)
     }
+    /// Waits until a control stops moving. A menu that is still opening has an infinite or changing frame,
+    /// and on a busy CI runner XCTest then has no point to tap. It never taps by itself.
+    private func waitSettled(_ element: XCUIElement, _ context: String, timeout: TimeInterval = 90, file: StaticString = #filePath, line: UInt = #line) {
+        visible(element, file: file, line: line)
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        var last = CGRect.null
+        repeat {
+            let frame = element.exists ? element.frame : .null
+            let usable = !frame.isNull && !frame.isInfinite && !frame.isEmpty && frame.midX.isFinite && frame.midY.isFinite
+            if usable && frame == last { return }
+            last = usable ? frame : .null
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        capture("not-settled-" + context)
+        XCTFail("Still moving after \(Int(timeout)) s: \(context); last frame \(last)", file: file, line: line)
+    }
     private func launchConcept(_ key: String, _ extra: [String] = []) {
         app.terminate()
         app.launchArguments = ["--finami-qa", "--finami-qa-reset", "--finami-qa-concept", key] + extra
@@ -1465,10 +1481,10 @@ final class FinamiUITests: XCTestCase {
     private func chooseNewDebit() {
         let account = byID("qa.payment.account")
         revealControl(account, title: "Записати оплату", scrollID: "qa.payment.scroll", collection: true)
-        visible(account);account.tap();let card=app.buttons["QA Card"];visible(card);card.tap()
+        visible(account);account.tap();let card=app.buttons["QA Card"];waitSettled(card, "payment-account-option");card.tap()
         let mode = app.descendants(matching:.any).matching(identifier:"qa.payment.mode").firstMatch
         revealControl(mode, title: "Записати оплату", scrollID: "qa.payment.scroll", collection: true)
-        visible(mode);mode.tap();let new=app.buttons["Створити списання"];visible(new);new.tap()
+        visible(mode);mode.tap();let new=app.buttons["Створити списання"];waitSettled(new, "payment-mode-option");new.tap()
     }
     func testFullInstallmentPreview() {
         openInstallmentCheckout()
@@ -1490,10 +1506,15 @@ final class FinamiUITests: XCTestCase {
         revealControl(answer, title: title, scrollID: scrollID, collection: true, requiresHit: false)
         XCTAssertEqual(answer.value as? String, "0")
         XCTAssertTrue(answer.isEnabled)
+        waitSettled(answer, id)
         // Target the switch itself even if SwiftUI exposes the whole row as its frame.
         let width = answer.frame.width
+        // One tap only: a second one would hide a switch that ignores the first.
+        print("FINAMI-SWITCH before \(id) \(answer.frame) in \(app.windows.firstMatch.frame)")
         guard width > 0 else { return XCTFail("Missing payment confirmation switch") }
         answer.coordinate(withNormalizedOffset: CGVector(dx: 1 - min(24, width / 2) / width, dy: 0.5)).tap()
+        capture("switch-after-tap-" + id)
+        print("FINAMI-SWITCH after \(id) \(answer.exists ? answer.frame : .null)")
         awaitValue(answer, "1")
     }
     func testUseExistingDebitFromCheckout() {
@@ -1506,7 +1527,7 @@ final class FinamiUITests: XCTestCase {
         revealControl(existing, title: "Записати оплату", scrollID: "qa.payment.scroll", collection: true)
         existing.tap()
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "QA existing debit")).firstMatch
-        visible(row); row.tap()
+        waitSettled(row, "payment-existing-option"); row.tap()
         let confirm = app.buttons["qa.payment.confirm"]
         // The fixture already contains one unlinked installment of this exact amount.
         revealControl(confirm, title: "Записати оплату", scrollID: "qa.payment.scroll", collection: true, requiresHit: false)

@@ -3,7 +3,7 @@
   "files": {
     ".github/workflows/build.yml": "8952c7e6c65aa3b6e61093a16ed268aa8adf025dd93999345392038cc62320b2",
     ".github/workflows/quick-compile.yml": "3a5a01d4f47e9419917000e357fedd1bed668a094e83cdfcd895f4523f741c0b",
-    ".github/workflows/simulator.yml": "bfac4e09fddb60f3186707a03a8e3725d6a5834b8e81e8ad0aa0b05d671aac42",
+    ".github/workflows/simulator.yml": "813765633a9d17889889aadd9b8db88178edcd9c36d20294fb5b90f41e8a2330",
     "Config/WidgetGroups.entitlements": "9c3251d250b472b4dfdfebee7fa5cd9f326f1fa695b842773cc3fda399805763",
     "FinamiWidgets/FinamiWidgets.swift": "0b5579446302dd32510ac14ed2ec7e5d02cb29ffa08a2b9f06412f5c355333ef",
     "Finora/Assets.xcassets/AppIcon.appiconset/AppIcon.png": "97a04d797542748aebc6994213454f37cd8092bd96f45ea2ff74e07c07270748",
@@ -407,7 +407,7 @@
     "Tests/main.swift": "749e7d8be5e7df1be038a83c7f10a916df67969c8cb94ce7b9995d66a0446728",
     "Tests/model-safety-fixture.sh": "a48ea74ec70ac0ef3e5086a5ba803e817dec67124935e08c2719ac0124e79869",
     "Tests/run-regression.sh": "d030e05425d46abe7e4c85cce080d77342dcf2d7a7e58a1c248a41071b9b5a87",
-    "UITests/FinamiUITests.swift": "62ee99fabb5a0d6ec3a7f6ad5f314c49b8719f08dad8f2b27c9d3ea69e67602f",
+    "UITests/FinamiUITests.swift": "2c080d36a04aa6eb7f883f538279c169836539b0b3dab09df2348700812ba980",
     "WidgetShared/FinamiStudioTokens.swift": "ed4e798c32cb390ae84552eb772b2f8975637567aa9853431b01b1634293b155",
     "WidgetShared/FinamiWidgetData.swift": "b3a3e4e080d3fd08e22de1d74e2c87e53750b5f946d46b1817f582ab25363133",
     "project-widget-groups.yml": "2a0f5cccf0fa89c56ac42f6cc4904d044964c8e2b9b40eafd1711e4aaad20d4f",
