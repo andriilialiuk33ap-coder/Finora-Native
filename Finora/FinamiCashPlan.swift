@@ -64,7 +64,15 @@ struct FinamiCashSnapshot: Equatable {
     // Only the amount and the date agree. Both forecasts count these payments separately; it is a hint to check them.
     var similar: [String] = []
     // Expected income that looks like an operation in the journal, so it is not added.
-    var arrived = 0
+    var arrived: Int { arrivals.count }
+    struct Arrival: Equatable, Identifiable {
+        // finamiCashPairKey, so the answer «this is another income» is about exactly this operation.
+        let id: String
+        let title: String
+        let date: Date
+        let operation: String
+    }
+    var arrivals: [Arrival] = []
     // One-time income dated today or earlier. It is not added either.
     var past = 0
     var unknown = 0
@@ -192,9 +200,17 @@ func finamiCanClearScenario(_ forecast: ForecastPreferences?, original: Forecast
 func finamiCashScenario(_ scenario: ForecastPreferences?, incomesOf other: ForecastPreferences? = nil) -> ForecastPreferences {
     var value = scenario ?? ForecastPreferences()
     value.incomes = other?.incomes
+    value.otherIncomes = other?.otherIncomes
     value.expected = other?.expected ?? 0
     value.incomeDate = other?.incomeDate
     return value
+}
+
+/// Operations that a person has called another income than the expected one. Old answers are about past dates, so only the
+/// latest ones are kept.
+func finamiIncomeAnswers(_ saved: [String], adding key: String) -> [String] {
+    var seen = Set<String>()
+    return Array((saved.filter { $0 != key } + [key]).filter { seen.insert($0).inserted }.suffix(200))
 }
 
 // MARK: Calculation
@@ -251,9 +267,11 @@ func finamiCashPlan(_ input: FinamiCashInput, calendar: Calendar = .current, isC
     // Counting the same income twice would be too optimistic, so a similar one is left out of both lines. Unlike payments,
     // an income recorded just after the period also counts: its recorded date says that the money comes later.
     let wanted = expected.map { FinamiCashRecord(id: $0.id, date: $0.date, amount: $0.amount, currency: "UAH") }
-    guard let incomes = finamiCashPairs(wanted, in: base.incomes, days: 5, percent: 10, calendar: calendar, isCancelled: isCancelled) else { return nil }
+    guard let incomes = finamiCashPairs(wanted, in: base.incomes, days: 5, percent: 10, except: Set(settings.otherIncomes ?? []), calendar: calendar, isCancelled: isCancelled) else { return nil }
     let arrived = Set(incomes.map(\.item))
-    result.arrived = arrived.count
+    result.arrivals = expected.compactMap { event in
+        incomes.first { $0.item == event.id }.map { .init(id: finamiCashPairKey($0.item, $0.record), title: event.title, date: event.date, operation: $0.record) }
+    }
     events += expected.filter { !arrived.contains($0.id) }
     result.movable = events.filter { ($0.kind == .payment || $0.kind == .overdue) && !$0.cautiousOnly }.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date < $1.date }
 

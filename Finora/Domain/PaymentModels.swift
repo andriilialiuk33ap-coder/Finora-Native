@@ -94,8 +94,23 @@ struct FinamiPaidRecord: Codable, Identifiable {
   var currency: String
   var accountID: String?
   var operationID: String?
+  // What the bank took from an account in another currency than the payment. Both are nil in one currency.
+  var chargedAmount: Int64? = nil
+  var chargedCurrency: String? = nil
   var obligationUndo: FinamiObligationUndo? = nil
+  // Missing in records saved before 22.12.2026 and in those that did not move the date.
+  var subscriptionUndo: FinamiSubscriptionUndo? = nil
   var historicalOnly: Bool? = nil
+  // Marked payments that a person has called different from the debit of this record. See finamiCalledDifferent.
+  var differentFrom: [String]? = nil
+}
+/// «Another payment» stays true for every debit farther from the mark, so an old mark does not ask each month. A nearer
+/// one still asks: it can be the debit of the mark. The answer goes away together with its payment.
+func finamiCalledDifferent(_ id: String, marked: Date, debit: Date, records: [FinamiPaidRecord]) -> Bool {
+  records.contains { r in
+    guard r.differentFrom?.contains(id) == true else { return false }
+    return r.paidDate >= marked ? debit > r.paidDate : debit < r.paidDate
+  }
 }
 /// Payments of this contract that were only marked as paid and can be this debit: no operation yet and the same sum. The
 /// nearest to the debit first, by the day they were marked or planned for. The distance only sorts: without an answer an
@@ -104,6 +119,7 @@ func finamiMarkedPayments(_ paymentID: String, currency: String, amount: Int64, 
   func distance(_ r: FinamiPaidRecord) -> TimeInterval { min(abs(r.paidDate.timeIntervalSince(date)), abs(r.scheduledDate.timeIntervalSince(date))) }
   return records.filter { r in
     r.paymentID == paymentID && r.operationID == nil && r.currency == currency && r.amount == amount
+      && !finamiCalledDifferent(r.id, marked: r.paidDate, debit: date, records: records)
   }.sorted { a, b in distance(a) == distance(b) ? a.id < b.id : distance(a) < distance(b) }
 }
 struct FinamiObligationUndo: Codable {
@@ -116,6 +132,16 @@ struct FinamiObligationUndo: Codable {
   var afterSchedule: [FinamiScheduleRow]? = nil
   // Missing in records saved before Build 108. Present even when both days are nil.
   var dueDay: FinamiDueDayUndo? = nil
+}
+/// What a payment has changed in its subscription.
+struct FinamiSubscriptionUndo: Codable {
+  var beforeNext: Date; var afterNext: Date
+  var beforeDay: Int?; var afterDay: Int?
+  var priorReminders: [PersonalReminder]
+  var renewedReminders: [PersonalReminder]
+  // The price, when this payment has changed it.
+  var beforeAmount: Int64? = nil
+  var afterAmount: Int64? = nil
 }
 struct FinamiDueDayUndo: Codable, Equatable {
   var before: Int?

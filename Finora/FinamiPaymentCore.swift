@@ -44,8 +44,8 @@ struct FinamiPaymentLookup {
         }
     }
     func record(for operationID: String) -> FinamiPaidRecord? { recordsByOperation[operationID] }
-    func recent(paymentID: String, currency: String, amount: Int64, date: Date) -> [FinamiPaidRecord] {
-        finamiRecentSubscriptionPayments(recordsByPayment[paymentID] ?? [], paymentID: paymentID, currency: currency, amount: amount, date: date)
+    func recent(paymentID: String, currency: String, amount: Int64, date: Date, days: Int = 7) -> [FinamiPaidRecord] {
+        finamiRecentSubscriptionPayments(recordsByPayment[paymentID] ?? [], paymentID: paymentID, currency: currency, amount: amount, date: date, days: days)
     }
     func matches(account: String, currency: String, amount: Int64, date: Date, used: Bool, searchDays: Int = 7) -> [Operation] {
         let rows = (byAmount[Key(account: account, amount: amount)] ?? []).compactMap { i -> Operation? in
@@ -53,6 +53,11 @@ struct FinamiPaymentLookup {
             return (recordsByOperation[o.id] != nil) == used ? o : nil
         }
         return finamiEligiblePaymentOperations(rows, records: [], account: account, currency: currency, amount: amount, date: date, searchDays: searchDays)
+    }
+    /// Unused debits of one account around a day, for the rules that need more than one amount.
+    func unused(account: String, date: Date, searchDays: Int) -> [Operation] {
+        let window = Double(max(7, min(90, searchDays))) * 86400
+        return operations.filter { $0.account == account && recordsByOperation[$0.id] == nil && abs($0.date.timeIntervalSince(date)) <= window }
     }
 }
 func finamiEligiblePaymentOperations(_ operations: [Operation], records: [FinamiPaidRecord], account: String, currency: String, amount: Int64, date: Date, searchDays: Int = 7) -> [Operation] {
@@ -64,16 +69,17 @@ func finamiEligiblePaymentOperations(_ operations: [Operation], records: [Finami
 }
 // Recently recorded subscription charges are history, not selectable debits for another cycle.
 // A nearby charge is a warning, never proof that two actual payments are identical.
-func finamiRecentSubscriptionPayments(_ records: [FinamiPaidRecord], paymentID: String, currency: String, amount: Int64, date: Date) -> [FinamiPaidRecord] {
-    records.filter { $0.paymentID == paymentID && $0.currency == currency && $0.amount == amount && abs($0.paidDate.timeIntervalSince(date)) <= 7 * 86400 }
+func finamiRecentSubscriptionPayments(_ records: [FinamiPaidRecord], paymentID: String, currency: String, amount: Int64, date: Date, days: Int = 7) -> [FinamiPaidRecord] {
+    records.filter { $0.paymentID == paymentID && $0.currency == currency && $0.amount == amount && abs($0.paidDate.timeIntervalSince(date)) <= Double(days) * 86400 }
         .sorted { $0.paidDate > $1.paidDate }
 }
 func finamiUsedPaymentOperations(_ operations: [Operation], records: [FinamiPaidRecord], account: String, currency: String, amount: Int64, date: Date) -> [Operation] {
     let used = Set(records.compactMap(\.operationID))
     return finamiEligiblePaymentOperations(operations.filter { used.contains($0.id) }, records: [], account: account, currency: currency, amount: amount, date: date)
 }
-func finamiNewPaymentOperation(name: String, account: Account, currency: String, amount: Int64, date: Date, kind: Kind, rate: Decimal?, categories: [String], preferredCategory: String = "💳 Розстрочка") -> Operation? {
-    guard amount > 0, amount <= 1_000_000_000_000, account.code == currency, kind == .expense || kind == .creditRepayment else { return nil }
+func finamiNewPaymentOperation(name: String, account: Account, currency: String, amount: Int64, date: Date, kind: Kind, rate: Decimal?, categories: [String], preferredCategory: String = "💳 Розстрочка", charged: Int64? = nil) -> Operation? {
+    guard amount > 0, amount <= 1_000_000_000_000, kind == .expense || kind == .creditRepayment, ["UAH", "USD"].contains(currency), ["UAH", "USD"].contains(account.code) else { return nil }
+    if account.code != currency { return finamiForeignPaymentOperation(name: name, account: account, currency: currency, amount: amount, charged: charged, date: date, kind: kind, categories: categories, preferredCategory: preferredCategory) }
     let converted: Int64
     if currency == "USD" { guard let rate, let value = fxMinor(amount, rate: rate), value > 0 else { return nil }; converted = value }
     else { guard currency == "UAH" else { return nil }; converted = amount }
@@ -83,16 +89,33 @@ func finamiNewPaymentOperation(name: String, account: Account, currency: String,
     if currency == "USD" { operation.exchangeRate = rate.map(fxString) }
     return operation
 }
+/// A payment from an account in another currency. charged: what the bank took from it, as the person has typed it.
+private func finamiForeignPaymentOperation(name: String, account: Account, currency: String, amount: Int64, charged: Int64?, date: Date, kind: Kind, categories: [String], preferredCategory: String) -> Operation? {
+    guard let charged, charged > 0, charged <= 1_000_000_000_000 else { return nil }
+    let category = kind == .expense && categories.contains(preferredCategory) ? preferredCategory : "Без категорії"
+    var operation = Operation(kind: kind, amount: account.code == "UAH" ? charged : amount, date: date, category: category, note: name, account: account.id)
+    operation.sourceMinor = charged; operation.entryCurrency = account.code
+    operation.originalAmount = amount; operation.originalCurrency = currency
+    if account.code == "USD" {
+        // The rate of this very payment, with as many digits as the app reads.
+        var exact = Decimal(amount) / Decimal(charged), rate = Decimal()
+        NSDecimalRound(&rate, &exact, 8, .plain)
+        guard rate > 0 else { return nil }
+        operation.exchangeRate = fxString(rate)
+    }
+    return operation
+}
 func finamiAdvanceObligation(_ o: inout Obligation, scheduled: Date, amount: Int64, calendar: Calendar = .current) -> Bool {
     guard o.due == scheduled, amount > 0, o.remaining >= amount else { return false }
-    let expected = o.monthly > 0 ? min(o.monthly, o.remaining) : o.remaining
-    guard expected == amount else { return false }
+    // A part of this month can be paid already, then only its rest closes the month.
+    guard o.nextCharge == amount else { return false }
     let remainder = o.remaining - amount
     if remainder > 0 {
         guard let next = FinamiRecurrence.nextDue(after: o.due, adding: .month, step: 1, day: o.dueDay, calendar: calendar) else { return false }
         o.dueDay = FinamiRecurrence.dayToKeep(o.dueDay, for: o.due, calendar: calendar)
         o.due = next
     }
+    o.currentDuePaid = nil
     o.paid += amount
     return true
 }
@@ -142,13 +165,14 @@ func finamiPaymentIntegrityIssues(operations: [Operation], accounts: [Account], 
         }
         if !seenRecords.insert(record.id).inserted { add(.duplicateRecord) }
         if record.amount <= 0 || record.amount > 1_000_000_000_000 || !["UAH", "USD"].contains(record.currency) { add(.invalidRecord) }
+        else if (record.chargedAmount == nil) != (record.chargedCurrency == nil) || (record.chargedAmount ?? 1) <= 0 || record.chargedCurrency == record.currency { add(.invalidRecord) }
         guard let id = record.operationID else { continue } // mark-only payment
         if !seenLinks.insert(id).inserted { add(.duplicateLink, reference: id) }
         guard let debit = rows[id] else { add(.missingDebit); continue }
         if !finamiPaymentDebitKind(debit.kind) { add(.wrongDebit) }
         if record.accountID != debit.account { add(.wrongAccount) }
-        if (debit.sourceMinor ?? debit.amount) != record.amount { add(.wrongAmount) }
-        if accountCodes[debit.account] != record.currency { add(.wrongCurrency) }
+        if (debit.sourceMinor ?? debit.amount) != (record.chargedAmount ?? record.amount) { add(.wrongAmount) }
+        if accountCodes[debit.account] != (record.chargedCurrency ?? record.currency) { add(.wrongCurrency) }
     }
     return issues
 }
@@ -183,7 +207,8 @@ func finamiApplyInstallment(_ o: inout Obligation, scheduled: Date, amount: Int6
         if let first = rows.first { o.due = first.date }
         return true
     }
-    if amount < due { o.currentDuePaid = max(0,o.currentDuePaid ?? 0) + amount }
+    // Without a monthly amount there is no part of a month to remember: the debt is smaller and its date stays.
+    if amount < due { o.currentDuePaid = o.monthly > 0 ? max(0,o.currentDuePaid ?? 0) + amount : nil }
     else {
         if o.remaining > amount {
             guard let next = FinamiRecurrence.nextDue(after: o.due, adding: .month, step: 1, day: o.dueDay, calendar: calendar) else { return false }
@@ -194,10 +219,33 @@ func finamiApplyInstallment(_ o: inout Obligation, scheduled: Date, amount: Int6
     }
     o.paid += amount; return true
 }
-func finamiReminderFingerprint(_ values: [PersonalReminder]) -> Data? {
-    let encoder=JSONEncoder();encoder.outputFormatting=[.sortedKeys];return try? encoder.encode(values.sorted{$0.id<$1.id})
+/// The paid part of an installment in its editor, where the debt that is left is typed. Only a new installment can leave
+/// it empty: nothing is paid yet. A typed zero means a settled one. nil: it cannot be saved.
+func finamiInstallmentPaid(target: Int64?, remaining: Int64?, isEmpty: Bool, isNew: Bool) -> Int64? {
+    guard let target, target >= 0 else { return nil }
+    if isEmpty { return isNew ? 0 : nil }
+    guard let remaining, remaining >= 0, remaining <= target else { return nil }
+    return target - remaining
 }
-
+/// A payment entered in the editor of a contract. A part of the monthly amount keeps the date and is remembered; the
+/// whole amount, or more, closes one month.
+func finamiApplyEditorPayment(_ o: inout Obligation, amount: Int64, calendar: Calendar = .current) -> Bool {
+    guard amount > 0, amount <= o.remaining, o.confirmedSchedule == nil else { return false }
+    let scheduled = [.owe, .recurring, .installment].contains(o.kind)
+    if scheduled, o.monthly > 0, amount < o.nextCharge {
+        o.currentDuePaid = max(0, o.currentDuePaid ?? 0) + amount
+    } else {
+        // A debt without a monthly amount has one date for the whole sum.
+        if scheduled, amount < o.remaining, o.monthly > 0 || o.kind != .owe {
+            guard let next = FinamiRecurrence.nextDue(after: o.due, adding: .month, step: 1, day: o.dueDay, calendar: calendar) else { return false }
+            o.dueDay = FinamiRecurrence.dayToKeep(o.dueDay, for: o.due, calendar: calendar)
+            o.due = next
+        }
+        o.currentDuePaid = nil
+    }
+    o.paid += amount
+    return true
+}
 func finamiSafeProgressFraction(paid: Int64, target: Int64, masked: Bool) -> Double {
     guard !masked, paid > 0, target > 0 else { return 0 }
     return min(1, Double(paid) / Double(target))

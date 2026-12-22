@@ -195,6 +195,9 @@ check(FinamiBudgetUsage.calculate(budgetOps, now: budgetDate, category: "Food", 
 check(FinamiBudgetUsage.calculate(budgetOps, now: budgetDate, category: "Other", calendar: cal).actual == 0, "B137 unrelated category excluded")
 let reversed = budgetOps + [Operation(id: "budget-refund", kind: .refund, amount: 1000, date: day(12, 5), category: "Food", account: "card")]
 check(FinamiBudgetUsage.calculate(reversed, now: budgetDate, calendar: cal).actual == 372389, "B137 refund reduces actual expenses")
+// NEW-106, owner's decision of 2026-12-22: also a refund of a purchase of an earlier month counts in the month of the refund.
+let lateRefund = budgetOps + [Operation(id: "budget-late", kind: .refund, amount: 999, date: day(12, 5), category: "Food", account: "card", refundOriginalID: "budget-old")]
+check(FinamiBudgetUsage.calculate(lateRefund, now: budgetDate, calendar: cal).remaining(limit: 500000) == 127610, "a refund of an earlier month gives this month more room")
 // With only the visible own balance and visible upcoming payments, no ordinary spending or income.
 let demoOpening = Account(id: "own", name: "Own", opening: 918276)
 let demoCredit = Account(id: "credit", name: "Credit", opening: -10000, creditLimit: 8232494)

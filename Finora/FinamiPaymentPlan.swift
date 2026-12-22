@@ -12,6 +12,16 @@ func finamiRenewedReminder(_ reminder: Date, from payment: Date, to next: Date, 
     }
     return next.addingTimeInterval(reminder.timeIntervalSince(payment))
 }
+/// A new date of a payment moves its reminders by the same number of days. None of them is lost, also when it is past now.
+func finamiMoveReminders(of id: String, from old: Date, to next: Date, in d: inout Database) {
+    guard old != next else { return }
+    d.reminders = d.reminders?.map { reminder in
+        guard reminder.linkedID == id else { return reminder }
+        var copy = reminder
+        copy.date = finamiRenewedReminder(reminder.date, from: old, to: next)
+        return copy
+    }
+}
 
 struct FinamiPayment: Identifiable {
     var id:String; var name:String; var kind:String; var date:Date; var amount:Int64; var currency:String; var remaining:Int64?; var subscription:Bool; var recurringAmount:Int64? = nil
@@ -20,6 +30,7 @@ struct FinamiPayment: Identifiable {
     // Monthly unless a subscription has another period.
     var component: Calendar.Component = .month
     var step = 1
+    var repeatDays: Int { finamiRepeatDays(component, step: step) }
     /// The earliest unpaid date. It may be overdue.
     var firstDate: Date { min(date, confirmedSchedule?.first?.date ?? date) }
     /// Every unpaid date in the interval. nil: the schedule cannot be calculated completely, so no total may use it.
@@ -104,12 +115,19 @@ func finamiUnlinkedPayments(of r: SubscriptionRecord, records: [FinamiPaidRecord
         return false
     }
 }
-/// Those of them that can be this payment: the same sum within a week. Only a person can say whether they are.
-func finamiUnlinkedPayments(subscription id: String, currency: String, amount: Int64, date: Date, in d: Database) -> [SubscriptionPayment] {
+/// Those of them that can be this payment: the same sum, the nearest first. Only a person can say whether they are, and
+/// the distance proves nothing: a debit eight days after its mark closed a second period (CW-31).
+/// price: the usual amount, when the debit has another one. Such a payment can have been marked with the usual amount.
+/// onlyMarking: one more mark without a debit. Marks of other periods are other payments then, only a near one is asked about.
+func finamiUnlinkedPayments(subscription id: String, currency: String, amount: Int64, price: Int64? = nil, date: Date, onlyMarking: Bool = false, in d: Database) -> [SubscriptionPayment] {
     guard let r = d.subscriptions?.first(where: { $0.id == id }) else { return [] }
-    return finamiUnlinkedPayments(of: r, records: d.paidRecords ?? [])
-        .filter { $0.currency == currency && $0.amount == amount && abs($0.date.timeIntervalSince(date)) <= 7 * 86400 }
-        .sorted { $0.date > $1.date }
+    let records = d.paidRecords ?? []
+    let near = Double(finamiRepeatDays(r.period.component, step: r.period.step)) * 86400
+    func distance(_ entry: SubscriptionPayment) -> TimeInterval { abs(entry.date.timeIntervalSince(date)) }
+    return finamiUnlinkedPayments(of: r, records: records)
+        .filter { $0.currency == currency && ($0.amount == amount || $0.amount == price) }
+        .filter { onlyMarking ? distance($0) <= near : !finamiCalledDifferent($0.id, marked: $0.date, debit: date, records: records.filter { $0.paymentID == id }) }
+        .sorted { a, b in distance(a) == distance(b) ? a.date > b.date : distance(a) < distance(b) }
 }
 /// The record of an entry that was only marked as paid: no operation yet. Found by the shared identifier, or as older
 /// links are, by the same date, amount and currency.
@@ -120,9 +138,9 @@ func finamiMarkedOnlyRecord(for entry: SubscriptionPayment, subscription id: Str
 }
 /// Records only marked as paid that the question about these entries covers. The «Це інша, окрема оплата» switch leaves
 /// them out, so nobody has to call a payment different before the question lets them call it the same (ChatGPT, 16.12).
-func finamiAskedMarkedRecords(subscription id: String, currency: String, amount: Int64, date: Date, in d: Database) -> Set<String> {
+func finamiAskedMarkedRecords(subscription id: String, currency: String, amount: Int64, date: Date, onlyMarking: Bool = false, in d: Database) -> Set<String> {
     let records = d.paidRecords ?? []
-    return Set(finamiUnlinkedPayments(subscription: id, currency: currency, amount: amount, date: date, in: d)
+    return Set(finamiUnlinkedPayments(subscription: id, currency: currency, amount: amount, date: date, onlyMarking: onlyMarking, in: d)
         .compactMap { finamiMarkedOnlyRecord(for: $0, subscription: id, records: records)?.id })
 }
 /// The answer about these entries, exactly as they were on the screen.
@@ -165,6 +183,68 @@ struct FinamiPaymentRequest {
     var alreadyCounted = false
     /// The answer about payments of the contract that were only marked as paid.
     var marked: FinamiMarkedAnswer? = nil
+    /// What the bank took from an account in another currency, in that currency, as the person has confirmed or typed it.
+    var charged: Int64? = nil
+    /// amount is another one than the price of the subscription.
+    var price: FinamiPriceAnswer? = nil
+}
+
+/// The answer about a debit with another amount than the price of the subscription.
+enum FinamiPriceAnswer: String, CaseIterable, Identifiable {
+    case once = "Лише цього разу", always = "Це нова ціна"
+    var id: String { rawValue }
+}
+
+/// What the debit took from its account, when that is another currency than the payment.
+private func finamiCharge(of operation: Operation, account: Account, currency: String) -> (amount: Int64, currency: String)? {
+    account.code == currency ? nil : (operation.sourceMinor ?? operation.amount, account.code)
+}
+/// The bank did not name the amount in the currency of the payment, so only a person can say that this debit pays it.
+func finamiChargeNeedsAnswer(_ operation: Operation, account: Account, currency: String) -> Bool {
+    account.code != currency && FinamiForeignAmount(operation, account: account.code)?.currency != currency
+}
+/// Debits that can be this payment. On an account in another currency those are the ones where the bank has named exactly
+/// this amount, and then the ones without it that have the name of the payment or are close to it by the rate.
+func finamiPaymentCandidates(_ operations: [Operation], records: [FinamiPaidRecord], account: Account, currency: String, amount: Int64, date: Date, searchDays: Int = 7, name: String, rate: Decimal?) -> [Operation] {
+    if account.code == currency { return finamiEligiblePaymentOperations(operations, records: records, account: account.id, currency: currency, amount: amount, date: date, searchDays: searchDays) }
+    let expected = rate.flatMap { fxMinor(amount, rate: $0, divide: currency == "UAH") }
+    return finamiNearbyDebits(operations, records: records, account: account.id, date: date, searchDays: searchDays).filter { o in
+        if let foreign = FinamiForeignAmount(o, account: account.code) { return foreign.currency == currency && foreign.amount == amount }
+        if finamiNameMatches(name, note: o.note) { return true }
+        guard let expected else { return false }
+        return abs((o.sourceMinor ?? o.amount) - expected) <= expected / 10
+    }.sorted { a, b in
+        // Sorting is stable only by an explicit rule: a named amount first, then the nearest one.
+        let first = finamiChargeNeedsAnswer(a, account: account, currency: currency), second = finamiChargeNeedsAnswer(b, account: account, currency: currency)
+        return first == second ? abs(a.date.timeIntervalSince(date)) < abs(b.date.timeIntervalSince(date)) : !first
+    }
+}
+private func finamiNearbyDebits(_ operations: [Operation], records: [FinamiPaidRecord], account: String, date: Date, searchDays: Int) -> [Operation] {
+    let used = Set(records.compactMap(\.operationID)), window = Double(max(7, min(90, searchDays))) * 86400, now = Date()
+    return operations.filter { o in
+        o.account == account && finamiPaymentDebitKind(o.kind) && !used.contains(o.id) && o.date <= now && abs(o.date.timeIntervalSince(date)) <= window
+    }
+}
+/// A debit with the name of the subscription and another amount: the price can have changed. amount is in its currency.
+struct FinamiRepricedDebit: Identifiable, Equatable {
+    let operation: Operation
+    let amount: Int64
+    var id: String { operation.id }
+}
+func finamiRepricedDebits(_ operations: [Operation], records: [FinamiPaidRecord], account: Account, currency: String, amount: Int64, date: Date, searchDays: Int = 7, name: String) -> [FinamiRepricedDebit] {
+    finamiNearbyDebits(operations, records: records, account: account.id, date: date, searchDays: searchDays).compactMap { o -> FinamiRepricedDebit? in
+        guard finamiNameMatches(name, note: o.note) else { return nil }
+        let paid: Int64
+        if account.code == currency { paid = o.sourceMinor ?? o.amount } else {
+            guard let foreign = FinamiForeignAmount(o, account: account.code), foreign.currency == currency else { return nil }
+            paid = foreign.amount
+        }
+        return finamiPriceCanBecome(paid, from: amount) ? FinamiRepricedDebit(operation: o, amount: paid) : nil
+    }.sorted { abs($0.operation.date.timeIntervalSince(date)) < abs($1.operation.date.timeIntervalSince(date)) }
+}
+/// Only the latest debit says what the subscription costs now.
+func finamiCanSetPrice(_ r: SubscriptionRecord, date: Date, except entry: SubscriptionPayment? = nil) -> Bool {
+    r.payments.allSatisfy { $0 == entry || $0.date <= date }
 }
 
 /// The answer about payments of a contract that were only marked as paid, exactly as they were on the screen.
@@ -194,12 +274,16 @@ func finamiAttachMarkedPayment(_ chosen: FinamiSimilarRecord, to operation: Oper
     var records = d.paidRecords ?? []
     guard let i = records.firstIndex(where: { $0.operationID == nil && FinamiSimilarRecord($0) == chosen }),
           !records.contains(where: { $0.operationID == operation.id }), d.operations.contains(where: { $0.id == operation.id }),
-          finamiPaymentDebitKind(operation.kind), operation.date <= Date(), (operation.sourceMinor ?? operation.amount) == records[i].amount,
-          d.accounts.contains(where: { $0.id == operation.account && $0.code == records[i].currency }) else {
+          finamiPaymentDebitKind(operation.kind), operation.date <= Date(), let account = d.accounts.first(where: { $0.id == operation.account }) else {
         throw FinamiEditConflict.related("Позначену оплату або списання вже змінено. Відкрий платіж знову.")
     }
+    let taken = operation.sourceMinor ?? operation.amount, foreign = finamiCharge(of: operation, account: account, currency: records[i].currency)
+    // In another currency the caller has already checked the named or the confirmed amount.
+    guard foreign != nil || taken == records[i].amount else { throw FinamiEditConflict.related("Позначену оплату або списання вже змінено. Відкрий платіж знову.") }
     records[i].operationID = operation.id
     records[i].accountID = operation.account
+    records[i].chargedAmount = foreign?.amount
+    records[i].chargedCurrency = foreign?.currency
     d.paidRecords = records
 }
 
@@ -211,19 +295,17 @@ struct FinamiEditorPayment {
 }
 /// The record that keeps this operation from being offered as one more payment. Someone else's debt and a goal are never
 /// paid with a linked debit, so they have none.
-func finamiEditorPaymentRecord(_ payment: FinamiEditorPayment, after: Obligation, reminders: [PersonalReminder]) throws -> FinamiPaidRecord? {
+func finamiEditorPaymentRecord(_ payment: FinamiEditorPayment, after: Obligation, prior: [PersonalReminder], renewed: [PersonalReminder]) throws -> FinamiPaidRecord? {
     let before = payment.before, operation = payment.operation
     let amount = operation.sourceMinor ?? operation.amount
     let (paid, overflow) = before.paid.addingReportingOverflow(amount)
     guard before.id == after.id, before.kind == after.kind, amount > 0, !overflow, after.paid == paid else { throw FinamiEditConflict.changed }
     guard [.installment, .owe, .recurring].contains(after.kind) else { return nil }
-    // The editor leaves the reminders of a contract as they are.
-    let linked = reminders.filter { $0.linkedID == after.id }
     return FinamiPaidRecord(paymentID: after.id, scheduledDate: before.due, paidDate: operation.date, amount: amount, currency: "UAH",
                             accountID: operation.account, operationID: operation.id,
                             obligationUndo: .init(beforePaid: before.paid, beforeDue: before.due, beforeProgress: before.currentDuePaid,
                                                   afterPaid: after.paid, afterDue: after.due, afterProgress: after.currentDuePaid,
-                                                  target: after.target, monthly: after.monthly, priorReminders: linked, renewedReminders: linked,
+                                                  target: after.target, monthly: after.monthly, priorReminders: prior, renewedReminders: renewed,
                                                   beforeSchedule: before.confirmedSchedule, afterSchedule: after.confirmedSchedule,
                                                   dueDay: .init(before: before.dueDay, after: after.dueDay)))
 }
@@ -247,7 +329,9 @@ func finamiMaybeCounted(_ operation: Operation, for payment: FinamiPayment, in d
 func finamiCanAttachHistory(_ op: Operation, for payment: FinamiPayment, in db: Database) -> Bool {
     guard !payment.subscription, payment.currency == "UAH",
           let contract = db.obligations.first(where: { $0.id == payment.id }),
-          [.owe, .recurring, .installment].contains(contract.kind) else { return false }
+          [.owe, .recurring, .installment].contains(contract.kind),
+          // The paid total is in hryvnias.
+          (db.accounts.first(where: { $0.id == op.account })?.code ?? "UAH") == "UAH" else { return false }
     let amount = op.sourceMinor ?? op.amount
     var available = contract.paid
     guard amount > 0, available >= amount else { return false }
@@ -286,7 +370,8 @@ func finamiConfirmPayment(_ request: FinamiPaymentRequest, in d: inout Database)
           live.component == payment.component, live.step == payment.step else { throw changed }
     let amount = request.amount ?? payment.amount
     let partial = payment.kind == ObligationKind.installment.title && !payment.subscription
-    guard amount > 0, partial ? amount <= (live.remaining ?? 0) : amount == live.amount else {
+    let repriced = payment.subscription && request.mode == .existing && request.price != nil && amount != live.amount
+    guard amount > 0, partial ? amount <= (live.remaining ?? 0) : amount == live.amount || (repriced && finamiPriceCanBecome(amount, from: live.amount)) else {
         throw FinamiEditConflict.related("Сума не відповідає залишку або плановому платежу.")
     }
     if live.confirmedSchedule != nil, amount > live.amount, amount != live.remaining {
@@ -299,8 +384,8 @@ func finamiConfirmPayment(_ request: FinamiPaymentRequest, in d: inout Database)
     }
     if payment.subscription && request.mode != .existing {
         // A marked payment is answered by the question below (same or different), not by this switch.
-        let asked = finamiAskedMarkedRecords(subscription: payment.id, currency: payment.currency, amount: amount, date: request.paidDate, in: d)
-        let recent = finamiRecentSubscriptionPayments(records, paymentID: payment.id, currency: payment.currency, amount: amount, date: request.paidDate)
+        let asked = finamiAskedMarkedRecords(subscription: payment.id, currency: payment.currency, amount: amount, date: request.paidDate, onlyMarking: request.mode == .markOnly, in: d)
+        let recent = finamiRecentSubscriptionPayments(records, paymentID: payment.id, currency: payment.currency, amount: amount, date: request.paidDate, days: live.repeatDays)
             .filter { $0.id != marked?.id && !asked.contains($0.id) }
         guard recent.allSatisfy({ request.separate.contains(FinamiSimilarRecord($0)) }) else {
             throw FinamiEditConflict.related("Схожу оплату цієї підписки вже записано. Перевір історію або підтвердь, що це інший платіж.")
@@ -308,9 +393,9 @@ func finamiConfirmPayment(_ request: FinamiPaymentRequest, in d: inout Database)
     }
 
     // The operation: a new one, one from its editor or one that is already recorded.
-    let account = d.accounts.first { $0.id == request.accountID && $0.code == payment.currency }
-    let candidates = finamiEligiblePaymentOperations(d.operations, records: records, account: request.accountID, currency: payment.currency, amount: amount,
-                                                     date: request.paidDate, searchDays: request.mode == .existing ? request.searchDays : 7)
+    let account = d.accounts.first { $0.id == request.accountID }, rate = fxRate(d.currencyPreferences?.usdRate ?? "")
+    let candidates = account.map { finamiPaymentCandidates(d.operations, records: records, account: $0, currency: payment.currency, amount: amount, date: request.paidDate,
+                                                           searchDays: request.mode == .existing ? request.searchDays : 7, name: payment.name, rate: rate) } ?? []
     let seen = candidates.allSatisfy { request.separate.contains(FinamiSimilarRecord($0)) }
     var existing: Operation?
     if request.mode == .existing {
@@ -335,14 +420,17 @@ func finamiConfirmPayment(_ request: FinamiPaymentRequest, in d: inout Database)
         guard seen else { throw FinamiEditConflict.related("Є схоже списання. Прив’яжи його або підтвердь, що це інша оплата.") }
         let category = payment.subscription ? "📺 Підписки" : partial ? "💳 Розстрочка" : "Без категорії"
         guard let account, let operation = finamiNewPaymentOperation(name: payment.name, account: account, currency: payment.currency, amount: amount, date: request.paidDate,
-                                                                     kind: request.kind, rate: fxRate(d.currencyPreferences?.usdRate ?? ""),
-                                                                     categories: d.expenseCategories, preferredCategory: category) else {
+                                                                     kind: request.kind, rate: rate,
+                                                                     categories: d.expenseCategories, preferredCategory: category, charged: request.charged) else {
             throw FinamiEditConflict.related("Перевір рахунок, валюту та курс.")
         }
         added = operation
     } else if request.mode == .existing {
-        guard account != nil, existing != nil else {
+        guard let account, let existing else {
             throw FinamiEditConflict.related("Операцію вже використано або вона не відповідає платежу.")
+        }
+        guard !finamiChargeNeedsAnswer(existing, account: account, currency: payment.currency) || request.charged == (existing.sourceMinor ?? existing.amount) else {
+            throw FinamiEditConflict.related("Банк не вказав суму у валюті платежу. Підтвердь, що це списання саме за нього.")
         }
     }
     if request.alreadyCounted {
@@ -356,12 +444,16 @@ func finamiConfirmPayment(_ request: FinamiPaymentRequest, in d: inout Database)
                                         target: o.target, monthly: o.monthly, priorReminders: reminders, renewedReminders: reminders,
                                         beforeSchedule: o.confirmedSchedule, afterSchedule: o.confirmedSchedule,
                                         dueDay: .init(before: o.dueDay, after: o.dueDay))
+        let marks = finamiMarkedPayments(o.id, currency: payment.currency, amount: amount, date: op.date, records: records)
         d.paidRecords = records + [FinamiPaidRecord(id: request.id, paymentID: o.id, scheduledDate: op.date, paidDate: op.date,
                                                    amount: amount, currency: payment.currency, accountID: op.account,
-                                                   operationID: op.id, obligationUndo: undo, historicalOnly: true)]
+                                                   operationID: op.id, obligationUndo: undo, historicalOnly: true,
+                                                   differentFrom: marks.isEmpty ? nil : marks.map(\.id))]
         return
     }
     let linked = added ?? existing
+    // Marked payments that the person has called different from this debit.
+    var different: [String] = []
     // A payment that was only marked as paid has moved the schedule already. Its debit must not move it once more.
     if !payment.subscription, let linked {
         let found = finamiMarkedPayments(payment.id, currency: payment.currency, amount: amount, date: linked.date, records: records)
@@ -374,6 +466,7 @@ func finamiConfirmPayment(_ request: FinamiPaymentRequest, in d: inout Database)
         guard finamiMarkedSettled(request.marked, found) else {
             throw FinamiEditConflict.related("Таку оплату вже позначено сплаченою. Відкрий платіж і вибери, чи це та сама оплата.")
         }
+        different = found.map(\.id)
     } else if case .same? = request.marked { throw changed }
     // The operation as it is saved now: the person has answered about this one.
     if let saved = linked.flatMap({ operation in d.operations.first { $0.id == operation.id } }), finamiMaybeCounted(saved, for: payment, in: d),
@@ -381,11 +474,12 @@ func finamiConfirmPayment(_ request: FinamiPaymentRequest, in d: inout Database)
         throw FinamiEditConflict.related("Можливо, це списання вже враховано в сплаченій сумі. Перевір її та підтвердь, що це ще не врахована оплата.")
     }
     let paidDate = existing?.date ?? request.paidDate
+    let charge = linked.flatMap { operation in account.flatMap { finamiCharge(of: operation, account: $0, currency: payment.currency) } }
 
     // An entry written by hand has already closed its period. Without an answer the same payment would close another one.
     var entry: SubscriptionPayment?
     if payment.subscription {
-        let found = finamiUnlinkedPayments(subscription: payment.id, currency: payment.currency, amount: amount, date: paidDate, in: d)
+        let found = finamiUnlinkedPayments(subscription: payment.id, currency: payment.currency, amount: amount, price: repriced ? live.amount : nil, date: paidDate, onlyMarking: request.mode == .markOnly, in: d)
         if case .same(let chosen)? = request.unlinked {
             guard found.contains(chosen) else { throw FinamiEditConflict.related("Записану раніше оплату вже змінено або прив’язано. Відкрий платіж знову.") }
             guard request.mode != .markOnly else { throw FinamiEditConflict.related("Цю оплату вже записано. Позначати її ще раз не потрібно.") }
@@ -394,16 +488,31 @@ func finamiConfirmPayment(_ request: FinamiPaymentRequest, in d: inout Database)
             guard request.unlinked?.settles(found) == true else {
                 throw FinamiEditConflict.related("В історії підписки вже є така оплата. Відкрий платіж і вибери, чи це та сама оплата.")
             }
+            // One more mark says nothing about the debits of the earlier ones.
+            if linked != nil { different = found.map(\.id) }
         }
     }
-    if entry != nil, let marked {
+    if repriced, request.price == .always, let r = d.subscriptions?.first(where: { $0.id == payment.id }), !finamiCanSetPrice(r, date: paidDate, except: entry) {
+        throw FinamiEditConflict.related("Після цього списання вже є новіша оплата, тому нову ціну за ним не встановити. Вибери «Лише цього разу».")
+    }
+    // The debit says how much this payment really was, and perhaps how much the next ones will be.
+    func settlePrice(_ entry: SubscriptionPayment) {
+        guard repriced, let i = d.subscriptions?.firstIndex(where: { $0.id == payment.id }) else { return }
+        if let n = d.subscriptions?[i].payments.firstIndex(of: entry) { d.subscriptions?[i].payments[n].amount = amount }
+        if request.price == .always { d.subscriptions?[i].amount = amount }
+    }
+    if let entry, let marked {
         // It was only marked as paid: its record gets the operation. The date, the history and the reminders stay.
         guard let linked, let i = records.firstIndex(where: { $0.id == marked.id && $0.operationID == nil }) else { throw changed }
         if let added { finamiPlacePaymentOperation(added, learn: request.learnCategory, in: &d) }
         var updated = records
         updated[i].operationID = linked.id
         updated[i].accountID = request.accountID
+        updated[i].amount = amount
+        updated[i].chargedAmount = charge?.amount
+        updated[i].chargedCurrency = charge?.currency
         d.paidRecords = updated
+        settlePrice(entry)
         return
     }
     if let entry {
@@ -412,25 +521,33 @@ func finamiConfirmPayment(_ request: FinamiPaymentRequest, in d: inout Database)
         let scheduled = FinamiRecurrence.date(from: entry.through, adding: r.period.component, value: -r.period.step, day: r.billingDay) ?? entry.date
         if let added { finamiPlacePaymentOperation(added, learn: request.learnCategory, in: &d) }
         d.paidRecords = records + [FinamiPaidRecord(id: entry.id, paymentID: payment.id, scheduledDate: scheduled, paidDate: paidDate, amount: amount,
-                                                    currency: payment.currency, accountID: request.accountID, operationID: linked?.id)]
+                                                    currency: payment.currency, accountID: request.accountID, operationID: linked?.id,
+                                                    chargedAmount: charge?.amount, chargedCurrency: charge?.currency)]
+        settlePrice(entry)
         return
     }
     var record = FinamiPaidRecord(id: request.id, paymentID: payment.id, scheduledDate: payment.date, paidDate: paidDate,
-                                  amount: amount, currency: payment.currency, accountID: request.mode == .markOnly ? nil : request.accountID, operationID: linked?.id)
+                                  amount: amount, currency: payment.currency, accountID: request.mode == .markOnly ? nil : request.accountID, operationID: linked?.id,
+                                  chargedAmount: charge?.amount, chargedCurrency: charge?.currency)
+    record.differentFrom = different.isEmpty ? nil : different
 
     // The schedule.
     var next: Date?
     var before: Obligation?
+    var plan: (before: SubscriptionRecord, after: SubscriptionRecord)?
     if payment.subscription {
         guard let i = d.subscriptions?.firstIndex(where: { $0.id == payment.id }), var r = d.subscriptions?[i] else { throw changed }
         guard let end = FinamiRecurrence.nextDue(after: r.next, adding: r.period.component, step: r.period.step, day: r.billingDay) else {
             throw FinamiEditConflict.related("Не вдалося порахувати дату наступної оплати. Перевір дату підписки.")
         }
+        let old = r
         r.billingDay = FinamiRecurrence.dayToKeep(r.billingDay, for: r.next)
         // The same identifier as the record, so later nobody has to guess which entry belongs to it.
         r.payments.append(.init(id: record.id, date: record.paidDate, amount: amount, currency: payment.currency, through: end))
         r.next = end
+        if repriced, request.price == .always { r.amount = amount }
         d.subscriptions?[i] = r
+        plan = (old, r)
         next = end
     } else {
         guard let i = d.obligations.firstIndex(where: { $0.id == payment.id }) else { throw changed }
@@ -461,32 +578,101 @@ func finamiConfirmPayment(_ request: FinamiPaymentRequest, in d: inout Database)
                                       beforeSchedule: before.confirmedSchedule, afterSchedule: after.confirmedSchedule,
                                       dueDay: .init(before: before.dueDay, after: after.dueDay))
     }
+    if let plan {
+        record.subscriptionUndo = .init(beforeNext: plan.before.next, afterNext: plan.after.next, beforeDay: plan.before.billingDay,
+                                        afterDay: plan.after.billingDay, priorReminders: previous, renewedReminders: renewed)
+        if plan.before.amount != plan.after.amount { record.subscriptionUndo?.beforeAmount = plan.before.amount; record.subscriptionUndo?.afterAmount = plan.after.amount }
+    }
     d.paidRecords = records + [record]
 }
 
-/// The last payment of a contract, only while the contract and its reminders are exactly as they were after it.
-func finamiUndoablePayment(_ id: String, in d: Database) -> (record: FinamiPaidRecord, undo: FinamiObligationUndo)? {
-    guard let record = d.paidRecords?.first(where: { $0.id == id }), let u = record.obligationUndo,
-          d.paidRecords?.last(where: { $0.paymentID == record.paymentID })?.id == id,
-          let o = d.obligations.first(where: { $0.id == record.paymentID }),
-          o.paid == u.afterPaid, o.due == u.afterDue, o.currentDuePaid == u.afterProgress, o.target == u.target, o.monthly == u.monthly,
+/// A payment that can be cancelled, and its contract or subscription as it will be then.
+struct FinamiUndonePayment {
+    let record: FinamiPaidRecord
+    var contract: Obligation? = nil
+    var subscription: SubscriptionRecord? = nil
+    let priorReminders: [PersonalReminder]
+    let renewedReminders: [PersonalReminder]
+}
+/// Only the last payment, and only while everything that it has changed is still as it left it. A new name, amount or
+/// reminder does not prevent it and is kept. When it is refused, the debit can still be unlinked: finamiUnlinkPayment.
+func finamiUndoablePayment(_ id: String, in d: Database) -> FinamiUndonePayment? {
+    guard let record = d.paidRecords?.first(where: { $0.id == id }) else { return nil }
+    if let u = record.subscriptionUndo {
+        guard var r = d.subscriptions?.first(where: { $0.id == record.paymentID }), r.next == u.afterNext, r.billingDay == u.afterDay,
+              let entry = r.payments.last, entry.id == record.id, entry.through == u.afterNext else { return nil }
+        r.payments.removeLast()
+        r.next = u.beforeNext
+        r.billingDay = u.beforeDay
+        // A price that the person has typed since then stays.
+        if let old = u.beforeAmount, r.amount == u.afterAmount { r.amount = old }
+        return FinamiUndonePayment(record: record, subscription: r, priorReminders: u.priorReminders, renewedReminders: u.renewedReminders)
+    }
+    guard let u = record.obligationUndo, d.paidRecords?.last(where: { $0.paymentID == record.paymentID })?.id == id,
+          var o = d.obligations.first(where: { $0.id == record.paymentID }),
+          o.paid == u.afterPaid, o.due == u.afterDue, o.currentDuePaid == u.afterProgress,
           o.confirmedSchedule == u.afterSchedule, u.dueDay.map({ $0.after == o.dueDay }) ?? true,
-          let reminders = finamiReminderFingerprint((d.reminders ?? []).filter { $0.linkedID == o.id }),
-          reminders == finamiReminderFingerprint(u.renewedReminders) else { return nil }
-    return (record, u)
+          // A paid part belongs to the monthly amount of that time.
+          (u.beforeProgress ?? 0) == 0 || o.monthly == u.monthly, u.beforePaid <= o.target else { return nil }
+    o.paid = u.beforePaid
+    o.due = u.beforeDue
+    o.currentDuePaid = u.beforeProgress
+    o.confirmedSchedule = u.beforeSchedule
+    // Older records did not keep the day. It stays as it is and applies only to the last day of a short month.
+    if let day = u.dueDay { o.dueDay = day.before }
+    // A confirmed schedule has to add up to the debt that is left.
+    guard o.confirmedScheduleValid else { return nil }
+    return FinamiUndonePayment(record: record, contract: o, priorReminders: u.priorReminders, renewedReminders: u.renewedReminders)
+}
+/// An entry of the history that a person wrote by hand, without a saved payment. The last one returns the date before it, unless
+/// the date was chosen again later; an earlier one goes without moving the date. nil = there is no such entry.
+func finamiRemoveWrittenPayment(_ id: String, from r: SubscriptionRecord, calendar: Calendar = .current) -> SubscriptionRecord? {
+    guard let i = r.payments.firstIndex(where: { $0.id == id }) else { return nil }
+    var result = r
+    let entry = result.payments.remove(at: i)
+    guard i == result.payments.count, entry.through == r.next else { return result }
+    let day = r.billingDay
+    if let last = result.payments.last, FinamiRecurrence.nextDue(after: last.through, adding: r.period.component, step: r.period.step, day: day, calendar: calendar) == r.next {
+        result.next = last.through
+    } else if let before = FinamiRecurrence.date(from: r.next, adding: r.period.component, value: -r.period.step, day: day, calendar: calendar) {
+        result.next = before
+    }
+    return result
 }
 /// Only the schedule, the history and the reminders. The bank operation stays.
 func finamiUndoPayment(_ id: String, in d: inout Database) throws {
-    guard let (record, u) = finamiUndoablePayment(id, in: d), let i = d.obligations.firstIndex(where: { $0.id == record.paymentID }) else {
-        throw FinamiEditConflict.related("Графік змінився або ця оплата не підтримує безпечне скасування.")
+    guard let undone = finamiUndoablePayment(id, in: d) else {
+        throw FinamiEditConflict.related("Після цієї оплати платіж змінено, тому повернути попередню дату не можна. Списання можна відв’язати, не змінюючи дату й залишок.")
     }
-    d.obligations[i].paid = u.beforePaid
-    d.obligations[i].due = u.beforeDue
-    d.obligations[i].currentDuePaid = u.beforeProgress
-    d.obligations[i].confirmedSchedule = u.beforeSchedule
-    // Older records did not keep the day. It stays as it is and applies only to the last day of a short month.
-    if let day = u.dueDay { d.obligations[i].dueDay = day.before }
+    if let o = undone.contract, let i = d.obligations.firstIndex(where: { $0.id == o.id }) { d.obligations[i] = o }
+    if let r = undone.subscription, let i = d.subscriptions?.firstIndex(where: { $0.id == r.id }) { d.subscriptions?[i] = r }
     d.paidRecords?.removeAll { $0.id == id }
-    d.reminders?.removeAll { $0.linkedID == record.paymentID }
-    d.reminders = (d.reminders ?? []) + u.priorReminders
+    // Only dates that the payment has moved go back. What the person has changed, added or removed since then stays.
+    let prior = Dictionary(undone.priorReminders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    let renewed = Dictionary(undone.renewedReminders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    d.reminders = d.reminders?.map { reminder in
+        guard reminder.linkedID == undone.record.paymentID, let old = prior[reminder.id], reminder.date == renewed[reminder.id]?.date else { return reminder }
+        var copy = reminder
+        copy.date = old.date
+        return copy
+    }
+    // The payment itself removes a reminder that would be past.
+    let known = Set((d.reminders ?? []).map(\.id))
+    let dropped = undone.priorReminders.filter { renewed[$0.id] == nil && !known.contains($0.id) }
+    if !dropped.isEmpty { d.reminders = (d.reminders ?? []) + dropped }
+}
+/// The debit is free again: it can be changed, removed or linked to another payment. The payment stays in the history as
+/// one that was only marked as paid, so its date and its debt do not move. It works for a removed contract as well.
+func finamiUnlinkPayment(_ id: String, in d: inout Database) throws {
+    guard let i = d.paidRecords?.firstIndex(where: { $0.id == id }), let record = d.paidRecords?[i], record.operationID != nil else {
+        throw FinamiEditConflict.related("Цю операцію вже відв’язано від оплати.")
+    }
+    // This record was only the link: the amount had been counted before it.
+    if record.historicalOnly == true { d.paidRecords?.remove(at: i); return }
+    d.paidRecords?[i].operationID = nil
+    d.paidRecords?[i].accountID = nil
+    d.paidRecords?[i].chargedAmount = nil
+    d.paidRecords?[i].chargedCurrency = nil
+    // The answers were about this debit.
+    d.paidRecords?[i].differentFrom = nil
 }

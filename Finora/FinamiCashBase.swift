@@ -131,18 +131,19 @@ func finamiCashBase(_ source: FinamiCashSource, calendar: Calendar = .current, i
             if linked.contains(operation.id) { certain.insert(operation.id); continue }
             let amount = operation.sourceMinor ?? operation.amount
             // Only a possible payment needs its name, which takes several regular expressions.
-            guard operation.date >= start, operation.date < tomorrow, let code = codes[operation.account],
-                  prices.contains(Price(currency: code, amount: amount)) else { continue }
-            records.append(.init(id: operation.id, date: operation.date, amount: amount, currency: code, name: finamiCashName(key(operation.note)), purpose: .purchase))
+            guard operation.date >= start, operation.date < tomorrow, let code = codes[operation.account] else { continue }
+            let foreign = FinamiForeignAmount(operation, account: code)
+            guard prices.contains(Price(currency: code, amount: amount)) || foreign.map({ prices.contains(Price(currency: $0.currency, amount: $0.amount)) }) == true else { continue }
+            records.append(.init(id: operation.id, date: operation.date, amount: amount, currency: code, name: finamiCashName(key(operation.note)), purpose: .purchase, foreign: foreign))
         }
         guard let pairs = finamiCashPairs(items, in: records, days: 3, calendar: calendar, isCancelled: isCancelled) else { return nil }
         excluded = certain.union(pairs.filter(\.confirmed).map(\.record))
     }
     let live = Dictionary(future.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     // Only the part that really leaves own money can replace ordinary spending.
-    let expenses = recorded.events.compactMap { event -> FinamiCashExpense? in
-        guard event.amount < 0, let id = event.operation, !excluded.contains(id), let operation = live[id], operation.expenseValue > 0 else { return nil }
-        return FinamiCashExpense(date: event.date, category: operation.expenseGroup, amount: min(operation.expenseValue, -event.amount), operation: id)
+    let expenses = recorded.events.flatMap { event -> [FinamiCashExpense] in
+        guard event.amount < 0, let id = event.operation, !excluded.contains(id), let operation = live[id], operation.expenseValue > 0 else { return [] }
+        return operation.shares(upTo: -event.amount).map { FinamiCashExpense(date: event.date, category: $0.category, amount: $0.amount, operation: id) }
     }
     let spentToday = own.reduce(Int64(0)) { $1.date >= today && $1.date < tomorrow && !excluded.contains($1.id) ? $0 + $1.expenseValue : $0 }
 
@@ -159,7 +160,7 @@ func finamiCashBase(_ source: FinamiCashSource, calendar: Calendar = .current, i
             debits.append(.init(id: operation.id, date: operation.date, amount: operation.sourceMinor ?? operation.amount, currency: code,
                                 name: finamiCashName(key(operation.note)),
                                 contract: FinamiContractIdentity(bank: operation.sourceBank, suffix: operation.creditContractSuffix),
-                                purpose: finamiCashPurpose(operation.kind)))
+                                purpose: finamiCashPurpose(operation.kind), foreign: FinamiForeignAmount(operation, account: code)))
         } else if [.income, .receipt, .unclassifiedCredit].contains(operation.kind), operation.date >= arrivedFrom {
             incomes.append(.init(id: operation.id, date: operation.date, amount: operation.amount, currency: "UAH"))
         }

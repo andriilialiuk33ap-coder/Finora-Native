@@ -59,7 +59,7 @@ check(!finamiApplyInstallment(&loan,scheduled:loan.due,amount:1501,calendar:cal)
 check(finamiCSVText(" =1+1").contains("'"),"CSV formula injection neutralized")
 let sheets=[FinamiExportSheet(name:"Підсумок",rows:[[.init("Дата"),.init("Сума")],[.init("<тест>&\""),.init(minor:12345)],[.init("=1+1"),.init(minor:-12)]]),FinamiExportSheet(name:"Операції",rows:[[.init("Приклад")],[.init("Українська")]])]
 let parts=finamiWorkbookParts(sheets)
-check(parts.count==6 && parts["[Content_Types].xml"] != nil && parts["_rels/.rels"] != nil,"OOXML mandatory parts")
+check(parts.count==7 && parts["[Content_Types].xml"] != nil && parts["_rels/.rels"] != nil && parts["xl/styles.xml"] != nil,"OOXML mandatory parts and the date style")
 let xml=String(data:parts["xl/worksheets/sheet1.xml"]!,encoding:.utf8)!
 check(xml.contains("123.45") && xml.contains("&lt;тест&gt;&amp;&quot;") && xml.contains("=1+1") && !xml.contains("<f>"),"typed numbers, escaped XML, formula-like text remains text")
 let root=URL(fileURLWithPath:CommandLine.arguments[1],isDirectory:true)

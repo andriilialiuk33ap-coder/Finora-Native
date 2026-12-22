@@ -11,13 +11,14 @@ struct FinamiEnvelopesView: View {
             Section("Ліміти категорій") {
                 let ops = s.month(month)
                 ForEach(s.db.expenseCategories.filter{ (s.db.limits[$0] ?? 0) > 0 },id:\.self) { category in
-                    let spent = s.totals(ops.filter{$0.expenseGroup == category},.expense)
+                    let usage = FinamiBudgetUsage.calculate(ops, now: Date(), month: month, category: category), spent = usage.actual
                     if let envelope = finamiEnvelope(limit:s.db.limits[category] ?? 0,spent:spent) {
                         VStack(alignment:.leading,spacing:6) {
                             Text(category).font(.headline)
                             LabeledContent("Використано",value:s.aggregateMoney(envelope.spent))
                             LabeledContent(envelope.remaining < 0 && !s.aggregatesMasked ? "Перевищення" : "Залишок",value:s.aggregateMoney(abs(envelope.remaining)))
                             if !s.aggregatesMasked { ProgressView(value:max(0,min(1,Double(envelope.spent)/Double(envelope.limit)))).tint(envelope.remaining < 0 ? .orange : .accentColor) }
+                            if usage.reserved > 0 { LabeledContent("Ще заплановано", value: s.aggregateMoney(usage.reserved)).font(.caption).foregroundStyle(.secondary) }
                         }
                     }
                 }
@@ -72,7 +73,7 @@ struct FinamiCreditCenter: View {
                             LabeledContent("Залишок",value:s.visibleMoney(loan.remaining))
                             LabeledContent("Щомісячний платіж",value:loan.monthly > 0 ? s.visibleMoney(loan.monthly) : "Не задано")
                             LabeledContent("До сплати",value:s.visibleMoney(loan.nextCharge))
-                            Text(loan.due.formatted(.dateTime.day().month(.wide).year().locale(Locale(identifier: "uk_UA")))).font(.caption).foregroundStyle(.secondary)
+                            Text(loan.due.formatted(.finamiDate.day().month(.wide).year().locale(Locale(identifier: "uk_UA")))).font(.caption).foregroundStyle(.secondary)
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain)
                 }
@@ -82,7 +83,7 @@ struct FinamiCreditCenter: View {
             }
             Section("Найближчі платежі") {
                 ForEach(Array(s.upcomingPayments.prefix(12))) { p in
-                    Button { payment = p } label: { VStack(alignment:.leading) { Text(p.name); LabeledContent(p.date.formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "uk_UA"))),value:s.paymentMasked(p.id) ? "••••" : s.visibleMoney(p.amount,p.currency)).font(.caption) } }.buttonStyle(.plain)
+                    Button { payment = p } label: { VStack(alignment:.leading) { Text(p.name); LabeledContent(p.date.formatted(.finamiDate.day().month(.wide).locale(Locale(identifier: "uk_UA"))),value:s.paymentMasked(p.id) ? "••••" : s.visibleMoney(p.amount,p.currency)).font(.caption) } }.buttonStyle(.plain)
                 }
                 NavigationLink("Повний календар") { CalendarView() }
             }

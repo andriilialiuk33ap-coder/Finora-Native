@@ -27,12 +27,19 @@ enum FinamiDiskWriteGate {
         defer { _ = flock(descriptor, LOCK_UN) }
         return try work()
     }
+    /// Decoding the whole ledger for one value took a good part of every save. The quotation marks inside a text are escaped,
+    /// so these bytes can only be the revision itself. Anything else is decoded as before.
+    static func holds(_ bytes: Data, revision: String) -> Bool {
+        bytes.range(of: Data("\"appearanceRevision\":\"\(revision)\"".utf8)) != nil
+    }
     static func verify(file: URL, expected: String?) throws {
         guard FileManager.default.fileExists(atPath: file.path) else {
             if expected != nil { throw Failure.stale }
             return
         }
-        let disk = try JSONDecoder().decode(Generation.self, from: Data(contentsOf: file, options: .mappedIfSafe))
+        let bytes = try Data(contentsOf: file, options: .mappedIfSafe)
+        if let expected, holds(bytes, revision: expected) { return }
+        let disk = try JSONDecoder().decode(Generation.self, from: bytes)
         guard disk.appearanceRevision == expected else { throw Failure.stale }
     }
     static func writeAppearance(_ bytes: Data, file: URL, appearance: URL, revision: String) throws {
@@ -41,6 +48,12 @@ enum FinamiDiskWriteGate {
             try bytes.write(to: appearance, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         }
     }
+}
+
+/// The file of the ledger is gone while its local copies are still there. An empty ledger would look like lost money, and
+/// new copies of it would remove the old ones within weeks (AI3-67).
+struct FinamiMissingLedger: LocalizedError {
+    var errorDescription: String? { "Файл бази зник, але локальні копії є. Запис заблоковано, щоб їх не втратити. Вибери копію для відновлення." }
 }
 
 /// Database glue. JSON backups remain self-contained and compatible with old

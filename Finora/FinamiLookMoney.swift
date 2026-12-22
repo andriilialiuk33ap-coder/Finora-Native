@@ -26,7 +26,7 @@ struct FinamiLookGoals: View {
         let monthly = finamiGoalMonthly(remaining: o.remaining, until: o.due, now: Date())
         return VStack(alignment: .leading, spacing: 10) {
             VStack(spacing: 0) {
-                Button { edit = o } label: { FinamiLookField(label: "До", value: o.due.formatted(.dateTime.day().month(.wide).year().locale(Locale(identifier: "uk_UA")))) }
+                Button { edit = o } label: { FinamiLookField(label: "До", value: o.due.formatted(.finamiDate.day().month(.wide).year().locale(Locale(identifier: "uk_UA")))) }
                 if o.remaining > 0 {
                     FinamiLookField(label: "Лишилось", value: masked ? "••••" : finamiShortMoney(o.remaining), chevron: false)
                     FinamiLookField(label: "Треба щомісяця", value: masked ? "••••" : monthly.map { "≈ " + finamiShortMoney($0) } ?? "термін минув", last: true, chevron: false)
@@ -90,7 +90,7 @@ struct FinamiLookBudgets: View {
         case .set(let value): s.change { d in if category.isEmpty { d.budget = value } else { d.limits[category] = value } }
         }
     }
-    private func operations(_ category: String, _ month: [Operation]) -> Int { month.filter { $0.expenseGroup == category && $0.expenseValue != 0 }.count }
+    private func operations(_ category: String, _ month: [Operation]) -> Int { month.filter { $0.share(of: category) != 0 }.count }
     private func face(_ category: String, usage: FinamiBudgetUsage, limit: Int64) -> some View {
         let over = limit > 0 && usage.actual > limit && !masked
         let percent = masked || limit <= 0 ? "" : "\(finamiPercent(usage.actual, of: limit) ?? 0)%"
@@ -179,11 +179,11 @@ struct FinamiLookCategoryOperations: View {
         let account = s.db.accounts.first { $0.id == operation.account }
         return Button { edit = operation } label: {
             FinamiLookLine(operation.note.isEmpty ? operation.category : operation.note, detail: finamiLookDay(operation.date) + " · " + (account?.name ?? "рахунок видалено"),
-                           value: s.operationAmountsMasked(operation) ? "••••" : finamiShortMoney(operation.expenseValue)) { FinamiLookAccountIcon(account: account, width: 30) }
+                           value: s.operationAmountsMasked(operation) ? "••••" : finamiShortMoney(operation.share(of: category))) { FinamiLookAccountIcon(account: account, width: 30) }
         }.buttonStyle(.plain)
     }
     var body: some View {
-        let rows = s.month(month).filter { $0.expenseGroup == category && $0.expenseValue != 0 }.sorted { $0.date > $1.date }
+        let rows = s.month(month).filter { $0.share(of: category) != 0 }.sorted { $0.date > $1.date }
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if rows.isEmpty { FinamiLookEmpty(text: "Операцій цього місяця немає.", icon: "tray") }
@@ -195,6 +195,15 @@ struct FinamiLookCategoryOperations: View {
 }
 
 // MARK: - Accounts
+
+extension Store {
+    /// One account in the window «Рахунки» and in its block on Home.
+    func lookAccountLine(_ a: Account, masked: Bool) -> FinamiLookLine<FinamiLookAccountIcon> {
+        let detail = a.isCredit ? (masked ? "борг •••• · доступно ••••" : "борг \(finamiShortMoney(debt(a), a.code)) · доступно \(finamiShortMoney(available(a), a.code))")
+            : [a.lastFour.map { "•• " + $0 }, a.excludedFromTotals == true ? "не в балансі" : nil].compactMap { $0 }.joined(separator: " · ")
+        return FinamiLookLine(a.name, detail: detail, value: masked ? "••••" : finamiShortMoney(todayBalance(a), a.code)) { FinamiLookAccountIcon(account: a) }
+    }
+}
 
 struct FinamiLookAccounts: View {
     @EnvironmentObject private var s: Store
@@ -208,15 +217,9 @@ struct FinamiLookAccounts: View {
     @State private var transfer: Operation?
     @State private var saving = false
 
-    private func detail(_ a: Account, masked: Bool) -> String {
-        if a.isCredit {
-            return masked ? "борг •••• · доступно ••••" : "борг \(finamiShortMoney(s.debt(a), a.code)) · доступно \(finamiShortMoney(s.available(a), a.code))"
-        }
-        return [a.lastFour.map { "•• " + $0 }, a.excludedFromTotals == true ? "не в балансі" : nil].compactMap { $0 }.joined(separator: " · ")
-    }
     /// The month of one account. Transfers are neither income nor expenses.
     private func flow(_ a: Account, _ kind: Kind) -> String {
-        let rows = s.month(today).filter { $0.account == a.id }
+        let rows = s.doneMonth(today).filter { $0.account == a.id }
         if s.accountMasked(a.id) || rows.contains(where: { s.operationAmountsMasked($0) }) { return "••••" }
         return finamiShortMoney(s.totals(rows, kind))
     }
@@ -248,7 +251,7 @@ struct FinamiLookAccounts: View {
     private func row(_ a: Account) -> some View {
         let masked = s.accountMasked(a.id)
         return FinamiLookExpandable(a.id, opened: $opened) {
-            FinamiLookLine(a.name, detail: detail(a, masked: masked), value: masked ? "••••" : finamiShortMoney(s.todayBalance(a), a.code)) { FinamiLookAccountIcon(account: a) }
+            s.lookAccountLine(a, masked: masked)
         } details: { details(a) }
     }
     private var summary: some View {
@@ -256,9 +259,10 @@ struct FinamiLookAccounts: View {
         return VStack(alignment: .leading, spacing: 2) {
             Text(masked ? "••••" : rate ? Store.needsRateText : finamiShortMoney(s.ownFundsToday(today))).font(.title.weight(.bold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
             Text("на \(count) " + finamiUkrainianCount(count, "рахунку", "рахунках", "рахунках")).font(.subheadline).foregroundStyle(look.muted)
-            if !masked && !rate && s.totalAccountDebt > 0 {
-                Text("кредитка окремо: борг \(finamiShortMoney(s.totalAccountDebt)) · доступно \(finamiShortMoney(s.totalAvailableCredit))").font(.footnote).foregroundStyle(look.muted).fixedSize(horizontal: false, vertical: true)
+            if !masked && !rate && s.totalCreditUsed > 0 {
+                Text("кредитка окремо: борг \(finamiShortMoney(s.totalCreditUsed)) · доступно \(finamiShortMoney(s.totalAvailableCredit))").font(.footnote).foregroundStyle(look.muted).fixedSize(horizontal: false, vertical: true)
             }
+            if let minus = s.otherMinusText(masked: masked) { Text(minus).font(.footnote).foregroundStyle(look.muted).fixedSize(horizontal: false, vertical: true) }
         }.accessibilityElement(children: .combine)
     }
     var body: some View {

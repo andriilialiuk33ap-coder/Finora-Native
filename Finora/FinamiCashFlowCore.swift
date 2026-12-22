@@ -152,7 +152,11 @@ struct FinamiCashRecord: Equatable {
     var name = ""
     var contract = FinamiContractIdentity.empty
     var purpose = Purpose.unknown
+    /// The amount of the shop in its own currency, when a card of another currency was charged. nil: the bank did not say.
+    var foreign: FinamiForeignAmount? = nil
 }
+/// The answer «this is another income» is about one expected income and one operation.
+func finamiCashPairKey(_ item: String, _ record: String) -> String { item + "|" + record }
 /// confirmed: something besides the amount and date proves that it is the same payment. similar: nothing does, so it is
 /// only a hint. An independent operation often has the same amount as a payment.
 struct FinamiCashMatches: Equatable {
@@ -196,7 +200,7 @@ struct FinamiCashPair: Equatable {
     let confirmed: Bool
 }
 /// The same with the record of every item. nil only when it was cancelled.
-func finamiCashPairs(_ items: [FinamiCashRecord], in records: [FinamiCashRecord], days: Int, percent: Int64 = 0, calendar: Calendar = .current,
+func finamiCashPairs(_ items: [FinamiCashRecord], in records: [FinamiCashRecord], days: Int, percent: Int64 = 0, except: Set<String> = [], calendar: Calendar = .current,
                      isCancelled: () -> Bool = { false }) -> [FinamiCashPair]? {
     struct Stopped: Error {}
     var steps = 0
@@ -214,7 +218,10 @@ func finamiCashPairs(_ items: [FinamiCashRecord], in records: [FinamiCashRecord]
             try step()
             return records[first].date == records[second].date ? first < second : records[first].date < records[second].date
         }
-        for number in order { index[key(records[number]), default: []].append(number) }
+        for number in order {
+            index[key(records[number]), default: []].append(number)
+            if percent == 0, let foreign = records[number].foreign { index[Key(currency: foreign.currency, amount: foreign.amount), default: []].append(number) }
+        }
     } catch { return nil }
     // Only narrows the search, so it is wider than needed: a day with a clock change has 25 hours. Calendar days decide below.
     let window = Double(days + 2) * 86_400
@@ -233,7 +240,8 @@ func finamiCashPairs(_ items: [FinamiCashRecord], in records: [FinamiCashRecord]
             do { try step() } catch { return nil }
             let record = records[other]
             guard record.date <= last else { break }
-            guard percent == 0 || abs(Double(record.amount) - Double(item.amount)) * 100 <= Double(item.amount) * Double(percent),
+            guard except.isEmpty || !except.contains(finamiCashPairKey(item.id, record.id)),
+                  percent == 0 || abs(Double(record.amount) - Double(item.amount)) * 100 <= Double(item.amount) * Double(percent),
                   let evidence = FinamiCashEvidence.of(item, record),
                   let distance = calendar.dateComponents([.day], from: day, to: calendar.startOfDay(for: record.date)).day,
                   abs(distance) <= days else { continue }

@@ -18,16 +18,40 @@ struct FinamiRecoveryView: View {
     @State private var confirming = false
     @State private var snapshot: URL?
     @State private var confirmingSnapshot = false
+    @State private var confirmingEmpty = false
+    private enum CopyState { case read(FinamiSnapshotInfo), damaged }
+    @State private var copies: [URL: CopyState] = [:]
+    @State private var password = ""
+    @State private var openingEncrypted = false
+    private func copyText(_ url: URL) -> String {
+        switch copies[url] {
+        case nil: return "Читаю копію…"
+        case .damaged?: return "Копію не вдалося прочитати."
+        case .read(let info)?:
+            return "Операцій: \(info.operations) · рахунків: \(info.accounts)" + (info.last.map { " · остання операція " + $0.formatted(FinamiDateText.day) } ?? "")
+        }
+    }
+    /// One after another and outside the main thread: a copy can be large.
+    private func readCopies() async {
+        for url in store.snapshotURLs() where copies[url] == nil {
+            let made = url.resourceValuesDate ?? Date()
+            let info = await Task.detached(priority: .userInitiated) { (try? Data(contentsOf: url)).flatMap { FinamiSnapshotInfo($0, made: made) } }.value
+            guard !Task.isCancelled else { return }
+            copies[url] = info.map { CopyState.read($0) } ?? CopyState.damaged
+        }
+    }
     var body: some View {
         NavigationStack {
             FinamiForm {
-                Section("Дані захищено") {
+                if store.ledgerFileMissing { missingSection }
+                else { Section("Дані захищено") {
                     Text("База не пройшла перевірку. Звичайні фінансові операції заблоковано. Оригінал не буде замінено без підтвердження та створення карантинної копії.")
                     Text(status).font(.caption).textSelection(.enabled)
                     Button("Експортувати оригінальний JSON") { exporting = true }.disabled(original == nil)
                     Text("JSON містить приватні фінансові дані. Зберігай його в захищеному місці. Окремі вкладення не входять у цей файл.").font(.caption).foregroundStyle(.secondary)
                 }
-                Section("Ручне виправлення") {
+                }
+                if !store.ledgerFileMissing { Section("Ручне виправлення") {
                     Text("Виправ лише відомий помилковий запис. Суми у JSON зберігаються в мінімальних одиницях валюти. Не видаляй операції для обходу перевірки.").font(.caption)
                     if original != nil && !draft.isEmpty {
                         DisclosureGroup("Редактор операції") {
@@ -52,15 +76,26 @@ struct FinamiRecoveryView: View {
                         Button("Перевірити виправлення") { validate() }
                         Button("Застосувати перевірений JSON") { confirming = true }.disabled(validated == nil)
                     }
-                    Button("Відкрити виправлений JSON") { importing = true }.disabled(original == nil)
+                    Button("Відкрити виправлений JSON") { openingEncrypted = false; importing = true }.disabled(original == nil)
                 }
+                Section("Зашифрована копія") {
+                    SecureField("Пароль копії", text: $password)
+                    Button("Відкрити зашифровану копію") { openingEncrypted = true; importing = true }.disabled(original == nil || password.isEmpty).accessibilityIdentifier("qa.recovery.encrypted")
+                    Text("Копія відкриється вище як чернетка. Перевір її та застосуй.").font(.caption)
+                } }
                 Section("Локальні копії") {
                     ForEach(store.snapshotURLs(), id: \.self) { url in
-                        Button(url.lastPathComponent) { snapshot = url; confirmingSnapshot = true }
+                        Button { snapshot = url; confirmingSnapshot = true } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(url.resourceValuesDate?.formatted(FinamiDateText.dayTimeSeconds) ?? url.lastPathComponent)
+                                Text(copyText(url)).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
                     }
                     if store.snapshotURLs().isEmpty { Text("Локальних копій немає.").foregroundStyle(.secondary) }
                 }
             }.finamiPage().navigationTitle("Відновлення бази")
+                .task { await readCopies() }
                 .task {
                     do {
                         let bytes = try store.recoveryOriginal()
@@ -83,9 +118,10 @@ struct FinamiRecoveryView: View {
                         let url = try result.get()
                         let access = url.startAccessingSecurityScopedResource()
                         defer { if access { url.stopAccessingSecurityScopedResource() } }
-                        let bytes = try Data(contentsOf: url)
+                        let file = try Data(contentsOf: url)
+                        let bytes = openingEncrypted ? try FinamiBackupCrypto.open(file, password: password) : file
                         guard let text = String(data: bytes, encoding: .utf8) else { throw CocoaError(.fileReadInapplicableStringEncoding) }
-                        draft = text; validated = nil; status = "Файл відкрито. Перевір його перед застосуванням."
+                        draft = text; validated = nil; password = ""; status = "Файл відкрито. Перевір його перед застосуванням."
                     } catch { status = error.localizedDescription }
                 }
                 .confirmationDialog("Замінити базу виправленим JSON?", isPresented: $confirming, titleVisibility: .visible) {
@@ -97,6 +133,15 @@ struct FinamiRecoveryView: View {
                 .confirmationDialog("Відновити стару копію?", isPresented: $confirmingSnapshot, titleVisibility: .visible) {
                     Button("Відновити копію", role: .destructive) { if let snapshot { store.restoreSnapshot(snapshot) } }
                 } message: { Text("Операції після дати копії можуть не увійти у відновлену базу. Поточний файл буде збережено в карантині.") }
+        }
+    }
+    @ViewBuilder private var missingSection: some View {
+        Section("Файл бази зник") {
+            Text("Локальні копії залишилися. Вибери найновішу з них нижче: Finami відновить дані з неї. Доки ти не вибереш, нічого не записується.").fixedSize(horizontal: false, vertical: true)
+            Button("Почати з порожньої бази", role: .destructive) { confirmingEmpty = true }.accessibilityIdentifier("qa.recovery.empty")
+                .confirmationDialog("Почати без старих даних?", isPresented: $confirmingEmpty, titleVisibility: .visible) {
+                    Button("Почати з порожньої бази", role: .destructive) { store.startWithEmptyDatabase() }
+                } message: { Text("Рахунків і операцій не буде. Локальні копії з часом замінять новіші, тому краще спершу відновити одну з них.") }
         }
     }
     private struct RecoveryAccount { let id: String; let name: String }

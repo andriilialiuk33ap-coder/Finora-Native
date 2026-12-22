@@ -17,12 +17,13 @@ func shift(_ date: Date, _ n: Int) -> Date {
   Calendar.current.date(byAdding: .month, value: n, to: date) ?? date
 }
 func monthName(_ d: Date) -> String {
-  d.formatted(.dateTime.month(.wide).year().locale(Locale(identifier: "uk_UA")))
+  d.formatted(.finamiDate.month(.wide).year().locale(Locale(identifier: "uk_UA")))
 }
 @main @MainActor struct FinoraApp: App {
   @UIApplicationDelegateAdaptor(FinamiNotificationDelegate.self) private var notifications
   @StateObject private var store = Store()
   @State private var shortcutsRegistered = false
+  init() { FinamiKyivTime.start() }
   var body: some Scene {
     WindowGroup {
       Group {
@@ -37,7 +38,8 @@ func monthName(_ d: Date) -> String {
           if UIApplication.shared.applicationState != .background { store.reportUnfinishedSaves() }
           store.synchronizeReminders { await ReminderScheduler.refreshShortMonths(store.db.reminders ?? []) }
         } }
-      }.onOpenURL { url in
+      }.environment(\.timeZone, .finami).environment(\.calendar, .current)
+      .onOpenURL { url in
           guard url.scheme == "finami-widget", let host = url.host, ["balance","payments","quick","planning"].contains(host) else { return }
           store.widgetRoute = host
       }
@@ -54,8 +56,11 @@ struct Root: View {
   @Environment(\.scenePhase) var phase
   @AppStorage("lockEnabled") var lockEnabled = false
   @AppStorage("finami.hideAppSwitcher") private var hideAppSwitcher = true
-  @State private var unlocked = false
+  @State private var lockState = FinamiLockState()
+  @State private var sceneReference = FinamiSceneReference()
+  @StateObject private var lockModel = FinamiLockModel()
   @State private var authError = ""
+  private var locked: Bool { lockState.locked(enabled: lockEnabled) }
   @State private var authenticationContext: LAContext?
   @AppStorage("finami.widgets.shareAmounts") private var widgetShare = false
   @State private var tab = 0
@@ -68,7 +73,7 @@ struct Root: View {
   @State private var widgetCalendar = false
   @State private var widgetPlanning = false
   private func routeWidget() {
-    guard store.storageHealthy, !lockEnabled || unlocked, let action = store.widgetRoute else { return }
+    guard store.storageHealthy, !locked, let action = store.widgetRoute else { return }
     store.widgetRoute = nil
     if action == "balance" { tab = 2 }
     if action == "quick" { tab = 0; widgetAdd = true }
@@ -84,9 +89,15 @@ struct Root: View {
   private func phaseChanged(_ p: ScenePhase) {
     if p == .background && lockEnabled {
       cancelAuthentication()
-      unlocked = false; keyboardVisible = false
-      widgetAdd = false; quickActions = false; conceptVoice = false; conceptScan = false; conceptExtra = nil; widgetCalendar = false; widgetPlanning = false
+      keyboardVisible = false
+      // The lock is a window above everything, so an open editor keeps what was typed in it.
+      let covered = lockState.keepsScreens(enabled: lockEnabled) && FinamiPrivacyShield.shared.lock(in: sceneReference.scene, model: lockModel)
+      lockState.left(enabled: lockEnabled, covered: covered)
+      if !lockState.keepsScreens(enabled: lockEnabled) {
+        widgetAdd = false; quickActions = false; conceptVoice = false; conceptScan = false; conceptExtra = nil; widgetCalendar = false; widgetPlanning = false
+      }
     }
+    if p == .active, lockState.asksOnReturn(enabled: lockEnabled) { unlock() }
     if p == .background { FinamiCaptureBackground.schedule() }
     if p == .active { updateWidgets(); store.reportUnfinishedSaves(); store.synchronizeReminders() }
   }
@@ -114,7 +125,7 @@ struct Root: View {
   }
   var body: some View {
     Group {
-      if lockEnabled && !unlocked {
+      if !lockState.keepsScreens(enabled: lockEnabled) {
         VStack(spacing: 18) {
           Image(systemName: "lock.shield.fill").font(.system(size: 64)).foregroundStyle(finoraAccent)
           Text("Finami").font(.largeTitle.bold())
@@ -129,6 +140,8 @@ struct Root: View {
           // Reserve layout space rather than overlaying a nested bottom inset.
           if !keyboardVisible { dock }
         }
+        // Below the lock nothing is seen, touched or read aloud, even if its window were missing.
+        .opacity(locked ? 0 : 1).allowsHitTesting(!locked).accessibilityHidden(locked)
         // Build 126: an older design becomes the nearest new one, once, after a successful start.
         .onAppear { store.adoptNewDesignIfRetired() }
         .onChange(of: store.db.preferences?.design) { _ in store.adoptNewDesignIfRetired() }
@@ -147,12 +160,17 @@ struct Root: View {
         FinamiPrivacyCover()
       }
     }.modifier(FinamiKeyboardObserver(visible: $keyboardVisible)).finamiKeyboardDismissal()
-      .modifier(FinamiPrivacyShieldModifier(enabled: hideAppSwitcher || lockEnabled, locked: lockEnabled && !unlocked))
-      .onAppear { updateWidgets(); routeWidget() }
+      .modifier(FinamiPrivacyShieldModifier(enabled: hideAppSwitcher || lockEnabled, locked: locked, reference: sceneReference))
+      .onAppear { lockModel.unlock = { unlock() }; updateWidgets(); routeWidget() }
+      .onChange(of: authError) { lockModel.message = $0 }
+      .onChange(of: authenticationContext != nil) { lockModel.busy = $0 }
       .onChange(of: store.databaseVersion) { _ in updateWidgets() }
       .onChange(of: widgetShare) { _ in updateWidgets() }
-      .onChange(of: lockEnabled) { enabled in if !enabled { cancelAuthentication(); unlocked = false }; updateWidgets() }
-      .onChange(of: unlocked) { _ in routeWidget() }
+      .onChange(of: lockEnabled) { enabled in
+        if !enabled { cancelAuthentication(); lockState.disabled(); FinamiPrivacyShield.shared.unlock(in: sceneReference.scene) }
+        updateWidgets()
+      }
+      .onChange(of: locked) { _ in routeWidget() }
       .onChange(of: store.widgetRoute) { _ in routeWidget() }
       .alert("Встановити сповіщення нагадувань?", isPresented: $store.offerReminderActivation) {
         Button("Встановити") { store.activateReminders() }
@@ -189,8 +207,10 @@ struct Root: View {
     authenticationContext = nil
     previous?.invalidate()
   }
+  // Asked from the scene itself: the lock keeps this action, and a scenePhase kept with it would be an old one.
+  private var inBackground: Bool { sceneReference.scene?.activationState == .background }
   func unlock() {
-    guard lockEnabled, !unlocked, authenticationContext == nil, phase != .background else { return }
+    guard locked, authenticationContext == nil, !inBackground else { return }
     let context = LAContext()
     var e: NSError?
     guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &e) else {
@@ -204,8 +224,11 @@ struct Root: View {
       DispatchQueue.main.async {
         guard authenticationContext === context else { return }
         authenticationContext = nil
-        guard lockEnabled, phase != .background else { return }
-        unlocked = ok
+        guard lockEnabled, !inBackground else { return }
+        if ok {
+          lockState.opened()
+          FinamiPrivacyShield.shared.unlock(in: sceneReference.scene)
+        }
         authError = ok ? "" : (err?.localizedDescription ?? "Спробуй ще раз")
       }
     }

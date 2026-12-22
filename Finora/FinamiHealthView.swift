@@ -48,7 +48,7 @@ private struct FinamiHealthInput {
     }
     /// nil only when it was cancelled.
     func report(isCancelled: () -> Bool) -> FinamiHealthReport? {
-        let day: (Date) -> String = { $0.formatted(.dateTime.day().month(.wide).year().locale(Locale(identifier: "uk_UA"))) }
+        let day: (Date) -> String = { $0.formatted(.finamiDate.day().month(.wide).year().locale(Locale(identifier: "uk_UA"))) }
         let start = Calendar.current.date(byAdding: .day, value: -30, to: now) ?? now
         let similar = finamiReviewPairs(database.operations.filter { $0.date >= start && $0.date <= now }).count
         if isCancelled() { return nil }
@@ -117,9 +117,9 @@ private extension FinamiHealthItem.Status {
     }
     var color: Color {
         switch self {
-        case .good: return .green
+        case .good: return .finamiPositive
         case .skipped: return .secondary
-        case .review: return .orange
+        case .review: return .finamiWarning
         case .problem: return .red
         }
     }

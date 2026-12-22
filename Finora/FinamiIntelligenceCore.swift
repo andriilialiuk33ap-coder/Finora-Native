@@ -27,6 +27,14 @@ func finamiLearnableMerchant(_ key: String) -> Bool {
         !["apple pay", "bank message", "переказ", "transfer", "зарахування", "надходження", "інше", "покупка", "kiosk", "clover", "apple com bill", "google play"].contains(key)
 }
 // Explicit user choices replace equivalent older rules only for the same financial kind.
+func finamiWords(_ text: String) -> [String] {
+    finamiMerchantKey(text).split(separator: " ").map(String.init).filter { $0.count >= 3 && !$0.allSatisfy(\.isNumber) }
+}
+/// Every word of the subscription name appears in the bank description, also glued together («YouTubePremium»).
+func finamiNameMatches(_ name: String, note: String) -> Bool {
+    let words = finamiWords(name), key = finamiMerchantKey(note).replacingOccurrences(of: " ", with: "")
+    return !words.isEmpty && !key.isEmpty && words.allSatisfy { key.contains($0) }
+}
 func finamiRememberMerchant(_ note: String, kind: Kind, category: String, rules: inout [String:String]) {
     guard kind == .expense || kind == .income || kind == .receipt, !category.isEmpty, category != "Без категорії" else { return }
     let key = finamiCategoryMerchantKey(note)
@@ -38,6 +46,23 @@ func finamiRememberMerchant(_ note: String, kind: Kind, category: String, rules:
     let prefix = kind.rawValue + ":"
     rules = rules.filter { pair in !pair.key.hasPrefix(prefix) || finamiCategoryMerchantKey(String(pair.key.dropFirst(prefix.count))) != key }
     rules[prefix + key] = category
+}
+/// The category a button may set, or nil: an unknown shop never clears a category that the person has chosen.
+func finamiSuggestedCategory(_ suggestion: String, current: String) -> String? {
+    suggestion.isEmpty || suggestion == "Без категорії" || suggestion == current ? nil : suggestion
+}
+/// What a spoken phrase says about the direction. A word about paying decides over «отримала знижку».
+/// A repaid debt is neither an income nor an expense, so a person names it.
+func finamiVoiceKind(_ text: String) -> Kind {
+    let words = text.lowercased().split { !$0.isLetter && $0 != "'" && $0 != "’" }.map(String.init)
+    func has(_ stems: [String]) -> Bool { words.contains { word in stems.contains { word.hasPrefix($0) } } }
+    if has(["повернул", "повернув", "повернен"]) {
+        let toMe = words.contains("повернули") || words.contains("мені")
+        if has(["борг", "позик"]) { return toMe ? .unclassifiedCredit : .unclassifiedDebit }
+        return toMe || has(["повернен"]) ? .refund : .unclassifiedDebit
+    }
+    if has(["витрати", "витрача", "заплати", "оплати", "сплати", "купи", "придба", "віддав", "віддала"]) { return .expense }
+    return has(["отрима", "прийш", "надійш", "зарплат", "дохід", "доход", "зароби", "аванс", "премі"]) ? .income : .expense
 }
 /// Saved rules with their names normalized once. A lookup used to normalize every rule again.
 struct FinamiMerchantRules {
@@ -66,12 +91,16 @@ func finamiIntelligentCategory(_ note: String, kind: Kind, allowed: [String], ru
     let matching = learned.categories(prefix + normalized).filter { allowed.contains($0) }
     if matching.count == 1, let match = matching.first { return match }
     if matching.count > 1 { return "Без категорії" }
+    // Food delivery, although "bolt" alone is a taxi. The saved key of a shop has "й" and "ї" without their marks, so its alias above has both spellings.
+    if kind == .expense, ["bolt food", "boltfood", "glovo", "uber eats"].contains(where: { (" " + normalized + " ").contains(" " + $0 + " ") }) {
+        return allowed.contains("🍽️ Ресторани") ? "🍽️ Ресторани" : "Без категорії"
+    }
     let tokens = Set(normalized.split(separator: " ").map(String.init))
     let rules: [([String], String)]
     if kind == .income {
         rules = [(["зарплата", "заробітна плата", "salary"], "💼 Зарплата"), (["кешбек", "cashback", "нагороди з пумб", "виплата винагороди"], "💵 Кешбек"), (["відсотки", "interest"], "📈 Відсотки")]
     } else if kind == .expense {
-        rules = [(["uklon", "bolt", "1taxi"], "🚕 Таксі"), (["atb", "атб", "atб", "silpo", "сільпо", "thrash", "torba", "novus", "varus", "фора"], "🛒 Продукти"), (["lifecell", "київстар", "kyivstar", "vodafone"], "📱 Зв’язок"), (["apteka", "аптека", "tabletki"], "💊 Здоров’я"), (["netflix", "spotify", "youtube premium", "apple music", "icloud"], "📺 Підписки"), (["utility", "комунальні"], "🧾 Комунальні"), (["kavy ta chaiu", "coffee", "кава"], "☕ Кава"), (["wog", "okko", "upg"], "⛽ Паливо"), (["нова пошта", "nova poshta", "ukrposhta", "укрпошта"], "📦 Доставка"), (["barnomertri", "bar bulvar", "smachna pica z soboiu", "dyadya doner", "catcafe", "kafelvivskikruasani"], "🍽️ Ресторани"), (["avrora"], "🏠 Дім"), (["zoosalon", "limpopo"], "🐾 Тварини"), (["vinntravel"], "🚗 Транспорт"), (["roshen", "magazinprodukti", "mahazyn tor"], "🛒 Продукти")]
+        rules = [(["uklon", "bolt", "1taxi"], "🚕 Таксі"), (["atb", "атб", "atб", "silpo", "сільпо", "thrash", "torba", "novus", "varus", "фора"], "🛒 Продукти"), (["lifecell", "київстар", "киівстар", "kyivstar", "vodafone"], "📱 Зв’язок"), (["apteka", "аптека", "tabletki"], "💊 Здоров’я"), (["netflix", "spotify", "youtube premium", "apple music", "icloud"], "📺 Підписки"), (["utility", "комунальні"], "🧾 Комунальні"), (["kavy ta chaiu", "coffee", "кава"], "☕ Кава"), (["wog", "okko", "upg"], "⛽ Паливо"), (["нова пошта", "nova poshta", "ukrposhta", "укрпошта"], "📦 Доставка"), (["barnomertri", "bar bulvar", "smachna pica z soboiu", "dyadya doner", "catcafe", "kafelvivskikruasani"], "🍽️ Ресторани"), (["avrora"], "🏠 Дім"), (["zoosalon", "limpopo"], "🐾 Тварини"), (["vinntravel"], "🚗 Транспорт"), (["roshen", "magazinprodukti", "mahazyn tor"], "🛒 Продукти")]
     } else { return "Без категорії" }
     let found = Set(rules.filter { aliases, category in
         allowed.contains(category) && aliases.contains { alias in

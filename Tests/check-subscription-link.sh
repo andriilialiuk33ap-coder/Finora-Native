@@ -144,9 +144,10 @@ refused("the debit has changed since it was chosen") { try apply(request(moved, 
 // Another sum or an older date is not this payment, and the real date of the debit counts.
 var far = start(operations: [Operation(id: "charge", kind: .expense, amount: 19900, date: days(-20), note: "TEST SERVICE", account: card.id)])
 try byHand(&far)
-check(found(far, days(-20)).isEmpty && found(far, days(-7)).count == 1, "a week around the debit")
-try apply(request(far, .existing, existing: far.operations[0], searchDays: 30), &far)
-check(far.subscriptions![0].payments.count == 2, "a debit of another month is another payment")
+check(found(far, days(-20)).count == 1 && found(far, days(-7)).count == 1, "however far the debit is, only a person can say")
+refused("a debit three weeks away needs an answer", saying: "вже є така оплата") { var d = far; try apply(request(d, .existing, existing: d.operations[0], searchDays: 30), &d) }
+try apply(request(far, .existing, .different(found(far, days(-20))), existing: far.operations[0], searchDays: 30), &far)
+check(far.subscriptions![0].payments.count == 2, "a debit of another month is another payment after the answer")
 var price = manual; price.subscriptions![0].payments[0].amount = 18900
 check(found(price).isEmpty, "another sum is not guessed")
 
@@ -206,10 +207,52 @@ let early = Operation(id: "charge", kind: .expense, amount: 19900, date: days(-1
 var markedEarly = start(operations: [early])
 try apply(request(markedEarly, .markOnly, date: days(-15)), &markedEarly)
 let earlySub = markedEarly.subscriptions!
-check(found(markedEarly, days(-15)).count == 1 && found(markedEarly, today).isEmpty, "the mark is found by the debit's date, not the form's")
+check(found(markedEarly, days(-15)).count == 1, "the mark waits for its debit")
 try apply(request(markedEarly, .existing, .same(found(markedEarly, days(-15))[0]), existing: early, date: today, searchDays: 30), &markedEarly)
 check(markedEarly.subscriptions == earlySub && markedEarly.paidRecords?.count == 1 && markedEarly.paidRecords![0].operationID == "charge",
       "a debit two weeks before the form's date joins its mark")
+// CW-31, AI3-32: a debit that came more than a week after its mark closed one more period without a question.
+for (period, name) in [(SubscriptionPeriod.week, "week"), (.month, "month"), (.year, "year")] {
+    for late in [0, 1, 6, 7, 8, 15, 30, 31, 60, 200, 365] {
+        let debit = Operation(id: "charge", kind: .expense, amount: 19900, date: today, note: "TEST SERVICE", account: card.id)
+        var d = start(period: period, operations: [debit])
+        try apply(request(d, .markOnly, date: days(-late)), &d)
+        let before = d.subscriptions!
+        refused("\(name), \(late) days late: the debit needs an answer", saying: "вже є така оплата") { var copy = d; try apply(request(copy, .existing, existing: debit), &copy) }
+        try apply(request(d, .existing, .same(found(d)[0]), existing: debit), &d)
+        check(d.subscriptions == before && d.paidRecords?.count == 1 && d.paidRecords![0].operationID == "charge", "\(name), \(late) days late: one period for one debit")
+    }
+}
+// The answer «another payment» is remembered, so an old mark does not ask every month.
+let laterDebit = Operation(id: "second", kind: .expense, amount: 19900, date: days(-10), note: "TEST SERVICE", account: card.id)
+let nextDebit = Operation(id: "third", kind: .expense, amount: 19900, date: days(0), note: "TEST SERVICE", account: card.id)
+let ownDebit = Operation(id: "own", kind: .expense, amount: 19900, date: days(-38), note: "TEST SERVICE", account: card.id)
+var mixed = start(operations: [laterDebit, nextDebit, ownDebit])
+try apply(request(mixed, .markOnly, date: days(-40)), &mixed)
+try apply(request(mixed, .existing, .different(found(mixed, days(-10))), existing: laterDebit, date: days(-10)), &mixed)
+check(found(mixed, days(0)).isEmpty, "a later debit does not ask about it again")
+check(found(mixed, days(-38)).count == 1, "a debit nearer to the mark still asks: it can be its own")
+var kept = try JSONDecoder().decode(Database.self, from: JSONEncoder().encode(mixed))
+check(found(kept, days(0)).isEmpty, "the answer survives reopening")
+try apply(request(kept, .existing, existing: nextDebit), &kept)
+check(kept.paidRecords?.count == 3 && kept.subscriptions![0].payments.count == 3, "and the next debit closes its own period at once")
+kept.paidRecords!.removeAll { $0.operationID != nil }
+check(found(kept, days(0)).contains { $0.id == mixed.paidRecords![0].id }, "without that payment the question is open again")
+// Only marking every period never asks about the earlier marks (each one is a deliberate tap), also every week (AI3-64).
+for period in SubscriptionPeriod.allCases {
+    let step = period == .week ? 7 : period == .month ? 30 : 365
+    var d = start(period: period, operations: [])
+    for n in [3, 2, 1] { try apply(request(d, .markOnly, date: days(-n * step)), &d) }
+    check(d.paidRecords?.count == 3, "\(period.rawValue): three marks in a row without a question")
+    refused("\(period.rawValue): the same day twice still asks", saying: "вже є така оплата") { var copy = d; try apply(request(copy, .markOnly, date: days(-step)), &copy) }
+}
+// Weekly debits: the previous week is not a similar payment. A debit of the same days still is.
+var weekly2 = start(period: .week, operations: [])
+try apply(request(weekly2, .newOperation, date: days(-7)), &weekly2)
+weekly2.operations[0].account = other.id; weekly2.paidRecords![0].accountID = other.id
+try apply(request(weekly2, .newOperation), &weekly2)
+check(weekly2.paidRecords?.count == 2, "a weekly payment does not ask about the week before")
+refused("a weekly payment two days later still asks", saying: "Схожу оплату") { var d = weekly2; d.paidRecords![1].accountID = other.id; d.operations[1].account = other.id; d.paidRecords![1].paidDate = days(-2); try apply(request(d, .newOperation), &d) }
 // After the file is written and read: one debit, one payment, the same next date, nothing offered again.
 let markedReopened = try JSONDecoder().decode(Database.self, from: JSONEncoder().encode(markedLinked))
 check(markedReopened.operations.count == 1 && markedReopened.paidRecords?.count == 1 && markedReopened.subscriptions![0].payments.count == 1

@@ -3,9 +3,23 @@ import Foundation
 struct FinamiExportCell {
     let text: String
     var numeric = false
+    // The number of days that Excel shows as a date.
+    var serial: String? = nil
     init(_ text: String, numeric: Bool = false) { self.text = text; self.numeric = numeric }
     init(minor: Int64) { self.text = NSDecimalNumber(decimal: Decimal(minor) / 100).stringValue; self.numeric = true }
+    init(date: Date, calendar: Calendar) {
+        text = finamiExportDate(date, calendar: calendar)
+        let local = date.timeIntervalSince1970 + Double(calendar.timeZone.secondsFromGMT(for: date))
+        serial = String(format: "%.10f", locale: Locale(identifier: "en_US_POSIX"), local / 86_400 + 25_569)
+    }
 }
+/// The local date of a table: an operation at half past midnight belongs to the same day and month as in the app.
+func finamiExportDate(_ date: Date, calendar: Calendar = .current) -> String {
+    let p = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+    func two(_ value: Int?) -> String { let value = value ?? 0; return value < 10 ? "0\(value)" : String(value) }
+    return String(p.year ?? 0) + "-" + two(p.month) + "-" + two(p.day) + " " + two(p.hour) + ":" + two(p.minute)
+}
+func finamiExportDateTitle(_ calendar: Calendar = .current) -> String { "Дата (" + calendar.timeZone.identifier + ")" }
 struct FinamiExportSheet {
     let name: String
     let rows: [[FinamiExportCell]]
@@ -15,6 +29,11 @@ func finamiXML(_ raw: String) -> String {
     return String(String.UnicodeScalarView(valid)).replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
 }
 // Minimal genuine OOXML workbook. Inline strings cannot execute spreadsheet formulas.
+/// The period offered first: a report looks back one month, a calendar of payments looks ahead.
+func finamiExportPeriod(calendar coming: Bool, now: Date) -> (start: Date, end: Date) {
+    let other = Calendar.current.date(byAdding: .month, value: coming ? 1 : -1, to: now) ?? now
+    return coming ? (now, other) : (other, now)
+}
 func finamiWorkbookParts(_ sheets: [FinamiExportSheet]) -> [String: Data] {
     let ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
     let rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -38,7 +57,8 @@ func finamiWorkbookParts(_ sheets: [FinamiExportSheet]) -> [String: Data] {
                 var n = c + 1, col = ""
                 while n > 0 { n -= 1; col = String(UnicodeScalar(65 + n % 26)!) + col; n /= 26 }
                 let ref = col + String(r+1)
-                if cell.numeric, Decimal(string: cell.text, locale: Locale(identifier:"en_US_POSIX")) != nil { xml += "<c r=\"\(ref)\"><v>\(finamiXML(cell.text))</v></c>" }
+                if let serial = cell.serial { xml += "<c r=\"\(ref)\" s=\"1\"><v>\(serial)</v></c>" }
+                else if cell.numeric, Decimal(string: cell.text, locale: Locale(identifier:"en_US_POSIX")) != nil { xml += "<c r=\"\(ref)\"><v>\(finamiXML(cell.text))</v></c>" }
                 else { xml += "<c r=\"\(ref)\" t=\"inlineStr\"><is><t xml:space=\"preserve\">\(finamiXML(String(cell.text.prefix(32767))))</t></is></c>" }
             }
             xml += "</row>"
@@ -46,6 +66,10 @@ func finamiWorkbookParts(_ sheets: [FinamiExportSheet]) -> [String: Data] {
         xml += "</sheetData></worksheet>"
         put("xl/worksheets/sheet\(i).xml", xml)
     }
+    // Style 1 shows a date with its time.
+    put("xl/styles.xml", "<styleSheet xmlns=\"\(ns)\"><numFmts count=\"1\"><numFmt numFmtId=\"164\" formatCode=\"yyyy\\-mm\\-dd\\ hh:mm\"/></numFmts><fonts count=\"1\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts><fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills><borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"2\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><xf numFmtId=\"164\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/></cellXfs></styleSheet>")
+    types += "<Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>"
+    relationships += "<Relationship Id=\"rId\(sheets.count + 1)\" Type=\"\(rel)/styles\" Target=\"styles.xml\"/>"
     put("[Content_Types].xml", types + "</Types>")
     put("xl/workbook.xml", workbook + "</sheets></workbook>")
     put("xl/_rels/workbook.xml.rels", relationships + "</Relationships>")

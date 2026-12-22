@@ -14,6 +14,9 @@ grep -q 'finamiAttachMarkedPayment(FinamiSimilarRecord(record), to: op' Finora/B
 if grep -nE 'marked: marked[A-Za-z]*\.isEmpty' Finora/FinamiPayments.swift Finora/FinamiOperations.swift; then
   echo "FAIL: the answer about a marked payment is always sent, also when the mark is gone"; exit 1
 fi
+grep -q 'mode: mode, seen: Set(finamiInstallmentMarks(' Finora/BankImport.swift
+grep -q 'marked: .different(choice.seen)' Finora/BankImport.swift
+grep -q 'guard choice.answers(marks)' Finora/BankImport.swift
 if grep -nE 'finamiInstallmentMode\(' Finora/BankImport.swift; then
   echo "FAIL: the import offers every possible answer (finamiInstallmentModes), not one guess"; exit 1
 fi
@@ -269,6 +272,11 @@ for kind in [ObligationKind.recurring, .owe, .installment] {
     check(result(answer(nil, later), later) == nil, "\(kind): an old mark needs an answer too")
     check(result(answer(.same(older), later), later)?.obligations == later.obligations, "\(kind): and can take its debit")
     check(result(answer(.different([older]), later), later)?.obligations[0].paid == 20_000, "\(kind): the payment of the next month is counted after the answer")
+    // The answer is remembered for debits farther from the mark, not for one that is nearer to it.
+    let told = result(answer(.different([older]), later), later)!
+    func asks(_ days: Double) -> Bool { finamiMarkedPayments("debt", currency: "UAH", amount: 10_000, date: now.addingTimeInterval(days * day), records: told.paidRecords!).contains { $0.id == record.id } }
+    check(!asks(30) && !asks(0) && asks(-28), "\(kind): an old mark does not ask every month")
+    check((told.paidRecords ?? []).last?.differentFrom == [record.id], "\(kind): the answer is kept in the payment it was given for")
     // The chosen mark got another debit in a second window: the answer is refused, not turned into a new payment.
     var taken = marked
     var second = debit
@@ -298,6 +306,12 @@ check(way(c, early) == [.marked("near")], "an early debit can join its mark")
 check(finamiInstallmentCandidates(row: c, kind: .creditRepayment, obligations: [early], records: [near]).map(\.id) == ["laptop"], "and the contract is offered")
 check(way(c, partly) == [.marked("near"), .current], "near the due date both answers are offered")
 check(way(c, early, [b.id: FinamiInstallmentChoice(contract: "laptop", mode: .marked("near"))]).isEmpty, "one mark is not used by two rows")
+// CW-30: a mark that appeared after the choice in the preview is not «another payment» by itself.
+let choice = FinamiInstallmentChoice(contract: "laptop", mode: .current, seen: [FinamiSimilarRecord(near)])
+check(choice.answers([near]) && choice.answers([]) && !choice.answers([near, far]), "a new mark needs a new answer")
+check(!FinamiInstallmentChoice(contract: "laptop", mode: .current).answers([near]), "also when there was none before")
+var touched = near; touched.paidDate = due.addingTimeInterval(day)
+check(!choice.answers([touched]), "and when the seen mark has changed")
 print("PASS: one debit, one payment")
 SWIFT
 swiftc -swift-version 5 "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiScanCore.swift Finora/AutomationCore.swift Finora/FinamiDatabaseSafety.swift Finora/FinamiRecurrence.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiPaymentCore.swift Finora/FinamiBalanceCore.swift Finora/FinamiNextCore.swift Finora/FinamiCaptureLearning.swift Finora/FinamiEditConflict.swift Finora/FinamiSimilarRecord.swift Finora/FinamiCategoryRule.swift Finora/FinamiCaptureCore.swift Finora/FinamiPaymentPlan.swift Finora/FinamiCommands.swift Finora/FinamiContractIdentity.swift Finora/FinamiAuditCore.swift Finora/FinamiStatementMatch.swift Finora/FinamiStatementLinks.swift "$tmp/main.swift" -o "$tmp/double"

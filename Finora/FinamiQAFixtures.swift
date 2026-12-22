@@ -8,7 +8,7 @@ enum FinamiQAFixtures {
         if ProcessInfo.processInfo.arguments.contains("--finami-qa"), ProcessInfo.processInfo.arguments.contains("--finami-qa-reset") {
           if manager.fileExists(atPath:file.path) { try manager.removeItem(at:file) }
           try? manager.removeItem(at:settingsFile)
-          for name in ["FinamiUnfinishedSaves.json", "FinamiReminderSync.json", "FinamiUnfinishedSaves.json.damaged", "FinamiReminderSync.json.damaged"] {
+          for name in ["FinamiUnfinishedSaves.json", "FinamiReminderSync.json", "FinamiOperationDraft.json", "FinamiUnfinishedSaves.json.damaged", "FinamiReminderSync.json.damaged"] {
             try? manager.removeItem(at: file.deletingLastPathComponent().appendingPathComponent(name))
           }
           UserDefaults.standard.removeObject(forKey: "finami.wallet.selected")
@@ -45,7 +45,8 @@ enum FinamiQAFixtures {
                             "ivoryLedger": "Ivory Ledger", "nordicSlate": "Nordic Slate", "metroGlass": "Metro Glass", "inkBalance": "Ink Balance",
                             "studioOrbit": "Studio Orbit", "studioPulse": "Studio Pulse", "studioAtlas": "Studio Atlas", "studioPrism": "Studio Prism",
                             "horizon": "Horizon", "route": "Month Route", "stack": "Month Stack", "bars": "Account Bars",
-                            "mosaic": "Mosaic", "heat": "Heat Map", "levels": "Levels", "split": "Now and Later"]
+                            "mosaic": "Mosaic", "heat": "Heat Map", "levels": "Levels", "split": "Now and Later",
+                            "finamiAccent": "Finami Accent"]
             let args = ProcessInfo.processInfo.arguments
             if let name = variants[args[index + 1]] {
                 var p = AppearancePreferences(); p.applyFinamiDesign(name); p.simpleHome = false
@@ -65,6 +66,7 @@ enum FinamiQAFixtures {
                     }
                 }
                 loaded.accounts = [Account(id: "qa-concept-card", name: "Демо картка", opening: 8000000, accountType: "debit", lastFour: "1234"), Account(id: "qa-concept-cash", name: "Готівка", opening: 465000, accountType: "cash")]
+                if args.contains("--finami-qa-credit-account") { loaded.accounts.append(Account(id: "qa-concept-credit", name: "Демо кредитка", opening: -230000, accountType: "credit", creditLimit: 2000000)) }
                 loaded.operations = [Operation(kind: .expense, amount: 17900, category: "📺 Підписки", note: "YouTube Premium", account: "qa-concept-card"), Operation(kind: .expense, amount: 13400, category: "🚕 Таксі", note: "Таксі", account: "qa-concept-card"), Operation(kind: .expense, amount: 84200, category: "🛒 Продукти", note: "Продукти", account: "qa-concept-card"), Operation(kind: .income, amount: 200000, category: "💼 Зарплата", account: "qa-concept-card")]
                 if args.contains("--finami-qa-hidden-account") { loaded.accounts[1].hiddenInOverview = true }
                 if args.contains("--finami-qa-masked-account") { loaded.accounts[1].hideAmounts = true }

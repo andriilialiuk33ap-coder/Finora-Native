@@ -79,6 +79,15 @@ import Foundation
         }
         return change { $0.forecast = nil }
     }
+    /// The person says that this operation is not the expected income, so the income is expected again.
+    func separateIncome(_ key: String) {
+        guard !(db.forecast?.otherIncomes ?? []).contains(key) else { return }
+        change { d in
+            var forecast = d.forecast ?? ForecastPreferences()
+            forecast.otherIncomes = finamiIncomeAnswers(forecast.otherIncomes ?? [], adding: key)
+            d.forecast = forecast
+        }
+    }
     /// Incomes are records of their own, so they are saved at once, apart from the other fields of the scenario.
     func saveIncome(_ value: FinamiExpectedIncome?, id: String, original: FinamiExpectedIncome?) -> Bool {
         switch finamiChangedIncomes(expectedIncomes, id: id, original: original, value: value) {

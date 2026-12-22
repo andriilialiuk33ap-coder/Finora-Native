@@ -89,7 +89,7 @@ assert '  push:' not in r('.github/workflows/simulator.yml') and '  workflow_cal
 for p in [*Path('Finora').glob('*.swift'), *Path('FinamiWidgets').glob('*.swift')]:
  for line in p.read_text().splitlines():
   assert '.formatted(date:' not in line, f'unlocalized date in {p}'
-  if '.formatted(.dateTime' in line: assert re.search(r'\.locale\(Locale\(identifier:\s*"uk_UA"\)\)', line), f'unlocalized date in {p}'
+  if '.formatted(.dateTime' in line or '.formatted(.finamiDate' in line or '.formatted(Date.FormatStyle(' in line: assert re.search(r'\.locale\(Locale\(identifier:\s*"uk_UA"\)\)', line), f'unlocalized date in {p}'
 print('PASS: gallery, compact navigation, chart override, manual CI and localized display routes')
 settings=r('Finora/FinamiAccountCards.swift').split('struct FinamiHomeAccountsSettings:')[1].split('struct FinamiHomeAccountSettings:')[0]
 assert settings.count('navigate: true)') == 2 and 'qa.home.accounts.settings.scroll' in settings

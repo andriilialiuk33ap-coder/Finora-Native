@@ -22,6 +22,9 @@ struct FinamiPrivacyPolicy {
 }
 
 struct FinamiHistoryQuery: Hashable {
+    /// «Перекази» of the new look: own transfers and the transfers that a statement recorded on one side.
+    static let movements = "movements"
+    private static let movementKinds: Set<Kind> = [.transfer, .movementIn, .movementOut, .creditRepayment, .creditRepaymentIncoming]
     let kind: String
     let account: String
     let category: String
@@ -55,12 +58,14 @@ struct FinamiHistoryQuery: Hashable {
             }
             if kind == "cashWithdrawal" {
                 if o.cashWithdrawal != true || ![Kind.transfer, .movementOut].contains(o.kind) { return false }
+            } else if kind == Self.movements {
+                if !Self.movementKinds.contains(o.kind) { return false }
             } else if kind != "all" && o.kind.rawValue != kind { return false }
             if account != "all" && o.account != account && !(o.kind == .transfer && o.destination == account) { return false }
-            if category != "all" && o.category != category { return false }
+            if category != "all" && o.category != category && !o.splitParts.contains(where: { $0.category == category }) { return false }
             if term.isEmpty { return true }
             let destination = o.kind == .transfer ? (names[o.destination] ?? "") : ""
-            let content = [o.note,o.category,names[o.account] ?? "Рахунок",destination,(o.tags ?? []).joined(separator:" ")].joined(separator:" ")
+            let content = [o.note,o.categoryText(nil),names[o.account] ?? "Рахунок",destination,(o.tags ?? []).joined(separator:" ")].joined(separator:" ")
             if content.localizedCaseInsensitiveContains(term) { return true }
             guard !masked, isAmountTerm || containsDigit else { return false }
             let amount = finamiMinorText(o.amount)

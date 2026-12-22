@@ -57,9 +57,12 @@ let current=DateInterval(start:day(2026,11,1),end:day(2026,12,1)), prior=DateInt
 let compareOps=[Operation(kind:.income,amount:100,date:day(2026,10,3)),Operation(kind:.income,amount:300,date:day(2026,10,20)),Operation(kind:.income,amount:200,date:day(2026,11,3)),Operation(kind:.income,amount:900,date:day(2026,11,20))]
 let compare=finamiComparableTotals(operations:compareOps,current:current,previous:prior,account:nil,now:day(2026,11,10),elapsed:true,calendar:cal)
 check(compare.current.income==200 && compare.previous.income==100,"equal elapsed calendar days")
-let full=finamiComparableTotals(operations:compareOps,current:current,previous:prior,account:nil,now:day(2026,11,10),elapsed:false,calendar:cal)
+let full=finamiComparableTotals(operations:compareOps,current:current,previous:prior,account:nil,now:day(2026,12,5),elapsed:false,calendar:cal)
 check(full.current.income==1100 && full.previous.income==400,"full-period comparison unchanged")
-let identical=finamiComparableTotals(operations:compareOps,current:current,previous:current,account:nil,now:day(2026,11,10),elapsed:false,calendar:cal)
+// Audit 22.12, AI3-39: dates after today are planned, they are not in the total of the current month yet.
+let unfinished=finamiComparableTotals(operations:compareOps,current:current,previous:prior,account:nil,now:day(2026,11,10),elapsed:false,calendar:cal)
+check(unfinished.current.income==200 && unfinished.previous.income==400,"a later date of this month does not count yet")
+let identical=finamiComparableTotals(operations:compareOps,current:current,previous:current,account:nil,now:day(2026,12,5),elapsed:false,calendar:cal)
 check(identical.current.income==1100 && identical.previous.income==1100,"B136 identical chosen periods have identical totals")
 let identicalElapsed=finamiComparableTotals(operations:compareOps,current:current,previous:current,account:nil,now:day(2026,11,10),elapsed:true,calendar:cal)
 check(identicalElapsed.current.income==200 && identicalElapsed.previous.income==200,"B136 identical elapsed periods have identical totals")

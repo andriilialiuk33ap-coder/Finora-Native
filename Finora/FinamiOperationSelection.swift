@@ -32,6 +32,8 @@ struct FinamiOperationSelection<Value: Hashable>: View {
     var emptyLabel = "Вибрати"
     var navigate = false
     var compactGrid = false
+    /// Another face of the same button; the list behind it stays.
+    var face: AnyView? = nil
     @State private var showing = false
 
     private var selectedTitle: String {
@@ -44,7 +46,7 @@ struct FinamiOperationSelection<Value: Hashable>: View {
                 .accessibilityValue(selectedTitle)
                 .accessibilityIdentifier(identifier)
         } else {
-            Button { showing = true } label: { triggerLabel(showChevron: true) }
+            Button { showing = true } label: { if let face { face } else { triggerLabel(showChevron: true) } }
                 .buttonStyle(.plain)
                 .accessibilityLabel(title)
                 .accessibilityValue(selectedTitle)
@@ -268,6 +270,12 @@ struct FinamiOperationAccountPicker: View {
     var allowEmpty = false
     var showsBalances = true
     var emptyTitle = "Не вибрано"
+    /// The coloured card of the new look instead of a plain row.
+    var card = false
+    private var cardFace: some View {
+        let account = accounts.first { $0.id == selection }
+        return FinamiLookAccountChoice(title: title, account: account, name: account?.name ?? (selection.isEmpty ? "Вибрати рахунок" : "Рахунок недоступний"), balance: account.flatMap { option($0).amount })
+    }
     private func option(_ account: Account) -> FinamiSelectionOption<String> {
         let p = s.db.preferences ?? .init()
         let hide = masked || s.privateAmounts || account.hideAmounts == true || account.hiddenInAccounts == true || (account.isCredit ? p.accountsHideCredit == true : p.accountsHideOwn == true)
@@ -283,7 +291,8 @@ struct FinamiOperationAccountPicker: View {
         let hidden = ordered.filter { $0.hiddenInAccounts == true }
         let options = (allowEmpty ? [FinamiSelectionOption(id: "", title: emptyTitle, icon: "minus.circle")] : []) + active.map(option)
         let groups = [FinamiSelectionGroup(id: "active", title: "Рахунки", options: options)] + (hidden.isEmpty ? [] : [FinamiSelectionGroup(id: "hidden", title: "Приховані зі списку", options: hidden.map(option))])
-        FinamiOperationSelection(title: title, identifier: identifier, groups: groups, selection: $selection, searchable: true, emptyLabel: selection.isEmpty ? "Вибрати" : "Рахунок недоступний")
+        FinamiOperationSelection(title: title, identifier: identifier, groups: groups, selection: $selection, searchable: true, emptyLabel: selection.isEmpty ? "Вибрати" : "Рахунок недоступний",
+            face: card ? AnyView(cardFace) : nil)
     }
 }
 

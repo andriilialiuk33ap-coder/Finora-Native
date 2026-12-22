@@ -12,6 +12,29 @@ func finamiAdaptivePaletteColor(light: UInt32, dark: UInt32) -> Color {
     })
 }
 
+extension Color {
+    static let finamiWarning = finamiTextColor(finamiWarningHex, dark: .systemOrange)
+    static let finamiPositive = finamiTextColor(finamiPositiveHex, dark: .systemGreen)
+}
+private func finamiTextColor(_ light: UInt32, dark: UIColor) -> Color {
+    Color(uiColor: UIColor { traits in
+        guard traits.userInterfaceStyle != .dark else { return dark.resolvedColor(with: traits) }
+        return UIColor(red: CGFloat((light >> 16) & 255) / 255, green: CGFloat((light >> 8) & 255) / 255, blue: CGFloat(light & 255) / 255, alpha: 1)
+    })
+}
+/// The chosen accent for links and text buttons: a darker shade in the light theme, where gold or silver is hard to read.
+/// Cards and icons take the accent itself.
+func finamiAccentText(_ p: AppearancePreferences) -> Color {
+    guard finamiDesignAccent(p.designAccent) != nil else { return finamiResolvedAccent(p) }
+    let accent = UIColor(finamiResolvedAccent(p))
+    return Color(uiColor: UIColor { traits in
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0
+        guard traits.userInterfaceStyle != .dark, accent.getRed(&red, green: &green, blue: &blue, alpha: nil) else { return accent }
+        let shade = FinamiContrast.readable(Double(red), Double(green), Double(blue))
+        return UIColor(red: shade.red, green: shade.green, blue: shade.blue, alpha: 1)
+    })
+}
+
 func finamiOriginalBackground(_ design: FinamiDesign, scheme: ColorScheme) -> Color {
     switch design {
     case .neoClassic: return finamiPaletteColor(scheme == .dark ? 0x211B17 : 0xFAF6F1)

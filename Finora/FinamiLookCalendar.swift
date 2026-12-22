@@ -15,6 +15,15 @@ struct FinamiLookCalendar: View {
     @EnvironmentObject private var s: Store
     @Environment(\.finamiLook) private var look
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// The eye of the block on Home.
+    @Environment(\.finamiMask) private var blockMask
+    /// On Home: the month and the chosen day, without filters. A compact block has only the sums of the month.
+    var home = false
+    var compact = false
+    /// Inside «Усі платежі»: missed payments, the month and its payments under it, on the page of the list.
+    var embedded = false
+    /// Only these kinds; nil shows all of them.
+    var kinds: Set<String>? = nil
     @State private var today = Calendar.current.startOfDay(for: Date())
     @State private var month = Date()
     @State private var selected = Calendar.current.startOfDay(for: Date())
@@ -32,9 +41,9 @@ struct FinamiLookCalendar: View {
                                                     (ObligationKind.recurring.title, "Регулярні"), (ObligationKind.owe.title, "Борги")]
     private static let states: [(String, String)] = [("all", "Усі стани"), ("open", "До сплати"), ("paid", "Сплачено")]
 
-    private func masked(_ event: FinamiCalendarEvent) -> Bool { s.privateAmounts || s.paymentMasked(event.paymentID) || s.accountMasked(event.accountID) }
+    private func masked(_ event: FinamiCalendarEvent) -> Bool { blockMask || s.privateAmounts || s.paymentMasked(event.paymentID) || s.accountMasked(event.accountID) }
     private func keep(_ event: FinamiCalendarEvent) -> Bool {
-        (kind == "all" || event.kind == kind) && (status == "all" || (status == "paid") == event.paid)
+        (kinds?.contains(event.kind) ?? true) && (kind == "all" || event.kind == kind) && (status == "all" || (status == "paid") == event.paid)
             && (account == "all" || (account == "unknown" ? event.accountID == nil : event.accountID == account))
     }
     private func move(_ step: Int) {
@@ -80,18 +89,18 @@ struct FinamiLookCalendar: View {
         }
     }
     private func overdueRow(_ item: FinamiDuePayment, opens: Bool) -> some View {
-        let hidden = s.privateAmounts || s.paymentMasked(item.payment.id)
+        let hidden = blockMask || s.privateAmounts || s.paymentMasked(item.payment.id)
         return HStack(spacing: 10) {
             FinamiLookIcon(symbol: "exclamationmark", mark: .red, side: 28)
-            Text("Прострочено: \(item.payment.name) · \(finamiLookDay(item.occurrence.date))").font(.subheadline).foregroundStyle(look.ink).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-            Text(hidden ? "••••" : finamiShortMoney(item.occurrence.amount, item.payment.currency)).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(look.danger)
-            if opens { Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(look.muted).accessibilityHidden(true) }
+            Text("Прострочено: \(item.payment.name) · \(finamiLookDay(item.occurrence.date))").font(.subheadline).foregroundStyle(look.mark(.red).ink).frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+            Text(hidden ? "••••" : finamiShortMoney(item.occurrence.amount, item.payment.currency)).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(look.mark(.red).ink)
+            if opens { Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(look.mark(.red).ink).accessibilityHidden(true) }
         }.padding(.horizontal, 14).frame(minHeight: 52)
-            .background(look.mark(.red).fill.opacity(0.55), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(look.mark(.red).fill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(look.danger.opacity(0.5)) }
     }
     @ViewBuilder private var overdue: some View {
-        let late = s.lookOverdue(today).filter { (kind == "all" || $0.payment.kind == kind) && status != "paid" && (account == "all" || account == "unknown") }
+        let late = s.lookOverdue(today).filter { (kinds?.contains($0.payment.kind) ?? true) && (kind == "all" || $0.payment.kind == kind) && status != "paid" && (account == "all" || account == "unknown") }
         ForEach(Array(late.prefix(3)), id: \.occurrence.id) { item in
             // A later missed date of the same payment waits for the earliest one, so it opens nothing.
             if item.isFirstUnpaid { Button { payment = item.payment } label: { overdueRow(item, opens: true) }.buttonStyle(.plain).accessibilityIdentifier("qa.look.calendar.overdue") }
@@ -117,8 +126,11 @@ struct FinamiLookCalendar: View {
     private func cell(_ date: Date, events: [FinamiCalendarEvent]) -> some View {
         let chosen = cal.isDate(date, inSameDayAs: selected), isToday = cal.isDate(date, inSameDayAs: today), state = state(events)
         let fill: Color = chosen ? look.accent : state == .overdue ? look.mark(.red).fill : state == .paid ? look.mark(.green).fill : state == .planned ? look.row : .clear
-        let ink: Color = chosen ? look.onAccent : look.ink
-        let note: Color = chosen ? look.onAccent : state == .overdue ? look.danger : state == .paid ? look.positive : look.muted
+        // Numbers on a red or a green day take the ink of that fill: red on red could not be read.
+        let ink: Color = chosen ? look.onAccent : state == .overdue ? look.mark(.red).ink : state == .paid ? look.mark(.green).ink : look.ink
+        let note: Color = chosen ? look.onAccent : state == .overdue || state == .paid ? ink : look.muted
+        let mark: String = state == .overdue ? "прострочено" : state == .paid ? "сплачено" : "до сплати"
+        let spoken: String = events.isEmpty ? "" : ", платежів: \(events.count), " + mark
         return Button { selected = date } label: {
             VStack(spacing: 1) {
                 Text("\(cal.component(.day, from: date))").font(.subheadline.weight(chosen || isToday ? .bold : .regular)).foregroundStyle(ink)
@@ -127,7 +139,7 @@ struct FinamiLookCalendar: View {
                 .overlay { if isToday && !chosen { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(look.today, lineWidth: 2) } }
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
-            .accessibilityLabel(date.formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "uk_UA"))) + (events.isEmpty ? "" : ", платежів: \(events.count)") + (isToday ? ", сьогодні" : ""))
+            .accessibilityLabel(date.formatted(.finamiDate.day().month(.wide).locale(Locale(identifier: "uk_UA"))) + spoken + (isToday ? ", сьогодні" : ""))
             .accessibilityAddTraits(chosen ? .isSelected : [])
     }
     private func grid(_ interval: DateInterval, events: [FinamiCalendarEvent]) -> some View {
@@ -174,16 +186,20 @@ struct FinamiLookCalendar: View {
     private func monthCard(_ interval: DateInterval, events: [FinamiCalendarEvent], complete: Bool) -> some View {
         FinamiLookCard {
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
+                if home {
+                    NavigationLink { FinamiLookCalendar() } label: {
+                        FinamiLookHeading(title: "Календар платежів", value: compact ? finamiMonthName(interval.start).capitalized + " ›" : "Відкрити ›").frame(minHeight: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityIdentifier("qa.look.calendar.open")
+                }
+                if !compact { HStack {
                     Button { move(-1) } label: { FinamiLookRound(symbol: "chevron.left", side: 40) }.accessibilityLabel("Попередній місяць")
                     Spacer()
                     Text(finamiMonthName(interval.start).capitalized + " " + String(cal.component(.year, from: interval.start))).font(.headline).foregroundStyle(look.ink)
                     Spacer()
                     Button { move(1) } label: { FinamiLookRound(symbol: "chevron.right", side: 40) }.accessibilityLabel("Наступний місяць")
-                }.buttonStyle(.plain)
+                }.buttonStyle(.plain) }
                 totals(events, complete: complete)
-                grid(interval, events: events)
-                legend
+                if !compact { grid(interval, events: events); legend }
             }
         }
     }
@@ -206,7 +222,7 @@ struct FinamiLookCalendar: View {
     }
     private func day(_ events: [FinamiCalendarEvent]) -> some View {
         let rows = events.filter { cal.isDate($0.date, inSameDayAs: selected) }, hidden = rows.contains(where: masked)
-        let title = selected.formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "uk_UA")))
+        let title = selected.formatted(.finamiDate.day().month(.wide).locale(Locale(identifier: "uk_UA")))
         let count = rows.isEmpty ? "немає платежів" : "\(rows.count) " + finamiUkrainianCount(rows.count, "платіж", "платежі", "платежів")
         return FinamiLookCard(padding: 6) {
             VStack(alignment: .leading, spacing: 0) {
@@ -221,6 +237,24 @@ struct FinamiLookCalendar: View {
                 if dayOpen { ForEach(rows) { eventRow($0).padding(.horizontal, 8) } }
             }
         }
+    }
+    /// Under the month of «Усі платежі»: the payments of the chosen day, or of the whole month when that day has none, so the
+    /// calendar is never an empty page beside a list with payments.
+    private func monthRows(_ events: [FinamiCalendarEvent]) -> some View {
+        let chosen = events.filter { cal.isDate($0.date, inSameDayAs: selected) }, rows = chosen.isEmpty ? events : chosen
+        let title = chosen.isEmpty ? "Платежі місяця" : selected.formatted(.finamiDate.day().month(.wide).locale(Locale(identifier: "uk_UA")))
+        return FinamiLookCard {
+            VStack(alignment: .leading, spacing: 6) {
+                FinamiLookHeading(title: title, value: rows.isEmpty ? "немає" : "\(rows.count)")
+                ForEach(rows) { event in
+                    if event.id != rows.first?.id { Divider().overlay(look.line) }
+                    HStack(spacing: 10) {
+                        if chosen.isEmpty { Text(finamiLookDay(event.date)).font(.footnote).foregroundStyle(look.muted).frame(minWidth: 52, alignment: .leading) }
+                        eventRow(event)
+                    }.frame(minHeight: 48)
+                }
+            }
+        }.accessibilityIdentifier("qa.look.calendar.month")
     }
     private var reminders: some View {
         let dates = s.reminderNextDates(now: today)
@@ -246,6 +280,19 @@ struct FinamiLookCalendar: View {
     var body: some View {
         let interval = cal.dateInterval(of: .month, for: month) ?? DateInterval(start: today, duration: 86_400 * 30)
         let found = s.calendarEvents(interval: interval), events = found.events.filter(keep)
+        Group {
+        if embedded {
+            VStack(alignment: .leading, spacing: 12) {
+                overdue
+                monthCard(interval, events: events, complete: found.complete)
+                monthRows(events)
+            }
+        } else if home {
+            VStack(alignment: .leading, spacing: 8) {
+                monthCard(interval, events: events, complete: found.complete)
+                if !compact { day(events) }
+            }
+        } else {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 filters
@@ -264,6 +311,8 @@ struct FinamiLookCalendar: View {
                 Button { adding = .paymentChoice } label: { Image(systemName: "plus") }.accessibilityLabel("Додати платіж").accessibilityIdentifier("qa.look.calendar.add")
             }
         }
+        }
+        }
         .finamiDay($today)
         .onChange(of: selected) { _ in dayOpen = false }
         .onChange(of: kind) { _ in dayOpen = false }
@@ -272,8 +321,8 @@ struct FinamiLookCalendar: View {
         .alert("Що означають суми", isPresented: $info) { Button("Зрозуміло", role: .cancel) {} } message: {
             Text("У клітинці — сума платежів цього дня в гривнях, без копійок. «✓» — уже сплачено. Червоне — прострочено. Майбутні повторення — прогноз, а не операції. Коли частину сум сховано, замість суми видно «•».")
         }
-        .sheet(item: $payment) { FinamiPaymentDetails(payment: $0).environment(\.finamiMask, s.paymentMasked($0.id)).environmentObject(s) }
-        .sheet(item: $operation) { OpEditor(.saved($0)).environmentObject(s) }
+        .sheet(item: $payment) { FinamiPaymentDetails(payment: $0).environment(\.finamiMask, blockMask || s.paymentMasked($0.id)).environmentObject(s) }
+        .sheet(item: $operation) { OpEditor(.saved($0)).environment(\.finamiMask, blockMask).environmentObject(s) }
         .finamiLookAdd($adding)
     }
 }

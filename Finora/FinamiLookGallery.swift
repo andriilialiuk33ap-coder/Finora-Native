@@ -2,8 +2,7 @@ import SwiftUI
 
 // «Дизайн» of the new look: a big preview of the person's own home in the chosen style, the four styles, «Застосувати», and
 // the settings that belong to the look (theme, background, accent, small icons, brand icons). The eight older styles stay
-// reachable under «Попередні вигляди». Claude's four come first, then ChatGPT's four (2026-12-21). Claude's Premium and Hybrid
-// are shown but cannot be applied until they are ready.
+// reachable under «Попередні вигляди». Claude's four come first, then ChatGPT's four (2026-12-21).
 
 struct FinamiLookGallery: View {
     @EnvironmentObject private var s: Store
@@ -15,7 +14,6 @@ struct FinamiLookGallery: View {
     private var prefs: AppearancePreferences { s.db.preferences ?? .init() }
     private var current: FinamiDesign { FinamiDesign(rawValue: prefs.design ?? "") ?? .ivoryLedger }
     private var target: FinamiDesign { chosen ?? (current.isLook ? current : .finamiAccent) }
-    private var ready: Bool { FinamiDesign.readyLooks.contains(target) }
 
     private func step(_ value: Int) {
         let all = FinamiDesign.looks
@@ -55,24 +53,14 @@ struct FinamiLookGallery: View {
     /// The real home in the chosen style, with the same data and the same hidden amounts; it cannot be tapped.
     @ViewBuilder private var preview: some View {
         let width: CGFloat = 230, height: CGFloat = 420, scale = width / 390
-        Group {
-            if ready {
-                let previewScheme: ColorScheme = target.appliedScheme(mode: prefs.mode) ?? scheme
-                ZStack(alignment: .top) {
-                    FinamiLookBackdrop()
-                    FinamiLookHome(design: target).frame(width: 390, height: height / scale, alignment: .top)
-                }
-                .frame(width: 390, height: height / scale).scaleEffect(scale, anchor: .topLeading).frame(width: width, height: height, alignment: .topLeading)
-                .environment(\.finamiTheme, FinamiTheme(design: target, preferences: previewPreferences)).environment(\.colorScheme, previewScheme)
-                .allowsHitTesting(false).accessibilityHidden(true)
-            } else {
-                VStack(spacing: 10) {
-                    Image(systemName: "paintbrush.pointed").font(.system(size: 34, weight: .semibold)).foregroundStyle(look.muted)
-                    Text("«\(target.title)» ще готується").font(.headline).foregroundStyle(look.ink)
-                    Text("Цей стиль з’явиться, коли його закінчать. Поки можна вибрати будь-який інший стиль без позначки «скоро».").font(.footnote).foregroundStyle(look.muted).multilineTextAlignment(.center)
-                }.padding(20).frame(width: width, height: height).background(look.row)
-            }
+        let previewScheme: ColorScheme = target.appliedScheme(mode: prefs.mode) ?? scheme
+        ZStack(alignment: .top) {
+            FinamiLookBackdrop()
+            FinamiLookHome().frame(width: 390, height: height / scale, alignment: .top)
         }
+        .frame(width: 390, height: height / scale).scaleEffect(scale, anchor: .topLeading).frame(width: width, height: height, alignment: .topLeading)
+        .environment(\.finamiTheme, FinamiTheme(design: target, preferences: previewPreferences)).environment(\.colorScheme, previewScheme)
+        .allowsHitTesting(false).accessibilityHidden(true)
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(look.line, lineWidth: 1) }
         .contentShape(Rectangle())
@@ -90,9 +78,9 @@ struct FinamiLookGallery: View {
     }
     private func swatch(_ design: FinamiDesign) -> some View {
         let night = design == .finamiNight
-        // ChatGPT's skins show their own page and card in the theme the app will use; Claude's keep their drawn swatches.
-        let gpt = FinamiDesign.gptLooks.contains(design) ? FinamiStudioTokens.resolve(design.rawValue, dark: (design.appliedScheme(mode: prefs.mode) ?? scheme) == .dark) : nil
-        let page: UInt32 = gpt?.background ?? (night ? 0x0E0F12 : 0x0D1A40), card: UInt32 = gpt?.surface ?? (night ? 0x1C1D22 : 0x18234C)
+        // A painted skin shows its own page and card in the theme the app will use; «Акцент» and «Нічний» keep their drawn swatches.
+        let own = FinamiLookSkin(design).painted ? FinamiStudioTokens.resolve(design.rawValue, dark: (design.appliedScheme(mode: prefs.mode) ?? scheme) == .dark) : nil
+        let page: UInt32 = own?.background ?? (night ? 0x0E0F12 : 0x0D1A40), card: UInt32 = own?.surface ?? (night ? 0x1C1D22 : 0x18234C)
         return ZStack(alignment: .bottomTrailing) {
             RoundedRectangle(cornerRadius: 12, style: .continuous).fill(finamiPaletteColor(page))
             RoundedRectangle(cornerRadius: 6, style: .continuous).fill(finamiPaletteColor(card)).padding(8)
@@ -120,16 +108,16 @@ struct FinamiLookGallery: View {
             Text(title).font(.caption.weight(.semibold)).foregroundStyle(look.muted).padding(.leading, 4).accessibilityAddTraits(.isHeader)
             HStack(spacing: 6) {
                 ForEach(designs, id: \.self) { design in
-                    let selected = design == target, ready = FinamiDesign.readyLooks.contains(design)
+                    let selected = design == target
                     Button { chosen = design } label: {
                         VStack(spacing: 5) {
-                            swatch(design).opacity(ready ? 1 : 0.5)
+                            swatch(design)
                                 .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(selected ? look.accent : .clear, lineWidth: 2.5).padding(-3) }
                             Text(name(design)).font(.footnote.weight(selected ? .semibold : .regular)).foregroundStyle(look.ink).lineLimit(1).minimumScaleFactor(0.8)
-                            Text(ready ? (design == current ? "зараз" : " ") : "скоро").font(.caption2).foregroundStyle(look.muted)
+                            Text(design == current ? "зараз" : " ").font(.caption2).foregroundStyle(look.muted)
                         }.frame(maxWidth: .infinity, minHeight: 88).contentShape(Rectangle())
                     }.buttonStyle(.plain)
-                        .accessibilityLabel(design.title + (ready ? "" : ", ще готується") + (design == current ? ", обрано зараз" : ""))
+                        .accessibilityLabel(design.title + (design == current ? ", обрано зараз" : ""))
                         .accessibilityAddTraits(selected ? .isSelected : []).accessibilityIdentifier("qa.look.design.\(design.rawValue)")
                 }
             }
@@ -218,8 +206,8 @@ struct FinamiLookGallery: View {
                 }.frame(maxWidth: .infinity)
                 styles
                 Text("Натисни стиль або гортай велике прев’ю").font(.footnote).foregroundStyle(look.muted).frame(maxWidth: .infinity)
-                Button(target == current ? "Цей стиль уже вибрано" : ready ? "Застосувати «\(target.title)»" : "Ще готується") { apply() }
-                    .buttonStyle(FinamiLookButtonStyle(role: .main(.blue), height: 52)).disabled(!ready || target == current)
+                Button(target == current ? "Цей стиль уже вибрано" : "Застосувати «\(target.title)»") { apply() }
+                    .buttonStyle(FinamiLookButtonStyle(role: .main(.blue), height: 52)).disabled(target == current)
                     .accessibilityIdentifier("qa.look.design.apply")
                 settings
             }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 24)

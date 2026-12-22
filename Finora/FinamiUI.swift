@@ -160,11 +160,11 @@ enum FinamiDesign: String, CaseIterable, Identifiable {
         }
     }
     var corner: CGFloat {
-        switch self { case .ivoryLedger: return 20; case .nordicSlate: return 14; case .metroGlass: return 26; case .inkBalance: return 16; case .studioOrbit: return 18; case .studioPulse: return 28; case .studioAtlas: return 22; case .studioPrism: return 14; case .finamiAccent, .finamiPremium, .finamiHybrid: return 20; case .finamiNight: return 22; case .gptAccent: return 19; case .gptPremium: return 25; case .gptHybrid: return 18; case .gptNight: return 24; case .pure,.cleanLight,.whiteStudio: return 16; case .canvas,.rose: return 24; case .pulse,.nord,.graphite,.compactPro: return 14; case .obsidian,.darkClassic,.blackTitanium: return 18; case .graphiteGlass,.liquidGlass: return 22; case .premiumNeon,.midnightBlue: return 20; case .warmSand,.amethyst: return 24; case .carbonRed,.nordicWhite: return 14; default: return 20 }
+        switch self { case .ivoryLedger: return 20; case .nordicSlate: return 14; case .metroGlass: return 26; case .inkBalance: return 16; case .studioOrbit: return 18; case .studioPulse: return 28; case .studioAtlas: return 22; case .studioPrism: return 14; case .finamiAccent, .finamiHybrid: return 20; case .finamiPremium, .finamiNight: return 22; case .gptAccent: return 19; case .gptPremium: return 25; case .gptHybrid: return 18; case .gptNight: return 24; case .pure,.cleanLight,.whiteStudio: return 16; case .canvas,.rose: return 24; case .pulse,.nord,.graphite,.compactPro: return 14; case .obsidian,.darkClassic,.blackTitanium: return 18; case .graphiteGlass,.liquidGlass: return 22; case .premiumNeon,.midnightBlue: return 20; case .warmSand,.amethyst: return 24; case .carbonRed,.nordicWhite: return 14; default: return 20 }
     }
     var font: Font.Design { self == .studioPulse || self == .metroGlass || self == .canvas || self == .rose || self == .warmSand ? .rounded : .default }
     // Interface A follows the system like Apple's own apps; interface B is dark by default. Both keep both palettes.
-    var scheme: ColorScheme? { switch self { case .studioOrbit, .studioPulse, .studioAtlas, .studioPrism, .finamiNight, .gptNight: return .dark; case .finamiAccent, .finamiPremium, .finamiHybrid, .gptAccent, .gptPremium, .gptHybrid, .ivoryLedger, .nordicSlate, .metroGlass, .inkBalance: return nil; case .testMain, .gridPrecision, .ledgerCompact, .studioCrisp, .bentoAnalytics, .bankClassic: return nil; case .titaniumMono, .crimsonPulse, .auroraSurface: return .dark; case .mosaic,.heatMap,.levels,.nowAndLater,.graphitePro,.sapphireBlue,.obsidianBlack,.bentoFocus,.signature,.aurora,.obsidian,.graphite,.ocean,.darkClassic,.graphiteGlass,.premiumNeon,.blackTitanium,.digitalBank,.compactPro,.liquidGlass,.emeraldAnalytics,.midnightBlue,.amethyst,.carbonRed:return .dark; default:return .light } }
+    var scheme: ColorScheme? { switch self { case .studioOrbit, .studioPulse, .studioAtlas, .studioPrism, .finamiPremium, .finamiHybrid, .finamiNight, .gptNight: return .dark; case .finamiAccent, .gptAccent, .gptPremium, .gptHybrid, .ivoryLedger, .nordicSlate, .metroGlass, .inkBalance: return nil; case .testMain, .gridPrecision, .ledgerCompact, .studioCrisp, .bentoAnalytics, .bankClassic: return nil; case .titaniumMono, .crimsonPulse, .auroraSurface: return .dark; case .mosaic,.heatMap,.levels,.nowAndLater,.graphitePro,.sapphireBlue,.obsidianBlack,.bentoFocus,.signature,.aurora,.obsidian,.graphite,.ocean,.darkClassic,.graphiteGlass,.premiumNeon,.blackTitanium,.digitalBank,.compactPro,.liquidGlass,.emeraldAnalytics,.midnightBlue,.amethyst,.carbonRed:return .dark; default:return .light } }
     /// The theme this style is shown in for a stored mode («system», «light», «dark», «preset»); nil follows the system.
     func appliedScheme(mode: String?) -> ColorScheme? {
         finamiAppliedDark(mode: mode, styleDark: scheme.map { $0 == .dark }).map { $0 ? .dark : .light }
@@ -180,7 +180,8 @@ enum FinamiDesign: String, CaseIterable, Identifiable {
         case .studioAtlas: return "Необанк · глибокий зелений, смарагд"
         case .studioPrism: return "Необанк · теплий чорний, бурштин"
         case .finamiAccent: return "кольоровий акцент на кожному блоці"
-        case .finamiPremium, .finamiHybrid: return "ще готується"
+        case .finamiPremium: return "чорний із золотом"
+        case .finamiHybrid: return "графіт із синім акцентом"
         case .finamiNight: return "майже чорний, м'ятний акцент"
         case .gptAccent: return "білі картки, синій акцент"
         case .gptPremium: return "глибокий синій, кольорові картки"
@@ -344,9 +345,42 @@ struct FinamiCreditSummary: View {
     func metric(_ name:String,_ amount:Int64,_ color:Color)->some View { FinamiMetric(title:name,value:masked || s.privacyPolicy.masksBalanceTotals ? "••••" : s.creditTotalsNeedRate ? Store.needsRateText : s.displayed(amount),tint:color).padding(dashboardSize == .small ? 5 : dashboardSize == .large ? 14 : 9).background(color.opacity(0.07),in:RoundedRectangle(cornerRadius:14)) }
 }
 struct FinamiField: View {
-    var title:String; @Binding var text:String; var keyboard:UIKeyboardType
-    init(_ title:String,text:Binding<String>,keyboard:UIKeyboardType = .default) { self.title=title;self._text=text;self.keyboard=keyboard }
-    var body:some View { VStack(alignment:.leading,spacing:5) { Text(title).font(.caption.weight(.medium)).foregroundStyle(.secondary); HStack { TextField(title,text:$text).keyboardType(keyboard).accessibilityLabel(title); if !text.isEmpty { Button { text="" } label:{Image(systemName:"xmark.circle.fill").foregroundStyle(.secondary).frame(minWidth:44,minHeight:44)}.buttonStyle(.borderless).accessibilityLabel("Очистити: " + title) } } } }
+    let title: String; @Binding var text: String; let keyboard: UIKeyboardType; let hidden: Bool
+    // While amounts are hidden, a saved sum is «••••». A touch starts a new number; the saved text returns if nothing is typed.
+    @State private var typing = false
+    @State private var replacing = false
+    @State private var typed = ""
+    @State private var saved = ""
+    @FocusState private var focused: Bool
+    init(_ title: String, text: Binding<String>, keyboard: UIKeyboardType = .default, hidden: Bool = false) {
+        self.title = title; self._text = text; self.keyboard = keyboard; self.hidden = hidden
+    }
+    private var entry: Binding<String> {
+        replacing ? Binding(get: { typed }, set: { typed = $0; text = FinamiHiddenText.result(typed: $0, saved: saved) }) : $text
+    }
+    private func finish() { typing = false; replacing = false; typed = ""; saved = "" }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+            if FinamiHiddenText.conceals(hidden: hidden, typing: typing, text: text) {
+                Button { saved = text; typed = ""; replacing = true; typing = true; DispatchQueue.main.async { focused = true } } label: {
+                    HStack { Text("••••"); Spacer(); Text("Ввести нову").font(.caption).foregroundStyle(Color.accentColor) }
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(.borderless).foregroundStyle(.primary).accessibilityLabel(title + ": приховано").accessibilityHint("Ввести нове значення")
+            } else {
+                HStack {
+                    TextField(replacing ? "Нове значення" : title, text: entry).keyboardType(keyboard).focused($focused).accessibilityLabel(title)
+                    if !entry.wrappedValue.isEmpty {
+                        Button { entry.wrappedValue = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary).frame(minWidth: 44, minHeight: 44) }
+                            .buttonStyle(.borderless).accessibilityLabel("Очистити: " + title)
+                    }
+                }
+                if replacing && typed.isEmpty { Text("Порожнє поле залишить усе як було.").font(.caption).foregroundStyle(.secondary) }
+            }
+        }
+        .onChange(of: focused) { now in if now { typing = true } else { finish() } }
+        .onChange(of: hidden) { _ in finish() }
+    }
 }
 struct FinamiPrivacyNotice: View {
     @EnvironmentObject var s:Store
@@ -366,7 +400,7 @@ struct FinamiHelp:View {
             NavigationLink("Звірити рахунки") { FinamiReconciliation() }
             NavigationLink("Стан даних та застосунку") { FinamiHealthView() }
         }
-        Section("Безпека") {Text("Перед оновленням експортуй JSON у Ще → Захист та резервні копії. Не видаляй старий застосунок, якщо хочеш зберегти його дані.");Text("Режим приватності приховує суми на огляді та основних екранах; це не шифрування.")}
+        Section("Безпека") {NavigationLink("Захист та резервні копії") { Settings() };Text("Перед оновленням експортуй там JSON. Не видаляй старий застосунок, якщо хочеш зберегти його дані.");Text("Режим приватності приховує суми на огляді та основних екранах; це не шифрування.")}
     }.finamiPage().navigationTitle("Допомога") }
 }
 
@@ -401,7 +435,7 @@ struct FinamiVoice:View {
     @EnvironmentObject var s:Store;@StateObject private var speech=FinamiSpeech();@State private var draft:Operation?
     @State private var started = false
     @Environment(\.dismiss) private var dismiss
-    var body:some View { FinamiForm { Section {if s.db.preferences?.voiceHideHint != true { HStack(alignment:.top) { Text("Скажи, наприклад: витратив 450 гривень в АТБ.").font(.subheadline); Button { s.changeAppearance { p in p.voiceHideHint=true } } label:{Image(systemName:"xmark.circle.fill")}.buttonStyle(.borderless).accessibilityLabel("Приховати підказку") } } else { Button("Показати підказку") { s.changeAppearance { p in p.voiceHideHint=false } } };Button {if speech.recording{speech.stop()}else{Task{await speech.start()}}} label:{Label(speech.recording ? "Зупинити" : "Почати запис",systemImage:speech.recording ? "stop.circle.fill" : "mic.fill")};if !speech.message.isEmpty {Text(speech.message).foregroundStyle(.orange)};TextEditor(text:$speech.text).frame(minHeight:100);Text("Якщо локальне розпізнавання недоступне, Apple може обробляти мовлення онлайн.").font(.caption)};Button("Підготувати операцію") {speech.stop();let note=speech.text;let kind:Kind=note.lowercased().contains("дохід") || note.lowercased().contains("отримав") ? .income : .expense;let amount=finamiVoiceAmount(note) ?? 0;let account=s.db.accounts.first(where:{!$0.name.isEmpty && $0.code=="UAH" && note.localizedCaseInsensitiveContains($0.name)})?.id ?? s.db.accounts.first(where:{$0.code=="UAH"})?.id ?? cash;draft=Operation(kind:kind,amount:amount,category:s.smartCategory(note, kind: kind),note:note,account:account)}.disabled(speech.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty) }.finamiPage().navigationTitle("Голосовий запис").sheet(item:$draft){OpEditor(.new($0))}.finamiInSheet("Закрити"){speech.stop();dismiss()}.task { if !started { started=true;await speech.start() } }.onDisappear{speech.stop()} }
+    var body:some View { FinamiForm { Section {if s.db.preferences?.voiceHideHint != true { HStack(alignment:.top) { Text("Скажи, наприклад: витратив 450 гривень в АТБ.").font(.subheadline); Button { s.changeAppearance { p in p.voiceHideHint=true } } label:{Image(systemName:"xmark.circle.fill")}.buttonStyle(.borderless).accessibilityLabel("Приховати підказку") } } else { Button("Показати підказку") { s.changeAppearance { p in p.voiceHideHint=false } } };Button {if speech.recording{speech.stop()}else{Task{await speech.start()}}} label:{Label(speech.recording ? "Зупинити" : "Почати запис",systemImage:speech.recording ? "stop.circle.fill" : "mic.fill")};if !speech.message.isEmpty {Text(speech.message).foregroundStyle(Color.finamiWarning)};TextEditor(text:$speech.text).frame(minHeight:100);Text("Якщо локальне розпізнавання недоступне, Apple може обробляти мовлення онлайн.").font(.caption)};Button("Підготувати операцію") {speech.stop();let note=speech.text;let kind=finamiVoiceKind(note);let amount=finamiVoiceAmount(note) ?? 0;let account=s.db.accounts.first(where:{!$0.name.isEmpty && $0.code=="UAH" && note.localizedCaseInsensitiveContains($0.name)})?.id ?? s.db.accounts.first(where:{$0.code=="UAH"})?.id ?? cash;draft=Operation(kind:kind,amount:amount,category:s.smartCategory(note, kind: kind),note:note,account:account)}.disabled(speech.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty) }.finamiPage().navigationTitle("Голосовий запис").sheet(item:$draft){OpEditor(.new($0))}.finamiInSheet("Закрити"){speech.stop();dismiss()}.task { if !started { started=true;await speech.start() } }.onDisappear{speech.stop()} }
 }
 
 struct FinamiBlockSettings:View {

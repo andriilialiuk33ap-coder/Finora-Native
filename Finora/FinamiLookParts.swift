@@ -2,8 +2,8 @@ import SwiftUI
 
 // The new look (approved 2026-12-17): one structure, four skins. This file is the only place with its colours, cards and
 // buttons. A screen asks for a role («overdue», «card of subscriptions»), never for a colour, so a new skin changes nothing
-// in the screens. To add «Premium» or «Hybrid»: colours in FinamiStudioTokens, the name in FinamiDesignPolicy.readyLooks,
-// and the cases of FinamiLook below. ChatGPT's four skins (mock-up v9) are flat: cards, rows and buttons come from the palette.
+// in the screens. Only «Акцент» has tinted blocks. «Premium» and «Hybrid» (2026-12-22), «Нічний» and ChatGPT's four skins
+// (mock-up v9) are flat: cards, rows and buttons come from the palette.
 
 enum FinamiLookSkin: CaseIterable {
     case accent, premium, hybrid, night
@@ -27,18 +27,20 @@ enum FinamiLookSkin: CaseIterable {
         }
     }
     /// Cards, rows and buttons are painted from the palette instead of the tinted blocks of «Акцент».
-    var flat: Bool { self == .night || isGPT }
+    var flat: Bool { self != .accent }
+    /// Every surface, also the rows and the windows, is a colour of the palette or its quiet fill.
+    var painted: Bool { flat && self != .night }
     /// Mint on near-black: bars, today and income use the accent.
     var mint: Bool { self == .night || self == .gptNight }
     /// The corner of a card. ChatGPT's values are the radii of its mock-up.
     var corner: CGFloat {
         switch self {
-        case .night: return 22
+        case .night, .premium: return 22
         case .gptAccent: return 19
         case .gptPremium: return 25
         case .gptHybrid: return 18
         case .gptNight: return 24
-        case .accent, .premium, .hybrid: return 20
+        case .accent, .hybrid: return 20
         }
     }
 }
@@ -87,7 +89,7 @@ struct FinamiLook {
     private func shade(_ onDark: UInt32, _ onLight: UInt32) -> Color { finamiPaletteColor(dark ? onDark : onLight) }
 
     // Text that keeps its meaning: at least 4.5:1 on every card of both themes.
-    var positive: Color { skin.mint ? shade(0x2EE6C5, 0x00665A) : skin.isGPT ? shade(0x82E7BF, 0x0A7157) : shade(0x8FF0C4, 0x0B7A50) }
+    var positive: Color { skin.mint ? shade(0x2EE6C5, 0x00665A) : skin.isGPT ? shade(0x82E7BF, 0x07604A) : shade(0x8FF0C4, 0x0A6C46) }
     var warning: Color { shade(0xFFD2A6, 0x9C4F0A) }
     var danger: Color { shade(0xFFB0B4, 0xB3262E) }
     var today: Color { skin.flat ? accent : shade(0xFFD27A, 0x7D4F00) }
@@ -95,7 +97,8 @@ struct FinamiLook {
     var incomeBar: Color { skin.mint ? accent : shade(0x4FDC9F, 0x13834F) }
     var expenseBar: Color { shade(0xFFB36B, 0xB9600F) }
     var dangerBar: Color { shade(0xFF6B72, 0xC62A33) }
-    var dayBar: Color { shade(0x8FB4FF, 0x2456C4) }
+    var dayBar: Color { skin == .premium ? accent : shade(0x8FB4FF, 0x2456C4) }
+    var creditBar: Color { shade(0x60AAC0, 0x1F6F86) }
     var track: Color { skin.flat ? palette.track : dark ? .white.opacity(0.14) : finamiPaletteColor(0x102050).opacity(0.10) }
     var line: Color { skin.flat ? palette.line : dark ? .white.opacity(0.10) : finamiPaletteColor(0x102050).opacity(0.10) }
 
@@ -130,15 +133,16 @@ struct FinamiLook {
     /// Under the tab bar, where the page ends.
     var pageEnd: Color { isGradient ? shade(0x090F24, 0xF3F6FB) : solid }
     var sheet: Color {
-        if skin.isGPT, background == nil { return palette.surface }
+        if skin.painted, background == nil { return palette.surface }
         return skin == .night || background == .black || background == .graphite ? shade(0x17181D, 0xF5F7FB) : shade(0x18234C, 0xF5F7FB)
     }
     var dock: Color { skin.flat ? palette.surface : shade(0x121C3E, 0xFFFFFF) }
 
     func card(_ tone: Tone) -> (fill: Color, border: Color?) {
         if skin == .night { return (tone == .balance ? .clear : palette.surface, nil) }
-        if skin.isGPT {
+        if skin.painted {
             switch skin {
+            case .premium, .hybrid: return (palette.surface, palette.line)
             case .gptPremium where tone == .balance: return (palette.fill(1).color, nil)
             case .gptHybrid: return (palette.surface.opacity(dark ? 0.92 : 0.81), dark ? finamiPaletteColor(0xAAA7E5).opacity(0.22) : .white.opacity(0.85))
             default: return (palette.surface, nil)
@@ -158,12 +162,14 @@ struct FinamiLook {
         return (finamiPaletteColor(fill.0).opacity(fill.1), finamiPaletteColor(border.0).opacity(dark ? border.1 : 0.75))
     }
     /// A row inside a card.
-    var row: Color { skin.isGPT ? wash : skin == .night ? (dark ? finamiPaletteColor(0x1F2026) : finamiPaletteColor(0xF1F4F7)) : dark ? .white.opacity(0.07) : .white.opacity(0.92) }
+    var row: Color { skin.painted ? wash : skin == .night ? (dark ? finamiPaletteColor(0x1F2026) : finamiPaletteColor(0xF1F4F7)) : dark ? .white.opacity(0.07) : .white.opacity(0.92) }
     /// A round button, a chip or a secondary button.
-    var control: Color { skin.isGPT ? wash : skin == .night ? (dark ? finamiPaletteColor(0x26272E) : finamiPaletteColor(0xE6EBF0)) : dark ? .white.opacity(0.10) : finamiPaletteColor(0x102050).opacity(0.07) }
-    /// ChatGPT's quiet fill for rows and buttons (its «wash»).
+    var control: Color { skin.painted ? wash : skin == .night ? (dark ? finamiPaletteColor(0x26272E) : finamiPaletteColor(0xE6EBF0)) : dark ? .white.opacity(0.10) : finamiPaletteColor(0x102050).opacity(0.07) }
+    /// The quiet fill for rows and buttons (ChatGPT's «wash»).
     private var wash: Color {
         switch skin {
+        case .premium: return shade(0x28272C, 0xF4EEDF)
+        case .hybrid: return shade(0x2B323F, 0xE9EEF6)
         case .gptPremium: return shade(0x1B3355, 0xD5E5F6)
         case .gptHybrid: return shade(0x302F49, 0xE3E3F2)
         case .gptNight: return shade(0x24262D, 0xE4E9EF)
@@ -390,6 +396,36 @@ struct FinamiLookBar: View {
         }.frame(height: height).accessibilityHidden(true)
     }
 }
+/// Payments of a contract as a row of equal parts; a long plan gets a smooth bar. The number is always written beside it.
+struct FinamiLookSteps: View {
+    @Environment(\.finamiLook) private var look
+    let paid: Int
+    let total: Int
+    var body: some View {
+        if total > 1 && total <= 24 {
+            HStack(spacing: total > 12 ? 2 : 4) {
+                ForEach(0..<total, id: \.self) { Capsule().fill($0 < paid ? look.incomeBar : look.track).frame(maxWidth: .infinity) }
+            }.frame(height: 7).accessibilityHidden(true)
+        } else { FinamiLookBar(share: finamiShare(Int64(paid), of: Int64(total)), color: look.incomeBar, height: 7) }
+    }
+}
+/// A leaf of a calendar: the day over its month. A near date is filled with the accent, a missed one is red.
+struct FinamiLookDateLeaf: View {
+    @Environment(\.finamiLook) private var look
+    let date: Date
+    var soon = false
+    var late = false
+    var body: some View {
+        let fill: Color = late ? look.mark(.red).fill : soon ? look.accent : look.palette.fill(1).color
+        let ink: Color = late ? look.mark(.red).ink : soon ? look.onAccent : look.palette.fill(1).ink
+        VStack(spacing: 0) {
+            Text(date.formatted(.finamiDate.day().locale(Locale(identifier: "uk_UA")))).font(.headline.weight(.bold)).monospacedDigit()
+            Text(finamiLookMonthShort(date)).font(.caption2)
+        }.lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(ink).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .padding(.horizontal, 4).frame(width: 46, height: 48).background(fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .accessibilityElement(children: .ignore).accessibilityLabel(finamiLookDay(date))
+    }
+}
 /// «3/6» inside a ring of equal parts; a long plan gets a smooth ring.
 struct FinamiLookRing: View {
     @Environment(\.finamiLook) private var look
@@ -563,14 +599,15 @@ struct FinamiLookLine<Icon: View>: View {
     private let detail: String
     private let value: String
     private let valueColor: Color?
+    private let detailColor: Color?
     private let icon: Icon
-    init(_ title: String, detail: String = "", value: String = "", valueColor: Color? = nil, @ViewBuilder icon: () -> Icon) {
-        self.title = title; self.detail = detail; self.value = value; self.valueColor = valueColor; self.icon = icon()
+    init(_ title: String, detail: String = "", value: String = "", valueColor: Color? = nil, detailColor: Color? = nil, @ViewBuilder icon: () -> Icon) {
+        self.title = title; self.detail = detail; self.value = value; self.valueColor = valueColor; self.detailColor = detailColor; self.icon = icon()
     }
     private var texts: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.subheadline).foregroundStyle(look.ink)
-            if !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(look.muted) }
+            if !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(detailColor ?? look.muted) }
         }.fixedSize(horizontal: false, vertical: true)
     }
     private var sum: some View { Text(value).font(.subheadline).monospacedDigit().foregroundStyle(valueColor ?? look.ink) }
@@ -591,9 +628,13 @@ struct FinamiLookLine<Icon: View>: View {
 
 /// «20 груд.»
 func finamiLookDay(_ date: Date) -> String {
-    date.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA")))
+    date.formatted(.finamiDate.day().month(.abbreviated).locale(Locale(identifier: "uk_UA")))
+}
+/// «груд.», for a leaf of a calendar.
+func finamiLookMonthShort(_ date: Date) -> String {
+    finamiLookDay(date).filter { !$0.isNumber }.trimmingCharacters(in: .whitespaces)
 }
 /// «грудня», for «до кінця грудня».
 func finamiLookMonthGenitive(_ date: Date) -> String {
-    date.formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "uk_UA"))).filter { !$0.isNumber }.trimmingCharacters(in: .whitespaces)
+    date.formatted(.finamiDate.day().month(.wide).locale(Locale(identifier: "uk_UA"))).filter { !$0.isNumber }.trimmingCharacters(in: .whitespaces)
 }

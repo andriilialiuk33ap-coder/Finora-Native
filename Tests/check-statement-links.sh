@@ -11,6 +11,8 @@ import Foundation
 func check(_ condition:@autoclosure ()->Bool,_ label:String){precondition(condition(),label);print("PASS: "+label)}
 
 check(finamiCardMasks(in: "Переказ коштів на картку ***4821") == ["4821"], "a card number after asterisks")
+check(["5168****1234", "516812******1234", "••1234", "•• 1234", "5168 •••• 1234"].allSatisfy { finamiCardMasks(in: $0) == ["1234"] }, "a mask next to the first digits, and dots")
+check(finamiCardMasks(in: "2*1234") == [] && finamiCardMasks(in: "5168****12345") == [], "a product of numbers or a longer number is no card")
 check(finamiCardMasks(in: "TEST SHOP 123456") == [] && finamiCardMasks(in: "a*12345") == [], "no card in ordinary digits")
 
 let first = Account(id: "first", name: "Перша", accountType: "debit", bankName: "ПУМБ", lastFour: "1111")
@@ -106,5 +108,7 @@ check(finamiInstallmentFromPayment(name: "X", amount: 30000, date: otp.date, tot
 check(finamiInstallmentFromPayment(name: "X", amount: 900_000_000_000, date: otp.date, total: 600, paidCount: 1, row: otp) == nil, "no overflow")
 print("PASS: statement transfers and installment payments")
 SWIFT
-swiftc -swift-version 5 -warnings-as-errors "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiScanCore.swift Finora/FinamiRecurrence.swift Finora/FinamiContractIdentity.swift Finora/FinamiStatementMatch.swift Finora/FinamiBalanceCore.swift Finora/FinamiStatementLinks.swift "$tmp/main.swift" -o "$tmp/test"
+# The rule that moves a contract to its next payment; the rest of that file needs the whole database.
+{ echo 'import Foundation'; sed -n '/^func finamiAdvanceObligation(/,/^}/p;/^func finamiApplyInstallment(/,/^}/p' Finora/FinamiPaymentCore.swift | tr -d '\r'; } > "$tmp/Apply.swift"
+swiftc -swift-version 5 -warnings-as-errors "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiScanCore.swift Finora/FinamiRecurrence.swift Finora/FinamiContractIdentity.swift Finora/FinamiStatementMatch.swift Finora/FinamiBalanceCore.swift Finora/FinamiStatementLinks.swift Finora/FinamiSimilarRecord.swift "$tmp/Apply.swift" "$tmp/main.swift" -o "$tmp/test"
 "$tmp/test"

@@ -71,7 +71,7 @@ struct FinamiLookReports: View {
         case .year: return "\(calendar.component(.year, from: interval.start)) рік"
         case .week, .custom:
             let last = calendar.date(byAdding: .day, value: -1, to: interval.end) ?? interval.start
-            return interval.start.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA"))) + " – " + last.formatted(.dateTime.day().month(.abbreviated).year().locale(Locale(identifier: "uk_UA")))
+            return interval.start.formatted(.finamiDate.day().month(.abbreviated).locale(Locale(identifier: "uk_UA"))) + " – " + last.formatted(.finamiDate.day().month(.abbreviated).year().locale(Locale(identifier: "uk_UA")))
         }
     }
     private func money(_ value: Int64) -> String { masked ? "••••" : finamiShortMoney(value) }
@@ -353,19 +353,24 @@ struct FinamiLookReports: View {
     // MARK: Accounts
 
     /// A negative sum (more refunds than spending) has no share and no bar.
-    private func accountLine(_ id: String, _ expense: Int64, whole: Int64, top: Int64) -> some View {
+    private func accountLine(_ id: String, _ expense: Int64, whole: Int64, top: Int64, _ extra: FinamiReportInsights) -> some View {
         let hidden = masked || s.accountMasked(id)
+        // Decision 10: the arrow compares the same days as the rest of the report.
+        let change = hidden || expense <= 0 ? nil : finamiChangeMark(from: extra.previousAccounts[id] ?? 0, to: extra.currentAccounts[id] ?? 0)
         return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 10) {
                 FinamiLookAccountIcon(account: s.db.accounts.first { $0.id == id }, width: 30)
                 Text(s.accountName(id)).font(.subheadline).foregroundStyle(look.ink).frame(maxWidth: .infinity, alignment: .leading).lineLimit(2)
                 (Text(hidden ? "••••" : finamiShortMoney(expense)).foregroundColor(look.ink) + Text(hidden || expense <= 0 ? "" : " · \(finamiPercent(expense, of: whole) ?? 0)%").foregroundColor(look.muted))
                     .font(.subheadline).monospacedDigit()
+                if let change {
+                    Text(change.text).font(.footnote.weight(.semibold)).monospacedDigit().foregroundStyle(change.more ? look.warning : look.positive).accessibilityLabel(change.spoken)
+                }
             }
             if !hidden && charts && expense > 0 { FinamiLookBar(share: finamiShare(expense, of: top), color: look.dayBar, height: 6).padding(.leading, 40) }
         }.frame(minHeight: 44).accessibilityElement(children: .combine).accessibilityIdentifier("qa.report.account.line.\(id)")
     }
-    @ViewBuilder private func accounts(_ x: FinamiReportSnapshot) -> some View {
+    @ViewBuilder private func accounts(_ x: FinamiReportSnapshot, _ extra: FinamiReportInsights) -> some View {
         // With hidden sums the accounts keep their own order, so the order says nothing about them.
         let rows = finamiBreakdown(Array(x.accounts), amount: { $0.value.expense }, name: { $0.key }, masked: masked, fixed: s.db.accounts.map(\.id))
         let whole = finamiSafeSum(rows.spent.map(\.value.expense)) ?? 0, top = rows.spent.first?.value.expense ?? 1
@@ -378,10 +383,10 @@ struct FinamiLookReports: View {
                         .buttonStyle(.plain).accessibilityLabel("Як рахуються витрати за рахунками")
                 }
                 if rows.spent.isEmpty && rows.refunded.isEmpty { FinamiLookEmpty(text: "Витрат за рахунками немає.", icon: "creditcard") }
-                ForEach(rows.spent, id: \.key) { id, totals in accountLine(id, totals.expense, whole: whole, top: top) }
+                ForEach(rows.spent, id: \.key) { id, totals in accountLine(id, totals.expense, whole: whole, top: top, extra) }
                 if !rows.refunded.isEmpty {
                     Text(Self.refundedNote).font(.footnote).foregroundStyle(look.muted).padding(.top, 4)
-                    ForEach(rows.refunded, id: \.key) { id, totals in accountLine(id, totals.expense, whole: whole, top: top) }
+                    ForEach(rows.refunded, id: \.key) { id, totals in accountLine(id, totals.expense, whole: whole, top: top, extra) }
                 }
             }
         }
@@ -402,10 +407,11 @@ struct FinamiLookReports: View {
                     let extra = s.reportInsights(x, account: account, elapsed: elapsed)
                     stepper(x.interval)
                     summary(x)
+                    FinamiPlannedNote(planned: x.planned, masked: masked, color: look.muted)
                     comparison(x, extra)
                     days(x, extra)
                     categories(x)
-                    accounts(x)
+                    accounts(x, extra)
                     FinamiLookButtons {
                         NavigationLink { FinamiNextInsightsView() } label: { Label("Фінансові підсумки", systemImage: "chart.bar.xaxis") }.buttonStyle(FinamiLookButtonStyle()).accessibilityIdentifier("qa.next.insights")
                         NavigationLink { Insights() } label: { Label("Помічник", systemImage: "sparkles") }.buttonStyle(FinamiLookButtonStyle()).accessibilityIdentifier("qa.assistant.open")

@@ -201,7 +201,7 @@ struct FinamiSignatureHome: View {
     var body: some View {
         Group {
             // The new look has its own home; the eight Studio layouts keep theirs until the merge.
-            if shown.isLook { FinamiLookHome(design: shown) } else { FinamiStudioHome(design: shown, items: items) }
+            if shown.isLook { FinamiLookHome() } else { FinamiStudioHome(design: shown, items: items) }
         }
         .toolbar(.hidden, for: .navigationBar)
         // Names the back button of the screens opened from here.

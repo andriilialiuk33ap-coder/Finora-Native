@@ -61,8 +61,8 @@ struct FinamiRecurringSuggestionsView: View {
                         Text(s.accountName(suggestion.account) + " · " + cadence(suggestion)).font(.caption).foregroundStyle(.secondary)
                         Text(amount(suggestion)).font(.title3.bold())
                         Text(basis(suggestion)).font(.caption).foregroundStyle(.secondary)
-                        Text("Наступна орієнтовна дата: " + suggestion.next.formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "uk_UA")))).font(.caption)
-                        if suggestion.changedPrice && !s.recurringMasked(suggestion) { Label("Можлива зміна тарифу", systemImage: "exclamationmark.circle").foregroundStyle(.orange).font(.caption) }
+                        Text("Наступна орієнтовна дата: " + suggestion.next.formatted(.finamiDate.day().month(.wide).locale(Locale(identifier: "uk_UA")))).font(.caption)
+                        if suggestion.changedPrice && !s.recurringMasked(suggestion) { Label("Можлива зміна тарифу", systemImage: "exclamationmark.circle").foregroundStyle(Color.finamiWarning).font(.caption) }
                         HStack {
                             Button("Додати підписку") { selected = suggestion }.buttonStyle(.borderedProminent).accessibilityIdentifier("qa.recurring.accept")
                             Button("Пропустити") { s.change { d in d.dismissedRecurringSuggestions = Array(Set((d.dismissedRecurringSuggestions ?? []) + [suggestion.id])).sorted() } }.buttonStyle(.bordered)
@@ -171,7 +171,7 @@ struct FinamiCalendarGrid: View {
                 }
             }
             if !complete {
-                Text("Не вдалося порахувати всі графіки, тому підсумок не показано. Перевір суми й дати платежів.").font(.caption).foregroundStyle(.orange)
+                Text("Не вдалося порахувати всі графіки, тому підсумок не показано. Перевір суми й дати платежів.").font(.caption).foregroundStyle(Color.finamiWarning)
                 NavigationLink("Знайти причину") { FinamiHealthView() }.font(.caption)
             }
             if style == "cashFlow" && !privateValue && complete {
@@ -206,13 +206,13 @@ struct FinamiCalendarGrid: View {
                         } else { Color.clear.frame(height: 40) }
                     }
                 }
-                Text("\(selected.formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "uk_UA"))))").font(.headline)
+                Text("\(selected.formatted(.finamiDate.day().month(.wide).locale(Locale(identifier: "uk_UA"))))").font(.headline)
             }
             let shown = isCompact ? Array(events.filter { !$0.paid }.prefix(3)) : isAgenda ? events : events.filter { cal.isDate($0.date, inSameDayAs: selected) }
             // 2026-12-10: overdue payments come first, and the empty list names the chosen day,
             // so «Немає платежів» no longer reads as a contradiction of «Прострочено» under it.
             if !overdue.isEmpty {
-                Text("Прострочено: \(overdue.count)").font(.caption.weight(.medium)).foregroundStyle(.orange)
+                Text("Прострочено: \(overdue.count)").font(.caption.weight(.medium)).foregroundStyle(Color.finamiWarning)
                 ForEach(Array(overdue.prefix(compact ? 1 : 3))) { p in Button { payment = p } label: { HStack { Text(p.name).lineLimit(1); Spacer(); Text(hiddenSubscriptions.contains(p.id) ? "••••" : show(p.amount,p.currency)) }.font(.caption) }.buttonStyle(.plain) }
             }
             Button { s.changeAppearance { $0.designCalendarListCollapsed = !(p.designCalendarListCollapsed ?? false) } } label: { Label(p.designCalendarListCollapsed == true ? "Розгорнути платежі" : "Згорнути платежі", systemImage: p.designCalendarListCollapsed == true ? "chevron.down" : "chevron.up").font(.caption) }.buttonStyle(.plain)

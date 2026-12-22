@@ -5,7 +5,9 @@ func finamiAccountMasks(_ a: Account) -> Set<String> {
 }
 func finamiStatementAccount(_ batch:BankBatch, accounts:[Account]) -> String? {
     let bank=bankCanonicalName(batch.rows.first?.source ?? "")
-    let candidates=accounts.filter{$0.code == "UAH" && ((($0.bankName ?? "").isEmpty && $0.statementIBAN != nil) || bankCanonicalName($0.bankName ?? "") == bank)}
+    // A CSV or Excel file does not always name its bank. Its card or IBAN still can point to one account.
+    let named=bankNamesItself(batch.rows.first?.source ?? "")
+    let candidates=accounts.filter{$0.code == "UAH" && (!named || (($0.bankName ?? "").isEmpty && $0.statementIBAN != nil) || bankCanonicalName($0.bankName ?? "") == bank)}
     if let iban=batch.statementIBAN {
         let owners = accounts.filter { bankNormalizedIBAN($0.statementIBAN ?? "") == iban }
         if !owners.isEmpty {
@@ -28,7 +30,8 @@ func finamiStatementConflict(_ batch:BankBatch, account:Account, accounts:[Accou
         let owners = accounts.filter { bankNormalizedIBAN($0.statementIBAN ?? "") == iban }
         if owners.count > 1 || owners.contains(where: { $0.id != account.id }) { return true }
     }
-    if let bank=batch.rows.first?.source,let assigned=account.bankName,!assigned.isEmpty,bankCanonicalName(bank) != bankCanonicalName(assigned){return true}
+    let named = bankNamesItself(batch.rows.first?.source ?? "")
+    if named,let bank=batch.rows.first?.source,let assigned=account.bankName,!assigned.isEmpty,bankCanonicalName(bank) != bankCanonicalName(assigned){return true}
     if let iban=batch.statementIBAN,let own=bankNormalizedIBAN(account.statementIBAN ?? ""),iban != own {return true}
     if let identified=finamiStatementAccount(batch,accounts:accounts),identified != account.id{return true}
     let masks=Set(batch.statementMasks + [batch.statementLastFour].compactMap{$0})
@@ -37,7 +40,7 @@ func finamiStatementConflict(_ batch:BankBatch, account:Account, accounts:[Accou
     if !exactIBAN,!masks.isEmpty,!ownMasks.isEmpty,ownMasks.isDisjoint(with:masks){return true}
     if !exactIBAN {
         let bank = bankCanonicalName(batch.rows.first?.source ?? "")
-        let otherMasks = accounts.filter { $0.id != account.id && $0.code == "UAH" && bankCanonicalName($0.bankName ?? "") == bank }
+        let otherMasks = accounts.filter { $0.id != account.id && $0.code == "UAH" && (!named || bankCanonicalName($0.bankName ?? "") == bank) }
             .reduce(into: Set<String>()) { $0.formUnion(finamiAccountMasks($1)) }
         // Unknown masks may be manually assigned, but a mask known only on another account is a conflict.
         if !masks.subtracting(ownMasks).isDisjoint(with: otherMasks) { return true }
@@ -62,6 +65,11 @@ func finamiAnchoredAccount(_ account: Account, operations: [Operation], net: Int
     updated.reconciliationNet = net
     updated.reconciliationEstimated = estimated
     return updated
+}
+/// How much an exchange takes above what the account has. A warning only: the record can be older than the balance.
+func finamiExchangeShortfall(gross: Int64, balance: Int64) -> Int64? {
+    let (rest, overflow) = gross.subtractingReportingOverflow(balance)
+    return !overflow && gross > 0 && rest > 0 ? rest : nil
 }
 struct FinamiFXAmounts: Equatable {
     let grossUSD:Int64
@@ -178,17 +186,18 @@ private func finamiRefundCapacityUsed(_ operations: [Operation], excluding: Stri
     return (used, blocked)
 }
 // Match and link only after user confirmation. This changes report categorization, never the ledger sign.
-func finamiRefundChoices(_ refund:Operation,operations:[Operation],merchantKey:(String)->String)->[Operation] {
+/// anyName: the person has asked for all purchases, because the bank names a refund in another way.
+func finamiRefundChoices(_ refund:Operation,operations:[Operation],merchantKey:(String)->String,anyName:Bool = false)->[Operation] {
     let key = merchantKey(refund.note)
     let amount = refund.sourceMinor ?? refund.amount
-    guard finamiIsRefundCandidate(refund), !key.isEmpty, amount > 0,
+    guard finamiIsRefundCandidate(refund), anyName || !key.isEmpty, amount > 0,
           amount <= FinamiLedgerBounds.amountLimit else { return [] }
     let capacity = finamiRefundCapacityUsed(operations, excluding: refund.id)
     return operations.filter { original in
         let total = original.sourceMinor ?? original.amount
         guard original.kind == .expense, original.id != refund.id,
               original.account == refund.account, original.date <= refund.date,
-              merchantKey(original.note) == key, !capacity.blocked.contains(original.id),
+              anyName || merchantKey(original.note) == key, !capacity.blocked.contains(original.id),
               total > 0, total <= FinamiLedgerBounds.amountLimit, amount <= total else { return false }
         return (capacity.used[original.id] ?? 0) <= total - amount
     }.sorted { $0.date > $1.date }
@@ -239,4 +248,33 @@ func finamiStatementReassignments(_ batch:BankBatch,operations:[Operation],targe
         result[row.id]=o.id
     }
     return result
+}
+
+/// A refund takes the category of its purchase. What it was before is kept, so a wrong link can be removed completely.
+func finamiLinkRefund(_ id: String, to purchaseID: String, in operations: inout [Operation]) -> Bool {
+    guard let i = operations.firstIndex(where: { $0.id == id }), finamiIsRefundCandidate(operations[i]),
+          let purchase = operations.first(where: { $0.id == purchaseID && $0.kind == .expense }) else { return false }
+    var o = operations[i]
+    // From one purchase to another: the first state stays.
+    if o.refundOriginalID == nil {
+        o.refundPrior = FinamiRefundPrior(kind: o.kind, category: o.category, reviewed: o.classificationReviewed, linkedCategory: purchase.category)
+    } else { o.refundPrior?.linkedCategory = purchase.category }
+    o.kind = .refund
+    o.category = purchase.category
+    o.refundOriginalID = purchase.id
+    o.classificationReviewed = true
+    operations[i] = o
+    return true
+}
+/// A type or category that the person has chosen after linking is kept. An older link has nothing to return to.
+func finamiUnlinkRefund(_ id: String, in operations: inout [Operation]) -> Bool {
+    guard let i = operations.firstIndex(where: { $0.id == id }), operations[i].refundOriginalID != nil else { return false }
+    if let prior = operations[i].refundPrior, operations[i].kind == .refund, operations[i].category == prior.linkedCategory {
+        operations[i].kind = prior.kind
+        operations[i].category = prior.category
+        operations[i].classificationReviewed = prior.reviewed
+    }
+    operations[i].refundOriginalID = nil
+    operations[i].refundPrior = nil
+    return true
 }

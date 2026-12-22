@@ -13,9 +13,9 @@ extension FinamiCashAssessment.Level {
     var color: Color {
         switch self {
         case .shortage: return .red
-        case .possibleShortage, .reserve, .possibleReserve: return .orange
+        case .possibleShortage, .reserve, .possibleReserve: return .finamiWarning
         case .incomplete: return .secondary
-        case .enough: return .green
+        case .enough: return .finamiPositive
         }
     }
 }
@@ -97,7 +97,7 @@ struct FinamiPlanningView: View {
         FinamiCashTrial(purchase: cents(purchase) ?? 0, purchaseDate: purchaseDate, payment: movedPayment, movedTo: movedTo)
     }
     private func cash(_ value: Int64) -> String { s.aggregateMoney(value) }
-    private func day(_ date: Date) -> String { date.formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "uk_UA"))) }
+    private func day(_ date: Date) -> String { date.formatted(.finamiDate.day().month(.wide).locale(Locale(identifier: "uk_UA"))) }
 
     private func load() {
         guard !loaded else { return }
@@ -178,7 +178,7 @@ struct FinamiPlanningView: View {
             if masked {
                 Text("Частину сум приховано. Прогноз і графік з’являться, коли всі суми будуть видимі.").font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("qa.planning.masked")
             } else if !valid {
-                Text("Перевір введені суми.").foregroundStyle(.orange)
+                Text("Перевір введені суми.").foregroundStyle(Color.finamiWarning)
             } else if let plan, let snapshot, let flow = snapshot.flow, let state = plan.assessment {
                 Group {
                     HStack(alignment: .top, spacing: 12) {
@@ -196,11 +196,11 @@ struct FinamiPlanningView: View {
                     notes(snapshot)
                 }.opacity(updating ? 0.5 : 1)
             } else if snapshot?.complete == false {
-                Text("Не вдалося порахувати всі платежі або доходи. Перевір суми й дати.").foregroundStyle(.orange)
+                Text("Не вдалося порахувати всі платежі або доходи. Перевір суми й дати.").foregroundStyle(Color.finamiWarning)
                 NavigationLink("Знайти причину") { FinamiHealthView() }
             } else if updating || !loaded {
                 Text("Рахую прогноз…").foregroundStyle(.secondary)
-            } else { Text("Перевір введені суми.").foregroundStyle(.orange) }
+            } else { Text("Перевір введені суми.").foregroundStyle(Color.finamiWarning) }
         } header: {
             // The same height in both states, so the fields below never move while typing.
             Text(updating ? "Прогноз · оновлюю…" : "Прогноз")
@@ -230,13 +230,18 @@ struct FinamiPlanningView: View {
         .accessibilityLabel("Графік власних коштів. Усі зміни перелічено нижче в розділі «День за днем».")
     }
     private func note(_ text: String, warning: Bool = true) -> some View {
-        Text(text).font(.caption).foregroundStyle(warning ? Color.orange : Color.secondary).fixedSize(horizontal: false, vertical: true)
+        Text(text).font(.caption).foregroundStyle(warning ? Color.finamiWarning : Color.secondary).fixedSize(horizontal: false, vertical: true)
     }
     private func list(_ names: [String]) -> String {
         names.prefix(3).joined(separator: ", ") + (names.count > 3 ? " та інші (усього \(names.count))" : "")
     }
     private func matchedText(_ names: [String]) -> String {
         "Схоже, вже є в журналі: \(list(names)). Сума така сама, дата близька, а для покупки збігається назва, для кредиту — банк і договір. Звичайний прогноз рахує їх один раз, обережний — окремо. Щоб уточнити, зв’яжи оплату з платежем."
+    }
+    private func arrivalText(_ item: FinamiCashSnapshot.Arrival) -> String {
+        let operation = s.db.operations.first { $0.id == item.operation }
+        let name = operation.map { $0.note.isEmpty ? $0.displayKindTitle : $0.note } ?? "операція в журналі"
+        return "«\(item.title)» на \(day(item.date)): схоже, це вже записане «\(name)»" + (operation.map { " від " + day($0.date) } ?? "") + "."
     }
     private func similarText(_ names: [String]) -> String {
         "Перевір: у журналі є операції з такою самою сумою та близькою датою, як у платежів: \(list(names)). Доказів, що це одна оплата, замало, тому обидва прогнози рахують їх окремо. Якщо це одна оплата, зв’яжи її з платежем."
@@ -254,6 +259,13 @@ struct FinamiPlanningView: View {
         if !snapshot.matched.isEmpty { note(matchedText(snapshot.matched)) }
         if !snapshot.similar.isEmpty { note(similarText(snapshot.similar)) }
         if snapshot.arrived > 0 { note("Доходів, схожих на записані в журналі: \(snapshot.arrived). Удруге їх не додано.") }
+        ForEach(snapshot.arrivals) { item in
+            VStack(alignment: .leading, spacing: 4) {
+                Text(arrivalText(item)).font(.caption).foregroundStyle(.secondary)
+                Button("Ні, це інше надходження") { s.separateIncome(item.id) }.font(.caption).buttonStyle(.borderless).frame(minHeight: 44)
+                    .accessibilityLabel("Ні, це інше надходження, не «\(item.title)»").accessibilityIdentifier("qa.cash.arrived.other")
+            }
+        }
         if snapshot.past > 0 { note("Доходи із сьогоднішньою або минулою датою не додано: \(snapshot.past). Запиши їх у журнал, коли гроші надійдуть.") }
         note("Це оцінка, не гарантія. Кредитний ліміт не вважається грошима, а борг за карткою враховано, лише якщо він є в графіках. Якщо в один день є платіж і дохід, спершу враховано платіж. Для доларів використано поточний курс, обидві лінії спільні для всіх врахованих рахунків.", warning: false)
     }
@@ -303,8 +315,8 @@ struct FinamiPlanningView: View {
                     note("Суми приховано, тому витрати з історії не показано.", warning: false)
                 } else if snapshot?.spending == .missing { note("Потрібно понад 4 тижні витрат у журналі. Поки що вибери «Вручну».") }
             } else {
-                FinamiField("У будній день, ₴", text: $workday, keyboard: .decimalPad)
-                FinamiField("У вихідний день, ₴ (порожньо = як у будні)", text: $weekend, keyboard: .decimalPad)
+                FinamiField("У будній день, ₴", text: $workday, keyboard: .decimalPad, hidden: masked)
+                FinamiField("У вихідний день, ₴ (порожньо = як у будні)", text: $weekend, keyboard: .decimalPad, hidden: masked)
             }
             note("Сьогодні враховано лише те, що ще не витрачено. Покупки кредиткою також вважаються витратою власних грошей.", warning: false)
         }
@@ -328,8 +340,8 @@ struct FinamiPlanningView: View {
         return Section("Платежі та резерв") {
             Toggle("Враховувати графіки платежів", isOn: $includeSchedule)
             if includeSchedule, let snapshot, snapshot.complete { LabeledContent("За графіками", value: cash(snapshot.payments)).opacity(updating ? 0.5 : 1) }
-            FinamiField("Інші обов’язкові платежі, ₴", text: $planned, keyboard: .decimalPad)
-            FinamiField("Резерв, який не хочеться витрачати, ₴", text: $reserve, keyboard: .decimalPad)
+            FinamiField("Інші обов’язкові платежі, ₴", text: $planned, keyboard: .decimalPad, hidden: masked)
+            FinamiField("Резерв, який не хочеться витрачати, ₴", text: $reserve, keyboard: .decimalPad, hidden: masked)
             if !masked, let plan, plan.snapshot.flow != nil { dailyRows(plan, updating: updating) }
             Button(saved ? "Сценарій збережено" : "Зберегти сценарій", action: save).disabled(!valid || saved).accessibilityIdentifier("qa.cash.save")
             Button("Очистити сценарій", role: .destructive) { confirmClear = true }.disabled(s.db.forecast == nil)
@@ -459,9 +471,9 @@ struct FinamiIncomeEditor: View {
     var body: some View {
         NavigationStack {
             FinamiForm {
-                if let failure { Text(failure).font(.subheadline).foregroundStyle(.orange) }
+                if let failure { Text(failure).font(.subheadline).foregroundStyle(Color.finamiWarning) }
                 TextField("Назва, наприклад «Аванс»", text: $income.name).accessibilityIdentifier("qa.cash.income.name")
-                FinamiField("Сума після комісій, ₴", text: $amount, keyboard: .decimalPad)
+                FinamiField("Сума після комісій, ₴", text: $amount, keyboard: .decimalPad, hidden: s.privateAmounts && original != nil)
                 DatePicker("Дата", selection: $income.date, displayedComponents: .date)
                 Toggle("Щомісяця", isOn: $income.monthly)
                 Text("Якщо в місяці немає такого числа, прогноз бере його останній день. Це не операція, баланс рахунку не зміниться.").font(.caption).foregroundStyle(.secondary)

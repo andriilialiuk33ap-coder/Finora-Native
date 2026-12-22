@@ -70,8 +70,8 @@ struct Reports: View {
         case .week, .custom:
             let last = Calendar.current.date(byAdding: .day, value: -1, to: interval.end) ?? interval.start
             // check-build132 requires the Ukrainian locale written on each formatting line.
-            let first = interval.start.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA")))
-            return first + " – " + last.formatted(.dateTime.day().month(.abbreviated).year().locale(Locale(identifier: "uk_UA")))
+            let first = interval.start.formatted(.finamiDate.day().month(.abbreviated).locale(Locale(identifier: "uk_UA")))
+            return first + " – " + last.formatted(.finamiDate.day().month(.abbreviated).year().locale(Locale(identifier: "uk_UA")))
         }
     }
     private func resetPeriod() {
@@ -209,7 +209,7 @@ struct Reports: View {
                     } label: { reportCapsule(["week": "Тиждень", "month": "Місяць", "year": "Рік", "custom": "Свій"][periodKind.rawValue] ?? "Місяць", selected: true) }
                         .accessibilityIdentifier("qa.reports.period")
                     if away { Button { resetPeriod() } label: { reportCapsule("Поточний", selected: false) }.buttonStyle(.plain) }
-                    Button { explainRates = true } label: { Image(systemName: "info.circle").frame(width: 36, height: 36) }.buttonStyle(.plain).foregroundStyle(.secondary)
+                    Button { explainRates = true } label: { Image(systemName: "info.circle").frame(width: 44, height: 44).contentShape(Rectangle()) }.buttonStyle(.plain).foregroundStyle(.secondary)
                         .accessibilityLabel("Як рахуються суми")
                 }
             }
@@ -230,6 +230,7 @@ struct Reports: View {
         Text(title).font(.subheadline.weight(.medium)).lineLimit(1).padding(.horizontal, 14).frame(minHeight: 36)
             .foregroundStyle(selected ? finamiResolvedAccent(prefs) : Color.primary)
             .background(selected ? finamiResolvedAccent(prefs).opacity(0.16) : Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+            .frame(minHeight: 44).contentShape(Rectangle())
     }
     private var accountFilter: some View {
         Picker("Рахунок", selection: Binding(get: { selectedAccount }, set: { s.setFocusAccount($0) })) {
@@ -260,6 +261,7 @@ struct Reports: View {
                 }
             }
             overviewFigures(x, extra)
+            FinamiPlannedNote(planned: x.planned, masked: amountsMasked)
             if chartsAllowed && !amountsMasked { if studio { dayStrip(x) } else { spendingBars(x, extra) } }
         }.accessibilityElement(children: .contain).accessibilityIdentifier("qa.reports.overview") // keeps qa.reports.summary inside
     }
@@ -355,7 +357,7 @@ struct Reports: View {
                 Text(byMonth ? "Витрати по місяцях" : "Витрати по днях").font(.subheadline.weight(.semibold))
                 Spacer(minLength: 6)
                 if let peak, peak.1 > 0 {
-                    Text("макс. " + finamiShortMoney(peak.1) + " · " + peak.0.formatted(byMonth ? .dateTime.month(.abbreviated).locale(Locale(identifier: "uk_UA")) : .dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA"))))
+                    Text("макс. " + finamiShortMoney(peak.1) + " · " + peak.0.formatted(byMonth ? .finamiDate.month(.abbreviated).locale(Locale(identifier: "uk_UA")) : .finamiDate.day().month(.abbreviated).locale(Locale(identifier: "uk_UA"))))
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -393,7 +395,7 @@ struct Reports: View {
         let accent = finamiResolvedAccent(prefs)
         // A week is one row of seven wide cells instead of seven cells in a row of sixteen.
         let columns = byMonth ? 12 : keys.count <= 7 ? max(1, keys.count) : 16
-        let format: Date.FormatStyle = byMonth ? .dateTime.month(.wide).locale(Locale(identifier: "uk_UA")) : .dateTime.day().month(.wide).locale(Locale(identifier: "uk_UA"))
+        let format: Date.FormatStyle = byMonth ? .finamiDate.month(.wide).locale(Locale(identifier: "uk_UA")) : .finamiDate.day().month(.wide).locale(Locale(identifier: "uk_UA"))
         return VStack(alignment: .leading, spacing: 8) {
             Text(byMonth ? "Витрати по місяцях" : "Витрати по днях").font(.subheadline.weight(.semibold))
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: columns), spacing: 3) {
@@ -452,7 +454,7 @@ struct Reports: View {
         let income = max(0, x.totals.income), expense = max(0, x.totals.expense)
         let added = income.addingReportingOverflow(expense)
         HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) { Text("Доходи").font(.caption).foregroundStyle(.secondary); Text(amountsMasked ? "••••" : "+" + s.visibleMoney(x.totals.income)).font(.headline).monospacedDigit().foregroundStyle(.green).lineLimit(1).minimumScaleFactor(0.7) }
+            VStack(alignment: .leading, spacing: 2) { Text("Доходи").font(.caption).foregroundStyle(.secondary); Text(amountsMasked ? "••••" : "+" + s.visibleMoney(x.totals.income)).font(.headline).monospacedDigit().foregroundStyle(Color.finamiPositive).lineLimit(1).minimumScaleFactor(0.7) }
                 .frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) { Text("Витрати").font(.caption).foregroundStyle(.secondary); Text(amountsMasked ? "••••" : "−" + s.visibleMoney(x.totals.expense)).font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7) }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -465,7 +467,7 @@ struct Reports: View {
                 }
             }.frame(height: 8).clipShape(Capsule()).accessibilityHidden(true)
         }
-        HStack { Text("Різниця").font(.subheadline).foregroundStyle(.secondary); Spacer(); Text(s.visibleMoney(x.totals.net)).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(amountsMasked ? Color.primary : x.totals.net >= 0 ? Color.green : Color.orange) }
+        HStack { Text("Різниця").font(.subheadline).foregroundStyle(.secondary); Spacer(); Text(s.visibleMoney(x.totals.net)).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(amountsMasked ? Color.primary : x.totals.net >= 0 ? Color.finamiPositive : Color.finamiWarning) }
         if x.totals.refunds != 0 { HStack { Text("Повернення покупок").font(.subheadline).foregroundStyle(.secondary); Spacer(); Text(s.visibleMoney(x.totals.refunds)).font(.subheadline).monospacedDigit() } }
         if prefs.reportsShowIncoming != false { HStack { Text("Усі надходження").font(.subheadline).foregroundStyle(.secondary); Spacer(); Text(s.visibleMoney(x.totals.incoming)).font(.subheadline).monospacedDigit() } }
         movementLines(x.totals)
@@ -639,7 +641,7 @@ struct Reports: View {
                                 Spacer(minLength: 8)
                                 Text(s.visibleMoney(group.amount)).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(.primary).fixedSize(horizontal: true, vertical: false)
                                 Image(systemName: open ? "chevron.up" : "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
-                            }.frame(minHeight: 36).contentShape(Rectangle())
+                            }.frame(minHeight: 44).contentShape(Rectangle())
                         }.buttonStyle(.plain).accessibilityHint(open ? "Згорнути групу" : "Показати категорії групи")
                         if !amountsMasked && chartsAllowed && group.amount > 0 {
                             ProgressView(value: min(1, Double(group.amount) / Double(top))).tint(color).accessibilityHidden(true)
@@ -680,7 +682,7 @@ struct Reports: View {
                 // Change against the previous period, hidden with the amounts.
                 if !amountsMasked, let change = insights(snapshot).change(category, current: amount), change.isFinite, abs(change) >= 0.005 {
                     Text((change > 0 ? "↑" : "↓") + abs(change).formatted(.percent.precision(.fractionLength(0)).locale(Locale(identifier: "uk_UA"))))
-                        .font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(change > 0 ? Color.orange : Color.green)
+                        .font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(change > 0 ? Color.finamiWarning : Color.finamiPositive)
                         .fixedSize().accessibilityLabel(change > 0 ? "Більше, ніж минулого періоду" : "Менше, ніж минулого періоду")
                 }
                 Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
@@ -780,9 +782,9 @@ struct Reports: View {
             ForEach(x.periods.keys.sorted(by: >), id: \.self) { day in
                 if let t = x.periods[day] {
                     VStack(alignment: .leading, spacing: 5) {
-                        Text(barUnit == .month ? day.formatted(.dateTime.month(.wide).locale(Locale(identifier: "uk_UA"))).capitalized : day.formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "uk_UA")))).font(.subheadline.weight(.semibold))
+                        Text(barUnit == .month ? day.formatted(.finamiDate.month(.wide).locale(Locale(identifier: "uk_UA"))).capitalized : day.formatted(.finamiDate.day().month(.wide).locale(Locale(identifier: "uk_UA")))).font(.subheadline.weight(.semibold))
                         Text("Чисті витрати: " + s.visibleMoney(t.expense)).font(.subheadline)
-                        if showIncome { Text("Доходи: " + s.visibleMoney(t.income)).font(.subheadline).foregroundStyle(.green) }
+                        if showIncome { Text("Доходи: " + s.visibleMoney(t.income)).font(.subheadline).foregroundStyle(Color.finamiPositive) }
                         movementLines(t)
                         if showIncome { movementLine("Різниця доходів і витрат", t.net, tint: t.net >= 0 ? .green : .orange) }
                         Text("\(t.count) операцій").font(.caption).foregroundStyle(.secondary)
@@ -887,7 +889,7 @@ private struct FinamiAccountReportSettings: View {
                         .accessibilityValue(enabled ? "Увімкнено" : "Вимкнено")
                         .accessibilityIdentifier("qa.report.fields.toggle.\(field.rawValue)")
                 }
-                if saveFailed { Text("Не вдалося зберегти зміни. Попередній вибір залишено.").foregroundStyle(.orange) }
+                if saveFailed { Text("Не вдалося зберегти зміни. Попередній вибір залишено.").foregroundStyle(Color.finamiWarning) }
             } header: { Text("Показувати в картці") } footer: {
                 Text("Зміни діють лише для цього рахунку й зберігаються автоматично. Нульові додаткові рухи не відображаються. Глобальне приховування доходів має пріоритет. Підсумки, баланс та операції не змінюються.")
             }
@@ -926,6 +928,7 @@ struct FinamiReportReviewList: View {
         case saved = "Уточнити збережені"
     }
     @State private var scope = InboxFilter.all
+    @State private var queueAnswer = ""
     private var filteredEvents: [CapturedPayment] {
         finamiInboxNewestFirst(s.capturePending.filter { event in
             switch scope {
@@ -959,7 +962,7 @@ struct FinamiReportReviewList: View {
         return "Вибери категорію"
     }
     private func reasonLabel(_ text: String) -> some View {
-        Label(text, systemImage: "exclamationmark.circle").font(.caption.weight(.medium)).foregroundStyle(.orange)
+        Label(text, systemImage: "exclamationmark.circle").font(.caption.weight(.medium)).foregroundStyle(Color.finamiWarning)
     }
     private func inboxRow(_ e: CapturedPayment) -> some View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
@@ -997,10 +1000,11 @@ struct FinamiReportReviewList: View {
                     quickConfirm(e)
                 }
             }
-            if let warning = s.captureWarning { Text(warning).font(.caption).foregroundStyle(.orange) }
-            Button("Оновити чергу") { s.refreshCaptures(auto: false) }.disabled(s.captureRefreshInProgress).accessibilityIdentifier("qa.inbox.refresh")
-            Button("Повторити автоматичну обробку") { Task { await s.refreshCapturesInBackground(force: true) } }
+            if let warning = s.captureWarning { Text(warning).font(.caption).foregroundStyle(Color.finamiWarning) }
+            Button("Оновити чергу") { s.refreshCaptures(auto: false); queueAnswer = s.queueAnswer() }.disabled(s.captureRefreshInProgress).accessibilityIdentifier("qa.inbox.refresh")
+            Button("Повторити автоматичну обробку") { Task { await s.refreshCapturesInBackground(force: true); queueAnswer = s.queueAnswer() } }
                 .disabled(s.captureRefreshInProgress).accessibilityIdentifier("qa.inbox.retry")
+            if !queueAnswer.isEmpty { Text(queueAnswer).font(.caption).foregroundStyle(.secondary) }
         }
     }
     @ViewBuilder private var savedSection: some View {
@@ -1046,16 +1050,47 @@ struct FinamiReportReviewList: View {
 
 private struct FinamiReportCategoryOperations: View {
     @EnvironmentObject private var s: Store
+    @Environment(\.finamiMask) private var mask
     let category: String
     let interval: DateInterval
     let account: String?
     @State private var selected: Operation?
     private var operations: [Operation] {
         s.db.operations.filter { o in
-            o.date >= interval.start && o.date < interval.end && o.expenseValue != 0 && o.expenseGroup == category && (account == nil || o.account == account || (o.kind == .transfer && o.destination == account))
+            o.date >= interval.start && o.date < interval.end && o.share(of: category) != 0 && (account == nil || o.account == account || (o.kind == .transfer && o.destination == account))
         }.sorted { $0.date > $1.date }
     }
+    /// Only a part of a split purchase belongs to this category.
+    private func part(_ o: Operation) -> String? {
+        o.splitParts.isEmpty ? nil : "У цій категорії: " + (mask || s.operationAmountsMasked(o) ? "••••" : s.visibleMoney(o.share(of: category)))
+    }
     var body: some View {
-        FinamiList { ForEach(operations) { o in Button { selected = o } label: { OperationRow(o: o) }.buttonStyle(.plain) } }.finamiPage().navigationTitle(category).sheet(item: $selected) { OpEditor(.saved($0)) }
+        FinamiList {
+            ForEach(operations) { o in
+                Button { selected = o } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        OperationRow(o: o)
+                        if let part = part(o) { Text(part).font(.caption).foregroundStyle(.secondary) }
+                    }
+                }.buttonStyle(.plain)
+            }
+        }.finamiPage().navigationTitle(category).sheet(item: $selected) { OpEditor(.saved($0)) }
+    }
+}
+
+/// Operations with a later date. They are named under the figures of a report and are in none of them.
+struct FinamiPlannedNote: View {
+    let planned: FinamiReportTotals
+    let masked: Bool
+    var color = Color.secondary
+    private var text: String {
+        if masked { return "Є заплановані операції з пізнішою датою. У підсумках їх ще немає." }
+        let parts = [planned.expense != 0 ? "витрати " + currencyMoney(planned.expense, "UAH") : nil, planned.incoming != 0 ? "надходження " + currencyMoney(planned.incoming, "UAH") : nil].compactMap { $0 }
+        return "Ще заплановано" + (parts.isEmpty ? " операцій: \(planned.count)" : ": " + parts.joined(separator: ", ")) + ". У підсумках цього ще немає."
+    }
+    var body: some View {
+        if planned.count > 0 {
+            Text(text).font(.footnote).foregroundStyle(color).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("qa.reports.planned")
+        }
     }
 }

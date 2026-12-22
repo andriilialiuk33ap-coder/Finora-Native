@@ -24,7 +24,7 @@ extension Store {
     }
     func scheduledThisMonth(currency: String, now: Date = Date()) -> Int64? { dueThisMonth(currency: currency, now: now)?.planned }
     /// Confirming and undoing are commands, so they also wait for another save. See finamiConfirmPayment.
-    func canUndoObligationPayment(_ id: String) -> Bool { finamiUndoablePayment(id, in: db) != nil }
+    func canUndoPayment(_ id: String) -> Bool { finamiUndoablePayment(id, in: db) != nil }
 }
 // END_PAYMENT_STORE_CORE
 extension Store {
@@ -37,7 +37,63 @@ extension Store {
         return operationAmountsMasked(operation)
     }
     func paidRecordAmount(_ record: FinamiPaidRecord, masked: Bool) -> String {
-        masked || paidRecordMasked(record) ? "••••" : visibleMoney(record.amount, record.currency)
+        if masked || paidRecordMasked(record) { return "••••" }
+        // An account in another currency: what the payment costs and what the bank took.
+        if let charged = record.chargedAmount, let code = record.chargedCurrency { return visibleMoney(record.amount, record.currency) + " (списано " + visibleMoney(charged, code) + ")" }
+        return visibleMoney(record.amount, record.currency)
+    }
+    /// The record of an entry in the history of a subscription. Older ones have their own identifier.
+    func paidRecord(for entry: SubscriptionPayment, subscription id: String) -> FinamiPaidRecord? {
+        let own = (db.paidRecords ?? []).filter { $0.paymentID == id }
+        return own.first { $0.id == entry.id } ?? own.first { $0.paidDate == entry.date && $0.amount == entry.amount && $0.currency == entry.currency }
+    }
+}
+/// The one way to correct a wrong payment, next to it in the history and in its operation. It shows no amounts.
+struct FinamiPaidRecordActions: View {
+    @EnvironmentObject var s: Store
+    let record: FinamiPaidRecord
+    @Binding var saving: Bool
+    let inOperation: Bool
+    /// The contract or the subscription is different now, so an editor with an older copy has to close.
+    let undone: () -> Void
+    @State private var asking = false
+    init(record: FinamiPaidRecord, saving: Binding<Bool>, inOperation: Bool = false, undone: @escaping () -> Void = {}) {
+        self.record = record; _saving = saving; self.inOperation = inOperation; self.undone = undone
+    }
+    private var undoable: Bool { s.canUndoPayment(record.id) }
+    private var linked: Bool { record.operationID != nil }
+    private var title: String {
+        if inOperation { return "Відв’язати від оплати" }
+        return undoable ? "Скасувати оплату" : "Відв’язати списання"
+    }
+    private var message: String {
+        var parts: [String] = []
+        if undoable { parts.append("Скасування поверне дату й залишок, які були до цієї оплати.") }
+        if linked {
+            parts.append(undoable ? "Якщо лише відв’язати списання, оплата, дата й залишок не зміняться." : "Оплата лишиться в історії, дата й залишок не зміняться.")
+            parts.append("Операція залишиться в обліку: її можна буде змінити, видалити або прив’язати знову.")
+            if !s.privateAmounts && s.paymentMasked(record.paymentID) { parts.append("Суму операції більше не буде приховано разом із платежем.") }
+        }
+        return parts.joined(separator: " ")
+    }
+    var body: some View {
+        if undoable || linked {
+            Button(title, role: .destructive) { asking = true }
+                .disabled(saving)
+                .accessibilityIdentifier("qa.payment.correct." + record.id)
+                .confirmationDialog(title + "?", isPresented: $asking, titleVisibility: .visible) {
+                    if undoable { Button("Скасувати оплату", role: .destructive) { perform(.undoPayment(record.id), then: undone) } }
+                    if linked { Button("Лише відв’язати списання") { perform(.unlinkPayment(record.id)) } }
+                    Button("Нічого не змінювати", role: .cancel) {}
+                } message: { Text(message) }
+        }
+    }
+    private func perform(_ command: FinamiCommand, then finish: @escaping () -> Void = {}) {
+        guard !saving else { return }
+        saving = s.perform(command) { saved in
+            saving = false
+            if saved { finish() }
+        }
     }
 }
 
@@ -58,8 +114,8 @@ struct FinamiPaymentCard:View {
         }
         Text("До сплати").font(.caption).foregroundStyle(.secondary)
         Text(hidePayment ? "••••" : s.visibleMoney(payment.amount,payment.currency)).accessibilityIdentifier("qa.payment.amount").font(dashboardSize == .small ? .title3.bold() : dashboardSize == .medium ? .title.bold() : .largeTitle.bold()).monospacedDigit().fixedSize(horizontal:false,vertical:true)
-        if showDate { Label(payment.date.formatted(.dateTime.day().month(.wide).locale(Locale(identifier:"uk_UA"))),systemImage:"calendar").foregroundStyle(payment.overdue ? Color.orange : Color.secondary) }
-        if payment.overdue {Label("Прострочено",systemImage:"exclamationmark.circle").font(.caption).foregroundStyle(.orange)}
+        if showDate { Label(payment.date.formatted(.finamiDate.day().month(.wide).locale(Locale(identifier:"uk_UA"))),systemImage:"calendar").foregroundStyle(payment.overdue ? Color.finamiWarning : Color.secondary) }
+        if payment.overdue {Label("Прострочено",systemImage:"exclamationmark.circle").font(.caption).foregroundStyle(Color.finamiWarning)}
         if showRemaining, let remaining=payment.remaining {FinamiMetric(title:"Залишок",value:hidePayment ? "••••" : s.visibleMoney(remaining,payment.currency))}
         HStack {Text("Деталі платежу").font(.subheadline.weight(.medium));Spacer();Image(systemName:"chevron.right")}.foregroundStyle(.tint)
     }.padding(dashboardSize == .small ? 6 : dashboardSize == .large ? 20 : 14).frame(maxWidth:.infinity,alignment:.leading).modifier(FinamiCardStyle(tint:.indigo)) }
@@ -71,7 +127,26 @@ struct FinamiMonthPayments:View {
     private var privateTotal: Bool { masked || s.aggregatesMasked }
     var body:some View { VStack(alignment:.leading,spacing:dashboardSize == .small ? 4 : dashboardSize == .large ? 12 : 8) {if dashboardSize != .small { Text("Заплановано до кінця місяця").font(.headline) };ForEach(["UAH","USD"],id:\.self) { currency in let total=s.scheduledThisMonth(currency:currency); if total != 0 || currency=="UAH" {Text(privateTotal ? "••••" : total.map{s.visibleMoney($0,currency)} ?? "Перевір графіки").font(dashboardSize == .small ? .title3.bold() : dashboardSize == .large ? .largeTitle.bold() : .title.bold()).monospacedDigit()} };if dashboardSize != .small { Text("Прогноз за графіком; прострочені платежі показано окремо.").font(.caption).foregroundStyle(.secondary) } }.padding(dashboardSize == .small ? 6 : dashboardSize == .large ? 20 : 14).frame(maxWidth:.infinity,alignment:.leading).modifier(FinamiCardStyle(tint:.indigo)) }
 }
-struct FinamiPaymentDetails:View {
+/// Every style opens its own page of a payment; the commands behind both are the same.
+struct FinamiPaymentDetails: View {
+    @EnvironmentObject private var s: Store
+    private let payment: FinamiPayment
+    init(payment: FinamiPayment) { self.payment = payment }
+    var body: some View {
+        if s.usesNewLook { FinamiLookPaymentDetails(payment: payment) } else { FinamiClassicPaymentDetails(payment: payment) }
+    }
+}
+extension Store {
+    /// The new look (Claude's and ChatGPT's skins) is chosen, not one of the eight earlier styles.
+    var usesNewLook: Bool { FinamiDesign(rawValue: db.preferences?.design ?? "")?.isLook == true }
+    /// A small copy of a chosen photo, kept with the payment.
+    func savePaymentPhoto(_ item: PhotosPickerItem, for id: String) async {
+        guard let data = try? await item.loadTransferable(type: Data.self),
+              let jpeg = await Task.detached(priority: .userInitiated, operation: { finamiThumbnailJPEG(data, maxPixels: 800) }).value else { error = "Не вдалося обробити фото."; return }
+        change { d in var all = d.paymentPhotos ?? [:]; all[id] = jpeg; d.paymentPhotos = all }
+    }
+}
+private struct FinamiClassicPaymentDetails:View {
     @Environment(\.finamiMask) private var maskAmounts
     @EnvironmentObject var s:Store; @Environment(\.dismiss) var dismiss
     private let opened: FinamiPayment
@@ -110,7 +185,7 @@ struct FinamiPaymentDetails:View {
                 ForEach((s.db.paidRecords ?? []).filter{$0.paymentID == payment.id}.sorted{$0.paidDate > $1.paidDate}) { record in
                     VStack(alignment:.leading, spacing:4) { Text(s.paidRecordAmount(record, masked: hidePayment)).accessibilityIdentifier("qa.payment.history.amount." + record.id).bold(); Text(record.paidDate.formatted(FinamiDateText.day) + " · " + (record.accountID.map{s.accountName($0)} ?? "Без списання")).font(.caption); if let id = record.operationID {
                         if let op=s.db.operations.first(where:{$0.id == id}) { Button("Відкрити списання") { historyOperation=op } }
-                        else { Text("Пов’язану операцію видалено").font(.caption).foregroundStyle(.orange) }
+                        else { Text("Пов’язану операцію видалено").font(.caption).foregroundStyle(Color.finamiWarning) }
                     } }
                 }
             }
@@ -135,9 +210,7 @@ struct FinamiPaymentDetails:View {
             guard let item, !photoLoading else {return};photoLoading=true
             Task { @MainActor in
                 defer { photoLoading=false;photo=nil }
-                guard let data=try? await item.loadTransferable(type:Data.self),
-                      let jpeg=await Task.detached(priority:.userInitiated, operation:{finamiThumbnailJPEG(data,maxPixels:800)}).value else {s.error="Не вдалося обробити фото.";return}
-                s.change { d in var all=d.paymentPhotos ?? [:];all[payment.id]=jpeg;d.paymentPhotos=all }
+                await s.savePaymentPhoto(item, for: payment.id)
             }
         }
     } }
@@ -169,7 +242,7 @@ struct FinamiMarkedQuestion: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if stale {
-                Text("Вибрану позначену оплату вже змінено або пов’язано з іншим списанням. Вибери ще раз.").font(.caption).foregroundStyle(.orange).accessibilityIdentifier("qa.marked.stale")
+                Text("Вибрану позначену оплату вже змінено або пов’язано з іншим списанням. Вибери ще раз.").font(.caption).foregroundStyle(Color.finamiWarning).accessibilityIdentifier("qa.marked.stale")
             }
             if !found.isEmpty {
                 Text(question).font(.subheadline.weight(.medium))
@@ -257,12 +330,17 @@ struct FinamiPaymentCheckout: View {
     @State private var filledAmount: String?
     @State private var searchDays = 7
     @State private var openedOperation: Operation?
+    // An account in another currency: what the bank took, typed for a new debit or confirmed for a recorded one.
+    @State private var chargedText = ""
+    @State private var chargeConfirmed = false
+    // The debit has another amount than the price of the subscription.
+    @State private var priceAnswer: FinamiPriceAnswer?
     // Payments written by hand that can be this one. Filled when the person confirms, for the question about them.
     @State private var unlinked: [SubscriptionPayment] = []
     @State private var askingUnlinked = false
     private var recentPayments: [FinamiPaidRecord] {
         guard payment.subscription else { return [] }
-        return s.paymentLookup.recent(paymentID:payment.id, currency:payment.currency, amount:amount, date:paidDate)
+        return s.paymentLookup.recent(paymentID:payment.id, currency:payment.currency, amount:amount, date:paidDate, days:payment.repeatDays)
     }
     private var usedOperations: [Operation] {
         s.paymentLookup.matches(account:accountID, currency:payment.currency, amount:amount, date:paidDate, used:true, searchDays:searchDays)
@@ -283,10 +361,10 @@ struct FinamiPaymentCheckout: View {
     private var similar: Set<FinamiSimilarRecord> {
         let operations = mode == .newOperation ? candidates : []
         // A payment only marked as paid is asked about when the payment is confirmed (same or different), as finamiConfirmPayment does.
-        let asked = payment.subscription ? finamiAskedMarkedRecords(subscription: payment.id, currency: payment.currency, amount: amount, date: paidDate, in: s.db) : []
+        let asked = payment.subscription ? finamiAskedMarkedRecords(subscription: payment.id, currency: payment.currency, amount: amount, date: paidDate, onlyMarking: mode == .markOnly, in: s.db) : []
         return Set(recentPayments.filter { !asked.contains($0.id) }.map { FinamiSimilarRecord($0) }).union(operations.map { FinamiSimilarRecord($0) })
     }
-    private var selected: Operation? { chosen.flatMap { candidates.contains($0) ? $0 : nil } }
+    private var selected: Operation? { chosen.flatMap { o in candidates.contains(o) || repriced.contains { $0.operation == o } ? o : nil } }
     /// A debit that the editor of this contract may have counted already. Nothing is linked before the answer.
     private var maybeCounted: FinamiSimilarRecord? {
         guard !sameAsMarked, mode == .existing, let selected, finamiMaybeCounted(selected, for: payment, in: s.db) else { return nil }
@@ -320,11 +398,14 @@ struct FinamiPaymentCheckout: View {
                 Text("Сума боргу й дата наступної оплати залишаться без змін.").font(.caption)
             }
             Toggle(FinamiCountedText.notCounted, isOn: notCounted).accessibilityIdentifier("qa.payment.notCounted")
-            Text(FinamiCountedText.detail).font(.caption).foregroundStyle(.orange)
+            Text(FinamiCountedText.detail).font(.caption).foregroundStyle(Color.finamiWarning)
         }
     }
     private var selection: Binding<String> {
-        Binding(get: { selected?.id ?? "" }, set: { id in chosen = candidates.first(where: { $0.id == id }); markedAnswer = nil })
+        Binding(get: { selected?.id ?? "" }, set: { id in
+            chosen = candidates.first { $0.id == id } ?? repriced.first { $0.id == id }?.operation
+            markedAnswer = nil; chargeConfirmed = false; priceAnswer = nil
+        })
     }
     // It switches itself off when something new and similar appears.
     private var separate: Binding<Bool> {
@@ -334,7 +415,7 @@ struct FinamiPaymentCheckout: View {
         guard !saving, let mode, valid || (alreadyCounted && mode == .existing && selected != nil && !notCounted.wrappedValue) else { return }
         if payment.subscription {
             let date = mode == .existing ? selected?.date ?? paidDate : paidDate
-            let found = finamiUnlinkedPayments(subscription: payment.id, currency: payment.currency, amount: amount, date: date, in: s.db)
+            let found = finamiUnlinkedPayments(subscription: payment.id, currency: payment.currency, amount: amount, price: repricedChoice == nil ? nil : payment.amount, date: date, onlyMarking: mode == .markOnly, in: s.db)
             if !found.isEmpty && answer?.settles(found) != true {
                 unlinked = found
                 askingUnlinked = true
@@ -345,7 +426,7 @@ struct FinamiPaymentCheckout: View {
         }
         let request = FinamiPaymentRequest(payment: payment, mode: mode, paidDate: paidDate, accountID: accountID, existing: mode == .existing ? selected : nil,
                                            kind: paymentKind, amount: amount, searchDays: searchDays, separate: alreadyCounted ? [] : accepted, unlinked: answer, alreadyCounted: alreadyCounted,
-                                           marked: markedAnswer)
+                                           marked: markedAnswer, charged: charged, price: repricedChoice == nil ? nil : priceAnswer)
         saving = s.perform(.confirmPayment(request)) { saved in
             saving = false
             if saved { onComplete() }
@@ -367,17 +448,79 @@ struct FinamiPaymentCheckout: View {
         }
     }
 
-    private var amount: Int64 { payment.kind == "Розстрочка" && !enteredAmount.isEmpty ? (finamiTypedMinor(enteredAmount) ?? 0) : payment.amount }
+    private var amount: Int64 { repricedChoice?.amount ?? plannedAmount }
+    private var plannedAmount: Int64 { payment.kind == "Розстрочка" && !enteredAmount.isEmpty ? (finamiTypedMinor(enteredAmount) ?? 0) : payment.amount }
     private var mode: FinamiPaymentMode? { FinamiPaymentMode(rawValue:selectedMode) }
-    private var accounts: [Account] { s.db.accounts.filter { $0.code == payment.currency } }
-    private var candidates: [Operation] { s.paymentLookup.matches(account:accountID, currency:payment.currency, amount:amount, date:paidDate, used:false, searchDays:mode == .existing ? searchDays : 7) }
+    /// Accounts in the currency of the payment first. The bank can also take it from the others.
+    private var accounts: [Account] { s.db.accounts.filter { $0.code == payment.currency } + s.db.accounts.filter { $0.code != payment.currency && ["UAH", "USD"].contains($0.code) } }
+    private var account: Account? { s.db.accounts.first { $0.id == accountID } }
+    private var foreignAccount: Account? { account.flatMap { $0.code == payment.currency ? nil : $0 } }
+    private var candidates: [Operation] {
+        let days = mode == .existing ? searchDays : 7
+        guard let foreignAccount else { return s.paymentLookup.matches(account:accountID, currency:payment.currency, amount:plannedAmount, date:paidDate, used:false, searchDays:days) }
+        return finamiPaymentCandidates(s.paymentLookup.unused(account: accountID, date: paidDate, searchDays: days), records: [], account: foreignAccount, currency: payment.currency, amount: plannedAmount,
+                                       date: paidDate, searchDays: days, name: payment.name, rate: s.currentRate)
+    }
+    /// Debits with the name of the subscription and another amount.
+    private var repriced: [FinamiRepricedDebit] {
+        guard payment.subscription, mode == .existing, let account else { return [] }
+        let known = Set(candidates.map(\.id))
+        return finamiRepricedDebits(s.paymentLookup.unused(account: accountID, date: paidDate, searchDays: searchDays), records: [], account: account, currency: payment.currency, amount: payment.amount,
+                                    date: paidDate, searchDays: searchDays, name: payment.name).filter { !known.contains($0.id) }
+    }
+    private var repricedChoice: FinamiRepricedDebit? { chosen.flatMap { o in repriced.first { $0.operation == o } } }
+    private var chargeNeedsAnswer: Bool {
+        guard mode == .existing, let selected, let foreignAccount else { return false }
+        return finamiChargeNeedsAnswer(selected, account: foreignAccount, currency: payment.currency)
+    }
+    /// What the bank took from an account in another currency.
+    private var charged: Int64? {
+        guard foreignAccount != nil else { return nil }
+        if mode == .newOperation { return finamiTypedMinor(chargedText) }
+        return mode == .existing && chargeConfirmed ? selected.map { $0.sourceMinor ?? $0.amount } : nil
+    }
+    private func suggestCharge() {
+        guard let foreignAccount, mode == .newOperation, chargedText.isEmpty, !hidePayment, let rate = s.currentRate,
+              let value = fxMinor(plannedAmount, rate: rate, divide: foreignAccount.code == "USD"), value > 0 else { return }
+        chargedText = amountText(value)
+    }
+    /// The amount in the currency of the account, and in the currency of the payment when the bank has named it.
+    private func candidateTitle(_ o: Operation) -> String {
+        let code = account?.code ?? payment.currency, paid = FinamiForeignAmount(o, account: code).flatMap { $0.currency == payment.currency ? $0 : nil }
+        var text = displayedAmount(o.sourceMinor ?? o.amount, currency: code, account: o.account, operation: o)
+        if let paid, code != payment.currency { text = displayedAmount(paid.amount, currency: paid.currency, account: o.account, operation: o) + " (" + text + ")" }
+        return (o.note.isEmpty ? "Списання" : o.note) + " · " + text + " · " + o.date.formatted(FinamiDateText.day)
+    }
+    @ViewBuilder private var chargeQuestion: some View {
+        if chargeNeedsAnswer, let selected {
+            Toggle("Це списання — оплата на " + displayedAmount(amount, currency: payment.currency, account: accountID, operation: selected), isOn: $chargeConfirmed)
+                .accessibilityIdentifier("qa.payment.charge.confirm")
+            Text("Банк не вказав суму у валюті платежу. Перевір, чи це саме та оплата.").font(.caption).foregroundStyle(Color.finamiWarning)
+        }
+    }
+    @ViewBuilder private var priceQuestion: some View {
+        if let choice = repricedChoice, let selected {
+            Text("Ціна змінилася? Було " + displayedAmount(payment.amount, currency: payment.currency, account: accountID) + ", списано "
+                 + displayedAmount(choice.amount, currency: payment.currency, account: accountID, operation: selected) + ".").font(.subheadline)
+            Picker("Ціна підписки", selection: $priceAnswer) {
+                Text("Обрати").tag(FinamiPriceAnswer?.none)
+                ForEach(FinamiPriceAnswer.allCases.filter { $0 == .once || canSetPrice }) { Text($0.rawValue).tag(FinamiPriceAnswer?.some($0)) }
+            }.accessibilityIdentifier("qa.payment.price")
+            Text("«Це нова ціна» змінить суму наступних оплат. Минулі оплати не зміняться.").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+    private var canSetPrice: Bool {
+        guard let selected, let r = s.db.subscriptions?.first(where: { $0.id == payment.id }) else { return false }
+        return finamiCanSetPrice(r, date: selected.date)
+    }
     private var valid: Bool {
-        guard let mode,amount>0,amount <= (payment.remaining ?? payment.amount) else { return false }
+        guard let mode,amount>0,repricedChoice != nil || amount <= (payment.remaining ?? payment.amount) else { return false }
         if payment.confirmedSchedule != nil && amount > payment.amount && amount != payment.remaining { return false }
         if mode == .markOnly { return similar.isSubset(of: accepted) }
         guard accounts.contains(where:{$0.id==accountID}) else { return false }
         guard markedSettled else { return false }
-        if mode == .existing { return selected != nil && (maybeCounted == nil || notCounted.wrappedValue) }
+        if mode == .existing { return selected != nil && (repricedChoice == nil || priceAnswer != nil) && (!chargeNeedsAnswer || chargeConfirmed) && (maybeCounted == nil || notCounted.wrappedValue) }
+        if foreignAccount != nil { return charged != nil && similar.isSubset(of: accepted) }
         return (payment.currency != "USD" || s.currentRate != nil) && similar.isSubset(of: accepted)
     }
     var body: some View {
@@ -386,9 +529,9 @@ struct FinamiPaymentCheckout: View {
             if payment.kind == "Розстрочка", let remaining = payment.remaining, remaining > 0, !hidePayment {
                 Section("Залишок за договором") {
                     if amount <= 0 || amount > remaining {
-                        Text("Вкажи суму від 0,01 до " + s.visibleMoney(remaining, payment.currency)).foregroundStyle(.orange)
+                        Text("Вкажи суму від 0,01 до " + s.visibleMoney(remaining, payment.currency)).foregroundStyle(Color.finamiWarning)
                     } else if payment.confirmedSchedule != nil && amount > payment.amount && amount != remaining {
-                        Text("Для такої суми спочатку онови графік банку.").foregroundStyle(.orange)
+                        Text("Для такої суми спочатку онови графік банку.").foregroundStyle(Color.finamiWarning)
                     } else {
                         LabeledContent("Після сплати", value: s.visibleMoney(sameAsMarked ? remaining : remaining - amount, payment.currency))
                             .accessibilityIdentifier("qa.payment.preview")
@@ -404,7 +547,7 @@ struct FinamiPaymentCheckout: View {
                 Section("Уже записані оплати") {
                     ForEach(recentPayments) { record in
                         VStack(alignment:.leading,spacing:5) {
-                            Label("Оплату вже записано",systemImage:"checkmark.circle.fill").foregroundStyle(.green)
+                            Label("Оплату вже записано",systemImage:"checkmark.circle.fill").foregroundStyle(Color.finamiPositive)
                             LabeledContent("Фактична дата",value:record.paidDate.formatted(FinamiDateText.day))
                             LabeledContent("Сума",value:s.paidRecordAmount(record, masked: hidePayment))
                             LabeledContent("Період платежу",value:record.scheduledDate.formatted(FinamiDateText.day))
@@ -418,11 +561,11 @@ struct FinamiPaymentCheckout: View {
                 }
             }
             Section("Звідки сплачено") {
-                Picker("Рахунок", selection:$accountID) { Text("Обрати рахунок").tag(""); ForEach(accounts) { a in Text(a.name + (a.lastFour.map { " ••" + $0 } ?? "")).tag(a.id) } }.accessibilityIdentifier("qa.payment.account")
+                Picker("Рахунок", selection:$accountID) { Text("Обрати рахунок").tag(""); ForEach(accounts) { a in Text(a.name + (a.lastFour.map { " ••" + $0 } ?? "") + (a.code == payment.currency ? "" : " · " + a.code)).tag(a.id) } }.accessibilityIdentifier("qa.payment.account")
                 if let a = accounts.first(where:{$0.id == accountID}), mode == .newOperation, !hidePayment {
                     LabeledContent("Доступно", value: s.visibleMoney(s.available(a), a.code))
-                    if s.available(a) < amount {
-                        Text("Доступного залишку недостатньо за даними Finami. Перевір фактичну оплату.").foregroundStyle(.orange).font(.caption)
+                    if s.available(a) < (a.code == payment.currency ? amount : charged ?? 0) {
+                        Text("Доступного залишку недостатньо за даними Finami. Перевір фактичну оплату.").foregroundStyle(Color.finamiWarning).font(.caption)
                     }
                 }
                 Picker("Як записати",selection:$selectedMode) { Text("Обрати спосіб").tag(""); ForEach(FinamiPaymentMode.allCases) { Text($0.rawValue).tag($0.rawValue) } }.accessibilityIdentifier("qa.payment.mode")
@@ -431,15 +574,17 @@ struct FinamiPaymentCheckout: View {
                         Text("±7 днів").tag(7); Text("±30 днів").tag(30); Text("±90 днів").tag(90)
                     }
                     Text("Зіставлення за сумою та рахунком. Перевір фактичну дату списання, особливо за ширшого періоду.").font(.caption).foregroundStyle(.secondary)
-                    if !candidates.isEmpty {
+                    if !candidates.isEmpty || !repriced.isEmpty {
                         Picker("Операція",selection:selection) {
                             Text("Обрати існуючу").tag("")
-                            ForEach(candidates) { o in Text((o.note.isEmpty ? "Списання" : o.note) + " · " + displayedAmount(o.sourceMinor ?? o.amount,currency:payment.currency,account:o.account,operation:o) + " · " + o.date.formatted(FinamiDateText.dayTime)).tag(o.id) }
+                            ForEach(candidates + repriced.map(\.operation)) { o in Text(candidateTitle(o)).tag(o.id) }
                         }.accessibilityIdentifier("qa.payment.existing")
+                        chargeQuestion
+                        priceQuestion
                         markedQuestion
                         countedQuestion
                         Button("Показати вибране списання") { openedOperation=selected }.disabled(selected == nil)
-                        if chosen != nil && selected == nil { Text("Вибране списання змінилося. Перевір його та обери ще раз.").font(.caption).foregroundStyle(.orange) }
+                        if chosen != nil && selected == nil { Text("Вибране списання змінилося. Перевір його та обери ще раз.").font(.caption).foregroundStyle(Color.finamiWarning) }
                     } else if accountID.isEmpty { Text("Спочатку обери рахунок, з якого списано кошти.").font(.caption) }
                     else if usedOperations.isEmpty { Text("Немає вільних списань на цю суму за \(searchDays) днів до/після дати оплати. Перевір рахунок, дату та фактичну суму.").font(.caption) }
                     else { Text("Знайдені списання вже прив’язані до платежів. Повторно використати їх не можна.").font(.caption) }
@@ -455,6 +600,10 @@ struct FinamiPaymentCheckout: View {
                     }
                 }
                 if mode == .newOperation {
+                    if let foreignAccount {
+                        FinamiField("Списано з рахунку, " + foreignAccount.code, text: $chargedText, keyboard: .decimalPad, hidden: displayedAmount(payment.amount, currency: payment.currency, account: accountID) == "••••").accessibilityIdentifier("qa.payment.charged")
+                        Text("Рахунок у валюті \(foreignAccount.code), а платіж у \(payment.currency). Впиши, скільки банк справді списав; підставлена сума — за курсом у Finami.").font(.caption).foregroundStyle(.secondary)
+                    }
                     markedQuestion
                     if !candidates.isEmpty {
                         Button("Вибрати наявне списання замість нового") {
@@ -470,7 +619,7 @@ struct FinamiPaymentCheckout: View {
                 if mode == .markOnly { Text("Зміниться лише графік і залишок. Баланс картки не зміниться.").font(.caption) }
                 if mode != nil && mode != .existing && !similar.isEmpty {
                     Toggle("Це інша, окрема оплата",isOn:separate)
-                    Text("Знайдено схожу або вже записану оплату. Підтвердь лише якщо це справді інший платіж.").font(.caption).foregroundStyle(.orange)
+                    Text("Знайдено схожу або вже записану оплату. Підтвердь лише якщо це справді інший платіж.").font(.caption).foregroundStyle(Color.finamiWarning)
                 }
             }
             confirmSection
@@ -481,11 +630,12 @@ struct FinamiPaymentCheckout: View {
             if !prepared, early, !hidePayment, payment.kind == "Розстрочка", let remaining = payment.remaining, remaining > 0 { enteredAmount = amountText(remaining); filledAmount = enteredAmount }
             prepared = true
         }
-        .onChange(of:accountID) { _ in chosen=nil;accepted=[];markedAnswer=nil }
+        .onChange(of:accountID) { _ in chosen=nil;accepted=[];markedAnswer=nil;chargedText="";suggestCharge() }
         .onChange(of:paidDate) { _ in chosen=nil;accepted=[];markedAnswer=nil }
         .onChange(of:enteredAmount) { _ in chosen=nil;accepted=[];markedAnswer=nil }
         .onChange(of:searchDays) { _ in chosen=nil;accepted=[];markedAnswer=nil }
-        .onChange(of:selectedMode) { _ in chosen=nil;accepted=[];markedAnswer=nil }
+        .onChange(of:selectedMode) { _ in chosen=nil;accepted=[];markedAnswer=nil;suggestCharge() }
+        .onChange(of:chosen) { _ in chargeConfirmed=false;priceAnswer=nil }
         .sheet(item:$openedOperation) { OpEditor(.saved($0)) }
         }
     }

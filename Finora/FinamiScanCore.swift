@@ -64,7 +64,8 @@ enum FinamiScanParser {
     static func money(_ text: String, allowBare: Bool = false) -> ScanMoney? {
         guard !hasUnsupportedCurrency(text) else { return nil }
         let line = text.replacingOccurrences(of: datePattern, with: " ", options: .regularExpression)
-        let pattern = "(?<![\\d.,])(?:" + number + "\\s*" + currency + "|" + currency + "\\s*" + number + ")(?!\\d)"
+        // A letter among the digits («1O0,50») means that the amount was not read.
+        let pattern = "(?<![\\d.,]|\\d\\p{L})(?:" + number + "\\s*" + currency + "|" + currency + "\\s*" + number + ")(?!\\d)"
         let marked = matches(pattern, in: line)
         let raw: String
         let code: String?
@@ -88,36 +89,80 @@ enum FinamiScanParser {
         let found = candidates.filter { $0.1.contains(where: {t.contains($0)}) }
         return found.count == 1 ? found[0].0 : nil
     }
-    static func transactions(_ lines: [String]) -> [ScanLineDraft] {
+    static func transactions(_ lines: [String], now: Date = Date()) -> [ScanLineDraft] { transactionScan(lines, now: now).rows }
+    /// Words of a balance or a limit. "New Balance" is a shop, and «безлімітний» is not a limit.
+    private static func isReference(_ line: String, before: Bool = false) -> Bool {
+        let low = line.lowercased().replacingOccurrences(of: #"(?<!\p{L})new balance(?!\p{L})"#, with: " ", options: .regularExpression)
+        let words = #"(?<!\p{L})(?:власні кошти|баланс|залишок|ліміт|доступно|всього|усього|підсумок|комісія|(?:sub)?total(?!\p{L})|balance(?!\p{L}))"#
+        return low.range(of: words, options: .regularExpression) != nil || (!before && low.contains("кешбек за"))
+    }
+    /// The day above a group of operations: «Сьогодні», «Вчора, 14:35», «Неділя, 20 грудня». The whole line must be the date,
+    /// so «Платіж до 5 січня» is not one. Without a year it is the last such day, and the review still asks to confirm it.
+    static func headerDate(_ line: String, now: Date) -> Date? {
+        let months = ["січня", "лютого", "березня", "квітня", "травня", "червня", "липня", "серпня", "вересня", "жовтня", "листопада", "грудня"]
+        let weekday = #"(?:(?:понеділок|вівторок|середа|четвер|п.?ятниця|субота|неділя|пн|вт|ср|чт|пт|сб|нд)\.?,?\s+)?"#
+        let pattern = "^" + weekday + #"(?:(сьогодні|today)|(вчора|yesterday)|(\d{1,2})\s+("# + months.joined(separator: "|") + #")(?:,?\s+(\d{4}))?(?:\s*р(?:\.|оку))?)(?:,?\s+(?:о\s+)?(\d{1,2}):(\d{2}))?$"#
+        let text = bankClean(line).lowercased()
+        guard let regex = try? NSRegularExpression(pattern: pattern), let found = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
+        func part(_ index: Int) -> String? { Range(found.range(at: index), in: text).map { String(text[$0]) } }
+        let cal = kyivCalendar, today = cal.startOfDay(for: now)
+        var start: Date?
+        if part(1) != nil { start = today }
+        else if part(2) != nil { start = cal.date(byAdding: .day, value: -1, to: today) }
+        else if let day = part(3).flatMap({ Int($0) }), let month = part(4).flatMap({ months.firstIndex(of: $0) }) {
+            func date(_ year: Int) -> Date? { bankDate(String(format: "%02d.%02d.%04d", day, month + 1, year)) }
+            if let year = part(5).flatMap({ Int($0) }) { start = date(year) }
+            else {
+                let year = cal.component(.year, from: now)
+                start = [date(year), date(year - 1)].compactMap { $0 }.first { $0 <= today }
+            }
+        }
+        guard let start, let hour = part(6).flatMap({ Int($0) }), let minute = part(7).flatMap({ Int($0) }) else { return start }
+        return hour < 24 && minute < 60 ? cal.date(bySettingHour: hour, minute: minute, second: 0, of: start) : start
+    }
+    static var kyivCalendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/Kyiv") ?? .current
+        return calendar
+    }
+    /// unread: lines that look like an amount of an operation but could not be read: another currency, two amounts in one line,
+    /// more than one hundred rows. The person is told how many there are instead of losing them silently.
+    static func transactionScan(_ lines: [String], now: Date = Date()) -> (rows: [ScanLineDraft], unread: Int) {
         // A bank transaction detail screen contains balances as well as one signed payment.
-        if let detail = transactionDetail(lines) { return [detail] }
-        if isPrivatDetail(lines) { return [] } // ambiguous detail must not import account balance
+        if let detail = transactionDetail(lines) { return ([detail], 0) }
+        if isPrivatDetail(lines) { return ([], 0) } // ambiguous detail must not import account balance
+        let amountLike = #"(?i)[+−-]\s*\d[\d \u00A0\u202F]*[.,]\d{2}(?!\d)|\d\s*(?:₴|грн|UAH|USD|EUR|PLN|GBP|€|£|\$|zł)(?!\p{L})|[$€£₴]\s*\d|^\s*\d[\d \u00A0\u202F]*,\d{2}\s*$"#
         var result: [ScanLineDraft] = []
+        var unread = 0
         var lastDate: Date? = nil
         var previous = ""
         for (i, line) in lines.enumerated() {
             let low = line.lowercased()
-            let excluded = ["власні кошти", "баланс", "залишок", "ліміт", "доступно", "всього", "усього", "підсумок", "кредитний ліміт", "комісія", "кешбек за", "total", "balance"].contains { low.contains($0) }
-            if let d = date(line) { lastDate = d }
+            let lineDate = date(line) ?? headerDate(line, now: now)
+            if let lineDate { lastDate = lineDate }
             defer { previous = line }
-            if excluded { continue }
-            let prevLow = previous.lowercased()
+            if isReference(line) { continue }
             let pureAmount = line.range(of: #"^\s*[+−-]?[\d\s,.₴$]+(?:грн\.?|UAH|USD)?\s*$"#, options: [.regularExpression,.caseInsensitive]) != nil
-            if pureAmount && ["власні кошти", "баланс", "залишок", "ліміт", "доступно", "всього", "усього", "підсумок", "комісія", "total", "balance"].contains(where: { prevLow.contains($0) }) { continue }
+            if pureAmount && isReference(previous, before: true) { continue }
             let labels = ["сума операції", "сума платежу", "списано", "зараховано", "оплата", "покупка"]
             let labelled = labels.contains { low.contains($0) }
             // A standalone signed amount may omit its currency. Keep it as an unconfirmed draft.
             let signedBare = pureAmount && line.trimmingCharacters(in: .whitespacesAndNewlines).range(of: #"^[+−-]\s*\d"#, options: .regularExpression) != nil
-            guard let m = money(line, allowBare: labelled || signedBare), m.minor != 0 else { continue }
+            guard let m = money(line, allowBare: labelled || signedBare) else {
+                let text = line.replacingOccurrences(of: datePattern, with: " ", options: .regularExpression)
+                if text.range(of: amountLike, options: .regularExpression) != nil, !low.contains("курс"), !line.contains("=") { unread += 1 }
+                continue
+            }
+            guard m.minor != 0 else { continue }
+            guard result.count < 100 else { unread += 1; continue }
             // Unsigned currency values are candidates only; the user selects direction.
             var note = line.replacingOccurrences(of: datePattern, with: "", options: .regularExpression)
             note = note.replacingOccurrences(of: "(?i)" + number + "\\s*" + currency, with: "", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
             if note.isEmpty || pureAmount || money(note) != nil { note = previous }
-            if date(note) != nil || money(note) != nil { note = "" }
-            result.append(ScanLineDraft(id: String(i), note: bankRedact(note), money: m, date: date(line) ?? lastDate))
-            if result.count >= 100 { break }
+            if date(note) != nil || headerDate(note, now: now) != nil || money(note) != nil { note = "" }
+            result.append(ScanLineDraft(id: String(i), note: bankRedact(note), money: m, date: lineDate ?? lastDate))
         }
-        return result
+        return (result, unread)
     }
     static func isPrivatDetail(_ lines: [String]) -> Bool {
         let text = lines.joined(separator: " ").lowercased()
@@ -679,9 +724,40 @@ enum FinamiScanParser {
         if !reminderValid { result.append("Перевір дату нагадування або вимкни його.") }
         return result
     }
-    static func samePayment(account: String, signed: Int64, date: Date, otherAccount: String, otherSigned: Int64, otherDate: Date, calendar: Calendar = .current) -> Bool {
-        account == otherAccount && signed == otherSigned && calendar.isDate(date, inSameDayAs: otherDate)
+    static func samePayment(account: String, signed: Int64, date: Date, otherAccount: String, otherSigned: Int64, otherDate: Date) -> Bool {
+        // The same day in Kyiv, because a screenshot often has no time, or a few hours over midnight.
+        account == otherAccount && signed == otherSigned && (kyivCalendar.isDate(date, inSameDayAs: otherDate) || abs(date.timeIntervalSince(otherDate)) <= 6 * 3600)
     }
+}
+
+/// The total of a receipt. «До сплати» comes before «Сума» and «Разом»; VAT, discounts, cash and change are never the total.
+/// The amount can stand on the next line. Two different totals give nothing, so the person types it.
+func finamiReceiptTotal(_ lines: [String]) -> Int64? {
+    let amount = #"(?<![\d.,])(?:\d{1,3}(?:[ \u00A0\u202F.]\d{3})+|\d+)[.,]\d{2}(?![\d%]|[.,]\d)"#
+    let clean = lines.map { bankClean($0).lowercased().replacingOccurrences(of: #"(?<!\p{L})(?:з|із) пдв"#, with: " ", options: .regularExpression) }
+    func amounts(_ line: String) -> [Int64] {
+        FinamiScanParser.matches(amount, in: line).compactMap { text in
+            let digits = text.filter(\.isNumber)
+            return bankMinor(String(digits.dropLast(2)) + "." + String(digits.suffix(2)))
+        }
+    }
+    for labels in [#"(?<!\p{L})(?:до сплати|до оплати|total due)"#, #"(?<!\p{L})(?:сума|разом|всього|усього|підсумок|total)(?!\p{L})"#] {
+        var found = Set<Int64>()
+        for (index, line) in clean.enumerated() where line.range(of: labels, options: .regularExpression) != nil {
+            guard line.range(of: #"пдв|знижк|решт|готівк|бонус|заокругл|акциз|подат|vat|discount"#, options: .regularExpression) == nil else { continue }
+            var values = amounts(line)
+            if values.isEmpty, index + 1 < clean.count, clean[index + 1].range(of: "^[=≈₴ ]*" + amount + #"\s*(?:₴|грн\.?|uah)?\s*\p{L}?$"#, options: .regularExpression) != nil { values = amounts(clean[index + 1]) }
+            found.formUnion(values.filter { $0 > 0 })
+        }
+        if !found.isEmpty { return found.count == 1 ? found.first : nil }
+    }
+    return nil
+}
+/// The last four digits of a card or a contract. A longer pasted number gives its end; a fifth typed digit changes nothing.
+func finamiLastFour(_ text: String, previous: String) -> String {
+    let digits = text.filter { $0.isASCII && $0.isNumber }
+    if digits.count == 5 && previous.count == 4 { return previous }
+    return String(digits.suffix(4))
 }
 
 // Merge independent screenshot drafts only when all supplied values agree.

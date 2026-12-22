@@ -118,7 +118,7 @@ struct FinamiPaymentStatusRow: View {
         }
         return VStack(spacing: 0) {
             Text(String(Calendar.current.component(.day, from: payment.date))).font(.subheadline.weight(.semibold)).monospacedDigit()
-            Text(payment.date.formatted(.dateTime.month(.abbreviated).locale(Locale(identifier: "uk_UA")))).font(.system(size: 9, weight: .medium))
+            Text(payment.date.formatted(.finamiDate.month(.abbreviated).locale(Locale(identifier: "uk_UA")))).font(.system(size: 9, weight: .medium))
         }.foregroundStyle(ink).frame(width: 40, height: 40)
             .background(fill, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
             .accessibilityHidden(true)

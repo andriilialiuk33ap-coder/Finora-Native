@@ -13,6 +13,27 @@ struct FinamiPrivacyCover: View {
     }
 }
 
+/// What the lock shows and the one action it has. Root fills it in; the cover of its window reads it.
+@MainActor final class FinamiLockModel: ObservableObject {
+    @Published var message = ""
+    @Published var busy = false
+    var unlock: () -> Void = {}
+}
+struct FinamiLockView: View {
+    @ObservedObject var model: FinamiLockModel
+    var body: some View {
+        ZStack {
+            Color(uiColor: .systemBackground).ignoresSafeArea()
+            VStack(spacing: 18) {
+                Image(systemName: "lock.shield.fill").font(.system(size: 64)).foregroundStyle(finoraAccent).accessibilityHidden(true)
+                Text("Finami").font(.largeTitle.bold())
+                if !model.message.isEmpty { Text(model.message).foregroundStyle(.secondary).multilineTextAlignment(.center) }
+                Button("Розблокувати") { model.unlock() }.buttonStyle(.borderedProminent).disabled(model.busy).accessibilityIdentifier("qa.lock.unlock")
+            }.padding()
+        }.accessibilityAddTraits(.isModal)
+    }
+}
+
 /// Covers one scene from its own window. A SwiftUI overlay stays below sheets, alerts and menus,
 /// so an open editor would still show its amounts in the app switcher. Every scene has its own cover:
 /// returning to one window must not uncover another.
@@ -21,6 +42,9 @@ struct FinamiPrivacyCover: View {
     private struct Cover {
         var window: UIWindow?
         var request = 0
+        // Set while the app is locked: this window is then the lock itself and only lock/unlock changes it.
+        var lock: FinamiLockModel?
+        weak var previousKey: UIWindow?
     }
     private var covers: [ObjectIdentifier: Cover] = [:]
     private init() {}
@@ -38,16 +62,47 @@ struct FinamiPrivacyCover: View {
         cover.isHidden = false
         covers[key]?.window = cover
     }
+    /// Turns the cover of this scene into the lock, above every sheet, alert and menu. The screens below stay as they were.
+    /// false: there is no window to lock, so the caller must close the screens itself.
+    func lock(in scene: UIWindowScene?, model: FinamiLockModel) -> Bool {
+        guard let scene else { return false }
+        show(in: scene)
+        let key = ObjectIdentifier(scene)
+        guard let window = covers[key]?.window, !window.isHidden, window.windowScene === scene else { return false }
+        if covers[key]?.lock == nil {
+            for other in scene.windows where other !== window { other.endEditing(true) }
+            covers[key]?.previousKey = scene.windows.first { $0.isKeyWindow && $0 !== window }
+            covers[key]?.lock = model
+            window.rootViewController = UIHostingController(rootView: FinamiLockView(model: model))
+            window.accessibilityViewIsModal = true
+        }
+        // The keyboard and VoiceOver work with the lock, not with the form below it.
+        window.makeKey()
+        return true
+    }
+    func unlock(in scene: UIWindowScene?) {
+        guard let scene else { return }
+        let key = ObjectIdentifier(scene)
+        guard covers[key]?.lock != nil else { return }
+        let previous = covers[key]?.previousKey
+        covers[key]?.request += 1
+        covers[key]?.lock = nil
+        covers[key]?.previousKey = nil
+        remove(key)
+        previous?.makeKey()
+    }
     func hide(in scene: UIWindowScene, after delay: TimeInterval = 0) {
         let key = ObjectIdentifier(scene)
         guard covers[key] != nil else { return }
+        // Coming back does not open the lock.
+        guard covers[key]?.lock == nil else { return }
         covers[key]?.request += 1
         let current = covers[key]?.request
         guard delay > 0 else { remove(key); return }
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             // A newer show() or hide() for this scene replaces this request.
-            guard let self, self.covers[key]?.request == current else { return }
+            guard let self, self.covers[key]?.request == current, self.covers[key]?.lock == nil else { return }
             self.remove(key)
         }
     }
@@ -63,7 +118,7 @@ struct FinamiPrivacyCover: View {
     }
 }
 
-private final class FinamiSceneReference {
+final class FinamiSceneReference {
     weak var scene: UIWindowScene?
 }
 private final class FinamiSceneProbe: UIView {
@@ -89,7 +144,8 @@ private struct FinamiSceneReader: UIViewRepresentable {
 struct FinamiPrivacyShieldModifier: ViewModifier {
     let enabled: Bool
     let locked: Bool
-    @State private var reference = FinamiSceneReference()
+    // Root owns it: the lock needs the same scene.
+    let reference: FinamiSceneReference
     // Until this view knows its scene, it accepts any. Covering one scene too many is safe, missing one is not.
     private func own(_ notification: Notification) -> UIWindowScene? {
         guard let scene = notification.object as? UIWindowScene else { return nil }

@@ -211,7 +211,7 @@ struct FinamiStudioHome: View {
                 ForEach(hiddenList) { item in
                     Button { show(item) } label: {
                         HStack(spacing: 10) {
-                            Image(systemName: "plus.circle.fill").font(.title3).symbolRenderingMode(.palette).foregroundStyle(Color.white, Color.green).frame(width: 44, height: 44)
+                            Image(systemName: "plus.circle.fill").font(.title3).symbolRenderingMode(.palette).foregroundStyle(Color.white, Color.finamiPositive).frame(width: 44, height: 44)
                             Label(title(item.kind), systemImage: item.kind.icon).font(.subheadline)
                             Spacer(minLength: 0)
                         }.frame(minHeight: 44).contentShape(Rectangle())
@@ -292,7 +292,7 @@ struct FinamiStudioHome: View {
         Text(text).font(neobank ? .subheadline.weight(.semibold) : .headline).foregroundStyle(neobank ? p.muted : p.ink).accessibilityAddTraits(.isHeader)
     }
     private var dayLine: String {
-        today.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: "uk_UA")))
+        today.formatted(.finamiDate.weekday(.wide).day().month(.wide).locale(Locale(identifier: "uk_UA")))
     }
     private var greeting: String {
         switch Calendar.current.component(.hour, from: today) {
@@ -426,6 +426,9 @@ struct FinamiStudioHome: View {
             else { moneyText(heroValue, font: heroFont).accessibilityIdentifier("qa.home.total") }
             if heroFigure == .ownFunds, let planned = plannedLine {
                 Text(planned).font(.footnote).monospacedDigit().foregroundStyle(quiet).accessibilityIdentifier("qa.home.planned")
+            }
+            if heroFigure == .ownFunds, focusAccount == nil, let minus = s.otherMinusText(masked: ownTotalHidden) {
+                Text(minus).font(.footnote).monospacedDigit().foregroundStyle(quiet).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("qa.home.minus")
             }
             if size(.ownFunds) == .large { monthLine(p, quiet: quiet).padding(.top, 4) }
         }.frame(maxWidth: .infinity, alignment: .leading)
@@ -592,7 +595,7 @@ struct FinamiStudioHome: View {
                     Text("Ліміт дня: " + finamiShortMoney(limit.limit)).font(.caption)
                     if size(.budget) == .large {
                         Divider()
-                        HStack { Text("Витрачено сьогодні").font(.caption); Spacer(minLength: 6); Text(finamiShortMoney(limit.spentToday)).font(.caption.weight(.semibold)).monospacedDigit() }
+                        HStack { Text(limit.returnedToday > 0 ? "Повернено сьогодні" : "Витрачено сьогодні").font(.caption); Spacer(minLength: 6); Text(finamiShortMoney(abs(limit.spentToday))).font(.caption.weight(.semibold)).monospacedDigit() }
                         HStack { Text("Бюджет місяця").font(.caption); Spacer(minLength: 6); Text(finamiShortMoney(limit.budget)).font(.caption.weight(.semibold)).monospacedDigit() }
                     }
                 } else { Text("Бюджет не задано").font(.caption) }
@@ -672,7 +675,7 @@ struct FinamiStudioHome: View {
                         VStack(alignment: .leading, spacing: telemetryRows ? 2 : 0) {
                             FinamiConceptJournalRow(operation: row, design: design, pro: false, studio: true).environment(\.finamiMask, hidden(.recent)).frame(minHeight: 48).contentShape(Rectangle())
                             if telemetryRows && !hidden(.recent) && !s.operationAmountsMasked(row) {
-                                Text("\(s.accountName(row.account)) · \(row.date.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA"))))")
+                                Text("\(s.accountName(row.account)) · \(row.date.formatted(.finamiDate.day().month(.abbreviated).locale(Locale(identifier: "uk_UA"))))")
                                     .font(.caption2).foregroundStyle(p.muted).fixedSize(horizontal: false, vertical: true)
                             }
                         }
@@ -689,7 +692,7 @@ struct FinamiStudioHome: View {
             let upcoming = s.upcomingPayments
             if size(.obligations) == .small {
                 NavigationLink { FinamiCommitmentsView() } label: {
-                    compactRow("Платежі · \(upcoming.count)", upcoming.min(by: { $0.date < $1.date }).map { "найближчий " + $0.date.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA"))) } ?? "немає",
+                    compactRow("Платежі · \(upcoming.count)", upcoming.min(by: { $0.date < $1.date }).map { "найближчий " + $0.date.formatted(.finamiDate.day().month(.abbreviated).locale(Locale(identifier: "uk_UA"))) } ?? "немає",
                                icon: "calendar.badge.clock", p, chevron: true)
                 }.buttonStyle(.plain).accessibilityIdentifier("qa.studio.payments.compact")
             } else {
@@ -734,7 +737,7 @@ struct FinamiStudioHome: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(row.name).font(.subheadline.weight(.medium)).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                                 // As on the approved mock-up: «через 6 днів · 16 груд.».
-                                Text(finamiDaysUntilText(row.date, now: today) + " · " + row.date.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA")))).font(.caption).foregroundStyle(row.overdue ? Color.orange : p.muted)
+                                Text(finamiDaysUntilText(row.date, now: today) + " · " + row.date.formatted(.finamiDate.day().month(.abbreviated).locale(Locale(identifier: "uk_UA")))).font(.caption).foregroundStyle(row.overdue ? Color.finamiWarning : p.muted)
                             }
                             Spacer(minLength: 6)
                             moneyText(hide ? "••••" : s.visibleMoney(row.amount, row.currency), font: .subheadline.weight(.semibold))
@@ -889,7 +892,7 @@ struct FinamiStudioHome: View {
         let calendar = Calendar.current
         if calendar.isDate(day, inSameDayAs: today) { return "Сьогодні" }
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: today), calendar.isDate(day, inSameDayAs: yesterday) { return "Вчора" }
-        return day.formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "uk_UA")))
+        return day.formatted(.finamiDate.day().month(.wide).locale(Locale(identifier: "uk_UA")))
     }
     /// The day's income minus expense. A sum of several records is masked like any aggregate, and if one record is private.
     private func daySum(_ rows: [Operation]) -> String {
@@ -1022,7 +1025,7 @@ struct FinamiStudioHome: View {
         if missing > 0 {
             NavigationLink { ReminderList() } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityHidden(true)
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.finamiWarning).accessibilityHidden(true)
                     Text("Сповіщення не встановлено: \(missing)").font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.right").font(.caption).foregroundStyle(p.muted).accessibilityHidden(true)

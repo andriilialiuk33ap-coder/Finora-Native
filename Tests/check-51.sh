@@ -77,7 +77,7 @@ import Foundation
             check(Calendar.current.component(.day,from:endStore.db.obligations[0].due) == 28 && endStore.db.obligations[0].dueDay == 31, "short month keeps the agreed day")
             let record = endStore.db.paidRecords!.last!
             endStore.db.obligations[0].dueDay = nil
-            check(!endStore.canUndoObligationPayment(record.id), "undo is refused after the agreed day has changed")
+            check(!endStore.canUndoPayment(record.id), "undo is refused after the agreed day has changed")
             endStore.db.obligations[0].dueDay = 31
             check(endStore.undoObligationPayment(record.id) && endStore.db.obligations[0].due == monthEnd && endStore.db.obligations[0].dueDay == nil, "undo restores the date and the agreed day")
         }
@@ -94,7 +94,7 @@ import Foundation
         check(partialStore.confirmPayment(nextPartial,mode:.markOnly,accountID:"",operationID:"",paidDate:partialDate,kind:.creditRepayment,actualAmount:12000),"early principal payment")
         check(partialStore.upcomingPayments[0].amount==10000 && partialStore.upcomingPayments[0].remaining==15000 && partialStore.upcomingPayments[0].date>partialDate,"next full payment preserved after early payment")
         let last=partialStore.db.paidRecords!.last!
-        check(partialStore.canUndoObligationPayment(last.id) && partialStore.undoObligationPayment(last.id),"safe last payment unlink restores schedule")
+        check(partialStore.canUndoPayment(last.id) && partialStore.undoObligationPayment(last.id),"safe last payment unlink restores schedule")
         check(partialStore.upcomingPayments[0].amount==7000 && partialStore.db.operations.count==1,"undo leaves actual ledger unchanged")
         let previous=partialStore.db.paidRecords!.last!
         check(partialStore.undoObligationPayment(previous.id) && partialStore.upcomingPayments[0].amount==10000 && partialStore.db.operations.count==1,"undo recorded debit restores original schedule without deleting statement")

@@ -29,7 +29,7 @@ struct FinamiNextReviewView: View {
                 Text("Лише підказки. Схожі покупки можуть бути справжніми. Нічого не видаляється автоматично.").font(.caption)
                 Button("Перевірити зараз") {Task {await refresh()}}.disabled(running)
                 if running {ProgressView()}
-                if let version=analyzedVersion,version != s.financialRevision {Text("База змінилася. Онови перевірку.").foregroundStyle(.orange)}
+                if let version=analyzedVersion,version != s.financialRevision {Text("База змінилася. Онови перевірку.").foregroundStyle(Color.finamiWarning)}
             }
             if analyzedVersion==s.financialRevision {
                 Section("Схожі операції · \(pairs.count)") {
@@ -103,7 +103,7 @@ struct FinamiNextInsightsView: View {
                     LabeledContent("Неуточнені списання",value:s.visibleMoney(r.unclassifiedOut))
                     LabeledContent("Операцій / уточнити",value:"\(r.count) / \(r.review)")
                     LabeledContent("Витрат без категорії",value:"\(r.uncategorized)")
-                    if r.review+r.uncategorized>0 {Label("Підсумок попередній — перевір класифікацію",systemImage:"exclamationmark.circle").font(.caption).foregroundStyle(.orange)}
+                    if r.review+r.uncategorized>0 {Label("Підсумок попередній — перевір класифікацію",systemImage:"exclamationmark.circle").font(.caption).foregroundStyle(Color.finamiWarning)}
                 }
             }
         }.finamiPage().navigationTitle("Фінансові підсумки").task(id:current){await refresh(current)}
@@ -135,7 +135,7 @@ struct FinamiExchangeDiaryView:View {
                             Text("Комісія: "+token(r.fee)+" · отримано: "+s.visibleMoney(r.receivedUAH)).font(.caption)
                             if let links=r.linkedReceiptIDs,!links.isEmpty {
                                 let matched=finamiExchangeReceiptTotal(ids:links,operations:s.db.operations,accounts:s.db.accounts,date:r.date)==r.receivedUAH
-                                Label(matched ? "Звірено банківські рядки: \(links.count)" : "Потрібна повторна звірка",systemImage:matched ? "checkmark.circle" : "exclamationmark.circle").font(.caption).foregroundStyle(matched ? Color.green:Color.orange)
+                                Label(matched ? "Звірено банківські рядки: \(links.count)" : "Потрібна повторна звірка",systemImage:matched ? "checkmark.circle" : "exclamationmark.circle").font(.caption).foregroundStyle(matched ? Color.finamiPositive:Color.finamiWarning)
                             }
                         }
                         Text(r.date.formatted(FinamiDateText.dayTime)).font(.caption).foregroundStyle(.secondary)
@@ -196,6 +196,7 @@ private struct FinamiExchangeEditor:View {
             if saved {dismiss()}
         }
     }
+    private var amountsHidden:Bool {s.privateAmounts && (s.db.exchangeDiary ?? []).contains{$0.id==record.id}}
     private var receipts:[Operation] {
         let used=Set((s.db.exchangeDiary ?? []).filter{$0.id != record.id}.flatMap{$0.linkedReceiptIDs ?? []})
         return s.db.operations.filter { o in
@@ -227,26 +228,26 @@ private struct FinamiExchangeEditor:View {
                 Section("Запис") {
                     Picker("Тип",selection:$record.kind){Text("Надходження").tag("income");Text("Продаж").tag("sale")}
                     DatePicker("Дата та час",selection:$record.date,in:...Date())
-                    FinamiField("Сума USDT",text:$units,keyboard:.decimalPad)
+                    FinamiField("Сума USDT",text:$units,keyboard:.decimalPad, hidden: amountsHidden)
                     TextField("Примітка",text:$record.note)
                 }
                 if record.kind=="sale" {
                     Section("Обмін") {
-                        FinamiField("Комісія USDT",text:$fee,keyboard:.decimalPad)
+                        FinamiField("Комісія USDT",text:$fee,keyboard:.decimalPad, hidden: amountsHidden)
                         Toggle("Комісія всередині суми",isOn:$record.feeIncluded)
                         FinamiField("Курс ордера, грн/USDT",text:$record.rate,keyboard:.decimalPad)
-                        FinamiField("Сума ордера UAH (необов’язково)",text:$order,keyboard:.decimalPad)
-                        FinamiField("Фактично отримано UAH",text:$received,keyboard:.decimalPad)
+                        FinamiField("Сума ордера UAH (необов’язково)",text:$order,keyboard:.decimalPad, hidden: amountsHidden)
+                        FinamiField("Фактично отримано UAH",text:$received,keyboard:.decimalPad, hidden: amountsHidden)
                         if let r=candidate,let debit=finamiExchangeDebit(r) {
-                            LabeledContent("Списано з біржі",value:finamiTokenText(debit)+" USDT")
-                            LabeledContent("Продано без комісії",value:finamiTokenText(debit-r.fee)+" USDT")
-                            if r.orderUAH>0 {LabeledContent("Різниця з ордером",value:money(r.receivedUAH-r.orderUAH))}
+                            LabeledContent("Списано з біржі",value:s.privateAmounts ? "••••" : finamiTokenText(debit)+" USDT")
+                            LabeledContent("Продано без комісії",value:s.privateAmounts ? "••••" : finamiTokenText(debit-r.fee)+" USDT")
+                            if r.orderUAH>0 {LabeledContent("Різниця з ордером",value:s.visibleMoney(r.receivedUAH-r.orderUAH))}
                         }
                         Text("Фактично отримана сума має пріоритет. Різниця з ордером не є автоматично комісією.").font(.caption)
                     }
                 }
                 if record.kind=="sale" {receiptSection}
-                if updated==nil {Text("Перевір суми, курс, залишок USDT і суму вибраних зарахувань.").font(.caption).foregroundStyle(.orange)}
+                if updated==nil {Text("Перевір суми, курс, залишок USDT і суму вибраних зарахувань.").font(.caption).foregroundStyle(Color.finamiWarning)}
             }.finamiSaving(saving).finamiPage().navigationTitle("USDT").navigationBarTitleDisplayMode(.inline).toolbar {
                 ToolbarItem(placement:.confirmationAction){Button("Зберегти",action:save).disabled(saving || updated==nil)}
             }.finamiEditor(draft,saving:saving){dismiss()}
@@ -276,7 +277,7 @@ struct FinamiPositionHistoryView:View {
                 Button("Розрахувати") {Task {await refresh()}}.disabled(running || s.privateAmounts)
                 if running {ProgressView()}
                 if s.privateAmounts {Text("Суми приховано.").font(.caption)}
-                if let version,version != s.financialRevision {Text("База змінилася. Повтори розрахунок.").foregroundStyle(.orange)}
+                if let version,version != s.financialRevision {Text("База змінилася. Повтори розрахунок.").foregroundStyle(Color.finamiWarning)}
             }
             if !s.privateAmounts,version==s.financialRevision,!result.isEmpty {
                 Section("Чиста позиція рахунків") {
@@ -287,7 +288,7 @@ struct FinamiPositionHistoryView:View {
                         LabeledContent("Власні кошти",value:s.visibleMoney(point.own))
                         LabeledContent("Борг на рахунках",value:s.visibleMoney(point.debt))
                         LabeledContent("Чиста позиція",value:s.visibleMoney(point.net))
-                        if point.omitted>0 {Text("Не враховано рахунків без курсу: \(point.omitted)").font(.caption).foregroundStyle(.orange)}
+                        if point.omitted>0 {Text("Не враховано рахунків без курсу: \(point.omitted)").font(.caption).foregroundStyle(Color.finamiWarning)}
                     }
                 }
             }

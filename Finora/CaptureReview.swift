@@ -132,7 +132,7 @@ struct CaptureReview: View {
                     else { kind = value == true ? .unclassifiedCredit : .unclassifiedDebit }
                     clearAccepted()
                 }
-            if chosenIncoming == nil { Text("У повідомленні не вказано напрям. Звір його з банком.").font(.caption).foregroundStyle(.orange) }
+            if chosenIncoming == nil { Text("У повідомленні не вказано напрям. Звір його з банком.").font(.caption).foregroundStyle(Color.finamiWarning) }
         }
     }
     private func categorySelection(automatic: String) -> some View {
@@ -166,16 +166,16 @@ struct CaptureReview: View {
                 suggestionRow
                 LabeledContent("Джерело",value:event.source)
                 FinamiOperationAccountPicker(title: "Рахунок", identifier: "qa.capture.account", accounts: accountChoices, selection: $accountID, allowEmpty: true, showsBalances: false)
-                if accountID.isEmpty { Text("Рахунок не визначено однозначно. Вибери його вручну.").foregroundStyle(.orange) }
+                if accountID.isEmpty { Text("Рахунок не визначено однозначно. Вибери його вручну.").foregroundStyle(Color.finamiWarning) }
                 amountRow
                 directionRow
                 LabeledContent("Дата",value:event.date.formatted(FinamiDateText.dayTime))
-                if let available = event.reportedAvailable { LabeledContent("Доступно за даними банку", value: captureMoney(available, event.currency)); Text(event.balanceAccount == accountID ? "Це довідкова сума, а не витрата." : "Це довідкова сума іншого або невизначеного рахунку. Для вибраного рахунку її не буде збережено.").font(.caption).foregroundStyle(event.balanceAccount == accountID ? Color.primary : Color.orange) }
+                if let available = event.reportedAvailable { LabeledContent("Доступно за даними банку", value: captureMoney(available, event.currency)); Text(event.balanceAccount == accountID ? "Це довідкова сума, а не витрата." : "Це довідкова сума іншого або невизначеного рахунку. Для вибраного рахунку її не буде збережено.").font(.caption).foregroundStyle(event.balanceAccount == accountID ? Color.primary : Color.finamiWarning) }
                 if !event.merchant.isEmpty {LabeledContent("Продавець",value:event.merchant)}
                 if event.incoming && event.incomeHint == true { Text("Явний тип доходу розпізнано. Підтвердьте, що це не переказ власних коштів.").font(.caption).foregroundStyle(.secondary) }
                 Picker("Тип",selection:$kind){ForEach(allowed){k in Text(k.title).tag(k)}}
                 if duplicate {
-                    Text(repeated ? "Такий самий текст повідомлення вже оброблено. Повтор не змінить баланс автоматично." : "Перевір схожі записи. Ту саму витрату можна пов’язати зі списанням на цьому рахунку.").foregroundStyle(.orange)
+                    Text(repeated ? "Такий самий текст повідомлення вже оброблено. Повтор не змінить баланс автоматично." : "Перевір схожі записи. Ту саму витрату можна пов’язати зі списанням на цьому рахунку.").foregroundStyle(Color.finamiWarning)
                     if !captureMasked {
                         ForEach(reviewCandidates) { candidate in matchRow(candidate) }
                     } else if !reviewCandidates.isEmpty {
@@ -195,7 +195,7 @@ struct CaptureReview: View {
                     if kind == .receipt { Picker("У звітах", selection: $receiptTreatment) { ForEach(FinamiReceiptTreatment.unlinkedChoices) { Text($0.title).tag($0) } } }
                     if let rate=o.exchangeRate {LabeledContent("Курс UAH/USD (поточний)",value:captureMasked ? "••••" : rate);LabeledContent("Еквівалент",value:captureMoney(o.amount));Text("Після збереження можна виправити курс у редакторі операції.").font(.caption)}
                 }
-                else if complete && !accountID.isEmpty {Text("Рахунок видалено, валюта не збігається або немає курсу. Перевірте рахунок і курс. За потреби внесіть платіж вручну.").foregroundStyle(.orange)}
+                else if complete && !accountID.isEmpty {Text("Рахунок видалено, валюта не збігається або немає курсу. Перевірте рахунок і курс. За потреби внесіть платіж вручну.").foregroundStyle(Color.finamiWarning)}
                 learningRows
                 Button("Зберегти операцію"){confirm=true}.disabled(!complete || s.capturedOperation(selectedEvent,kind:kind)==nil || (duplicate && !separate))
                 Button("Відхилити подію",role:.destructive){discard=true}

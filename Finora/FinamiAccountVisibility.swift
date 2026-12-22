@@ -2,6 +2,12 @@ import SwiftUI
 
 /// One place to choose which accounts are visible. Hiding changes only what is shown, never the ledger.
 struct FinamiAccountVisibilityView: View {
+    @EnvironmentObject private var s: Store
+    var body: some View {
+        if s.usesNewLook { FinamiLookAccountVisibility() } else { FinamiClassicAccountVisibility() }
+    }
+}
+private struct FinamiClassicAccountVisibility: View {
     private enum Place {
         case home, accounts
         var title: String { self == .home ? "Головна" : "Рахунки" }
@@ -59,7 +65,7 @@ struct FinamiAccountVisibilityView: View {
     }
     var body: some View {
         FinamiList {
-            Section { Text("Натисни око, щоб показати або приховати рахунок на головній чи у вкладці «Рахунки». Операції, баланс і загальні суми не змінюються. Віджет балансу показує лише рахунки, видимі в обох місцях.").font(.caption) }
+            Section { Text("Натисни око, щоб показати або приховати рахунок на головній чи у вкладці «Рахунки». Операції, баланс і загальні суми не змінюються. Віджет показує ту саму суму власних коштів, що й головна: туди входять усі рахунки, які враховано в загальних сумах.").font(.caption) }
             Section {
                 ForEach(accounts) { row($0) }
             } header: {

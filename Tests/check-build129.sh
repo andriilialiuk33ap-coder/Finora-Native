@@ -39,6 +39,13 @@ var partial=batch;partial.rejected=1
 check(!compare(partial,[o1],[o1,o2]).matchesBalances,"rejected row prevents complete status")
 partial=batch;partial.closing=nil
 check(!compare(partial,[o1],[o1,o2]).matchesBalances,"missing closing balance is incomplete")
+var bare=batch;bare.opening=nil;bare.closing=nil;bare.reconciliation="Колонки визначено автоматично"
+check(!compare(bare,[o1],[o1,o2]).matchesBalances && compare(bare,[o1],[o1,o2]).diagnosticStatus == .warning("Рухи збігаються, але залишків банку у файлі немає"),"a file without balances is not called an incomplete match")
+check(compare(bare,[o1],[o1],1).diagnosticStatus != .warning("Рухи збігаються, але залишків банку у файлі немає"),"a missing row is still named")
+bare.rejected=1
+check(compare(bare,[o1],[o1,o2]).diagnosticStatus == .error("Неповне зіставлення виписки з рухами рахунку"),"a skipped row too")
+bare.rejected=0;bare.reconciliation="Увага: суми рядків не збігаються"
+check(compare(bare,[o1],[o1,o2]).diagnosticStatus == .error("Неповне зіставлення виписки з рухами рахунку"),"and totals of the bank that do not match")
 partial=batch;partial.opening=99000
 check(!compare(partial,[o1],[o1,o2]).matchesBalances,"inconsistent bank totals do not pass")
 partial=batch;partial.rows[0].postingKnown=true;partial.rows[0].postingDate=d2

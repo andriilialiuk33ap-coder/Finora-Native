@@ -49,7 +49,7 @@ struct FinamiCommitmentsView: View {
         Section("Разом") {
             LabeledContent("За графіками", value: amounts(plan.totals))
             if plan.overdueCount > 0 {
-                LabeledContent("Прострочено: \(plan.overdueCount)", value: amounts(plan.overdue)).foregroundStyle(.orange)
+                LabeledContent("Прострочено: \(plan.overdueCount)", value: amounts(plan.overdue)).foregroundStyle(Color.finamiWarning)
             }
             if !masked, highest > 0, let peak = plan.months.first(where: { $0.totals["UAH"] == highest }) {
                 LabeledContent("Найбільше в гривні", value: title(peak))
@@ -71,7 +71,7 @@ struct FinamiCommitmentsView: View {
             if let plan = s.commitmentPlan(months: months) { content(plan) }
             else {
                 Section {
-                    Text("Не вдалося порахувати всі платежі. Перевір суми й дати графіків.").foregroundStyle(.orange).accessibilityIdentifier("qa.commitments.calculationWarning")
+                    Text("Не вдалося порахувати всі платежі. Перевір суми й дати графіків.").foregroundStyle(Color.finamiWarning).accessibilityIdentifier("qa.commitments.calculationWarning")
                     NavigationLink("Знайти причину") { FinamiHealthView() }.accessibilityIdentifier("qa.commitments.health")
                 }
             }

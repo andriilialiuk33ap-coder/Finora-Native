@@ -31,6 +31,12 @@ enum FinamiRecurrence {
         guard step > 0, let next = Self.date(from: due, adding: component, value: step, day: stored, calendar: calendar), next > due else { return nil }
         return next
     }
+    /// The hour from three to four in the morning is skipped once a year. A payment inside it moved to the next hour on that day
+    /// and stayed there. So a new due date never lies in it: it becomes four o'clock of the same day.
+    static func clearOfClockChange(_ date: Date, calendar: Calendar = .current) -> Date {
+        guard calendar.component(.hour, from: date) == 3 else { return date }
+        return calendar.date(bySettingHour: 4, minute: 0, second: 0, of: date) ?? date
+    }
     /// How many due dates are already before today. nil when this cannot be calculated.
     static func overduePeriods(from due: Date, adding component: Calendar.Component, step: Int, day stored: Int? = nil, today: Date = Date(), calendar: Calendar = .current) -> Int? {
         firstPeriod(from: due, adding: component, step: step, day: stored, notBefore: calendar.startOfDay(for: today), calendar: calendar)
@@ -69,6 +75,9 @@ enum FinamiRecurrence {
         return nil
     }
 }
+
+/// A new price or a discount, and not another purchase from the same seller.
+func finamiPriceCanBecome(_ amount: Int64, from price: Int64) -> Bool { amount > 0 && price > 0 && amount != price && amount >= price / 3 && amount / 3 <= price }
 
 struct FinamiPlannedOccurrence: Identifiable, Equatable {
     let id: String
@@ -126,3 +135,7 @@ struct FinamiDueTotals: Equatable {
         }
     }
 }
+
+/// How near an equal payment has to be to look like the same one. A weekly payment comes again after seven days, so the
+/// usual week around it would always find the one before.
+func finamiRepeatDays(_ component: Calendar.Component, step: Int) -> Int { component == .day && step <= 7 ? max(0, step / 2) : 7 }

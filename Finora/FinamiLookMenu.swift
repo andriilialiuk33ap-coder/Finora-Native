@@ -42,7 +42,7 @@ struct FinamiLookPlacePage: View {
     var body: some View {
         switch place {
         case .calendar, .reminders, .commitments, .recurring, .currency, .credits, .exchange, .forecast, .envelopes: money
-        case .inbox, .statements, .importHub, .reconcile, .applePay, .health, .quality, .review, .insights, .assistant, .diagnostics: data
+        case .inbox, .statements, .importHub, .reconcile, .applePay, .checks, .health, .quality, .review, .insights, .assistant, .diagnostics: data
         case .design, .homeBlocks, .categories, .brands, .widgets, .accountSettings, .currencySettings, .settings, .help: settings
         case .subscriptions, .installments, .debts, .goals, .budgets, .accounts: FinamiLookWindowContent(place: place)
         }
@@ -67,12 +67,9 @@ struct FinamiLookPlacePage: View {
         case .importHub: FinamiImportHub()
         case .reconcile: FinamiReconciliation()
         case .applePay: AutomationCenter()
-        case .health: FinamiHealthView()
-        case .quality: FinamiAuditView()
-        case .review: FinamiNextReviewView()
         case .insights: FinamiNextInsightsView()
         case .assistant: Insights()
-        default: FinamiDiagnostics()
+        default: FinamiLookChecks(opened: place)
         }
     }
     @ViewBuilder private var settings: some View {
@@ -86,6 +83,26 @@ struct FinamiLookPlacePage: View {
         case .currencySettings: CurrencySettings()
         case .settings: Settings()
         default: FinamiHelp()
+        }
+    }
+}
+/// «Перевірка даних»: four checks that used to be four rows of «Ще». Each tab is the same page as before.
+private struct FinamiLookChecks: View {
+    @Environment(\.finamiLook) private var look
+    @State private var tab: FinamiLookPlace
+    init(opened: FinamiLookPlace) { _tab = State(initialValue: FinamiLookPlace.checkTabs.contains(opened) ? opened : .health) }
+    @ViewBuilder private var page: some View {
+        switch tab {
+        case .quality: FinamiAuditView()
+        case .review: FinamiNextReviewView()
+        case .diagnostics: FinamiDiagnostics()
+        default: FinamiHealthView()
+        }
+    }
+    var body: some View {
+        page.safeAreaInset(edge: .top, spacing: 0) {
+            FinamiLookSegments(options: [(FinamiLookPlace.health, "Стан"), (.quality, "Якість"), (.review, "Операції"), (.diagnostics, "Діагностика")], selection: $tab, identifier: "qa.look.checks")
+                .padding(.horizontal, 16).padding(.vertical, 6).background(look.sheet)
         }
     }
 }
@@ -248,7 +265,6 @@ struct FinamiLookMenu: View {
         case "Гроші": return .green
         case "План": return .orange
         case "Дані", "Вигляд": return .blue
-        case "Перевірка даних": return .red
         default: return .violet
         }
     }
@@ -290,7 +306,7 @@ struct FinamiLookMenu: View {
         return FinamiLookCard(padding: 6) {
             VStack(spacing: 0) {
                 if places.isEmpty { FinamiLookEmpty(text: "Такого розділу немає. Спробуй пошук серед записів.", icon: "magnifyingglass").padding(.horizontal, 8) }
-                ForEach(places) { row($0, group: Self.marks[$0] ?? "", addable: false) }
+                ForEach(places) { row($0, group: Self.marks[$0.menuPlace] ?? "", addable: false) }
                 NavigationLink { FinamiGlobalSearch() } label: {
                     HStack(spacing: 12) {
                         FinamiLookIcon(symbol: "doc.text.magnifyingglass", mark: .blue, side: 30, rounded: true)
@@ -307,7 +323,7 @@ struct FinamiLookMenu: View {
     private func tile(_ place: FinamiLookPlace) -> some View {
         let inbox = place == .inbox ? s.attentionCount : 0
         return VStack(spacing: 6) {
-            FinamiLookIcon(symbol: place.icon, mark: mark(Self.marks[place] ?? ""), side: 46, rounded: true)
+            FinamiLookIcon(symbol: place.icon, mark: mark(Self.marks[place.menuPlace] ?? ""), side: 46, rounded: true)
                 .overlay(alignment: .topTrailing) { if inbox > 0 && !editing { FinamiLookCounter(count: inbox, mark: .red).scaleEffect(0.85).offset(x: 14, y: -9) } }
             Text(place.short).font(.caption).foregroundStyle(look.ink).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.8)
         }.frame(maxWidth: .infinity, minHeight: 72, alignment: .top).contentShape(Rectangle())
@@ -418,7 +434,7 @@ struct FinamiLookMenu: View {
                         HStack { Text("Сховані · \(hidden.count)").font(.subheadline); Spacer(); Image(systemName: showHidden ? "chevron.up" : "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(look.muted).frame(width: 28) }
                             .padding(.horizontal, 8).frame(minHeight: 44).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityValue(showHidden ? "Розгорнуто" : "Згорнуто")
-                    if showHidden { ForEach(hidden) { row($0, group: Self.marks[$0] ?? "") } }
+                    if showHidden { ForEach(hidden) { row($0, group: Self.marks[$0.menuPlace] ?? "") } }
                 }
             }
         }

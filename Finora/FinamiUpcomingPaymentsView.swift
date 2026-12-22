@@ -6,6 +6,14 @@ struct FinamiAllUpcomingPayments: View {
     @EnvironmentObject private var s: Store
     var filter: String = "all"
     var maskAmounts = false
+    var body: some View {
+        if s.usesNewLook { FinamiLookAllPayments(filter: filter, maskAmounts: maskAmounts) } else { FinamiClassicUpcomingPayments(filter: filter, maskAmounts: maskAmounts) }
+    }
+}
+private struct FinamiClassicUpcomingPayments: View {
+    @EnvironmentObject private var s: Store
+    var filter: String = "all"
+    var maskAmounts = false
     @State private var selected: FinamiPayment?
     @State private var removing: Obligation?
     @State private var search = ""
@@ -47,7 +55,7 @@ struct FinamiAllUpcomingPayments: View {
                                 Text(p.name).font(.headline)
                                 Text(p.kind + " · " + p.date.formatted(FinamiDateText.day)).font(.caption).foregroundStyle(.secondary)
                                 if p.confirmedSchedule != nil { Text("За графіком банку").font(.caption).foregroundStyle(.secondary) }
-                                if p.overdue { Text("Прострочено").font(.caption).foregroundStyle(.orange) }
+                                if p.overdue { Text("Прострочено").font(.caption).foregroundStyle(Color.finamiWarning) }
                             }
                             Spacer()
                             Text(maskAmounts || s.paymentMasked(p.id) ? "••••" : s.visibleMoney(p.amount, p.currency)).monospacedDigit()

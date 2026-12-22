@@ -38,7 +38,7 @@ struct CreditImportCorrection: View {
                     Button {edited=o} label: {
                         VStack(alignment:.leading,spacing:5) {
                             Text(o.note.isEmpty ? "Без опису" : o.note).foregroundStyle(.primary)
-                            Text(o.kind.title + " → " + proposed(o).title).font(.caption).foregroundStyle(.orange)
+                            Text(o.kind.title + " → " + proposed(o).title).font(.caption).foregroundStyle(Color.finamiWarning)
                             Text(s.operationAmountsMasked(o) ? "••••" : currencyMoney(o.sourceMinor ?? o.amount, s.db.accounts.first(where: {$0.id == o.account})?.code ?? "UAH")).font(.subheadline.bold()).monospacedDigit()
                         }
                     }

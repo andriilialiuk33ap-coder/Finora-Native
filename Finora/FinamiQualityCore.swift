@@ -7,15 +7,18 @@ struct FinamiDashboardMetrics {
     let categories: [(key: String, value: Int64)]
     let recent: [Operation]
 
-    init(operations: [Operation]) {
+    /// now: later operations stay in the list but are not income or spending yet. nil counts all of them.
+    init(operations: [Operation], now: Date? = nil, calendar: Calendar = .current) {
+        let planFrom = now.map { finamiPlannedFrom($0, calendar: calendar) } ?? .distantFuture
         var income: Int64 = 0, expense: Int64 = 0
         var categories: [String: Int64] = [:]
         var recent: [Operation] = []
         for operation in operations {
-            income += operation.incomeValue
-            let value = operation.expenseValue
+            let done = operation.date < planFrom
+            income += done ? operation.incomeValue : 0
+            let value = done ? operation.expenseValue : 0
             expense += value
-            if value != 0 { categories[operation.expenseGroup, default: 0] += value }
+            if done { operation.eachShare { categories[$0, default: 0] += $1 } }
             // Keep only the five latest records (largest dashboard recent block).
             if recent.count < 5 || operation.date > recent[4].date {
                 let index = recent.firstIndex { $0.date < operation.date } ?? recent.endIndex
@@ -44,8 +47,10 @@ enum FinamiRepeatDraft {
               operation.entryCurrency == nil || operation.entryCurrency == "UAH",
               operation.sourceMinor == nil || operation.sourceMinor == operation.amount,
               operation.originalAmount == nil || operation.originalAmount == operation.amount else { return nil }
-        return Operation(kind: operation.kind, amount: operation.amount, date: now,
-                         category: operation.category, note: operation.note,
-                         account: operation.account, tags: operation.tags)
+        var copy = Operation(kind: operation.kind, amount: operation.amount, date: now,
+                             category: operation.category, note: operation.note,
+                             account: operation.account, tags: operation.tags)
+        if !operation.splitParts.isEmpty { copy.split = operation.split }
+        return copy
     }
 }

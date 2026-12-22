@@ -13,6 +13,7 @@ struct Budgets: View {
   @State private var editing = false
   @State private var onlyLimited = false
   @State private var today = Calendar.current.startOfDay(for: Date())
+  private var masked: Bool { s.privacyPolicy.masksAggregates }
   var body: some View {
     let month = s.month(today)
     FinamiList {
@@ -20,7 +21,7 @@ struct Budgets: View {
       Section("Загальний бюджет") {
         Button {
           cat = ""
-          amount = amountText(s.db.budget)
+          amount = masked ? "" : amountText(s.db.budget)
           editing = true
         } label: {
           HStack {
@@ -44,7 +45,7 @@ struct Budgets: View {
         }, id: \.self) { c in
           Button {
             cat = c
-            amount = amountText(s.db.limits[c] ?? 0)
+            amount = masked ? "" : amountText(s.db.limits[c] ?? 0)
             editing = true
           } label: {
             BudgetRow(
@@ -55,15 +56,19 @@ struct Budgets: View {
       }
     }.modifier(FinamiOriginalListSurface()).finamiDay($today).finamiPage().navigationTitle("Бюджети").alert(cat.isEmpty ? "Місячний ліміт" : cat, isPresented: $editing)
     {
-      TextField("Сума, ₴ (0 = без ліміту)", text: $amount).keyboardType(.decimalPad)
+      TextField(masked ? "Нова сума, ₴ (0 = без ліміту)" : "Сума, ₴ (0 = без ліміту)", text: $amount).keyboardType(.decimalPad)
       Button("Скасувати", role: .cancel) {}
       Button("Зберегти") {
+        // With hidden amounts the field opens empty: nothing typed leaves the limit as it was.
+        if masked && amount.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return }
         guard let v = cents(amount), v >= 0 else {
           s.error = "Некоректна сума"
           return
         }
         s.change { d in if cat.isEmpty { d.budget = v } else { d.limits[cat] = v } }
       }
+    } message: {
+      if masked { Text("Суми приховано. Порожнє поле залишить ліміт як був.") }
     }
   }
 }
@@ -109,7 +114,7 @@ struct BudgetRow: View {
         FinamiAdaptiveAmountLine(title: "Записано на майбутні дати", amount: s.visibleMoney(usage.planned))
         if limit > 0 {
           let remaining = usage.remainingAfterPlanned(limit: limit)
-          FinamiAdaptiveAmountLine(title: remaining < 0 ? "Не вистачить з планом" : "Залишок з планом", amount: s.visibleMoney(abs(remaining))).foregroundStyle(remaining < 0 ? Color.orange : Color.secondary)
+          FinamiAdaptiveAmountLine(title: remaining < 0 ? "Не вистачить з планом" : "Залишок з планом", amount: s.visibleMoney(abs(remaining))).foregroundStyle(remaining < 0 ? Color.finamiWarning : Color.secondary)
         }
       }
     }.padding(.vertical, 4)

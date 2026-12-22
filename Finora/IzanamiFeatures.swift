@@ -97,6 +97,7 @@ struct AppearancePreferences: Codable {
     // FinamiLookCore.swift is the only place that gives these values a meaning. nil = the usual state.
     var lookHomeBlocks: [String]? = nil
     var lookHomeCompact: [String]? = nil
+    var lookBalance: String? = nil
     var lookBackground: String? = nil
     var lookMenuPins: [String]? = nil
     var lookMenuHidden: [String]? = nil
@@ -141,7 +142,7 @@ struct IzanamiShell: View {
     var scheme: ColorScheme? { preset.appliedScheme(mode: p.mode) }
     var design: Font.Design { p.font == "rounded" ? .rounded : p.font == "serif" ? .serif : p.font == "monospaced" ? .monospaced : p.font == "preset" ? preset.font : .default }
     var body: some View {
-        Root(navigationAccent: accent).tint(accent).environment(\.finamiTheme, FinamiTheme.of(p)).preferredColorScheme(scheme).environment(\.font, .system(.body, design: design)).modifier(FinamiFontChoice(design: design)).environment(\.locale, Locale(identifier:"uk_UA"))
+        Root(navigationAccent: accent).tint(finamiAccentText(p)).environment(\.finamiTheme, FinamiTheme.of(p)).preferredColorScheme(scheme).environment(\.font, .system(.body, design: design)).modifier(FinamiFontChoice(design: design)).environment(\.locale, Locale(identifier:"uk_UA"))
     }
 }
 private struct FinamiFontChoice: ViewModifier {
@@ -503,7 +504,7 @@ extension Database {
         dashboard = blocks
     }
 }
-struct ForecastPreferences: Codable, Equatable { var expected: Int64 = 0; var planned: Int64 = 0; var reserve: Int64 = 0; var days: Int = 30; var daily: Int64? = nil; var incomeDate: Date? = nil; var includeSchedule: Bool? = nil; var incomes: [FinamiExpectedIncome]? = nil; var weekend: Int64? = nil; var spendingFromHistory: Bool? = nil }
+struct ForecastPreferences: Codable, Equatable { var expected: Int64 = 0; var planned: Int64 = 0; var reserve: Int64 = 0; var days: Int = 30; var daily: Int64? = nil; var incomeDate: Date? = nil; var includeSchedule: Bool? = nil; var incomes: [FinamiExpectedIncome]? = nil; var weekend: Int64? = nil; var spendingFromHistory: Bool? = nil; var otherIncomes: [String]? = nil }
 enum ReminderRepeat: String, Codable, CaseIterable { case once = "Один раз", daily = "Щодня", weekly = "Щотижня", monthly = "Щомісяця", yearly = "Щороку" }
 struct PersonalReminder: Codable, Identifiable, Equatable {
     var id = UUID().uuidString
@@ -631,7 +632,18 @@ struct CurrencySettings: View {
             Section("Поточний курс") { FinamiField("UAH за 1 USD", text: $rate, keyboard: .decimalPad);Text("Використовується для оцінки залишків і довідкового відображення. Старі операції зберігають власний курс.").font(.caption) }
             Picker("Відображення огляду",selection:$display){Text("Гривня").tag("UAH");Text("Долар (еквівалент)").tag("USD");Text("Обидві").tag("dual")}
             Button("Зберегти"){s.change{$0.currencyPreferences=CurrencyPreferences(usdRate:rate,display:display)}}.disabled(fxRate(rate)==nil)
-            Section("Операції цього місяця за оригінальною валютою") {ForEach(["UAH","USD"],id:\.self){code in let ops=s.month(Date()).filter{($0.originalCurrency ?? "UAH")==code}; LabeledContent("Дохід \(code)",value:s.aggregateMoney(ops.filter{$0.countsAsIncome}.reduce(0){$0+($1.originalAmount ?? $1.amount)},code)); LabeledContent("Витрати \(code)",value:s.aggregateMoney(ops.filter{$0.kind == .expense}.reduce(0){$0+($1.originalAmount ?? $1.amount)},code))}}
+            Section("Операції цього місяця за оригінальною валютою") {
+                ForEach(finamiCurrencyTotals(s.month(Date()), now: Date())) { line in
+                    LabeledContent("Дохід \(line.code)", value: s.aggregateMoney(line.income, line.code))
+                    LabeledContent("Витрати \(line.code)", value: s.aggregateMoney(line.expense, line.code))
+                    if line.unknown > 0 { Text("Ще \(line.unknown) оп.: банк не вказав суму у \(line.code), тому тут її немає.").font(.caption).foregroundStyle(.secondary) }
+                }
+            }
+            Section("Разом у гривні, як у звітах") {
+                let month = s.dashboardMetrics(Date())
+                LabeledContent("Дохід", value: s.aggregateMoney(month.income))
+                LabeledContent("Витрати", value: s.aggregateMoney(month.expense))
+            }
             Section("Окремі залишки") {ForEach(["UAH","USD"],id:\.self){code in LabeledContent(code,value:s.aggregateMoney(s.db.accounts.filter{$0.code==code}.reduce(0){$0+s.todayBalance($1)},code))}}
             Text("Щоб записати доларовий дохід, створи рахунок USD або вибери USD при введенні операції на рахунку UAH. Для обміну обери переказ між рахунками різних валют і фактичний курс.").font(.caption)
         }.finamiPage().navigationTitle("Валюти та курси").onAppear {rate=s.db.currencyPreferences?.usdRate ?? "";display=s.db.currencyPreferences?.display ?? "dual"}

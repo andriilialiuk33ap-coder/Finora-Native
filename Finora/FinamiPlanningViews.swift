@@ -74,7 +74,7 @@ struct Categories: View {
           Spacer()
           if c != "Інше" && c != "Без категорії" {
             Button { toggle(c) } label: { Image(systemName:hidden.contains(c) ? "eye.slash" : "eye") }.buttonStyle(.borderless).accessibilityLabel(hidden.contains(c) ? "Показати" : "Приховати")
-            Menu { Button("Редагувати") { editing=c;name=c;parent=s.db.categoryParents?[c] ?? "";adding=true }; Button("Видалити",role:.destructive) { replacement="Інше";deleting=c } } label: { Image(systemName:"ellipsis.circle") }
+            Menu { Button("Редагувати") { editing=c;name=c;parent=s.db.categoryParents?[c] ?? "";adding=true }; Button("Видалити",role:.destructive) { replacement="Інше";deleting=c } } label: { Image(systemName:"ellipsis.circle").frame(minWidth:44,minHeight:44) }.accessibilityLabel("Дії з категорією " + c)
           }
         }
   }
@@ -116,7 +116,7 @@ struct Insights: View {
         suggestionsPanel
         Panel {
           Text("Найбільші витрати").font(.headline)
-          Breakdown(ops: s.month(Date()))
+          Breakdown(ops: s.doneMonth(Date()))
         }
       }.padding()
     }.finamiPage().navigationTitle("Помічник")
@@ -174,10 +174,10 @@ struct Insights: View {
       if masked { hiddenNote }
       else if let hryvnia, let dollars { paymentDetails(hryvnia, dollars: dollars) }
       else {
-        Text("Не вдалося порахувати всі платежі. Перевір суми й дати графіків.").foregroundStyle(.orange)
+        Text("Не вдалося порахувати всі платежі. Перевір суми й дати графіків.").foregroundStyle(Color.finamiWarning)
         NavigationLink("Знайти причину") { FinamiHealthView() }
       }
-      if hryvnia != nil && dollars != nil && overdue > 0 { Text("Прострочені платежі: \(overdue)").foregroundStyle(.orange) }
+      if hryvnia != nil && dollars != nil && overdue > 0 { Text("Прострочені платежі: \(overdue)").foregroundStyle(Color.finamiWarning) }
       NavigationLink("Грошовий потік") { FinamiPlanningView() }
       NavigationLink("Відкрити календар") { CalendarView().environment(\.finamiMask, masked) }
       Text("Платежі — до кінця місяця. Прогноз Грошовий потік — на \(cashSettings.days) дн., з резервом, відомими доходами та звичайними витратами, якщо для них є дані. Це оцінка, не гарантія.").font(.caption).foregroundStyle(.secondary)
@@ -202,9 +202,9 @@ struct Insights: View {
         if let daily = plan.daily { LabeledContent(daily.title, value: s.aggregateMoney(daily.cautious)).font(.subheadline) }
       }.opacity(updating ? 0.5 : 1)
     } else if updating { Text("Рахую прогноз…").font(.caption).foregroundStyle(.secondary) }
-    else if !masked { Text("Прогноз недоступний. Перевір параметри Грошовий потік.").font(.caption).foregroundStyle(.orange) }
+    else if !masked { Text("Прогноз недоступний. Перевір параметри Грошовий потік.").font(.caption).foregroundStyle(Color.finamiWarning) }
   }
-  private func cashDay(_ date: Date) -> String { date.formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "uk_UA"))) }
+  private func cashDay(_ date: Date) -> String { date.formatted(.finamiDate.day().month(.wide).locale(Locale(identifier: "uk_UA"))) }
   private var suggestionsPanel: some View {
     let suggestions = s.recurringSuggestions.count
     // A hidden subscription must not reveal even that its price has changed.
@@ -212,7 +212,7 @@ struct Insights: View {
     return Panel {
       Label("Розумні підказки", systemImage: "sparkles").font(.headline)
       if suggestions > 0 { Text("Можливі регулярні платежі: \(suggestions)") }
-      if !increases.isEmpty { Label("Можливе зростання тарифів: \(increases.count)", systemImage: "exclamationmark.circle").foregroundStyle(.orange) }
+      if !increases.isEmpty { Label("Можливе зростання тарифів: \(increases.count)", systemImage: "exclamationmark.circle").foregroundStyle(Color.finamiWarning) }
       ForEach(Array(increases.prefix(3))) { candidate in
         HStack { Text(candidate.merchant).lineLimit(2); Spacer(); Text(s.visibleMoney(candidate.amount, candidate.currency)).font(.subheadline.bold()) }
       }
@@ -220,7 +220,7 @@ struct Insights: View {
       Text("Потребують уточнення: \(s.reviewOperationIDs.count + s.capturePending.count)").font(.subheadline)
       NavigationLink("Виявлення регулярних платежів") { FinamiRecurringSuggestionsView() }
       NavigationLink("Звірити залишки") { FinamiReconciliation() }
-      NavigationLink("Уточнити операції") { FinamiImportHub() }
+      NavigationLink("Уточнити операції") { FinamiReportReviewList(ids: s.reviewOperationIDs, account: nil, maskAmounts: s.privateAmounts, includeInbox: true) }
     }
   }
 }

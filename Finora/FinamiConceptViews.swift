@@ -78,9 +78,9 @@ struct FinamiConceptJournalRow: View {
     }
     private var when: String {
         let calendar = Calendar.current
-        if calendar.isDateInToday(operation.date) { return operation.date.formatted(.dateTime.hour().minute().locale(Locale(identifier: "uk_UA"))) }
+        if calendar.isDateInToday(operation.date) { return operation.date.formatted(.finamiDate.hour().minute().locale(Locale(identifier: "uk_UA"))) }
         if calendar.isDateInYesterday(operation.date) { return "вчора" }
-        return operation.date.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA")))
+        return operation.date.formatted(.finamiDate.day().month(.abbreviated).locale(Locale(identifier: "uk_UA")))
     }
     @ViewBuilder private var merchant: some View {
         if studio {
@@ -98,7 +98,7 @@ struct FinamiConceptJournalRow: View {
             FinamiBrandTile(name:operation.note,icon:finamiOperationIcon(operation),tint:accent,side:32,merchantsOnly:true)
             VStack(alignment:.leading,spacing:3) {
                 Text(operation.note.isEmpty ? operation.category : finamiMerchantDisplay(operation.note)).font(.subheadline.weight(.semibold))
-                Text(operation.date.formatted(.dateTime.day().month(.abbreviated).hour().minute().locale(Locale(identifier:"uk_UA")))).font(.caption2).foregroundStyle(.secondary)
+                Text(operation.date.formatted(.finamiDate.day().month(.abbreviated).hour().minute().locale(Locale(identifier:"uk_UA")))).font(.caption2).foregroundStyle(.secondary)
                 if !pro || typeSize.isAccessibilitySize { Text(operation.category + " · " + s.accountName(operation.account)).font(.caption2).foregroundStyle(.secondary) }
                 else { Text(operation.category).font(.caption2).foregroundStyle(.secondary) }
                 if !pro { Text(operation.sourceLabel).font(.caption2).foregroundStyle(.secondary) }
@@ -107,7 +107,7 @@ struct FinamiConceptJournalRow: View {
     }
     private var amountLabel: some View {
         VStack(alignment:.trailing,spacing:3) {
-            Text(amount).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(operation.kind.incoming && !masked && !s.operationAmountsMasked(operation) ? Color.green : Color.primary).lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.65)
+            Text(amount).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(operation.kind.incoming && !masked && !s.operationAmountsMasked(operation) ? Color.finamiPositive : Color.primary).lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.65)
             if let n = operation.originalAmount, let code = operation.originalCurrency, code != "UAH" {
                 Text(masked || s.operationAmountsMasked(operation) ? "••••" : s.visibleMoney(n,code)).font(.caption2).foregroundStyle(.secondary)
             }
@@ -190,6 +190,7 @@ struct FinamiConceptDashboard: View {
                         if !typeSize.isAccessibilitySize && design != .obsidianBlack { FinamiArt(icon: "wallet.pass", tint: accent, size: 48) }
                     }
                     Text("Без кредитних коштів").font(.caption).foregroundStyle(.secondary)
+                    if let minus = s.otherMinusText(masked: masked(item)) { Text(minus).font(.caption).fixedSize(horizontal: false, vertical: true) }
                 }.modifier(FinamiConceptPanel(design: design, hero: true))
                 if typeSize.isAccessibilitySize || (design == .obsidianBlack && !pro) {
                     VStack(alignment: .leading, spacing: 8) { flows(item) }
@@ -203,6 +204,7 @@ struct FinamiConceptDashboard: View {
                         Text("Власні кошти").font(.caption.weight(.medium))
                         Text(ownValue(item)).font(.title2.bold()).monospacedDigit().minimumScaleFactor(0.6)
                         Text("Без кредитних коштів").font(.caption2).foregroundStyle(.secondary)
+                        if let minus = s.otherMinusText(masked: masked(item)) { Text(minus).font(.caption).fixedSize(horizontal: false, vertical: true) }
                     }.modifier(FinamiConceptPanel(design:design))
                     if s.db.preferences?.showExpenses != false {
                         VStack(alignment:.leading,spacing:8) {
@@ -219,6 +221,7 @@ struct FinamiConceptDashboard: View {
             header(item,"Власні кошти")
             Text(ownValue(item)).font(.system(.largeTitle,design:.rounded).weight(.bold)).monospacedDigit().minimumScaleFactor(0.6)
             Text("Без кредитних коштів").font(.caption)
+            if let minus = s.otherMinusText(masked: masked(item)) { Text(minus).font(.caption).fixedSize(horizontal: false, vertical: true) }
             if !typeSize.isAccessibilitySize { HStack(alignment:.top,spacing:9) { flows(item) } }
             else { VStack(alignment:.leading,spacing:8) { flows(item) } }
         }.foregroundStyle(design == .finamiCrimson ? Color.white : Color.primary).modifier(FinamiConceptPanel(design:design,hero:true))
@@ -320,7 +323,7 @@ struct FinamiConceptDashboard: View {
                         VStack(alignment: .leading, spacing: 5) {
                             if item.showPaymentNames != false && (item.kind != .obligations || prefs.designShowsUpcoming("name")) { Text(payment.name).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true) }
                             if item.kind != .obligations || prefs.designShowsUpcoming("kind") { Text(payment.kind).font(.caption2).foregroundStyle(.secondary) }
-                            if item.showPaymentDate != false && (item.kind != .obligations || prefs.designShowsUpcoming("date")) { Text(payment.date.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA")))).font(.caption).foregroundStyle(payment.overdue ? Color.orange : Color.secondary) }
+                            if item.showPaymentDate != false && (item.kind != .obligations || prefs.designShowsUpcoming("date")) { Text(payment.date.formatted(.finamiDate.day().month(.abbreviated).locale(Locale(identifier: "uk_UA")))).font(.caption).foregroundStyle(payment.overdue ? Color.finamiWarning : Color.secondary) }
                             if item.showPaymentTotal != false && (item.kind != .obligations || prefs.designShowsUpcoming("amount")) { Text(hide ? "••••" : s.visibleMoney(payment.amount, payment.currency)).font(.headline).monospacedDigit() }
                             if item.kind == .installments, item.showPaymentRemaining != false, let remaining = payment.remaining { Text("Залишок: " + (hide ? "••••" : s.visibleMoney(remaining, payment.currency))).font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                         }
@@ -363,7 +366,7 @@ struct FinamiConceptDashboard: View {
                         if let today {
                             FinamiBudgetBar(spent: today.spentFraction, elapsed: today.elapsedFraction, fill: current.expense > budget ? .red : accent, track: accent.opacity(0.18), mark: .primary)
                             Text(today.left >= 0 ? "Сьогодні можна: " + finamiWholeMoney(today.left) : "Ліміт дня перевищено на " + finamiWholeMoney(-today.left))
-                                .font(.subheadline.weight(.semibold)).foregroundStyle(today.left >= 0 ? Color.primary : Color.orange).fixedSize(horizontal: false, vertical: true)
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(today.left >= 0 ? Color.primary : Color.finamiWarning).fixedSize(horizontal: false, vertical: true)
                         } else {
                             ProgressView(value: min(1, max(0, Double(current.expense) / Double(budget)))).tint(current.expense > budget ? .red : accent)
                         }
@@ -374,7 +377,7 @@ struct FinamiConceptDashboard: View {
                 Text("Операцій за місяць").font(.caption).foregroundStyle(.secondary)
                 Text("Чистий потік: " + value(current.income - current.expense, item)).font(.subheadline).monospacedDigit()
             case .fees:
-                Text(value(s.totals(s.month(date).filter { $0.expenseGroup == "🏦 Комісії" }, .expense), item)).font(.title2.bold()).monospacedDigit()
+                Text(value(s.doneMonth(date).reduce(Int64(0)) { $0 + $1.share(of: "🏦 Комісії") }, item)).font(.title2.bold()).monospacedDigit()
                 Text("Комісії за місяць").font(.caption).foregroundStyle(.secondary)
             case .savings:
                 Text(masked(item) ? "••••" : current.income > 0 ? (Double(current.income - current.expense) / Double(current.income)).formatted(.percent.precision(.fractionLength(1))) : "—").font(.title2.bold()).monospacedDigit()

@@ -112,7 +112,10 @@ enum FinamiReportPeriodKind: String, CaseIterable {
     init(stored: String?) { self = stored.flatMap(Self.init(rawValue:)) ?? .year }
 }
 struct FinamiReportSnapshot {
+    /// Only what has happened: until the end of today, when the report knows the day.
     var totals = FinamiReportTotals()
+    /// Operations of the same period with a later date. No other figure of the report contains them.
+    var planned = FinamiReportTotals()
     var previous = FinamiReportTotals()
     var categories: [String: Int64] = [:]
     var accounts: [String: FinamiReportTotals] = [:]
@@ -153,9 +156,9 @@ struct FinamiReportSnapshot {
             return (DateInterval(start: start, end: end), DateInterval(start: previousStart, end: start))
         }
     }
-    init(operations: [Operation], date: Date, annual: Bool, account: String?, calendar: Calendar = .current) {
+    init(operations: [Operation], date: Date, annual: Bool, account: String?, now: Date? = nil, calendar: Calendar = .current) {
         if let resolved = Self.periods(for: date, annual: annual, calendar: calendar) {
-            self.init(operations: operations, interval: resolved.0, previous: resolved.1, bucket: annual ? .month : .day, account: account, calendar: calendar)
+            self.init(operations: operations, interval: resolved.0, previous: resolved.1, bucket: annual ? .month : .day, account: account, now: now, calendar: calendar)
         } else {
             self.init(invalid: DateInterval(start: Date(timeIntervalSinceReferenceDate: 0), duration: 0))
         }
@@ -164,7 +167,9 @@ struct FinamiReportSnapshot {
         interval = empty; previousInterval = empty; hasValidPeriod = false
     }
     /// Any period with the one it is compared to; `bucket` is the step of `periods` (a day, or a month for a year).
-    init(operations: [Operation], interval: DateInterval, previous: DateInterval, bucket: Calendar.Component, account: String?, calendar: Calendar = .current) {
+    /// now: nil counts every operation of the period, whenever it is.
+    init(operations: [Operation], interval: DateInterval, previous: DateInterval, bucket: Calendar.Component, account: String?, now: Date? = nil, calendar: Calendar = .current) {
+        let planFrom = now.map { finamiPlannedFrom($0, calendar: calendar) } ?? .distantFuture
         self.interval = interval; previousInterval = previous
         hasValidPeriod = interval.duration > 0 && previous.duration > 0 && previous.end <= interval.start
         guard hasValidPeriod else { return }
@@ -172,9 +177,10 @@ struct FinamiReportSnapshot {
         for o in operations {
             guard account == nil || o.account == account || (o.kind == .transfer && o.destination == account) else { continue }
             if o.date >= interval.start && o.date < interval.end {
+                if o.date >= planFrom { planned.add(o, account: account); continue }
                 totals.add(o, account: account)
                 if o.requiresReview { reviewIDs.append(o.id) }
-                if o.expenseValue != 0 { categories[o.expenseGroup, default: 0] += o.expenseValue }
+                o.eachShare { categories[$0, default: 0] += $1 }
                 if account == nil || account == o.account {
                     accounts[o.account, default: FinamiReportTotals()].add(o, account: o.account)
                 }
@@ -239,35 +245,38 @@ struct FinamiReportCache {
         let previous: DateInterval
         let bucket: Calendar.Component
         let account: String?
+        let planFrom: Date?
         let calendar: Calendar
     }
     private var entry: (key: Key, value: FinamiReportSnapshot)?
     mutating func removeAll() { entry = nil }
-    mutating func snapshot(operations: [Operation], date: Date, annual: Bool, account: String?, calendar: Calendar = .current) -> FinamiReportSnapshot {
+    mutating func snapshot(operations: [Operation], date: Date, annual: Bool, account: String?, now: Date? = nil, calendar: Calendar = .current) -> FinamiReportSnapshot {
         guard let periods = FinamiReportSnapshot.periods(for: date, annual: annual, calendar: calendar) else {
-            return FinamiReportSnapshot(operations: operations, date: date, annual: annual, account: account, calendar: calendar)
+            return FinamiReportSnapshot(operations: operations, date: date, annual: annual, account: account, now: now, calendar: calendar)
         }
-        return snapshot(operations: operations, interval: periods.0, previous: periods.1, bucket: annual ? .month : .day, account: account, calendar: calendar)
+        return snapshot(operations: operations, interval: periods.0, previous: periods.1, bucket: annual ? .month : .day, account: account, now: now, calendar: calendar)
     }
-    mutating func snapshot(operations: [Operation], interval: DateInterval, previous: DateInterval, bucket: Calendar.Component, account: String?, calendar: Calendar = .current) -> FinamiReportSnapshot {
-        let key = Key(interval: interval, previous: previous, bucket: bucket, account: account, calendar: calendar)
+    mutating func snapshot(operations: [Operation], interval: DateInterval, previous: DateInterval, bucket: Calendar.Component, account: String?, now: Date? = nil, calendar: Calendar = .current) -> FinamiReportSnapshot {
+        let key = Key(interval: interval, previous: previous, bucket: bucket, account: account, planFrom: now.map { finamiPlannedFrom($0, calendar: calendar) }, calendar: calendar)
         if let entry, entry.key == key { return entry.value }
-        let value = FinamiReportSnapshot(operations: operations, interval: interval, previous: previous, bucket: bucket, account: account, calendar: calendar)
+        let value = FinamiReportSnapshot(operations: operations, interval: interval, previous: previous, bucket: bucket, account: account, now: now, calendar: calendar)
         entry = (key, value)
         return value
     }
 }
 
-// Use the same number of calendar days for an unfinished period. Full historical periods remain full.
+// Only what has happened is compared: until the end of today. elapsed: the same number of calendar days of the previous
+// period too. Full historical periods remain full.
 func finamiComparableTotals(operations: [Operation], current: DateInterval, previous: DateInterval, account: String?, now: Date = Date(), elapsed: Bool, calendar: Calendar = .current) -> (current: FinamiReportTotals, previous: FinamiReportTotals) {
     var a = FinamiReportTotals(), b = FinamiReportTotals()
     var currentEnd = current.end, previousEnd = previous.end
-    if elapsed && current.start <= now && now < current.end {
-        let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now
-        currentEnd = min(current.end, tomorrow)
-        let days = calendar.dateComponents([.day], from: current.start, to: currentEnd).day ?? 0
-        previousEnd = min(previous.end, calendar.date(byAdding: .day, value: days, to: previous.start) ?? previous.end)
-    }
+    if current.start <= now && now < current.end {
+        currentEnd = min(current.end, finamiPlannedFrom(now, calendar: calendar))
+        if elapsed {
+            let days = calendar.dateComponents([.day], from: current.start, to: currentEnd).day ?? 0
+            previousEnd = min(previous.end, calendar.date(byAdding: .day, value: days, to: previous.start) ?? previous.end)
+        }
+    } else if now < current.start { currentEnd = current.start }
     for o in operations {
         if o.date >= current.start && o.date < currentEnd { a.add(o, account: account) }
         if o.date >= previous.start && o.date < previousEnd { b.add(o, account: account) }
@@ -279,9 +288,11 @@ func finamiComparableTotals(operations: [Operation], current: DateInterval, prev
 struct FinamiReportInsights: Equatable {
     /// Expense per category in the previous period; cut to the same number of days while the current one is still running.
     var previousCategories: [String: Int64] = [:]
-    /// Expense per category in the current period, within the same bounds as `previousCategories` and the comparable
-    /// totals: while the period runs and «ті самі дні» is on, up to the end of today, so later dates do not count yet.
+    /// Expense per category in the current period up to the end of today, so later dates do not count yet.
     var currentCategories: [String: Int64] = [:]
+    /// Expense per account in the same days.
+    var previousAccounts: [String: Int64] = [:]
+    var currentAccounts: [String: Int64] = [:]
     /// Income per category in the current period.
     var incomeSources: [String: Int64] = [:]
     /// Net expense per day passed so far, of what was spent in those days; nil when no day has passed.
@@ -293,14 +304,12 @@ struct FinamiReportInsights: Equatable {
         guard current.duration > 0, previous.duration > 0 else { return }
         var previousEnd = previous.end
         var currentEnd = current.end
-        var comparedEnd = current.end
         if current.start <= now && now < current.end {
             let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now
             currentEnd = min(current.end, tomorrow)
             if elapsed {
                 let passed = calendar.dateComponents([.day], from: current.start, to: currentEnd).day ?? 0
                 previousEnd = min(previous.end, calendar.date(byAdding: .day, value: passed, to: previous.start) ?? previous.end)
-                comparedEnd = currentEnd
             }
         } else if now < current.start { currentEnd = current.start }
         days = max(0, calendar.dateComponents([.day], from: current.start, to: currentEnd).day ?? 0)
@@ -311,12 +320,14 @@ struct FinamiReportInsights: Equatable {
             guard account == nil || o.account == account || (o.kind == .transfer && o.destination == account) else { continue }
             if currentEnd < current.end && o.date >= current.start && o.date < currentEnd { passed.add(o, account: account) }
             if o.date >= previous.start && o.date < previousEnd && o.expenseValue != 0 {
-                previousCategories[o.expenseGroup, default: 0] += o.expenseValue
+                o.eachShare { previousCategories[$0, default: 0] += $1 }
+                if account == nil || o.account == account { previousAccounts[o.account, default: 0] += o.expenseValue }
             }
-            if o.date >= current.start && o.date < comparedEnd && o.expenseValue != 0 {
-                currentCategories[o.expenseGroup, default: 0] += o.expenseValue
+            if o.date >= current.start && o.date < currentEnd && o.expenseValue != 0 {
+                o.eachShare { currentCategories[$0, default: 0] += $1 }
+                if account == nil || o.account == account { currentAccounts[o.account, default: 0] += o.expenseValue }
             }
-            if o.date >= current.start && o.date < current.end && o.incomeValue != 0 && (account == nil || o.account == account) {
+            if o.date >= current.start && o.date < currentEnd && o.incomeValue != 0 && (account == nil || o.account == account) {
                 let name = o.category.trimmingCharacters(in: .whitespacesAndNewlines)
                 incomeSources[name.isEmpty ? "Без категорії" : name, default: 0] += o.incomeValue
             }
@@ -349,6 +360,36 @@ struct FinamiComparisonCache {
         entry = (key,result.current,result.previous)
         return result
     }
+}
+
+/// The operations of a month in the currency of each purchase. Refunds are taken away as in the reports, a fee stays in
+/// hryvnias, later operations wait. unknown: operations whose amount in that currency the bank did not name.
+struct FinamiCurrencyTotal: Equatable, Identifiable {
+    let code: String
+    var income: Int64 = 0
+    var expense: Int64 = 0
+    var unknown = 0
+    var id: String { code }
+}
+func finamiCurrencyTotals(_ operations: [Operation], now: Date, calendar: Calendar = .current) -> [FinamiCurrencyTotal] {
+    let end = finamiPlannedFrom(now, calendar: calendar)
+    var result = ["UAH": FinamiCurrencyTotal(code: "UAH"), "USD": FinamiCurrencyTotal(code: "USD")]
+    for o in operations where o.date < end && (o.incomeValue != 0 || o.expenseValue != 0) {
+        let code = (o.originalCurrency ?? "UAH").uppercased()
+        if code == "UAH" || ![Kind.income, .receipt, .expense, .refund].contains(o.kind) {
+            result["UAH"]?.income += o.incomeValue
+            result["UAH"]?.expense += o.expenseValue
+            continue
+        }
+        var line = result[code] ?? FinamiCurrencyTotal(code: code)
+        if let original = o.originalMinor.map({ abs($0) }) {
+            if o.incomeValue != 0 { line.income += original }
+            if o.expenseValue != 0 { line.expense += o.expenseValue > 0 ? original : -original }
+        } else { line.unknown += 1 }
+        result[code] = line
+    }
+    let first = ["UAH", "USD"]
+    return (first + result.keys.filter { !first.contains($0) }.sorted()).compactMap { result[$0] }
 }
 
 /// The operations a review list shows, newest first. The inbox: everything that still needs an answer. Otherwise the chosen

@@ -52,6 +52,7 @@ struct FinamiAccountsBalance: View {
                     if !studio { Text(own ? "Власні кошти" : "Кредитні кошти").font(.subheadline.weight(.medium)) }
                     Text(hidden ? "••••" : (own ? s.allTotalsNeedRate : s.creditTotalsNeedRate) ? Store.needsRateText : s.displayed(own ? s.totalOwnFunds : s.totalAvailableCredit)).font(.title2.bold()).monospacedDigit().minimumScaleFactor(0.6).fixedSize(horizontal: false, vertical: true)
                     Text(own ? "Без кредиту" : "Доступний кредит").font(.caption).foregroundStyle(.secondary)
+                    if own, let minus = s.otherMinusText(masked: hidden) { Text(minus).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                 }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityIdentifier(own ? "qa.accounts.own.total" : "qa.accounts.credit.total")
         }.frame(maxWidth: .infinity, alignment: .leading)

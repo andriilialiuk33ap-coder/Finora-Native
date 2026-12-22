@@ -11,13 +11,12 @@ enum FinamiLookBlock: String, CaseIterable, Identifiable {
     case balance, attention, reminders, subscriptions
     /// Decision 26: «Що оплатити» is the new view of «Платежі до кінця місяця».
     case toPay = "monthlyPayments"
+    /// 2026-12-22 (owner's note 9): every open installment with the payments already made.
+    case installments
     /// Decision 19: accounts + what others owe − what I owe. It has no old counterpart.
     case withDebts
     case cashflow
-    case ownFunds, accounts, goals, debt, savings, fees
-    case creditPortfolio, creditDebt, availableCredit, creditLimit, allAvailable
-    case obligations, installments, paymentCalendar
-    case categories, recent, budget, forecast, statistics, uncategorized
+    case accounts, paymentCalendar
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -26,38 +25,24 @@ enum FinamiLookBlock: String, CaseIterable, Identifiable {
         case .reminders: return "Нагадування"
         case .subscriptions: return "Підписки"
         case .toPay: return "Що оплатити"
+        case .installments: return "Розстрочки"
         case .withDebts: return "Разом з боргами"
         case .cashflow: return "Доходи та витрати"
-        case .ownFunds: return "Власні кошти"
         case .accounts: return "Рахунки"
-        case .goals: return "Цілі"
-        case .debt: return "Борги"
-        case .savings: return "Частка заощаджень"
-        case .fees: return "Банківські комісії"
-        case .creditPortfolio: return "Кредитні кошти"
-        case .creditDebt: return "Борг за рахунками"
-        case .availableCredit: return "Доступно кредиту"
-        case .creditLimit: return "Загальний кредитний ліміт"
-        case .allAvailable: return "Власні + доступний кредит"
-        case .obligations: return "Найближчі платежі"
-        case .installments: return "Розстрочки"
         case .paymentCalendar: return "Календар платежів"
-        case .categories: return "Категорії витрат"
-        case .recent: return "Останні операції"
-        case .budget: return "Бюджет"
-        case .forecast: return "Фінансовий прогноз"
-        case .statistics: return "Статистика місяця"
-        case .uncategorized: return "Без категорії"
         }
     }
-    /// The seven blocks with a view of their own. The others are drawn by the shared view of the old home.
-    static let main: [Self] = [.balance, .attention, .reminders, .subscriptions, .toPay, .withDebts, .cashflow]
-    var isMain: Bool { Self.main.contains(self) }
+    /// The eight blocks of a fresh home. «Рахунки» and «Календар платежів» can be added.
+    static let main: [Self] = [.balance, .attention, .reminders, .subscriptions, .toPay, .installments, .withDebts, .cashflow]
     /// A stored name of any release. Decisions 13, 24 and 25: the repeated blocks open as the ones that replaced them.
+    /// Since 2026-12-22 (owner) the new home has only its own blocks: an old one opens as the block with the same figures.
+    /// The others are in Reports and in the windows of «Ще».
     static func stored(_ name: String) -> Self? {
         switch name {
-        case "review": return .attention
-        case "recurring": return .obligations
+        case "review", "uncategorized": return .attention
+        case "recurring", "obligations": return .toPay
+        case "debt": return .withDebts
+        case "ownFunds", "creditPortfolio", "creditDebt", "availableCredit", "creditLimit", "allAvailable": return .balance
         default: return Self(rawValue: name)
         }
     }
@@ -69,10 +54,8 @@ struct FinamiLookBlockGroup: Equatable, Identifiable {
     var id: String { title }
     static let all: [Self] = [
         .init(title: "Основні", blocks: FinamiLookBlock.main),
-        .init(title: "Гроші", blocks: [.ownFunds, .accounts, .goals, .debt, .savings, .fees]),
-        .init(title: "Кредит", blocks: [.creditPortfolio, .creditDebt, .availableCredit, .creditLimit, .allAvailable]),
-        .init(title: "Платежі", blocks: [.obligations, .installments, .paymentCalendar]),
-        .init(title: "Аналітика", blocks: [.categories, .recent, .budget, .forecast, .statistics, .uncategorized])
+        .init(title: "Гроші", blocks: [.accounts]),
+        .init(title: "Платежі", blocks: [.paymentCalendar])
     ]
 }
 
@@ -80,18 +63,18 @@ struct FinamiLookBlockGroup: Equatable, Identifiable {
 struct FinamiLookHomeLayout: Equatable {
     private(set) var shown: [FinamiLookBlock]
     private(set) var compact: Set<FinamiLookBlock>
-    /// Names of a newer version. They are kept, so a return to that version loses nothing.
+    /// Names of a newer version and of old blocks without a replacement. They are kept, so nothing the user chose is lost.
     private let unknown: [String]
     /// Sizes of blocks of a newer version, kept the same way.
     private let unknownCompact: [String]
 
     init(stored: [String]?, compact: [String]?) {
         unknownCompact = (compact ?? []).reduce(into: [String]()) { rest, name in
-            if FinamiLookBlock.stored(name) == nil && !rest.contains(name) { rest.append(name) }
+            if FinamiLookBlock(rawValue: name) == nil && !rest.contains(name) { rest.append(name) }
         }
         guard let stored else {
             shown = FinamiLookBlock.main; unknown = []
-            self.compact = compact.map { Set($0.compactMap(FinamiLookBlock.stored)) } ?? [.withDebts]
+            self.compact = compact.map { Set($0.compactMap(FinamiLookBlock.init(rawValue:))) } ?? [.withDebts]
             return
         }
         var blocks: [FinamiLookBlock] = [], rest: [String] = []
@@ -100,7 +83,7 @@ struct FinamiLookHomeLayout: Equatable {
             else if !rest.contains(name) { rest.append(name) }
         }
         shown = blocks; unknown = rest
-        self.compact = compact.map { Set($0.compactMap(FinamiLookBlock.stored)) } ?? [.withDebts]
+        self.compact = compact.map { Set($0.compactMap(FinamiLookBlock.init(rawValue:))) } ?? [.withDebts]
     }
     var storedBlocks: [String] { shown.map(\.rawValue) + unknown }
     var storedCompact: [String] { compact.map(\.rawValue).sorted() + unknownCompact }
@@ -164,6 +147,46 @@ struct FinamiLookAttention: Equatable {
         if operations > 0 { return "\(operations) " + finamiUkrainianCount(operations, "операція", "операції", "операцій") }
         return overdue > 0 ? "\(overdue) " + finamiUkrainianCount(overdue, "платіж", "платежі", "платежів") : "усе розібрано"
     }
+}
+
+// MARK: - All payments
+
+/// A heading of «Усі платежі»: missed dates, a month, or everything after the next month.
+enum FinamiLookPaymentPeriod: Hashable {
+    case overdue, month(Date), later
+}
+struct FinamiLookPaymentGroup<Row>: Identifiable {
+    let period: FinamiLookPaymentPeriod
+    let rows: [Row]
+    var id: FinamiLookPaymentPeriod { period }
+}
+/// `due` holds every unpaid date up to the end of the last month shown, so a sum of a month is complete. `every` holds each
+/// payment once at its first date: one that is not among `due` goes to «Пізніше», which therefore has no sum.
+func finamiLookPaymentGroups<Row>(_ due: [Row], every: [Row], today: Date, date: (Row) -> Date, payment: (Row) -> String, calendar: Calendar = .current) -> [FinamiLookPaymentGroup<Row>] {
+    let start = calendar.startOfDay(for: today)
+    func sorted(_ rows: [Row]) -> [Row] { rows.sorted { date($0) < date($1) } }
+    let late = sorted(due.filter { date($0) < start })
+    let months = Dictionary(grouping: due.filter { date($0) >= start }) { calendar.dateInterval(of: .month, for: date($0))?.start ?? start }
+    let listed = Set(due.map(payment)), later = sorted(every.filter { !listed.contains(payment($0)) })
+    var groups: [FinamiLookPaymentGroup<Row>] = []
+    if !late.isEmpty { groups.append(.init(period: .overdue, rows: late)) }
+    for month in months.keys.sorted() { groups.append(.init(period: .month(month), rows: sorted(months[month] ?? []))) }
+    if !later.isEmpty { groups.append(.init(period: .later, rows: later)) }
+    return groups
+}
+/// «вчора», «14 днів тому»; a date that is not past is «сьогодні».
+func finamiLookOverdueText(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
+    let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
+    if days <= 0 { return "сьогодні" }
+    return days == 1 ? "вчора" : "\(days) " + finamiUkrainianCount(days, "день", "дні", "днів") + " тому"
+}
+/// «4 платежі, один прострочений».
+func finamiLookDueSummary(_ count: Int, overdue: Int) -> String {
+    guard count > 0 else { return "платежів немає" }
+    let text = "\(count) " + finamiUkrainianCount(count, "платіж", "платежі", "платежів")
+    if overdue <= 0 { return text }
+    if count == 1 { return text + ", прострочений" }
+    return text + ", " + (overdue == 1 ? "один" : "\(overdue)") + " " + finamiUkrainianCount(overdue, "прострочений", "прострочені", "прострочених")
 }
 
 /// The theme a style is shown in, as the app applies it (`IzanamiShell`): the person's choice first, the style's own only for
@@ -235,6 +258,70 @@ func finamiPercent(_ part: Int64, of whole: Int64) -> Int? {
     return Int(value)
 }
 
+// MARK: - Balance card
+
+/// Which balance the card of «Головна» shows (mock-up Д3, 2026-12-22). The choice is stored in `lookBalance`.
+enum FinamiLookBalance: String, CaseIterable {
+    case own, credit, together
+    /// The coloured parts of the bar, always in this order.
+    enum Part: CaseIterable { case own, free, used }
+    var title: String {
+        switch self {
+        case .own: return "Власні кошти"
+        case .credit: return "Кредитний ліміт"
+        case .together: return "Власні + кредит"
+        }
+    }
+    var next: FinamiLookBalance { self == .own ? .credit : self == .credit ? .together : .own }
+    /// Without a credit card, or with a value of a newer version, only own funds are left.
+    static func stored(_ value: String?, hasCredit: Bool) -> FinamiLookBalance {
+        guard hasCredit, let value else { return .own }
+        return FinamiLookBalance(rawValue: value) ?? .own
+    }
+    /// Used credit is a part of the limit, but nobody can spend it again, so it is not a part of «Власні + кредит».
+    func includes(_ part: Part) -> Bool {
+        switch self {
+        case .own: return part == .own
+        case .credit: return part != .own
+        case .together: return part != .used
+        }
+    }
+}
+/// The sums of the card in kopiykas. nil: the rate is missing, so the sum is unknown. It is never counted as zero.
+struct FinamiLookBalanceFigures: Equatable {
+    let own: Int64?, limit: Int64?, free: Int64?, used: Int64?
+    struct Share: Equatable { let part: FinamiLookBalance.Part, share: Double }
+    var hasCredit: Bool { limit != 0 || used != 0 }
+    func value(_ balance: FinamiLookBalance) -> Int64? {
+        switch balance {
+        case .own: return own
+        case .credit: return limit
+        case .together:
+            guard let own, let free else { return nil }
+            return finamiSafeSum([own, free])
+        }
+    }
+    func amount(_ part: FinamiLookBalance.Part) -> Int64? { part == .own ? own : part == .free ? free : used }
+    /// Parts of a full bar. An empty part is left out, a tiny one stays visible.
+    var shares: [Share] {
+        guard let own, let free, let used else { return [] }
+        let parts: [(FinamiLookBalance.Part, Double)] = [(.own, Double(own)), (.free, Double(free)), (.used, Double(used))].filter { $0.1 > 0 }
+        let whole = parts.reduce(0) { $0 + $1.1 }, least = 0.02
+        guard whole > 0 else { return [] }
+        return parts.map { .init(part: $0.0, share: least + (1 - least * Double(parts.count)) * ($0.1 / whole)) }
+    }
+}
+/// The eye of the card. It hides and shows only this card; a sum hidden for another reason needs the window with the reasons.
+enum FinamiLookBalanceEye {
+    case hide, show, reasons
+    /// - policy: a hidden account, the eye of the whole app. - card: this eye. - shown: «••••» is on the card now.
+    static func tap(policy: Bool, card: Bool, shown: Bool) -> FinamiLookBalanceEye {
+        if policy { return .reasons }
+        if card { return .show }
+        return shown ? .reasons : .hide
+    }
+}
+
 // MARK: - Report periods
 
 /// Whether a report period is the one running now. Half-open: the next period starts where this one ends and is not it.
@@ -278,7 +365,7 @@ enum FinamiLookPlace: String, CaseIterable, Identifiable {
     case accounts, debts, currency, credits, exchange
     case budgets, goals, forecast, envelopes
     case inbox, statements, importHub, reconcile, applePay
-    case health, quality, review, insights, assistant, diagnostics
+    case checks, health, quality, review, insights, assistant, diagnostics
     case design, homeBlocks, categories, brands, widgets, accountSettings, currencySettings, settings, help
     var id: String { rawValue }
     var title: String {
@@ -303,6 +390,7 @@ enum FinamiLookPlace: String, CaseIterable, Identifiable {
         case .importHub: return "Імпорт і експорт"
         case .reconcile: return "Звірка"
         case .applePay: return "Apple Pay і SMS"
+        case .checks: return "Перевірка даних"
         case .health: return "Стан застосунку"
         case .quality: return "Якість даних"
         case .review: return "Перевірка операцій"
@@ -344,6 +432,7 @@ enum FinamiLookPlace: String, CaseIterable, Identifiable {
         case .importHub: return "square.and.arrow.down"
         case .reconcile: return "checkmark.circle"
         case .applePay: return "wave.3.right"
+        case .checks: return "checkmark.shield"
         case .health: return "heart.text.square"
         case .quality: return "checklist"
         case .review: return "checkmark.seal"
@@ -360,6 +449,10 @@ enum FinamiLookPlace: String, CaseIterable, Identifiable {
         case .help: return "questionmark.circle"
         }
     }
+    /// The tabs of «Перевірка даних» (approved merge). Each keeps its own name for the search and for a stored pin.
+    static let checkTabs: [Self] = [.health, .quality, .review, .diagnostics]
+    /// The row of «Ще» that leads to this place.
+    var menuPlace: Self { Self.checkTabs.contains(self) ? .checks : self }
     /// More words the search understands.
     var keywords: String {
         switch self {
@@ -391,9 +484,8 @@ struct FinamiLookPlaceGroup: Identifiable {
         .init(title: "Платежі", places: [.calendar, .subscriptions, .installments, .reminders]),
         .init(title: "Гроші", places: [.accounts, .debts, .currency]),
         .init(title: "План", places: [.budgets, .goals, .forecast]),
-        .init(title: "Дані", places: [.inbox, .statements, .importHub, .reconcile, .applePay], closed: true),
-        .init(title: "Інше", places: [.commitments, .recurring, .credits, .exchange, .envelopes, .insights, .assistant], closed: true),
-        .init(title: "Перевірка даних", places: [.health, .quality, .review, .diagnostics], closed: true)
+        .init(title: "Дані", places: [.inbox, .statements, .importHub, .reconcile, .applePay, .checks], closed: true),
+        .init(title: "Інше", places: [.commitments, .recurring, .credits, .exchange, .envelopes, .insights, .assistant], closed: true)
     ]
     /// The page behind the gear.
     static let settings: [Self] = [
@@ -479,6 +571,17 @@ struct FinamiCategoryShift: Equatable, Identifiable {
         let value = (Double(current) - Double(previous)) / Double(previous) * 100
         return value.isFinite && abs(value) < 100_000 ? Int(value.rounded()) : nil
     }
+}
+/// «↑5%» beside a sum of an account: more or less than in the period before. nil when there is nothing to compare or to see.
+struct FinamiChangeMark: Equatable {
+    let more: Bool
+    let percent: Int
+    var text: String { (more ? "↑" : "↓") + "\(percent)%" }
+    var spoken: String { "на \(percent)% " + (more ? "більше" : "менше") + ", ніж у минулому періоді" }
+}
+func finamiChangeMark(from previous: Int64, to current: Int64) -> FinamiChangeMark? {
+    guard let change = FinamiCategoryShift(category: "", previous: previous, current: current).percent, change != 0 else { return nil }
+    return .init(more: change > 0, percent: abs(change))
 }
 func finamiCategoryShifts(current: [String: Int64], previous: [String: Int64], limit: Int = 3) -> [FinamiCategoryShift] {
     Set(current.keys).union(previous.keys)

@@ -7,6 +7,12 @@ import UniformTypeIdentifiers
 import UserNotifications
 
 struct Accounts: View {
+  @EnvironmentObject private var s: Store
+  var body: some View {
+    if s.usesNewLook { FinamiLookAccountsPage() } else { FinamiClassicAccounts() }
+  }
+}
+private struct FinamiClassicAccounts: View {
   @EnvironmentObject var s: Store
   @State private var edit: Account?
   @State private var conceptAccount: Account?
@@ -122,9 +128,9 @@ struct FinamiAccountSettings:View {
   @Environment(\.dismiss) var dismiss
   func binding<T>(_ key:WritableKeyPath<AppearancePreferences,T?>,_ fallback:T)->Binding<T>{Binding(get:{(s.db.preferences ?? .init())[keyPath:key] ?? fallback},set:{v in s.changeAppearance { p in p[keyPath:key]=v }})}
   var body:some View {FinamiForm {
-    Section("Відображення") {Picker("Вигляд рахунків",selection:Binding(get:{(s.db.preferences ?? .init()).finamiLayout},set:{v in s.changeAppearance { $0.designLayout = v; $0.modernAccountGrid = v == "grid" }})) {
+    Section("Відображення") {if !s.usesNewLook {Picker("Вигляд рахунків",selection:Binding(get:{(s.db.preferences ?? .init()).finamiLayout},set:{v in s.changeAppearance { $0.designLayout = v; $0.modernAccountGrid = v == "grid" }})) {
       Text("Сітка").tag("grid"); Text("Список").tag("list"); Text("Картки").tag("cards")
-    }.accessibilityIdentifier("qa.design.accountLayout"); Picker("Картки",selection:binding(\.accountsLayout,"split")){Text("Дві половини").tag("split");Text("Один спільний блок").tag("full")};Toggle("Показати приховані рахунки",isOn:binding(\.accountsShowHidden,false));Toggle("Приховати власний баланс",isOn:binding(\.accountsHideOwn,false));Toggle("Приховати кредитний баланс",isOn:binding(\.accountsHideCredit,false));Toggle("Приховати всі суми",isOn:binding(\.hideAmounts,false))}
+    }.accessibilityIdentifier("qa.design.accountLayout"); Picker("Картки",selection:binding(\.accountsLayout,"split")){Text("Дві половини").tag("split");Text("Один спільний блок").tag("full")}};Toggle("Показати приховані рахунки",isOn:binding(\.accountsShowHidden,false));Toggle("Приховати власний баланс",isOn:binding(\.accountsHideOwn,false));Toggle("Приховати кредитний баланс",isOn:binding(\.accountsHideCredit,false));Toggle("Приховати всі суми",isOn:binding(\.hideAmounts,false))}
     Section("Кредитні показники") {Toggle("Загальний ліміт",isOn:binding(\.accountsShowLimit,true));Toggle("Використано",isOn:binding(\.accountsShowUsed,true));Toggle("Доступно",isOn:binding(\.accountsShowAvailable,true))}
     Section("Спільне оформлення рахунків") { NavigationLink("Змінити порядок рахунків") { FinamiOrderEditor(target: .accounts, closeButton: false) }; NavigationLink("Вигляд, показники та порядок") { FinamiHomeAccountsSettings() } }
     Section("Рахунки") { NavigationLink { FinamiAccountVisibilityView() } label: { Label("Які рахунки показувати", systemImage: "eye") } }
@@ -171,9 +177,10 @@ struct AccountEditor: View {
     return CardPosition.netFrom(own:own,used:used)
   }
   var existingAccount: Bool {s.db.accounts.contains(where:{$0.id==a.id})}
+  private var amountsHidden: Bool { existingAccount && (s.accountMasked(a.id) || a.hideAmounts == true) }
   @ViewBuilder var componentFields: some View {
-    FinamiField("Власні кошти, \(a.code)", text: $ownText, keyboard: .decimalPad)
-    FinamiField("Використано кредиту, \(a.code)", text: $usedText, keyboard: .decimalPad)
+    FinamiField("Власні кошти, \(a.code)", text: $ownText, keyboard: .decimalPad, hidden: amountsHidden)
+    FinamiField("Використано кредиту, \(a.code)", text: $usedText, keyboard: .decimalPad, hidden: amountsHidden)
     Text("Для одного чистого балансу введи власні кошти або використаний кредит; друге поле залиш нульовим. Для окремих кредитних договорів потрібен окремий рахунок.").font(.caption)
   }
   private func save() {
@@ -219,8 +226,8 @@ struct AccountEditor: View {
         TextField("Банк (необов’язково)",text:Binding(get:{a.bankName ?? ""},set:{a.bankName=$0}))
         TextField("IBAN рахунку (необов’язково)",text:Binding(get:{a.statementIBAN ?? ""},set:{a.statementIBAN=$0.uppercased()})).textInputAutocapitalization(.characters).autocorrectionDisabled()
         TextField("Додаткові маски карток через кому",text:$masksText)
-        TextField("Останні 4 цифри (необов’язково)",text:Binding(get:{a.lastFour ?? ""},set:{a.lastFour=String($0.filter{$0.isASCII && $0.isNumber}.prefix(4))})).keyboardType(.numberPad)
-        if a.isCredit {FinamiField("Кредитний ліміт, \(a.code)", text: $limitText, keyboard: .decimalPad)}
+        TextField("Останні 4 цифри (необов’язково)",text:Binding(get:{a.lastFour ?? ""},set:{a.lastFour=finamiLastFour($0,previous:a.lastFour ?? "")})).keyboardType(.numberPad)
+        if a.isCredit {FinamiField("Кредитний ліміт, \(a.code)", text: $limitText, keyboard: .decimalPad, hidden: amountsHidden)}
         Picker("Валюта рахунку",selection:Binding(get:{a.code},set:{a.currency=$0})){Text("UAH").tag("UAH");Text("USD").tag("USD")}.disabled(s.db.operations.contains{$0.account==a.id || $0.destination==a.id})
         Section("Видимість") {
           Toggle("Приховати суми рахунку", isOn: Binding(get:{a.hideAmounts ?? false},set:{a.hideAmounts=$0}))
@@ -233,14 +240,14 @@ struct AccountEditor: View {
         Toggle("Звірити з поточним балансом банку",isOn:$correctBalance)
         if correctBalance {
           if a.isCredit {Picker("Яку суму показує банк",selection:$actualMode){Text("Чистий баланс (+ власні / − борг)").tag("net");Text("Доступно разом з кредитом").tag("available");Text("Власні кошти та використаний кредит").tag("components")}}
-          if a.isCredit && actualMode == "components" {componentFields} else {FinamiField("Поточна сума, \(a.code)", text: $actualText, keyboard: .numbersAndPunctuation)}
+          if a.isCredit && actualMode == "components" {componentFields} else {FinamiField("Поточна сума, \(a.code)", text: $actualText, keyboard: .numbersAndPunctuation, hidden: amountsHidden)}
           Text("Звірка встановить контрольний баланс на поточну дату. Історія збережеться; старі імпорти не змінять контрольну точку. Якщо банк показує доступні кошти з холдами, використовуй чистий баланс або борг. Це не дохід.").font(.caption)
         } else if a.isCredit && !existingAccount {
           componentFields
         } else {
-          FinamiField("Початковий чистий баланс, \(a.code)", text: $opening, keyboard: .numbersAndPunctuation)
+          FinamiField("Початковий чистий баланс, \(a.code)", text: $opening, keyboard: .numbersAndPunctuation, hidden: amountsHidden)
         }
-        if a.code == "USD" && s.currentRate == nil {Text("Спочатку вкажи поточний курс у Ще → Валюти.").foregroundStyle(.orange)}
+        if a.code == "USD" && s.currentRate == nil {Text("Спочатку вкажи поточний курс у Ще → Валюти.").foregroundStyle(Color.finamiWarning)}
         Text("Якщо вже винен банку, введи від’ємний чистий баланс. Невикористаний ліміт не є початковим балансом.").font(.caption)
       }.finamiPage().navigationTitle("Рахунок").onAppear {
         // Once: returning from another screen must not replace what the user has entered.

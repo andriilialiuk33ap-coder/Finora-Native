@@ -1,7 +1,7 @@
 import SwiftUI
 
-// «Головна» of the new look. Seven blocks have a view of their own; the others reuse the shared block view of the older
-// homes, so every block keeps working. Order, hidden blocks and sizes come only from FinamiLookHomeLayout.
+// «Головна» of the new look. Every block has a view of its own; the blocks of the older homes are not shown here (owner,
+// 2026-12-22). Order, hidden blocks and sizes come only from FinamiLookHomeLayout.
 
 extension Store {
     var lookHome: FinamiLookHomeLayout { .init(stored: db.preferences?.lookHomeBlocks, compact: db.preferences?.lookHomeCompact) }
@@ -49,11 +49,11 @@ struct FinamiLookHome: View {
     @Environment(\.finamiLook) private var look
     @Environment(\.finamiShell) private var shell
     @Environment(\.dynamicTypeSize) private var typeSize
-    let design: FinamiDesign
     @State private var today = Date()
     @State private var editing = false
     @State private var window: FinamiLookPlace?
     @State private var paying = false
+    @State private var balanceReasons = false
     @State private var payment: FinamiPayment?
     /// The eye of «Що оплатити» at the moment a window opened from it; the window and its checkout hide the same sums.
     @State private var payMask = false
@@ -97,52 +97,132 @@ struct FinamiLookHome: View {
     }
     @ViewBuilder private func draw(_ block: FinamiLookBlock, compact: Bool, stored: [DashboardItem]) -> some View {
         switch block {
-        case .balance: balance(compact, hidden: isHidden([.balance, .ownFunds], stored))
+        case .balance: balance(compact, stored: stored)
         case .attention: attention(compact)
         case .reminders: reminders(compact, hidden: isHidden([.reminders], stored))
         case .subscriptions: subscriptions(compact, hidden: isHidden([.subscriptions], stored))
         case .toPay: toPay(compact, hidden: isHidden([.monthlyPayments, .obligations], stored))
+        case .installments: installments(compact, hidden: isHidden([.installments, .obligations], stored))
         case .withDebts: withDebts(compact, hidden: isHidden([.balance, .ownFunds, .debt], stored))
         case .cashflow: cashflow(compact, hidden: isHidden([.cashflow], stored))
-        default: older(block, compact: compact, stored: stored)
+        case .accounts: accounts(compact, hidden: isHidden([.accounts], stored))
+        case .paymentCalendar: calendar(compact, hidden: isHidden([.paymentCalendar], stored))
         }
     }
     /// The eye of an old block also covers the new block with the same sum.
     private func isHidden(_ kinds: [DashboardKind], _ stored: [DashboardItem]) -> Bool {
         stored.contains { kinds.contains($0.kind) && $0.hideAmounts == true }
     }
-    /// A block without a new drawing: the shared view of the older homes in the colours of this look.
-    @ViewBuilder private func older(_ block: FinamiLookBlock, compact: Bool, stored: [DashboardItem]) -> some View {
-        if let item = stored.first(where: { $0.kind.rawValue == block.rawValue }) {
-            FinamiConceptDashboard(design: design, pro: false, date: today, items: [sized(item, compact: compact)], collapsible: false)
-        }
-    }
-    private func sized(_ item: DashboardItem, compact: Bool) -> DashboardItem {
-        var copy = item
-        copy.enabled = true
-        copy.size = compact ? .small : item.size == .small ? .medium : item.size
-        return copy
-    }
 
     // MARK: Balance
 
-    private func balance(_ compact: Bool, hidden: Bool) -> some View {
-        let masked = hidden || s.privacyPolicy.masksBalanceTotals, count = s.includedAccounts.count
-        let value = masked ? "••••" : s.allTotalsNeedRate ? Store.needsRateText : finamiShortMoney(s.ownFundsToday(today))
+    private var balanceFigures: FinamiLookBalanceFigures {
+        let noCredit = s.creditTotalsNeedRate
+        return .init(own: s.allTotalsNeedRate ? nil : s.ownFundsToday(today), limit: noCredit ? nil : s.totalCreditLimit,
+                     free: noCredit ? nil : s.totalAvailableCredit, used: noCredit ? nil : s.totalCreditUsed)
+    }
+    private func paint(_ part: FinamiLookBalance.Part) -> Color { part == .own ? look.accent : part == .free ? look.creditBar : look.expenseBar }
+    private func title(_ part: FinamiLookBalance.Part) -> String { part == .own ? "Власні" : part == .free ? "Вільний кредит" : "Використано" }
+    private func balanceText(_ value: Int64?, needsRate: Bool, masked: Bool) -> String {
+        masked ? "••••" : value.map { finamiShortMoney($0) } ?? (needsRate ? Store.needsRateText : "Недоступно")
+    }
+    private func tapBalanceEye(card: Bool, shown: Bool) {
+        switch FinamiLookBalanceEye.tap(policy: s.privacyPolicy.masksBalanceTotals, card: card, shown: shown) {
+        case .reasons: balanceReasons = true
+        case .hide, .show:
+            s.change { d in
+                var blocks = DashboardItem.merged(d.dashboard)
+                for index in blocks.indices where blocks[index].kind == .balance { blocks[index].hideAmounts = card ? nil : true }
+                d.dashboard = blocks
+            }
+        }
+    }
+    /// Mock-up Д3: the round button beside the eye goes through own funds, the credit limit and both; the bar shows which
+    /// parts are in the chosen sum. The eye of an old block with the same sum hides that sum here too.
+    private func balance(_ compact: Bool, stored: [DashboardItem]) -> some View {
+        let figures = balanceFigures, choice = FinamiLookBalance.stored(s.db.preferences?.lookBalance, hasCredit: figures.hasCredit)
+        let card = isHidden([.balance], stored), everything = card || s.privacyPolicy.masksBalanceTotals
+        let ownHidden = everything || isHidden([.ownFunds, .allAvailable], stored)
+        let creditHidden = everything || isHidden([.creditPortfolio, .creditDebt, .availableCredit, .creditLimit, .allAvailable], stored)
+        let masked = choice == .own ? ownHidden : choice == .credit ? creditHidden : ownHidden || creditHidden
         let night = look.skin == .night
-        return Button { window = .accounts } label: {
-            FinamiLookCard(.balance, padding: night ? 2 : compact ? 14 : 18) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Загальний баланс · \(count) " + finamiUkrainianCount(count, "рахунок", "рахунки", "рахунків")).font(.footnote).foregroundStyle(look.muted)
-                    Text(value).font(.system(size: compact ? 24 : night ? 44 : 34, weight: night ? .heavy : .bold, design: night ? .rounded : .default))
-                        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
-                        .accessibilityIdentifier("qa.look.balance")
-                    if !masked && !s.allTotalsNeedRate && s.totalAccountDebt > 0 && !compact {
-                        Text("Борг за кредитними картками окремо: " + finamiShortMoney(s.totalAccountDebt)).font(.footnote).foregroundStyle(look.muted).fixedSize(horizontal: false, vertical: true)
+        let sum: String = balanceText(figures.value(choice), needsRate: choice == .credit ? s.creditTotalsNeedRate : s.allTotalsNeedRate, masked: masked)
+        let spoken: String = choice.title + ": " + (masked ? "приховано" : sum)
+        let size: CGFloat = compact ? 24 : night ? 44 : 34
+        return FinamiLookCard(.balance, padding: night ? 2 : compact ? 14 : 18) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 0) {
+                    Text(choice.title).font(.footnote).foregroundStyle(look.muted).fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading).accessibilityHidden(true)
+                    if figures.hasCredit {
+                        Button { s.changeAppearance { $0.lookBalance = choice.next == .own ? nil : choice.next.rawValue } } label: {
+                            FinamiLookRound(symbol: "arrow.triangle.2.circlepath", side: 34)
+                        }.buttonStyle(.plain).accessibilityLabel("Показати інший баланс").accessibilityValue(choice.title)
+                            .accessibilityHint("Далі: " + choice.next.title).accessibilityIdentifier("qa.look.balance.next")
                     }
+                    Button { tapBalanceEye(card: card, shown: masked) } label: { FinamiLookRound(symbol: masked ? "eye.slash" : "eye", side: 34) }.buttonStyle(.plain)
+                        .accessibilityLabel("Приховати або показати суми картки балансу").accessibilityValue(masked ? "Приховано" : "Показано").accessibilityIdentifier("qa.look.balance.eye")
+                }
+                Button { window = .accounts } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(sum)
+                            .font(.system(size: size, weight: night ? .heavy : .bold, design: night ? .rounded : .default))
+                            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
+                            .accessibilityLabel(spoken)
+                            .accessibilityIdentifier("qa.look.balance")
+                        if figures.hasCredit && !compact {
+                            if charts && !ownHidden && !creditHidden { balanceBar(figures.shares, choice) }
+                            ForEach(FinamiLookBalance.Part.allCases, id: \.self) { part in
+                                let own = part == .own
+                                FinamiLookPair(balanceText(figures.amount(part), needsRate: own ? s.allTotalsNeedRate : s.creditTotalsNeedRate, masked: own ? ownHidden : creditHidden)) {
+                                    HStack(spacing: 8) {
+                                        Circle().fill(paint(part)).frame(width: 8, height: 8).accessibilityHidden(true)
+                                        Text(title(part)).foregroundStyle(look.muted)
+                                    }
+                                }.font(.footnote)
+                            }
+                        }
+                        if let minus = s.otherMinusText(masked: ownHidden) {
+                            Text(minus).font(.footnote).foregroundStyle(look.muted).fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("qa.look.minus")
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityHint("Відкрити рахунки")
+            }
+        }.finamiHiddenAmounts($balanceReasons)
+    }
+    /// Hidden together with the sums: the lengths would show the shares.
+    private func balanceBar(_ shares: [FinamiLookBalanceFigures.Share], _ choice: FinamiLookBalance) -> some View {
+        GeometryReader { box in
+            let space = max(0, box.size.width - 3 * CGFloat(max(0, shares.count - 1)))
+            HStack(spacing: 3) {
+                ForEach(shares, id: \.part) { item in
+                    RoundedRectangle(cornerRadius: 4, style: .continuous).fill(choice.includes(item.part) ? paint(item.part) : look.track)
+                        .frame(width: space * CGFloat(item.share))
+                }
+            }
+        }.frame(height: shares.isEmpty ? 0 : 12).padding(.vertical, shares.isEmpty ? 0 : 6).accessibilityHidden(true)
+    }
+
+    // MARK: Accounts and the calendar
+
+    /// Every sum is hidden by its own account; there is no total here that could give it away.
+    private func accounts(_ compact: Bool, hidden: Bool) -> some View {
+        let all = s.homeAccounts, shown = Array(all.prefix(compact ? 3 : 6))
+        return Button { window = .accounts } label: {
+            FinamiLookCard {
+                VStack(alignment: .leading, spacing: 8) {
+                    FinamiLookHeading(title: "Рахунки", value: all.isEmpty ? "›" : "\(all.count) · Усі ›")
+                    if all.isEmpty { FinamiLookEmpty(text: s.db.accounts.isEmpty ? "Рахунків ще немає." : "Усі рахунки сховано з головної.", icon: "wallet.pass") }
+                    ForEach(shown) { account in
+                        s.lookAccountLine(account, masked: hidden || s.accountMasked(account.id)).frame(minHeight: 40)
+                    }
+                    if all.count > shown.count { Text("Ще \(all.count - shown.count)").font(.footnote).foregroundStyle(look.muted) }
                 }
             }
         }.buttonStyle(.plain).accessibilityHint("Відкрити рахунки")
+    }
+    private func calendar(_ compact: Bool, hidden: Bool) -> some View {
+        FinamiLookCalendar(home: true, compact: compact).environment(\.finamiMask, hidden)
     }
 
     // MARK: Attention
@@ -205,7 +285,9 @@ struct FinamiLookHome: View {
         let id: String, title: String, detail: String, value: String, symbol: String
         let mark: FinamiLook.Mark
         let target: Target
-        var soon = false, positive = false, alarming = false
+        /// The day on the leaf; a warning without a date keeps its icon.
+        var date: Date? = nil
+        var soon = false, late = false, positive = false, alarming = false
     }
     /// Reminders, debts that are due within a month and exceeded limits: everything with a date or a threshold, in one list.
     private func notices(hidden: Bool) -> [Notice] {
@@ -221,15 +303,15 @@ struct FinamiLookHome: View {
             var value = ""
             if let payment { value = hidden || s.paymentMasked(payment.id) ? "••••" : finamiShortMoney(payment.amount, payment.currency) }
             dated.append((date, .init(id: "reminder-" + reminder.id, title: reminder.hideDetails || s.privateAmounts ? "Нагадування" : reminder.title,
-                                      detail: finamiDaysUntilText(date, now: today) + " · " + finamiLookDay(date), value: value,
+                                      detail: finamiDaysUntilText(date, now: today), value: value,
                                       symbol: subscription ? "repeat" : payment == nil ? "bell" : "calendar", mark: subscription ? .violet : .blue,
-                                      target: .reminder(reminder), soon: date < week)))
+                                      target: .reminder(reminder), date: date, soon: date < week)))
         }
         for debt in s.db.obligations where debt.kind == .owed && debt.remaining > 0 && debt.due < month && !linked.contains(debt.id) {
             let late = debt.due < day
-            dated.append((debt.due, .init(id: "debt-" + debt.id, title: debt.name + ": має повернути", detail: (late ? "прострочено" : finamiDaysUntilText(debt.due, now: today)) + " · " + finamiLookDay(debt.due),
+            dated.append((debt.due, .init(id: "debt-" + debt.id, title: debt.name + ": має повернути", detail: late ? "прострочено" : finamiDaysUntilText(debt.due, now: today),
                                           value: hidden || s.paymentMasked(debt.id) ? "••••" : "+" + finamiShortMoney(debt.remaining), symbol: "arrow.down.left", mark: late ? .red : .green,
-                                          target: .debt(debt.id), soon: debt.due < week, positive: true)))
+                                          target: .debt(debt.id), date: debt.due, soon: debt.due < week, late: late, positive: true)))
         }
         var rows = dated.sorted { $0.0 < $1.0 }.map(\.1)
         // A warning about a limit reveals the sum behind it, so hidden totals leave no warning.
@@ -245,14 +327,15 @@ struct FinamiLookHome: View {
         return rows
     }
     private func noticeRow(_ row: Notice) -> some View {
-        HStack(spacing: 10) {
-            FinamiLookIcon(symbol: row.symbol, mark: row.mark)
+        HStack(spacing: 12) {
+            if let date = row.date { FinamiLookDateLeaf(date: date, soon: row.soon, late: row.late) }
+            else { FinamiLookIcon(symbol: row.symbol, mark: row.mark).frame(width: 46, height: 48) }
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.title).font(.subheadline).fixedSize(horizontal: false, vertical: true)
-                Text(row.detail).font(.footnote.weight(row.soon ? .semibold : .regular)).foregroundStyle(row.soon ? look.today : look.muted).fixedSize(horizontal: false, vertical: true)
+                Text(row.detail).font(.footnote).foregroundStyle(row.late ? look.danger : look.muted).fixedSize(horizontal: false, vertical: true)
             }.frame(maxWidth: .infinity, alignment: .leading)
             if !row.value.isEmpty {
-                Text(row.value).font(.subheadline).monospacedDigit().lineLimit(1).layoutPriority(1)
+                Text(row.value).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).layoutPriority(1)
                     .foregroundStyle(row.alarming ? look.danger : row.positive ? look.positive : look.ink)
             }
         }.frame(minHeight: 44).contentShape(Rectangle()).accessibilityElement(children: .combine)
@@ -261,12 +344,13 @@ struct FinamiLookHome: View {
         let rows = notices(hidden: hidden), shown = Array(rows.prefix(compact ? 1 : 3))
         FinamiLookCard(.reminders) {
             VStack(alignment: .leading, spacing: 8) {
-                NavigationLink { ReminderList() } label: { FinamiLookHeading(title: "Нагадування", value: rows.isEmpty ? "немає" : "\(rows.count) · усі ›").frame(minHeight: 30).contentShape(Rectangle()) }
+                NavigationLink { ReminderList() } label: { FinamiLookHeading(title: "Нагадування", value: rows.isEmpty ? "немає" : "\(rows.count) · усі ›").frame(minHeight: 44).contentShape(Rectangle()) }
                     .accessibilityIdentifier("qa.look.reminders.all")
                 if rows.isEmpty && !compact {
                     NavigationLink { ReminderEditor(.new(.init(date: Date().addingTimeInterval(3600)))) } label: { FinamiLookEmpty(text: "Додати нагадування", icon: "plus.circle").contentShape(Rectangle()) }
                 }
                 ForEach(shown) { row in
+                    if row.id != shown.first?.id { Divider().overlay(look.line) }
                     switch row.target {
                     case .reminder(let reminder): NavigationLink { ReminderEditor(.saved(reminder)) } label: { noticeRow(row) }
                     case .debt: Button { window = .debts } label: { noticeRow(row) }
@@ -391,12 +475,12 @@ struct FinamiLookHome: View {
                         ForEach(planned.prefix(3), id: \.occurrence.id) { row in
                             let face = FinamiLookPair(hidden || s.paymentMasked(row.payment.id) ? "••••" : finamiShortMoney(row.occurrence.amount, row.payment.currency)) {
                                 Text(row.payment.name) + Text(" · " + finamiLookDay(row.occurrence.date)).foregroundColor(look.muted)
-                            }.font(.subheadline).padding(.horizontal, 10).frame(minHeight: 36).contentShape(Rectangle())
+                            }.font(.subheadline).padding(.horizontal, 10).frame(minHeight: 44).contentShape(Rectangle())
                             // A later date of the same payment opens nothing: the details are about the earliest unpaid one.
                             if row.isFirstUnpaid { Button { openPayment(row.payment, hidden) } label: { face } } else { face }
                         }
                         if planned.count > 3 {
-                            Button { openPayList(hidden) } label: { Text("Ще \(planned.count - 3) ›").font(.footnote).foregroundStyle(look.muted).padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 36, alignment: .leading).contentShape(Rectangle()) }
+                            Button { openPayList(hidden) } label: { Text("Ще \(planned.count - 3) ›").font(.footnote).foregroundStyle(look.muted).padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle()) }
                         }
                     }
                 }
@@ -406,6 +490,30 @@ struct FinamiLookHome: View {
                     .padding(.top, 10).accessibilityIdentifier("qa.look.toPay.mark")
             }
         }
+    }
+
+    // MARK: Installments
+
+    /// Every row has its own sum, hidden by its own contract, so there is no total that could give one away.
+    private func installments(_ compact: Bool, hidden: Bool) -> some View {
+        let open = s.db.obligations.filter { $0.kind == .installment && $0.remaining > 0 }.sorted(by: finamiLookOpenFirst)
+        let shown = Array(open.prefix(compact ? 1 : 3)), day = Calendar.current.startOfDay(for: today)
+        return Button { window = .installments } label: {
+            FinamiLookCard(.toPay) {
+                VStack(alignment: .leading, spacing: 14) {
+                    FinamiLookHeading(title: "Розстрочки", value: open.isEmpty ? "немає ›" : "\(open.count) · усі ›")
+                    ForEach(shown) { o in
+                        let late = o.due < day, count = o.lookCount
+                        VStack(alignment: .leading, spacing: 6) {
+                            FinamiLookPair(hidden || s.paymentMasked(o.id) ? "••••" : finamiShortMoney(o.remaining), weight: .semibold) { Text(o.name) }.font(.subheadline)
+                            if let count { FinamiLookSteps(paid: count.paid, total: count.total) }
+                            (Text((late ? "прострочено · " : "наступний ") + finamiLookDay(o.due)).foregroundColor(late ? look.danger : look.muted)
+                                + Text(count.map { " · сплачено \($0.paid) з \($0.total)" } ?? "").foregroundColor(look.muted)).font(.footnote).fixedSize(horizontal: false, vertical: true)
+                        }.accessibilityElement(children: .combine)
+                    }
+                }.multilineTextAlignment(.leading)
+            }
+        }.buttonStyle(.plain).accessibilityHint("Відкрити розстрочки").accessibilityIdentifier("qa.look.installments.open")
     }
 
     // MARK: Together with debts
@@ -457,7 +565,7 @@ struct FinamiLookHome: View {
 
 /// «Четвер, 17 грудня».
 func finamiLookToday(_ date: Date) -> String {
-    let text = date.formatted(.dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: "uk_UA")))
+    let text = date.formatted(.finamiDate.weekday(.wide).day().month(.wide).locale(Locale(identifier: "uk_UA")))
     return text.prefix(1).uppercased() + text.dropFirst()
 }
 
@@ -504,6 +612,7 @@ struct FinamiLookPayList: View {
             if !late.isEmpty || !planned.isEmpty {
                 Text("Зелена позначка відкриває підтвердження: там можна вибрати рахунок і дату.").font(.footnote).foregroundStyle(look.muted).padding(.top, 6)
             }
+            FinamiLookLink(title: "Усі платежі й календар", symbol: "calendar") { FinamiAllUpcomingPayments(maskAmounts: blockMasked) }
         }
         .sheet(item: $checkout) { FinamiPaymentCheckout(payment: $0, onComplete: {}).environment(\.finamiMask, blockMasked).environmentObject(s) }
         .sheet(item: $details) { FinamiPaymentDetails(payment: $0).environment(\.finamiMask, blockMasked).environmentObject(s) }
@@ -527,7 +636,7 @@ struct FinamiLookHomeEditor: View {
         case .attention: return .attention
         case .reminders: return .reminders
         case .subscriptions: return .subscriptions
-        case .toPay: return .toPay
+        case .toPay, .installments: return .toPay
         case .withDebts: return .withDebts
         case .cashflow: return .cashflow
         default: return .plain
@@ -562,8 +671,7 @@ struct FinamiLookHomeEditor: View {
     private func dot(_ title: String) -> Color {
         switch title {
         case "Гроші": return look.incomeBar
-        case "Кредит": return look.expenseBar
-        case "Аналітика": return look.dayBar
+        case "Платежі": return look.dayBar
         default: return look.mark(.violet).fill
         }
     }

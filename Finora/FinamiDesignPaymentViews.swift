@@ -46,7 +46,7 @@ struct FinamiInstallmentDesign: View {
                 LabeledContent(obligation.confirmedSchedule == nil ? "Щомісяця" : "Регулярний внесок (довідково)", value: visible(obligation.monthly)).font(.caption)
                 LabeledContent("Наступний платіж", value: visible(obligation.nextCharge)).font(.caption)
             }
-            if obligation.remaining > 0 && Calendar.current.startOfDay(for: obligation.due) < Calendar.current.startOfDay(for: Date()) { Text("Прострочено").font(.caption).foregroundStyle(.orange) }
+            if obligation.remaining > 0 && Calendar.current.startOfDay(for: obligation.due) < Calendar.current.startOfDay(for: Date()) { Text("Прострочено").font(.caption).foregroundStyle(Color.finamiWarning) }
         }
     }
 }
@@ -74,7 +74,7 @@ struct FinamiUpcomingDesign: View {
                         FinamiPaymentCard(payment: payment, showRemaining: item.showPaymentRemaining ?? true, showDate: item.showPaymentDate ?? true, showImage: item.showPaymentImage ?? true, dashboardSize: size)
                     } else {
                         HStack(alignment: .center, spacing: 8) {
-                            if p.designShowsUpcoming("date") && item.showPaymentDate != false && style == "paymentTimeline" { VStack { Text(payment.date.formatted(.dateTime.day().locale(Locale(identifier: "uk_UA")))).font(.title3.bold()); Text(payment.date.formatted(.dateTime.month(.abbreviated).locale(Locale(identifier: "uk_UA")))).font(.caption2) }.frame(minWidth: 38) }
+                            if p.designShowsUpcoming("date") && item.showPaymentDate != false && style == "paymentTimeline" { VStack { Text(payment.date.formatted(.finamiDate.day().locale(Locale(identifier: "uk_UA")))).font(.title3.bold()); Text(payment.date.formatted(.finamiDate.month(.abbreviated).locale(Locale(identifier: "uk_UA")))).font(.caption2) }.frame(minWidth: 38) }
                             else if p.designShowsUpcoming("image") && item.showPaymentImage != false {
                                 if let data = s.db.paymentPhotos?[payment.id], let image = FinamiImageCache.shared.image(data) { Image(uiImage: image).resizable().scaledToFill().frame(width: 36,height: 36).clipShape(RoundedRectangle(cornerRadius: 8)) }
                                 else { FinamiBrandTile(name: payment.name, icon: payment.subscription ? "repeat" : "creditcard.fill", tint: .indigo, side: 36, paymentStyle: true) }
@@ -83,7 +83,7 @@ struct FinamiUpcomingDesign: View {
                                 if p.designShowsUpcoming("name") && item.showPaymentNames != false { Text(payment.name).font(.subheadline.bold()) }
                                 if p.designShowsUpcoming("kind") { Text(payment.kind).font(.caption) }
                                 if p.designShowsUpcoming("date") && style != "paymentTimeline" && item.showPaymentDate != false { Text(payment.date.formatted(FinamiDateText.day)).font(.caption) }
-                                if p.designShowsUpcoming("overdue") && payment.overdue { Text("Прострочено").font(.caption2).foregroundStyle(.orange) }
+                                if p.designShowsUpcoming("overdue") && payment.overdue { Text("Прострочено").font(.caption2).foregroundStyle(Color.finamiWarning) }
                                 if p.designShowsUpcoming("days") && !payment.overdue { Text("Днів: " + String(max(0,Calendar.current.dateComponents([.day],from: Calendar.current.startOfDay(for: Date()),to: Calendar.current.startOfDay(for: payment.date)).day ?? 0))).font(.caption2).foregroundStyle(.secondary) }
                             }
                             Spacer(minLength: 2)

@@ -41,8 +41,10 @@ private func finamiZipWorkbook(_ sheets: [FinamiExportSheet]) throws -> Data {
 struct FinamiExportView: View {
     @EnvironmentObject private var s: Store
     @State private var format: FinamiReportExportFormat = .pdf
-    @State private var start = Calendar.current.date(byAdding:.month,value:-1,to:Date()) ?? Date()
-    @State private var end = Date()
+    // The period stays as offered until the person changes it; then a new format keeps it.
+    @State private var offered = finamiExportPeriod(calendar: false, now: Date())
+    @State private var start = finamiExportPeriod(calendar: false, now: Date()).start
+    @State private var end = finamiExportPeriod(calendar: false, now: Date()).end
     @State private var account = "all"
     @State private var category = "all"
     @State private var includeNotes = false
@@ -55,14 +57,18 @@ struct FinamiExportView: View {
     private var amountsAllowed: Bool {
         includeAmounts && !s.privacyPolicy.masksAggregates
     }
-    private var filtered: [Operation] { let cal=Calendar.current; let lower=cal.startOfDay(for:start), upper=cal.date(byAdding:.day,value:1,to:cal.startOfDay(for:end)) ?? end; return s.db.operations.filter { $0.date >= lower && $0.date < upper && (account == "all" || $0.account == account || ($0.kind == .transfer && $0.destination == account)) && (category == "all" || $0.category == category) }.sorted {$0.date < $1.date} }
+    private var filtered: [Operation] { let cal=Calendar.current; let lower=cal.startOfDay(for:start), upper=cal.date(byAdding:.day,value:1,to:cal.startOfDay(for:end)) ?? end; return s.db.operations.filter { $0.date >= lower && $0.date < upper && (account == "all" || $0.account == account || ($0.kind == .transfer && $0.destination == account)) && (category == "all" || $0.category == category || $0.splitParts.contains { $0.category == category }) }.sorted {$0.date < $1.date} }
     var body: some View {
         FinamiForm {
             Section("Формат") { Picker("Файл",selection:$format) { ForEach(FinamiReportExportFormat.allCases) { Text($0.rawValue).tag($0) } } }
             Section("Період") { DatePicker("Від",selection:$start,displayedComponents:.date); DatePicker("До",selection:$end,displayedComponents:.date); if format != .calendar { Picker("Рахунок",selection:$account) { Text("Усі").tag("all"); ForEach(s.db.accounts) { Text($0.name).tag($0.id) } };Picker("Категорія",selection:$category){Text("Усі").tag("all");ForEach(Array(Set(s.db.expenseCategories+s.db.incomeCategories+s.db.availableReceiptCategories)).sorted(),id:\.self){Text($0).tag($0)}} } }
             Section("Приватність") { Toggle("Показувати суми",isOn:$includeAmounts).disabled(s.privacyPolicy.masksAggregates).accessibilityIdentifier("qa.export.amounts"); Toggle("Назви рахунків і платежів",isOn:$includeNames); if format != .calendar { Toggle("Оригінальні описи операцій",isOn:$includeNotes) }; Text("За замовчуванням суми, назви та банківські описи приховані. Експорт не є зашифрованою резервною копією.").font(.caption) }
             Section("Попередній перегляд") { if format != .calendar { LabeledContent("Операцій",value:String(filtered.count)) }; Text(format == .calendar ? "Заплановані платежі за вибраний період, без автоматичного додавання до календаря." : "Операції та підсумки вибраного періоду. Залишки рахунків і зобов’язань — поточні, якщо обрано всі рахунки.").font(.caption); Button("Створити файл") { make() }.disabled(busy || start > end); if busy { ProgressView() }; if !status.isEmpty { Text(status).font(.caption) } }
-        }.disabled(busy).finamiPage().navigationTitle("Експорт звітів").fileExporter(isPresented:$exporting,document:document,contentType:format.type,defaultFilename:"Finami-report.\(format.ext)") { result in if case .failure(let error)=result {status=error.localizedDescription}; document=nil }
+        }.disabled(busy).onChange(of: format) { value in
+            guard Calendar.current.isDate(start, inSameDayAs: offered.start), Calendar.current.isDate(end, inSameDayAs: offered.end) else { return }
+            offered = finamiExportPeriod(calendar: value == .calendar, now: Date())
+            start = offered.start; end = offered.end
+        }.finamiPage().navigationTitle("Експорт звітів").fileExporter(isPresented:$exporting,document:document,contentType:format.type,defaultFilename:"Finami-report.\(format.ext)") { result in if case .failure(let error)=result {status=error.localizedDescription}; document=nil }
     }
     private func make() {
         let chosen = format
@@ -78,7 +84,7 @@ struct FinamiExportView: View {
             names[item.id] = includeNames ? item.name : "Рахунок \(index + 1)"
         }
         let selectedAccount: String? = account == "all" ? nil : account
-        let report = FinamiExportReport(operations: filtered, account: selectedAccount, accountNames: names, includeAmounts: amountsAllowed, includeNotes: includeNotes)
+        let report = FinamiExportReport(operations: filtered, account: selectedAccount, accountNames: names, includeAmounts: amountsAllowed, includeNotes: includeNotes, now: Date())
         if chosen == .csv {
             document = DataFile(data: report.csvData)
             exporting = true
@@ -119,7 +125,7 @@ struct FinamiExportView: View {
         }
         var obligations = [[text("Назва"), text("Тип"), text("Залишок UAH")]]
         for item in s.db.obligations {
-            guard item.kind == .installment || item.kind == .owe || item.kind == .recurring else { continue }
+            guard [.installment, .owe, .owed, .recurring].contains(item.kind) else { continue }
             obligations.append([text(includeNames ? item.name : item.kind.title), text(item.kind.title), moneyCell(item.remaining)])
         }
         var subscriptions = [[text("Назва"), text("Валюта"), text("Сума")]]

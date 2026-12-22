@@ -155,6 +155,19 @@ struct FinamiBankPart: Codable, Equatable {
   var originalCurrency: String?
   var postingDate: Date?
 }
+/// The type and the category of a refund before it took those of its purchase.
+struct FinamiRefundPrior: Codable, Equatable {
+  var kind: Kind
+  var category: String
+  var reviewed: Bool?
+  /// The category that the link has set. Another one was chosen by the person later.
+  var linkedCategory: String
+}
+/// A part of one purchase that belongs to another category. The rest stays in the category of the operation.
+struct FinamiSplitPart: Codable, Equatable {
+  var category: String
+  var amount: Int64
+}
 struct Operation: Codable, Identifiable, Equatable {
   var id = UUID().uuidString
   var kind: Kind = .expense
@@ -168,6 +181,8 @@ struct Operation: Codable, Identifiable, Equatable {
   var destinationBankKey: String? = nil
   var groupedBankParts: [FinamiBankPart]? = nil
   var refundOriginalID: String? = nil
+  // What the refund was before it was linked to a purchase. See finamiUnlinkRefund.
+  var refundPrior: FinamiRefundPrior? = nil
   var statementIBAN: String? = nil
   var bankPostingDate: Date? = nil
   var bankPostingKnown: Bool? = nil
@@ -196,6 +211,8 @@ struct Operation: Codable, Identifiable, Equatable {
   var cashWithdrawal: Bool? = nil
   var receiptTreatment: FinamiReceiptTreatment? = nil
   var receiptExpenseCategory: String? = nil
+  // Only sums by category read this. The operation stays one ledger record with one sum. Read it through `splitParts`.
+  var split: [FinamiSplitPart]? = nil
   var isReimbursement: Bool { kind == .receipt && receiptTreatment == .reimbursement && refundOriginalID != nil && receiptExpenseCategory != nil }
   var countsAsIncome: Bool { kind == .income || (kind == .receipt && receiptTreatment == .income) }
   var incomeValue: Int64 { countsAsIncome ? amount : 0 }
@@ -217,6 +234,117 @@ struct Operation: Codable, Identifiable, Equatable {
   }
   var expenseValue: Int64 { kind == .expense ? amount : kind == .refund || isReimbursement ? -amount : neutralFee }
   var expenseGroup: String { if isReimbursement { return receiptExpenseCategory ?? "Без категорії" }; return kind == .expense || kind == .refund ? category : "🏦 Комісії" }
+  /// The saved parts, or none when they no longer fit the sum: then the purchase is whole again and nothing is lost.
+  var splitParts: [FinamiSplitPart] {
+    guard kind == .expense, let split, !split.isEmpty else { return [] }
+    var rest = amount
+    for part in split {
+      guard !part.category.isEmpty, part.amount > 0, part.amount < rest else { return [] }
+      rest -= part.amount
+    }
+    return split
+  }
+  /// Every category of the net expense once. An ordinary operation has exactly one and makes no array for its parts.
+  func eachShare(_ body: (String, Int64) -> Void) {
+    let whole = expenseValue
+    guard whole != 0 else { return }
+    let parts = split == nil ? [] : splitParts
+    guard !parts.isEmpty else { body(expenseGroup, whole); return }
+    body(category, parts.reduce(whole) { $0 - $1.amount })
+    for part in parts { body(part.category, part.amount) }
+  }
+  var shares: [FinamiSplitPart] {
+    var result: [FinamiSplitPart] = []
+    eachShare { category, amount in
+      if let index = result.firstIndex(where: { $0.category == category }) { result[index].amount += amount } else { result.append(.init(category: category, amount: amount)) }
+    }
+    return result
+  }
+  func share(of name: String) -> Int64 {
+    if split == nil { return expenseGroup == name ? expenseValue : 0 }
+    var result: Int64 = 0
+    eachShare { if $0 == name { result += $1 } }
+    return result
+  }
+  /// The shares of a part of the expense, such as what left own money. The main category is counted first.
+  func shares(upTo limit: Int64) -> [FinamiSplitPart] {
+    var left = limit
+    return shares.compactMap { share in
+      let amount = min(share.amount, left)
+      guard amount > 0 else { return nil }
+      left -= amount
+      return .init(category: share.category, amount: amount)
+    }
+  }
+  /// What the editor saves: parts that no longer fit go, and a part of the new main category joins it.
+  var splitSettled: [FinamiSplitPart]? {
+    let rest = splitParts.filter { $0.category != category }
+    return rest.isEmpty ? nil : rest
+  }
+  /// «Продукти + ще 2» for a row.
+  var categoryLabel: String { let parts = splitParts; return parts.isEmpty ? category : category + " + ще \(parts.count)" }
+  /// All the categories for an export; the sums only when the export shows sums.
+  func categoryText(_ money: ((Int64) -> String)?) -> String {
+    splitParts.isEmpty ? category : shares.map { share in share.category + (money.map { " " + $0(share.amount) } ?? "") }.joined(separator: " + ")
+  }
+}
+
+/// «2 грудня 2026 р.», for messages.
+func finamiFullDate(_ date: Date) -> String {
+    date.formatted(Date.FormatStyle(locale: Locale(identifier: "uk_UA")).day().month(.wide).year())
+}
+extension Operation {
+  /// The amount in the currency of the purchase. nil: the bank named another currency without its amount, so the hryvnia sum
+  /// must not be shown as dollars.
+  var originalMinor: Int64? { (originalCurrency ?? "UAH").uppercased() == "UAH" ? originalAmount ?? amount : originalAmount }
+}
+/// The amount of the shop in its own currency, when an account in another currency was charged. nil: the bank did not say.
+struct FinamiForeignAmount: Hashable {
+  let amount: Int64
+  let currency: String
+  /// account: the currency of the account. Banks write the amount with a minus too.
+  init?(_ operation: Operation, account: String) {
+    guard let amount = operation.originalAmount, amount != 0, amount != .min, let currency = operation.originalCurrency?.uppercased(), currency != account else { return nil }
+    self.amount = abs(amount)
+    self.currency = currency
+  }
+}
+/// The start of tomorrow. Operations from then on are planned: they are not spent or received yet.
+func finamiPlannedFrom(_ now: Date, calendar: Calendar = .current) -> Date {
+  let today = calendar.startOfDay(for: now)
+  return calendar.date(byAdding: .day, value: 1, to: today) ?? today.addingTimeInterval(86_400)
+}
+/// The first refund or compensation whose link to its purchase is not valid.
+private func finamiBrokenRefund(_ operations: [Operation], accountCodes: [String: String]?) -> Operation? {
+    if let lost = operations.first(where: { $0.kind == .receipt && $0.receiptTreatment == .reimbursement && $0.refundOriginalID == nil }) { return lost }
+    let linked = operations.filter { $0.refundOriginalID != nil }
+    if linked.isEmpty { return nil }
+    let lookup = Dictionary(operations.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    var sums: [String: Int64] = [:]
+    for o in linked {
+        guard let id = o.refundOriginalID, let original = lookup[id], original.kind == .expense, original.date <= o.date, o.signedNative > 0 else { return o }
+        if o.kind == .receipt {
+            guard o.receiptTreatment == .reimbursement, finamiCanCompensate(o, original),
+                  accountCodes.map({ $0[o.account] == "UAH" && $0[original.account] == "UAH" }) ?? true else { return o }
+        } else {
+            guard o.kind == .refund, original.account == o.account else { return o }
+        }
+        let (sum, overflow) = (sums[id] ?? 0).addingReportingOverflow(o.signedNative)
+        guard !overflow, sum <= -original.signedNative else { return o }
+        sums[id] = sum
+    }
+    return nil
+}
+/// Why a purchase cannot be deleted or changed: which refund holds it and what to do. Without amounts, because it is
+/// shown even when they are hidden. nil: every link is valid. The amounts must already be checked.
+func finamiRefundConflict(_ operations: [Operation], accountCodes: [String: String]? = nil) -> String? {
+    guard let o = finamiBrokenRefund(operations, accountCodes: accountCodes) else { return nil }
+    let name = o.note.isEmpty ? o.kind.title : o.note
+    let link = "«\(name)» (\(finamiFullDate(o.date)))"
+    if o.kind == .receipt {
+        return "Зміну не збережено: з покупкою пов’язано компенсацію \(link). Спочатку відкрий це надходження й зміни «У звітах» або вибери іншу витрату."
+    }
+    return "Зміну не збережено: з покупкою пов’язано повернення \(link). Спочатку відв’яжи його: «Звірка повернень покупок» у майстрі звірки."
 }
 
 // Shared ledger invariants, used by validation on load, save and restore.
@@ -236,24 +364,10 @@ func finamiCanCompensate(_ receipt: Operation, _ original: Operation) -> Bool {
 }
 func finamiSynchronizeRefundLinks(_ operations:inout [Operation], accountCodes: [String:String]? = nil, validateOnly: Bool = false)->Bool {
     // Validate the whole candidate before propagating derived category names.
-    guard !operations.contains(where: { $0.kind == .receipt && $0.receiptTreatment == .reimbursement && $0.refundOriginalID == nil }) else { return false }
+    guard finamiBrokenRefund(operations, accountCodes: accountCodes) == nil else { return false }
     let linked=operations.indices.filter{operations[$0].refundOriginalID != nil}
-    if linked.isEmpty { return true }
-    let lookup=Dictionary(operations.map{($0.id,$0)},uniquingKeysWith:{a,_ in a});var sums:[String:Int64]=[:]
-    for i in linked {
-        let o=operations[i]
-        guard let id=o.refundOriginalID,let original=lookup[id],original.kind == .expense,original.date<=o.date,o.signedNative>0 else{return false}
-        if o.kind == .receipt {
-            guard o.receiptTreatment == .reimbursement, finamiCanCompensate(o, original),
-                  accountCodes.map({ $0[o.account] == "UAH" && $0[original.account] == "UAH" }) ?? true else { return false }
-        } else {
-            guard o.kind == .refund, original.account == o.account else { return false }
-        }
-        let (sum,overflow)=(sums[id] ?? 0).addingReportingOverflow(o.signedNative)
-        guard !overflow,sum <= -original.signedNative else{return false}
-        sums[id]=sum
-    }
-    if validateOnly { return true }
+    if linked.isEmpty || validateOnly { return true }
+    let lookup=Dictionary(operations.map{($0.id,$0)},uniquingKeysWith:{a,_ in a})
     for i in linked {
         if let id=operations[i].refundOriginalID,let original=lookup[id] {
             if operations[i].kind == .receipt { operations[i].receiptExpenseCategory = original.category }

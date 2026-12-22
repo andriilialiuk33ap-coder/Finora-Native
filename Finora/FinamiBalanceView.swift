@@ -99,7 +99,7 @@ struct FinamiBalanceView: View {
                     Spacer(minLength: 0)
                 }
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(.green)
+                .foregroundStyle(Color.finamiPositive)
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(.regularMaterial)
@@ -155,16 +155,17 @@ struct FinamiBalanceView: View {
         }
         Button("Підтвердити звірку"){confirmedVersion=s.databaseVersion;confirm=true}
         } else {
-            Label("Чернетка перевищує безпечні фінансові межі. Звірку не можна зберегти.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+            Label("Чернетка перевищує безпечні фінансові межі. Звірку не можна зберегти.", systemImage: "exclamationmark.triangle").foregroundStyle(Color.finamiWarning)
         }
     }}}
     private var anchorSection:some View {Section("Контрольний баланс на дату") {
         DatePicker("Дата і час",selection:$anchorDate,in:...Date())
         if let a=anchorAccount {
-            balanceReadout("Поточний чистий баланс Finami", amount: s.nativeBalance(a), account: a, identifier: "qa.reconcile.currentNet")
+            balanceReadout("Поточний чистий баланс Finami", amount: s.todayBalance(a), account: a, identifier: "qa.reconcile.currentNet")
+            if s.nativeBalance(a) != s.todayBalance(a) { Text("Без операцій із пізнішою датою: банк їх ще не провів.").font(.caption).foregroundStyle(.secondary) }
             if a.isCredit {
                 LabeledContent("Кредитний ліміт",value:a.hideAmounts == true ? "••••":s.visibleMoney(a.limit,a.code))
-                balanceReadout("Доступний кредит Finami", amount: CardPosition(net: s.nativeBalance(a), limit: a.limit).unused, account: a, identifier: "qa.reconcile.currentAvailable")
+                balanceReadout("Доступний кредит Finami", amount: CardPosition(net: s.todayBalance(a), limit: a.limit).unused, account: a, identifier: "qa.reconcile.currentAvailable")
             }
             // Read the persisted anchor, not the current editor draft.
             if let date = a.reconciliationDate, let net = a.reconciliationNet {
@@ -182,7 +183,7 @@ struct FinamiBalanceView: View {
             } else if anchorKind=="net" {FinamiField("Чистий залишок, UAH (борг зі знаком −)",text:$anchorText,keyboard:.numbersAndPunctuation)}
             FinamiField(anchorKind=="estimate" ? "Доступно в банку, UAH":"Доступно в банку (необов’язково)",text:$availableText,keyboard:.decimalPad)
             if anchorKind=="estimate" {
-                Text("Доступні кошти можуть відрізнятися через холди. Це оцінка, не підтверджений обліковий баланс. Нуль доступного не визначає чистий борг.").font(.caption).foregroundStyle(.orange)
+                Text("Доступні кошти можуть відрізнятися через холди. Це оцінка, не підтверджений обліковий баланс. Нуль доступного не визначає чистий борг.").font(.caption).foregroundStyle(Color.finamiWarning)
                 Toggle("Приймаю оцінку як контрольну точку",isOn:$acceptEstimate)
             }
             if let net=anchorNet,let n=proposedOpening {
@@ -265,10 +266,17 @@ struct FinamiFXEditor:View {
         if feeMode=="percent" {guard entered>=0,entered<10000 else{return nil};var value=Decimal(g)*Decimal(entered)/10000;var rounded=Decimal();NSDecimalRound(&rounded,&value,0,.plain);f=NSDecimalNumber(decimal:rounded).int64Value}
         return FinamiFXAmounts(grossUSD:g,feeUSD:f,receivedUAH:r)
     }
+    /// A warning, not a ban: dollars can be recorded later than the exchange.
+    @ViewBuilder private var shortfallNote:some View {
+        if let account=s.db.accounts.first(where:{$0.id==source}), let gross=bankMinor(gross), let short=finamiExchangeShortfall(gross:gross,balance:s.todayBalance(account)) {
+            let hidden=s.accountMasked(account.id)
+            Label(hidden ? "Це більше, ніж є на рахунку. Перевір суму." : "Це на \(s.visibleMoney(short,"USD")) більше, ніж є на рахунку. Після обміну залишок стане від’ємним.",systemImage:"exclamationmark.triangle").font(.caption).foregroundStyle(Color.finamiWarning).accessibilityIdentifier("qa.exchange.shortfall")
+        }
+    }
     private var draft:[Operation]? {guard let a=s.db.accounts.first(where:{$0.id==source}),let b=s.db.accounts.first(where:{$0.id==destination}) else{return nil};return amounts?.operations(source:a,destination:b,date:date)}
     var body:some View {FinamiForm {
         Section("Рахунки") {Picker("Звідки USD",selection:$source){Text("Обрати").tag("");ForEach(s.db.accounts.filter{$0.code=="USD"}){Text($0.name).tag($0.id)}};Picker("Куди UAH",selection:$destination){Text("Обрати").tag("");ForEach(s.db.accounts.filter{$0.code=="UAH"}){Text($0.name).tag($0.id)}};DatePicker("Дата і час",selection:$date,in:...Date())}
-        Section("Суми") {FinamiField("Віддано USD разом з комісією",text:$gross,keyboard:.decimalPad);Picker("Тип комісії",selection:$feeMode){Text("USD").tag("fixed");Text("Відсоток").tag("percent")};FinamiField(feeMode=="fixed" ? "Комісія USD":"Комісія, %",text:$fee,keyboard:.decimalPad);FinamiField("Фактично отримано UAH",text:$received,keyboard:.decimalPad);if let a=amounts {LabeledContent("Комісія",value:s.visibleMoney(a.feeUSD,"USD"));LabeledContent("Чистий обмін",value:s.visibleMoney(a.netUSD,"USD"));LabeledContent("Фактичний курс",value:fxString(a.rate))}}
+        Section("Суми") {FinamiField("Віддано USD разом з комісією",text:$gross,keyboard:.decimalPad);Picker("Тип комісії",selection:$feeMode){Text("USD").tag("fixed");Text("Відсоток").tag("percent")};FinamiField(feeMode=="fixed" ? "Комісія USD":"Комісія, %",text:$fee,keyboard:.decimalPad);FinamiField("Фактично отримано UAH",text:$received,keyboard:.decimalPad);if let a=amounts {LabeledContent("Комісія",value:s.visibleMoney(a.feeUSD,"USD"));LabeledContent("Чистий обмін",value:s.visibleMoney(a.netUSD,"USD"));LabeledContent("Фактичний курс",value:fxString(a.rate))};shortfallNote}
         Section {Text("Створює внутрішній переказ та, за потреби, окрему витрату комісії. Не створює зарплату повторно. Для вже імпортованих надходжень використовуй групову звірку.").font(.caption);Button("Записати обмін",action:save).disabled(saving || draft==nil)}
     }.finamiSaving(saving).finamiPage().navigationTitle("Обмін валют")}
 }

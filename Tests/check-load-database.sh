@@ -25,6 +25,7 @@ extension Database { mutating func adoptAttentionBlock() {} }
 SWIFT
 # Compile the actual production method, not a duplicate implementation.
 sed -n '/^  func loadDatabase() async {/,/^  @discardableResult func change/p' Finora/FinamiStore.swift | sed '$d' >> "$tmp/Load.swift"
+grep -Fq 'store.startWithEmptyDatabase()' Finora/FinamiRecoveryView.swift
 # Compile the real simulator-only persistence method with the existing model fixtures.
 { echo 'import Foundation'; echo 'enum FinamiQAFixtures {'; sed -n '/^    static func persistIfMissing(/,/^    static func populate(/p' Finora/FinamiQAFixtures.swift | sed '$d'; echo '}'; } > "$tmp/QAPersistence.swift"
 cat >> "$tmp/Load.swift" <<'SWIFT'
@@ -100,6 +101,26 @@ cat >> "$tmp/Load.swift" <<'SWIFT'
     await reopened.loadDatabase()
     precondition(reopened.db.scanFileHashes == migrated.db.scanFileHashes && reopened.db.scanImages == nil)
     print("PASS: actual startup reopens migrated database without remigration")
+    // AI3-67: the file of the ledger is gone, its local copies are not. An empty ledger must not start silently.
+    let lostFolder = folder.appendingPathComponent("Lost", isDirectory: true)
+    try FileManager.default.createDirectory(at: lostFolder, withIntermediateDirectories: true)
+    let lostURL = lostFolder.appendingPathComponent("Finora.json")
+    try FinamiLocalSnapshots.create(database: db, file: lostURL, protected: false)
+    let lost = Store(lostURL)
+    await lost.loadDatabase()
+    precondition(!lost.ready && !lost.loading && lost.error?.contains("Файл бази зник") == true && lost.marksRead == 0)
+    precondition(!FileManager.default.fileExists(atPath: lostURL.path) && FinamiLocalSnapshots.urls(for: lostURL).count == 1)
+    print("PASS: a missing ledger with local copies is reported, nothing is written and the copies stay")
+    lost.startWithEmptyDatabase()
+    precondition(lost.ready && lost.error == nil && lost.db.operations.isEmpty && FinamiLocalSnapshots.urls(for: lostURL).count == 1)
+    print("PASS: an empty ledger starts only after the person has chosen it")
+    let damaged = Store(url)
+    try broken.write(to: url)
+    await damaged.loadDatabase()
+    damaged.startWithEmptyDatabase()
+    let stillBroken = try Data(contentsOf: url)
+    precondition(!damaged.ready && stillBroken == broken)
+    print("PASS: an unreadable ledger cannot be skipped this way")
     // A synthetic wallet may only change AppStorage, not the ledger.
     let qaFolder = folder.appendingPathComponent("FinamiUITestData", isDirectory: true)
     try FileManager.default.createDirectory(at: qaFolder, withIntermediateDirectories: true)

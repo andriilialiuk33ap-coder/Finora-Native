@@ -83,7 +83,7 @@ struct FinamiDiagnostics: View {
                 LabeledContent("Рахунки", value: String(s.db.accounts.count))
                 LabeledContent("Резервні копії", value: String(s.snapshotURLs().count))
                 LabeledContent("Вхідні", value: String(s.capturePending.count))
-                if let warning = s.captureWarning { Text(warning).foregroundStyle(.orange) }
+                if let warning = s.captureWarning { Text(warning).foregroundStyle(Color.finamiWarning) }
             }
             Section("Системні дозволи") {
                 LabeledContent("Сповіщення", value: notifications)
@@ -116,7 +116,7 @@ struct FinamiDiagnostics: View {
             }
             Section("Безпечні локальні перевірки") {
                 Text("Парсер: " + parser)
-                    .foregroundStyle(parser == "Тест не пройдено" ? Color.orange : Color.primary)
+                    .foregroundStyle(parser == "Тест не пройдено" ? Color.finamiWarning : Color.primary)
                     .accessibilityIdentifier("qa.diagnostics.parser")
                 Text("Фінансові межі: " + safety).accessibilityIdentifier("qa.diagnostics.safety")
                 Button("Перевірити зараз") {
@@ -167,7 +167,7 @@ struct FinamiSecureBackupView: View {
                     do { let raw = try s.backupData(); document = DataFile(data: try FinamiBackupCrypto.seal(raw, password: password)); exporting = true; status = "" } catch { status = error.localizedDescription }
                 }.disabled(password.count < 12 || password != confirmation || !s.storageHealthy)
                 Button("Відкрити зашифровану копію") { importing = true }.disabled(password.isEmpty)
-                if !status.isEmpty { Text(status).foregroundStyle(.orange) }
+                if !status.isEmpty { Text(status).foregroundStyle(Color.finamiWarning) }
                 Text("AES-GCM та PBKDF2-SHA256. Звичайний JSON-експорт і локальні попередні копії залишаються незашифрованими цим паролем. Вхідна черга та системні налаштування не входять до копії бази.").font(.caption)
             }
         }.finamiPage().navigationTitle("Зашифровані копії")
@@ -213,16 +213,16 @@ struct FinamiReconciliation: View {
                             LabeledContent("Різниця на ту дату", value: result.map { s.visibleMoney($0.difference, account.code) } ?? "••••")
                             if let result {
                                 if result.difference == 0 {
-                                    Label("Залишки збігаються", systemImage: "checkmark.circle").foregroundStyle(.green)
+                                    Label("Залишки збігаються", systemImage: "checkmark.circle").foregroundStyle(Color.finamiPositive)
                                 } else {
-                                    Label(result.difference > 0 ? "У банку більше, ніж у Finami" : "У банку менше, ніж у Finami", systemImage: "exclamationmark.circle").foregroundStyle(.orange)
+                                    Label(result.difference > 0 ? "У банку більше, ніж у Finami" : "У банку менше, ніж у Finami", systemImage: "exclamationmark.circle").foregroundStyle(Color.finamiWarning)
                                 }
                                 if result.laterOperations > 0 { Text("Після сповіщення: \(result.laterOperations) нових операцій. Вони не включені в історичну звірку.").font(.caption).foregroundStyle(.secondary) }
                                 if result.possibleUnclassified > 0 { Text("Неуточнені операції до цієї дати: \(result.possibleUnclassified)").font(.caption) }
                             }
                             if masked || result?.difference != 0 {
                                 NavigationLink("Перевірити банківську виписку") { BankCenter() }
-                                NavigationLink("Переглянути неуточнені операції") { FinamiImportHub() }
+                                NavigationLink("Переглянути неуточнені операції") { FinamiReportReviewList(ids: s.reviewOperationIDs, account: nil, maskAmounts: s.privateAmounts, includeInbox: true) }
                             }
                             Text("Історична оцінка за поточними початковим балансом і лімітом. Якщо ліміт змінився, банк врахував холди чи комісії, різниця не є підтвердженою помилкою. Автоматичного коригування немає.").font(.caption)
                         }.padding(.vertical, 4)

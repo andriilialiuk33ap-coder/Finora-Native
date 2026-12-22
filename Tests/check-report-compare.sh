@@ -23,11 +23,21 @@ let same = insights(elapsed: true, now: today)
 check(same.currentCategories["Кафе"] == 7000 && same.previousCategories["Кафе"] == 5000, "the same days: a later date of the month does not count yet, a refund does")
 let totals = finamiComparableTotals(operations: ops, current: december, previous: november, account: nil, now: today, elapsed: true, calendar: calendar)
 check(same.currentCategories.values.reduce(0, +) == totals.current.expense && same.previousCategories.values.reduce(0, +) == totals.previous.expense, "categories add up to the compared totals")
+// Audit 22.12, AI3-39: a later date is planned in this mode as well, so the categories agree with the total of the report.
 let whole = insights(elapsed: false, now: today)
-check(whole.currentCategories["Кафе"] == 27000 && whole.previousCategories["Кафе"] == 5000, "whole periods: the whole month on both sides")
+check(whole.currentCategories["Кафе"] == 7000 && whole.previousCategories["Кафе"] == 5000, "whole periods: the whole month before, and this one without later dates")
 let past = insights(elapsed: true, now: day(2027, 1, 10))
 check(past.currentCategories["Кафе"] == 27000, "a finished month counts whole")
 check(insights(elapsed: true, now: today, account: "b").currentCategories == ["Таксі": 700], "one account")
+// Decision 10: the arrow beside an account. The same days and the same sums as the account rows of the report.
+check(same.currentAccounts == ["a": 7000, "b": 700] && same.previousAccounts == ["a": 5000], "expenses of every account in the compared days")
+check(["a", "b"].allSatisfy { id in
+    let one = finamiComparableTotals(operations: ops, current: december, previous: november, account: id, now: today, elapsed: true, calendar: calendar)
+    return one.current.expense == same.currentAccounts[id] ?? 0 && one.previous.expense == same.previousAccounts[id] ?? 0
+}, "one pass gives the same as comparing each account alone")
+let own = [Operation(kind: .transfer, amount: 10000, date: day(2026, 12, 4), category: "Без категорії", account: "a", destination: "b")]
+let moved = FinamiReportInsights(operations: own, current: december, previous: november, account: nil, expense: 0, now: today, elapsed: true, calendar: calendar)
+check(moved.currentAccounts.isEmpty, "a transfer between own accounts is not spending of either")
 // The daily average spreads only what was spent in the days passed (ChatGPT, c946b99 №6).
 for elapsed in [true, false] {
     let running = FinamiReportInsights(operations: ops, current: december, previous: november, account: nil, expense: 27700, now: today, elapsed: elapsed, calendar: calendar)

@@ -53,7 +53,7 @@ struct FinamiGlobalSearch: View {
                 }
                 Section("Найближчі платежі") {
                     ForEach(s.upcomingPayments.filter{matches($0.name) || matches($0.kind)}) { p in
-                        Button {payment=p} label:{VStack(alignment:.leading){Text(p.name);Text(p.date.formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "uk_UA")))).font(.caption).foregroundStyle(.secondary)}}.buttonStyle(.plain).accessibilityIdentifier("qa.search.payment." + p.id)
+                        Button {payment=p} label:{VStack(alignment:.leading){Text(p.name);Text(p.date.formatted(.finamiDate.day().month(.wide).locale(Locale(identifier: "uk_UA")))).font(.caption).foregroundStyle(.secondary)}}.buttonStyle(.plain).accessibilityIdentifier("qa.search.payment." + p.id)
                     }
                 }
                 Section("Операції") {

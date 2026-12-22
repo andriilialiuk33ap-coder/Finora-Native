@@ -24,28 +24,32 @@ struct FinamiDailyLimit: Equatable {
     var daysLeft: Int { max(1, days - day + 1) }
     var remaining: Int64 { budget - spent - planned }
     var overspent: Bool { spent > budget }
+    /// Refunds of today above its spending. They belong to the whole month, so they are shared between the days that are left.
+    var returnedToday: Int64 { max(0, -spentToday) }
     /// Fixed for the whole day: the money left this morning, shared equally between the remaining days.
-    var limit: Int64 { max(0, (remaining + spentToday) / Int64(daysLeft)) }
+    var limit: Int64 { max(0, (remaining + max(0, spentToday)) / Int64(daysLeft)) }
     /// Negative after today's limit has been exceeded.
-    var left: Int64 { limit - spentToday }
+    var left: Int64 { limit - max(0, spentToday) }
     var spentFraction: Double { min(1, max(0, Double(spent) / Double(budget))) }
     var elapsedFraction: Double { min(1, max(0, Double(day) / Double(days))) }
 }
 
 /// Current month budget: signed net expenses already incurred, and separately recorded future expenses.
-/// Categories use the same expenseGroup (including fees and linked refunds) as financial reports.
+/// Categories use the same shares (including fees and linked refunds) as financial reports.
 struct FinamiBudgetUsage: Equatable {
     let actual: Int64
     let planned: Int64
     var reserved: Int64 { max(0, planned) }
     func remaining(limit: Int64) -> Int64 { limit - actual }
     func remainingAfterPlanned(limit: Int64) -> Int64 { limit - actual - reserved }
-    static func calculate(_ operations: [Operation], now: Date, category: String? = nil, calendar: Calendar = .current) -> Self {
-        guard let month = calendar.dateInterval(of: .month, for: now),
+    /// month: any day of another month. A past one is spent completely, a coming one is only planned.
+    static func calculate(_ operations: [Operation], now: Date, month other: Date? = nil, category: String? = nil, calendar: Calendar = .current) -> Self {
+        guard let month = calendar.dateInterval(of: .month, for: other ?? now),
               let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) else { return .init(actual: 0, planned: 0) }
         var actual: Int64 = 0, planned: Int64 = 0
-        for row in operations where row.date >= month.start && row.date < month.end && (category == nil || row.expenseGroup == category) {
-            if row.date < tomorrow { actual += row.expenseValue } else { planned += row.expenseValue }
+        for row in operations where row.date >= month.start && row.date < month.end {
+            let value = category.map(row.share) ?? row.expenseValue
+            if row.date < tomorrow { actual += value } else { planned += value }
         }
         return .init(actual: actual, planned: planned)
     }
@@ -53,7 +57,7 @@ struct FinamiBudgetUsage: Equatable {
 
 /// Money already spent, operations with a later date and ordinary future spending are kept apart.
 struct FinamiSpendingForecast: Equatable {
-    enum Basis: Equatable { case weekdays, days, month }
+    enum Basis: Equatable { case weekdays, days, month, short }
     let actual: Int64
     let planned: Int64
     let ordinary: Int64
@@ -77,7 +81,8 @@ struct FinamiSpendingForecast: Equatable {
         switch basis {
         case .weekdays: return "Звичайні будні й вихідні за останні 8 тижнів; вплив разових великих покупок обмежено"
         case .days: return "Звичайний день за останні 4 тижні; вплив разових великих покупок обмежено"
-        case .month: return "Середнє за цей місяць: історії ще замало"
+        case .month: return "Середнє відтоді, як є записи: історії ще замало; вплив найбільшого дня обмежено"
+        case .short: return "Лише вже записані операції: для прогнозу звичайних витрат потрібен щонайменше тиждень записів"
         }
     }
 }
@@ -111,6 +116,8 @@ enum FinamiAssistant {
     private struct Recent {
         let rows: [Operation]
         let firstExpense: Date?
+        /// The days of purchases that a refund points to.
+        let purchases: [String: Date]
         /// Excluded operations still show how long the history is.
         init(_ operations: [Operation], now: Date, calendar: Calendar, excluding: Set<String> = [], isCancelled: () -> Bool = { false }) {
             let start = calendar.date(byAdding: .day, value: -181, to: calendar.startOfDay(for: now)) ?? .distantPast
@@ -120,8 +127,27 @@ enum FinamiAssistant {
                 if operation.date >= start && !excluding.contains(operation.id) { rows.append(operation) }
                 if operation.expenseValue > 0, first.map({ operation.date < $0 }) ?? true { first = operation.date }
             }
+            let wanted = Set(rows.compactMap(\.refundOriginalID))
+            purchases = wanted.isEmpty ? [:] : Dictionary(rows.filter { $0.kind == .expense && wanted.contains($0.id) }.map { ($0.id, $0.date) }, uniquingKeysWith: { first, _ in first })
             self.rows = rows
             self.firstExpense = first
+        }
+        /// Net spending of whole days by category. A linked refund belongs to the day of its purchase: money that came back was
+        /// not ordinary spending. A refund of a purchase outside these days takes nothing from them. nil: cancelled.
+        func days(from start: Date, count: Int, until end: Date, calendar: Calendar, isCancelled: () -> Bool = { false }) -> [[String: Int64]]? {
+            var categories = Array(repeating: [String: Int64](), count: count), steps = 0
+            for row in rows where row.date >= start && row.date < end && row.expenseValue != 0 {
+                steps += 1
+                if steps % 256 == 0, isCancelled() { return nil }
+                var date = row.date
+                if row.refundOriginalID != nil {
+                    guard let bought = row.refundOriginalID.flatMap({ purchases[$0] }), bought >= start else { continue }
+                    date = bought
+                }
+                let index = calendar.dateComponents([.day], from: start, to: calendar.startOfDay(for: date)).day ?? -1
+                if categories.indices.contains(index) { row.eachShare { categories[index][$0, default: 0] += $1 } }
+            }
+            return categories
         }
     }
     struct OrdinaryDays: Equatable {
@@ -192,14 +218,8 @@ enum FinamiAssistant {
         let today = calendar.startOfDay(for: now)
         guard let first = recent.firstExpense else { return nil }
         func window(_ count: Int) -> [Day]? {
-            guard let start = calendar.date(byAdding: .day, value: -count, to: today), first < start else { return nil }
-            var categories = Array(repeating: [String: Int64](), count: count), steps = 0
-            for row in recent.rows where row.date >= start && row.date < today && row.expenseValue != 0 {
-                steps += 1
-                if steps % 256 == 0, isCancelled() { return nil }
-                let index = calendar.dateComponents([.day], from: start, to: calendar.startOfDay(for: row.date)).day ?? -1
-                if categories.indices.contains(index) { categories[index][row.expenseGroup, default: 0] += row.expenseValue }
-            }
+            guard let start = calendar.date(byAdding: .day, value: -count, to: today), first < start,
+                  let categories = recent.days(from: start, count: count, until: today, calendar: calendar, isCancelled: isCancelled) else { return nil }
             return categories.enumerated().map { entry -> Day in
                 let date = calendar.date(byAdding: .day, value: entry.offset, to: start) ?? start
                 return Day(weekend: calendar.isDateInWeekend(date), total: max(0, entry.element.values.reduce(0, +)), categories: entry.element)
@@ -235,7 +255,7 @@ enum FinamiAssistant {
     private static func categories(_ operations: [Operation], from start: Date, to end: Date) -> [String: Int64] {
         var result: [String: Int64] = [:]
         for row in operations where row.date >= start && row.date < end && row.expenseValue != 0 {
-            result[row.expenseGroup, default: 0] += row.expenseValue
+            row.eachShare { result[$0, default: 0] += $1 }
         }
         return result
     }
@@ -262,11 +282,19 @@ enum FinamiAssistant {
             let value = left.reduce(Int64(0)) { $0 + (calendar.isDateInWeekend($1) ? usual.days.weekend : usual.days.workday) }
             return .init(actual: actual, planned: planned, ordinary: value, overlap: overlap(future, ordinary: value, shares: usual.shares), basis: usual.days.basis)
         }
-        let passed = Int64(max(1, calendar.component(.day, from: now)))
-        let value = max(0, actual) * Int64(left.count) / passed
-        let current = Day(weekend: false, total: max(0, actual), categories: categories(recent.rows, from: month.start, to: tomorrow))
+        // Without four weeks of records: the days since the first one. One rent on the first day is not a rent every day.
+        let known = recent.firstExpense.flatMap { calendar.dateComponents([.day], from: calendar.startOfDay(for: $0), to: tomorrow).day } ?? 0
+        let count = min(known, 28)
+        guard count >= 7, let start = calendar.date(byAdding: .day, value: -count, to: tomorrow),
+              let records = recent.days(from: start, count: count, until: tomorrow, calendar: calendar) else {
+            return .init(actual: actual, planned: planned, ordinary: 0, overlap: 0, basis: .short)
+        }
+        let days = records.map { Day(weekend: false, total: max(0, $0.values.reduce(0, +)), categories: $0) }
+        // The largest day counts only as much as the second largest.
+        let limit = days.map(\.total).sorted().dropLast().last ?? 0
+        let value = days.reduce(Int64(0)) { $0 + min($1.total, limit) } * Int64(left.count) / Int64(count)
         return .init(actual: actual, planned: planned, ordinary: value,
-                     overlap: overlap(future, ordinary: value, shares: shares([current]) { $0.total }), basis: .month)
+                     overlap: overlap(future, ordinary: value, shares: shares(days) { _ in limit }), basis: .month)
     }
     static func forecast(_ operations: [Operation], now: Date, calendar: Calendar = .current) -> FinamiSpendingForecast? {
         forecast(Recent(operations, now: now, calendar: calendar), now: now, calendar: calendar)
@@ -306,19 +334,20 @@ enum FinamiAssistant {
         if limit.left < 0 {
             return .init(id: "day", icon: "exclamationmark.circle", title: "Ліміт дня перевищено", detail: "Сьогодні витрачено на " + money(-limit.left) + " більше за денний ліміт " + money(limit.limit) + ".", basis: basis, tone: .warning)
         }
-        return .init(id: "day", icon: "checkmark.circle", title: "Сьогодні можна витратити " + money(limit.left), detail: "Денний ліміт " + money(limit.limit) + ", уже витрачено " + money(limit.spentToday) + ".", basis: basis, tone: .good)
+        let today = limit.returnedToday > 0 ? ", сьогодні повернено " + money(limit.returnedToday) + ": цю суму розподілено на всі дні до кінця місяця." : ", уже витрачено " + money(limit.spentToday) + "."
+        return .init(id: "day", icon: "checkmark.circle", title: "Сьогодні можна витратити " + money(limit.left), detail: "Денний ліміт " + money(limit.limit) + today, basis: basis, tone: .good)
     }
     /// The same number of days in both months. Small changes and new categories are not reported.
     private static func growth(_ operations: [Operation], month: DateInterval, until end: Date, calendar: Calendar, money: (Int64) -> String) -> [FinamiInsight] {
         guard let previousStart = calendar.date(byAdding: .month, value: -1, to: month.start) else { return [] }
         let days = calendar.dateComponents([.day], from: month.start, to: end).day ?? 0
+        // March can have more days than February.
+        let before = min(days, calendar.dateComponents([.day], from: previousStart, to: month.start).day ?? days)
         let previousEnd = min(month.start, calendar.date(byAdding: .day, value: days, to: previousStart) ?? month.start)
         var current: [String: Int64] = [:], previous: [String: Int64] = [:]
         for operation in operations {
-            let value = operation.expenseValue
-            guard value != 0 else { continue }
-            if operation.date >= month.start && operation.date < end { current[operation.expenseGroup, default: 0] += value }
-            else if operation.date >= previousStart && operation.date < previousEnd { previous[operation.expenseGroup, default: 0] += value }
+            if operation.date >= month.start && operation.date < end { operation.eachShare { current[$0, default: 0] += $1 } }
+            else if operation.date >= previousStart && operation.date < previousEnd { operation.eachShare { previous[$0, default: 0] += $1 } }
         }
         let changes = current.compactMap { entry -> (category: String, before: Int64, now: Int64)? in
             guard entry.key != "Без категорії", let before = previous[entry.key], before > 0,
@@ -327,13 +356,14 @@ enum FinamiAssistant {
         }.sorted { $0.now - $0.before == $1.now - $1.before ? $0.category < $1.category : $0.now - $0.before > $1.now - $1.before }
         return changes.prefix(2).map { change in
             FinamiInsight(id: "growth-" + change.category, icon: "arrow.up.right", title: change.category + ": більше на " + money(change.now - change.before),
-                          detail: money(change.now) + " проти " + money(change.before) + " за такі самі дні минулого місяця.", basis: "Перші \(days) дн. обох місяців", tone: .neutral)
+                          detail: money(change.now) + " проти " + money(change.before) + (before == days ? " за такі самі дні минулого місяця." : " за весь минулий місяць."),
+                          basis: before == days ? "Перші \(days) дн. обох місяців" : "\(days) дн. цього місяця та \(before) дн. минулого", tone: .neutral)
         }
     }
     /// Only a category with enough earlier purchases has a usual price.
     private static func unusual(_ operations: [Operation], now: Date, calendar: Calendar, money: (Int64) -> String) -> FinamiInsight? {
         guard let recent = calendar.date(byAdding: .day, value: -14, to: now), let history = calendar.date(byAdding: .day, value: -180, to: now) else { return nil }
-        let purchases = operations.filter { $0.kind == .expense && $0.amount > 0 && $0.date >= history && $0.date <= now && $0.category != "Без категорії" }
+        let purchases = operations.filter { $0.kind == .expense && $0.amount > 0 && $0.date >= history && $0.date <= now && $0.category != "Без категорії" && $0.splitParts.isEmpty }
         var best: (operation: Operation, usual: Int64)?
         for (_, group) in Dictionary(grouping: purchases, by: \.category) where group.contains(where: { $0.date >= recent && $0.amount >= 50_000 }) {
             // Earlier amounts stay sorted, so the usual price is read directly instead of filtering and sorting every time.

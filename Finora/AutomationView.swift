@@ -27,6 +27,10 @@ import UserNotifications
     func capturedOperation(_ e: CapturedPayment, kind: Kind) -> Operation? {
         FinamiCaptureBatch.operation(e, kind: kind, in: db, rate: currentRate, category: { smartCategory($0, kind: $1) })
     }
+    /// What a person sees after asking to process the queue again.
+    func queueAnswer(at now: Date = Date()) -> String {
+        "Перевірено о " + now.formatted(.finamiDate.hour().minute().second().locale(Locale(identifier: "uk_UA"))) + ". " + (capturePending.isEmpty ? "Нових подій немає." : "Чекають на перевірку: \(capturePending.count).")
+    }
     func refreshCaptures(auto: Bool = true, inbox: URL? = nil) {
         // The background check is already working with this queue and will update the list itself.
         guard storageHealthy, !loading, !captureRefreshInProgress else { return }
@@ -170,6 +174,8 @@ struct AutomationCenter: View {
     @Environment(\.openURL) var openURL
     @State private var account=""
     @State private var copied=false
+    @State private var addressCopied=false
+    @State private var retryAnswer=""
     @State private var sample="Оплата 125,50 UAH; Магазин: ATБ; Баланс 1000 UAH"
     @State private var testResult=""
     @AppStorage("finami.lastShortcutCheck") private var lastShortcutCheck: Double = 0
@@ -284,11 +290,11 @@ struct AutomationCenter: View {
                 FinamiForm {
                     Section("Експортовані команди Finami") {
                         TextField("Сповіщення банку · iCloud URL", text: $notificationShortcutLink).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                        if !notificationShortcutLink.isEmpty && finamiSharedShortcutURL(notificationShortcutLink) == nil { Text("Некоректне власне посилання. Використовується стандартний шаблон Finami.").foregroundStyle(.orange) }
+                        if !notificationShortcutLink.isEmpty && finamiSharedShortcutURL(notificationShortcutLink) == nil { Text("Некоректне власне посилання. Використовується стандартний шаблон Finami.").foregroundStyle(Color.finamiWarning) }
                         if notificationShortcutLink.isEmpty { Text("Використовується стандартний шаблон Finami.").font(.caption).foregroundStyle(.secondary) }
                         Button("Відновити стандартний шаблон сповіщень") { notificationShortcutLink = "" }
                         TextField("Apple Pay · iCloud URL", text: $walletShortcutLink).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                        if !walletShortcutLink.isEmpty && finamiSharedShortcutURL(walletShortcutLink) == nil { Text("Некоректне посилання iCloud").foregroundStyle(.orange) }
+                        if !walletShortcutLink.isEmpty && finamiSharedShortcutURL(walletShortcutLink) == nil { Text("Некоректне посилання iCloud").foregroundStyle(Color.finamiWarning) }
                         Text("Створи команду з дією Finami, потім у Командах → Поділитися → Копіювати посилання iCloud. Не використовуй шаблон іншого застосунку: він викликає чужу дію.").font(.caption)
                     }
                     Section("Перший запуск") { ShortcutsLink(); Text("Налаштуй тригер, передай текст сповіщення або параметри Apple Pay, вибери рахунок та увімкни автоматизацію. Перевірка зв’язку не підтверджує встановлення тригера.").font(.caption) }
@@ -299,7 +305,7 @@ struct AutomationCenter: View {
     @ViewBuilder private var connectionSection: some View {
         Section("Швидкий доступ до планування") {
             Text("У Командах створи дію «Відкрити URL» з адресою finami-widget://planning. Вона відкриває прогноз після розблокування Finami.").font(.caption)
-            Button("Копіювати адресу") {UIPasteboard.general.string="finami-widget://planning"}
+            Button(addressCopied ? "Адресу скопійовано" : "Копіювати адресу") {UIPasteboard.general.string="finami-widget://planning";addressCopied=true}
         }
         Section("Перевірка зв’язку та сповіщень") {
             LabeledContent("Тест дії Команд", value: stamp(lastShortcutCheck))
@@ -309,9 +315,10 @@ struct AutomationCenter: View {
             Text("Якщо стара дія Apple Pay не передає суму, заміни лише дію на «Apple Pay · надійний запис»: Сума → Amount, Продавець → Merchant, Код рахунку → той самий код. Валюту UAH можна вказати окремо для гривневих оплат. Не залишай дві дії в одному тригері.").font(.caption).foregroundStyle(.secondary)
             NavigationLink("Журнал викликів Apple Pay") { FinamiAttemptJournalView.wallet }
             LabeledContent("Очікують перевірки", value: String(s.capturePending.count))
-            if let warning = s.captureWarning { Text(warning).font(.caption).foregroundStyle(.orange) }
-            Button("Повторити обробку вхідних") { Task { await s.refreshCapturesInBackground(force: true) } }
+            if let warning = s.captureWarning { Text(warning).font(.caption).foregroundStyle(Color.finamiWarning) }
+            Button("Повторити обробку вхідних") { Task { await s.refreshCapturesInBackground(force: true); retryAnswer = s.queueAnswer() } }
                 .disabled(s.captureRefreshInProgress).accessibilityIdentifier("qa.automation.retry")
+            if !retryAnswer.isEmpty { Text(retryAnswer).font(.caption).foregroundStyle(.secondary) }
             Text("Повтор обробляє лише збережені події за чинними правилами. Якщо останній виклик Apple Pay не оновився, перевір тригер у Командах; Finami не може отримати платежі, які Команди не передали.").font(.caption).foregroundStyle(.secondary)
             LabeledContent("Остання фонова обробка", value: stamp(lastBackgroundCapture))
             if !backgroundSchedule.isEmpty { Text(backgroundSchedule == "requested" ? "Фонове оновлення запитано. Час запуску визначає iOS." : "Фонове оновлення недоступне або запит відхилено. Черга збережена.").font(.caption).foregroundStyle(.secondary) }
@@ -532,7 +539,7 @@ private struct FinamiAttemptJournalView: View {
         FinamiList {
             Section {
                 Text(note).font(.caption)
-                if unavailable { Text("Журнал недоступний. Спробуй оновити.").foregroundStyle(.orange) }
+                if unavailable { Text("Журнал недоступний. Спробуй оновити.").foregroundStyle(Color.finamiWarning) }
                 if rows.isEmpty && !unavailable { Text("Немає записів") }
             }
             ForEach(rows) { row in

@@ -13,11 +13,12 @@ struct FinamiBankBalance: Equatable {
 /// A change that can safely wait for another save. It has the new values of its records and what its editor was given,
 /// never a copy of the database. The same command can never be applied twice: after the first time, its record is different.
 enum FinamiCommand {
-    case saveSubscription(SubscriptionRecord, FinamiEditConflictGuard<SubscriptionRecord>)
+    /// moveReminders: when its date changes, its reminders keep their distance from it.
+    case saveSubscription(SubscriptionRecord, moveReminders: Bool = true, FinamiEditConflictGuard<SubscriptionRecord>)
     case removeSubscription(String, FinamiEditConflictGuard<SubscriptionRecord>)
     case saveAccount(Account, balance: FinamiBankBalance?, FinamiEditConflictGuard<Account>)
     /// payment: a payment entered in the editor of the contract, when its operation is recorded too.
-    case saveObligation(Obligation, payment: FinamiEditorPayment?, FinamiEditConflictGuard<Obligation>)
+    case saveObligation(Obligation, payment: FinamiEditorPayment?, moveReminders: Bool = true, FinamiEditConflictGuard<Obligation>)
     /// An installment moves to the archive.
     case removeObligation(String, FinamiEditConflictGuard<Obligation>)
     /// currencies: the accounts of the operation and the currencies its amounts were calculated for.
@@ -34,6 +35,8 @@ enum FinamiCommand {
     /// Saves the operation of the request and makes it the payment.
     case linkPayment(FinamiPaymentRequest, currencies: [String: String], FinamiEditConflictGuard<Operation>)
     case undoPayment(String)
+    /// The payment stays in the history without its debit. Nothing else changes.
+    case unlinkPayment(String)
     case answerCapture(FinamiCaptureAnswer)
     /// From the archive, exactly as it was shown there.
     case restoreInstallment(Obligation)
@@ -50,19 +53,12 @@ enum FinamiCommand {
     /// the database still follows.
     func apply(to d: inout Database) throws {
         switch self {
-        case .saveSubscription(let record, let conflicts):
+        case .saveSubscription(var record, let moveReminders, let conflicts):
+            if conflicts.opened?.next != record.next { record.next = FinamiRecurrence.clearOfClockChange(record.next) }
             var list = d.subscriptions ?? []
             try conflicts.save(record, in: &list)
-            if let old = conflicts.opened, record.payments.count > old.payments.count,
-               record.next > old.next, record.payments.last?.through == record.next {
-                // Manual history entries do not book a debit, but they advance the same reminders.
-                d.reminders = d.reminders?.map { reminder in
-                    guard reminder.linkedID == record.id else { return reminder }
-                    var copy = reminder
-                    copy.date = finamiRenewedReminder(reminder.date, from: old.next, to: record.next)
-                    return copy
-                }
-            }
+            // Also after an entry written into the history by hand: it books no debit, but it moves the date.
+            if moveReminders, let old = conflicts.opened { finamiMoveReminders(of: record.id, from: old.next, to: record.next, in: &d) }
             d.subscriptions = list
         case .removeSubscription(let id, let conflicts):
             var list = d.subscriptions ?? []
@@ -71,8 +67,13 @@ enum FinamiCommand {
             d.reminders?.removeAll { $0.linkedID == id }
         case .saveAccount(let account, let balance, let conflicts):
             try Self.save(account, balance: balance, conflicts, in: &d)
-        case .saveObligation(let obligation, let payment, let conflicts):
+        case .saveObligation(var obligation, let payment, let moveReminders, let conflicts):
+            // With a payment the date is already part of its history.
+            if payment == nil, conflicts.opened?.due != obligation.due { obligation.due = FinamiRecurrence.clearOfClockChange(obligation.due) }
             try conflicts.save(obligation, in: &d.obligations)
+            // First the date chosen by the person, then the payment. Cancelling the payment returns only the second step.
+            let planned = payment?.before.due ?? obligation.due
+            if moveReminders, let old = conflicts.opened { finamiMoveReminders(of: obligation.id, from: old.due, to: planned, in: &d) }
             guard let entered = payment else { return }
             let payment = entered.operation
             guard d.accounts.contains(where: { $0.id == payment.account && $0.code == "UAH" }) else {
@@ -81,7 +82,10 @@ enum FinamiCommand {
             guard !d.operations.contains(where: { $0.id == payment.id }) else { throw FinamiEditConflict.changed }
             d.operations.append(payment)
             // The same link as in the payment sheet: one debit is never offered as another payment.
-            if let record = try finamiEditorPaymentRecord(entered, after: obligation, reminders: d.reminders ?? []) {
+            let prior = (d.reminders ?? []).filter { $0.linkedID == obligation.id }
+            finamiMoveReminders(of: obligation.id, from: planned, to: obligation.due, in: &d)
+            let renewed = (d.reminders ?? []).filter { $0.linkedID == obligation.id }
+            if let record = try finamiEditorPaymentRecord(entered, after: obligation, prior: prior, renewed: renewed) {
                 d.paidRecords = (d.paidRecords ?? []) + [record]
             }
         case .removeObligation(let id, let conflicts):
@@ -102,7 +106,9 @@ enum FinamiCommand {
             try Self.save(draft, currencies: [draft.account: currency], learn: learn,
                           FinamiEditConflictGuard<Operation>(.new(draft)), in: &d)
         case .removeOperation(let id, let conflicts):
+            let removed = d.operations.first { $0.id == id }
             try conflicts.remove(id, from: &d.operations)
+            if let removed { d.rememberRemoved(removed) }
         case .saveReminder(let reminder, let conflicts):
             try Self.save(reminder, conflicts, in: &d)
         case .removeReminders(let reminders):
@@ -133,6 +139,8 @@ enum FinamiCommand {
             try finamiConfirmPayment(request, in: &d)
         case .undoPayment(let id):
             try finamiUndoPayment(id, in: &d)
+        case .unlinkPayment(let id):
+            try finamiUnlinkPayment(id, in: &d)
         case .answerCapture(let answer):
             try answer.apply(to: &d)
         case .restoreInstallment(let contract):

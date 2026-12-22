@@ -18,7 +18,7 @@ struct FinamiEditorDraft<Value: Equatable>: Equatable {
 }
 
 // onChange gives its action the new value, while other captured values can still be old. So both travel together.
-private struct FinamiEditorState<Draft: Equatable>: Equatable {
+struct FinamiEditorState<Draft: Equatable>: Equatable {
     let ready: Bool
     let draft: Draft
 }

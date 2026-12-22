@@ -138,6 +138,9 @@ private enum CapturePattern {
     // Checked in the whole text as well: a status may hide where the shop name is expected.
     static let unsettled = #"(?<!\p{L})(?:не|ні|буд(?:е|уть)|відбудеться|очіку\p{L}+|запланован\p{L}+|планов\p{L}+|обробк\p{L}+|обробц\p{L}+|обробля\p{L}+|нагад\p{L}+|підтверд(?:іть|ьте|ити|ження)|потрібн\p{L}+|необхідн\p{L}+|завтра|помилк\p{L}+|неможлив\p{L}+|незаверш\p{L}+|непідтвердж\p{L}+|нездійсн\p{L}+|зупин\p{L}+|призупин\p{L}+|відклад\p{L}+|відкликан\p{L}+|до сплати|рахунок (?:на|до|за)|ne|bude|budut|ochiku\p{L}+|zaplan\p{L}+|pomylk\p{L}+|zavtra|not|never|cannot|will|pending|processing|scheduled|upcoming|reminder|unpaid|unconfirmed|unsettled|expired|reversed|reversal|estimated|awaiting|requested)(?!\p{L})|(?<=\p{L})n['’]t(?!\p{L})"#
 
+    // An offer or an advertisement is not an operation, even with a sum in it.
+    static let offer = #"(?i)%|https?:|www\.|!|(?<!\p{L})(?:акці|знижк|розпродаж|промокод|пропозиц|подару|вигра|приз|розіграш|оформ|отримай|запрос|запрош|замов|купуй|плати(?!\p{L})|встигн|лише|тільки|всього за|від|до|під|тариф|вартіст|ціна|нагаду|рахунок на оплат|до сплати|заборгован|борг|ліміт|кредит\p{L}{0,3}|sale|offer|promo|discount|win|up to|from)"#
+
     // Signs of a card operation, used only when the text has no single clear operation word.
     static let shortMask = #"(?<![\p{L}\d])(?:\d\*\d{2}(?!\d)|[*•●]+\s?\d{4}(?!\d))"#
     static let time = #"(?<![\d:])(?:[01]?\d|2[0-3]):[0-5]\d(?!\d)"#
@@ -500,7 +503,9 @@ func captureMessage(_ text: String, account: String) throws -> CapturedPayment {
         if debit || captureHas(CapturePattern.movement, in: words) { confirmed = hasBalance || hasCard || hasTime }
         else if sign != 0 { confirmed = hasBalance || hasCard }
         else { confirmed = hasBalance && (hasCard || hasTime) }
-        guard confirmed else { throw debit ? CaptureError.ambiguous : CaptureError.nonPayment }
+        // Audit 22.12, no. 40: «Платіж 200 UAH», «Продукти 250 грн. Баланс…». A sum with its currency is kept, and a person says
+        // what it is, unless the text is an offer or its words contradict each other.
+        guard confirmed || (!debit && !captureHas(CapturePattern.offer, in: readable)) else { throw debit ? CaptureError.ambiguous : CaptureError.nonPayment }
         incoming = sign > 0
         directionUnknown = sign == 0
     }
@@ -837,7 +842,8 @@ func finamiCaptureAccountConflict(_ e: CapturedPayment, otherAccount: String, ot
         return parts.filter { !["vinnitsa", "vinnytsia", "vinnytsya", "ua", "uaua", "kyiv"].contains($0) }.joined()
     }
     let first = merchantKey(e.merchant), second = merchantKey(otherMerchant)
-    return first.count >= 4 && first == second
+    // Three letters are a name too: «АТБ».
+    return first.count >= 3 && first == second
 }
 // Explicit account remains the fallback only when metadata does not contradict it.
 // An unscoped suffix cannot redirect a payment to a different bank on its own.

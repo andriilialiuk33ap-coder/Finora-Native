@@ -52,6 +52,13 @@ struct FinamiCaptureLessons: Codable, Equatable {
     try container.encode(items)
   }
   mutating func remove(_ keys: [String]) { for key in keys { items[key] = nil } }
+  /// A renamed or merged category keeps what was learned for it.
+  mutating func rename(_ old: String, to name: String, kinds: Set<Kind>) {
+    self = FinamiCaptureLessons(items.mapValues { lesson in
+      guard lesson.category == old, kinds.contains(lesson.kind) else { return lesson }
+      var next = lesson; next.category = name; return next
+    })
+  }
   var isValid: Bool { items.count <= Self.limit && items.allSatisfy { $0.value.isValid(key: $0.key) } }
 }
 struct Database: Codable {
@@ -92,6 +99,9 @@ struct Database: Codable {
   /// I5 (2026-12-09, owner-approved): imports taken out of «Історія імпорту». Their operations, bank keys and batch ids stay,
   /// so a repeated import still finds them and nothing is recorded twice. Older copies decode it as nil.
   var closedImportBatches: [String]? = nil
+  /// 2026-12-22, owner's decision: bank keys of operations deleted by hand, by account. The next import holds such a row back
+  /// until it is turned on. One key per deletion; a statement removed as a whole leaves none. Older copies decode it as nil.
+  var removedBankKeys: [String: [String]]? = nil
 }
 struct Legacy: Decodable {
   struct Entry: Decodable {

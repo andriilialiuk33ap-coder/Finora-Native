@@ -234,10 +234,10 @@ import UserNotifications
   private var dashboardMonthCache: FinamiBoundedCache<DateInterval, [Operation]> = .init(limit: 12)
   private var dashboardMetricsCache = FinamiStamped<FinamiBoundedCache<DateInterval, FinamiDashboardMetrics>>()
   func dashboardMetrics(_ date: Date) -> FinamiDashboardMetrics {
-    guard let interval = Calendar.current.dateInterval(of: .month, for: date) else { return FinamiDashboardMetrics(operations: month(date)) }
-    let stamp = [operationsRevision]
+    guard let interval = Calendar.current.dateInterval(of: .month, for: date) else { return FinamiDashboardMetrics(operations: month(date), now: Date()) }
+    let now = Date(), stamp = [operationsRevision, now.finamiDayStamp()]
     if let cached = dashboardMetricsCache.update(for: stamp, fresh: { .init(limit: 12) }, { $0[interval] }) { return cached }
-    let metrics = FinamiDashboardMetrics(operations: month(date))
+    let metrics = FinamiDashboardMetrics(operations: month(date), now: now)
     dashboardMetricsCache.update(for: stamp, fresh: { .init(limit: 12) }) { $0[interval] = metrics }
     return metrics
   }
@@ -298,14 +298,14 @@ import UserNotifications
   func reportSnapshot(date: Date, annual: Bool, account: String?) -> FinamiReportSnapshot {
     let operations = db.operations
     return reportCache.update(for: [operationsRevision], fresh: { FinamiReportCache() }) {
-      $0.snapshot(operations: operations, date: date, annual: annual, account: account)
+      $0.snapshot(operations: operations, date: date, annual: annual, account: account, now: Date())
     }
   }
   /// A week or a custom period of the Reports tab, through the same one-entry cache.
   func reportSnapshot(interval: DateInterval, previous: DateInterval, bucket: Calendar.Component, account: String?) -> FinamiReportSnapshot {
     let operations = db.operations
     return reportCache.update(for: [operationsRevision], fresh: { FinamiReportCache() }) {
-      $0.snapshot(operations: operations, interval: interval, previous: previous, bucket: bucket, account: account)
+      $0.snapshot(operations: operations, interval: interval, previous: previous, bucket: bucket, account: account, now: Date())
     }
   }
   private var insightsCache: (key: String, value: FinamiReportInsights)?
@@ -341,6 +341,11 @@ import UserNotifications
     return folder.appendingPathComponent("Finora.json")
   }()
   private var appearanceURL: URL { url.deletingLastPathComponent().appendingPathComponent("FinamiAppearance.json") }
+  private var draftURL: URL { url.deletingLastPathComponent().appendingPathComponent(FinamiDraftFile.name) }
+  /// A failure is not reported: the draft is only a convenience, and the app is already in the background.
+  func keepDraft(_ draft: FinamiOperationDraft) { try? FinamiDraftFile.save(draft, to: draftURL) }
+  func dropDraft(_ id: String) { FinamiDraftFile.clear(draftURL, id: id) }
+  func operationDraft() -> FinamiOperationDraft? { ready ? FinamiDraftFile.load(draftURL, ledger: db) : nil }
   @Published private(set) var loading = true
   private var loadingStarted = false
   // Keep the first frame responsive and never show or mutate an empty ledger while the real database is loading.
@@ -366,6 +371,8 @@ import UserNotifications
               warning = "Налаштування оформлення не читаються. Суми приховано до ручного підтвердження. Фінансові дані збережено."
             }
           }
+        } else if !FinamiLocalSnapshots.urls(for: file).isEmpty {
+          throw FinamiMissingLedger()
         }
         #if DEBUG && targetEnvironment(simulator)
         try FinamiQAFixtures.populate(&loaded, file: file)
@@ -384,9 +391,18 @@ import UserNotifications
       }.value
       db = result.0; error = result.1; ready = true
       checkUnfinishedSaves()
+    } catch let missing as FinamiMissingLedger { self.error = missing.localizedDescription
     } catch let loadError { self.error = "База не читається. Запис заблоковано, щоб не втратити дані. " + loadError.localizedDescription }
     loading = false
   }
+  /// Only for a missing file and only after an explicit answer. The local copies stay until their usual term.
+  func startWithEmptyDatabase() {
+    guard !loading, !ready, !FileManager.default.fileExists(atPath: url.path) else { return }
+    var empty = Database()
+    empty.adoptAttentionBlock()
+    db = empty; error = nil; ready = true
+  }
+  var ledgerFileMissing: Bool { !loading && !ready && !FileManager.default.fileExists(atPath: url.path) }
   @discardableResult func change(forceSnapshot: Bool = false, _ update: (inout Database) -> Void) -> Bool {
     guard let (copy, newlyCaptured) = prepareChange(update) else { return false }
     let saved = write(copy, forceSnapshot: forceSnapshot)
@@ -686,6 +702,11 @@ import UserNotifications
     if kind == .income {return operations.reduce(0) { $0 + $1.incomeValue }}
     return operations.reduce(0) { $0 + ($1.kind == kind ? $1.amount : 0) }
   }
+  /// The month until the end of today: later operations are planned and belong to no sum of what was spent or received.
+  func doneMonth(_ d: Date) -> [Operation] {
+    let planFrom = finamiPlannedFrom(Date())
+    return month(d).filter { $0.date < planFrom }
+  }
   func month(_ date: Date) -> [Operation] {
     let cal = Calendar.current
     guard let interval = cal.dateInterval(of:.month,for:date) else { return db.operations.filter { sameMonth($0.date,date) } }
@@ -714,11 +735,15 @@ import UserNotifications
   func uah(_ n: Int64, account a: Account) -> Int64 { a.code == "USD" ? currentRate.flatMap{fxMinor(n,rate:$0)} ?? 0 : n }
   var includedAccounts: [Account] { db.accounts.filter { $0.excludedFromTotals != true } }
   var totalCreditLimit: Int64 { includedAccounts.filter(\.isCredit).reduce(0) { $0 + uah($1.limit, account: $1) } }
-  var totalCreditUsed: Int64 { includedAccounts.filter(\.isCredit).reduce(0) { $0 + uah(debt($1), account: $1) } }
+  private var debtTotals: FinamiDebtTotals { FinamiDebtTotals(includedAccounts, balance: { todayBalance($0) }, uah: { uah($0, account: $1) }) }
+  var totalCreditUsed: Int64 { debtTotals.credit }
+  /// 2026-12-22, owner's decision: a minus on an ordinary card has its own line next to own funds, which do not count it.
+  func otherMinusText(masked: Bool) -> String? {
+    debtTotals.otherText(masked: masked || privacyPolicy.masksBalanceTotals, needsRate: allTotalsNeedRate) { finamiExactMoney($0) }
+  }
   /// S1: one value with Home's «Власні кошти».
   var totalOwnFunds: Int64 { ownFundsToday() }
   var totalAvailableCredit: Int64 { includedAccounts.filter(\.isCredit).reduce(0){$0+uah(unusedCredit($1),account:$1)} }
-  var totalAccountDebt: Int64 { includedAccounts.reduce(0){$0+uah(debt($1),account:$1)} }
   func balance(_ a: Account) -> Int64 {
     let n=todayBalance(a)
     guard a.code == "USD" else{return n}
@@ -856,14 +881,7 @@ import UserNotifications
       }
       var count = 0
       if change(forceSnapshot: true, { d in
-        for o in incoming {
-          guard
-            !d.operations.contains(where: {
-              $0.kind == o.kind && $0.amount == o.amount
-                && abs($0.date.timeIntervalSince(o.date)) < 1 && $0.note == o.note
-                && $0.category == o.category
-            })
-          else { continue }
+        for o in finamiLegacyNew(incoming, existing: d.operations) {
           d.operations.append(o)
           count += 1
           if o.kind == .income {
@@ -900,24 +918,23 @@ import UserNotifications
     return try? FinamiScanStorage.files(for: url).read(hash)
   }
 
-  private let csvDateFormatter = ISO8601DateFormatter()
   func csv() -> DataFile {
     func q(_ s: String) -> String { finamiCSVText(s) }
     func number(_ minor: Int64) -> String { finamiCSVNumber(amountText(minor)) }
-    let f = csvDateFormatter
+    let calendar = Calendar.current
     let privacy = privacyPolicy
     let names = Dictionary(db.accounts.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
     let rows = db.operations.map { o in
       let hidden = privacy.masks(o)
       return [
-        f.string(from: o.date), o.displayKindTitle, hidden ? "" : number(o.amount), q(o.category),
+        q(finamiExportDate(o.date, calendar: calendar)), o.displayKindTitle, hidden ? "" : number(o.amount), q(o.categoryText(hidden ? nil : amountText)),
         q(names[o.account] ?? "Рахунок"), q(o.destination.isEmpty ? "" : names[o.destination] ?? "Рахунок"),
-        q(o.note), q(o.entryCurrency ?? "UAH"), q(o.originalCurrency ?? "UAH"), hidden ? "" : number(o.originalAmount ?? o.amount), hidden ? "" : finamiCSVNumber(o.exchangeRate ?? ""), hidden ? "" : number(o.bankFee ?? 0), q(o.sourceBank ?? ""),
+        q(o.note), q(o.entryCurrency ?? "UAH"), q(o.originalCurrency ?? "UAH"), hidden ? "" : o.originalMinor.map(number) ?? q("невідомо"), hidden ? "" : finamiCSVNumber(o.exchangeRate ?? ""), hidden ? "" : number(o.bankFee ?? 0), q(o.sourceBank ?? ""),
       ].joined(separator: ";")
     }
     return DataFile(
       data: Data(
-        ("\u{FEFF}Дата;Тип;Сума UAH;Категорія;Рахунок;Куди;Примітка;Валюта введення;Оригінальна валюта;Оригінальна сума;Курс;Комісія UAH;Банк\n" + rows.joined(separator: "\n"))
+        ("\u{FEFF}" + q(finamiExportDateTitle(calendar)) + ";Тип;Сума UAH;Категорія;Рахунок;Куди;Примітка;Валюта введення;Оригінальна валюта;Оригінальна сума;Курс;Комісія UAH;Банк\n" + rows.joined(separator: "\n"))
           .utf8))
   }
 }

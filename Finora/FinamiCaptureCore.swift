@@ -89,7 +89,8 @@ struct FinamiCaptureIdentityIndex {
             // A delayed replay from the same source needs a merchant match beyond the short window.
             let sameShop = o.captureSource == event.source && leg.account == event.account &&
                 abs(leg.date.timeIntervalSince(event.date)) <= 2 * 3600 &&
-                event.merchant.count >= 4 && !event.merchant.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                // Three letters are a name too: «АТБ».
+                event.merchant.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3 &&
                 event.merchant.caseInsensitiveCompare(o.note) == .orderedSame
             let matches = sameShop || finamiCaptureAccountConflict(event, otherAccount: leg.account, otherCurrency: key.currency, otherAmount: key.amount, otherIncoming: key.incoming, otherDate: leg.date, otherSource: o.captureSource, otherMerchant: o.note) || capturePossibleDuplicate(event, otherAccount: leg.account, otherCurrency: key.currency, otherAmount: key.amount, otherIncoming: key.incoming, otherDate: leg.date, otherSource: o.captureSource, isBank: leg.bank)
             return matches && seen.insert(o.id).inserted ? o : nil

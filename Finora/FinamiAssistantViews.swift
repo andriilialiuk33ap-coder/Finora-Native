@@ -5,9 +5,9 @@ struct FinamiAssistantPanel: View {
     @EnvironmentObject private var s: Store
     private func tint(_ tone: FinamiInsight.Tone) -> Color {
         switch tone {
-        case .good: return .green
+        case .good: return .finamiPositive
         case .neutral: return .accentColor
-        case .warning: return .orange
+        case .warning: return .finamiWarning
         }
     }
     private func row(_ insight: FinamiInsight) -> some View {
@@ -100,7 +100,7 @@ struct FinamiSmartCategoriesView: View {
     var body: some View {
         FinamiList {
             Section { Text("Підказки беруться зі збережених правил, відомих магазинів і твоїх попередніх операцій. Зніми позначку, якщо підказка не підходить. Суми й баланс не змінюються.").font(.caption) }
-            if outdated > 0 { Label("Не змінено: \(outdated). Операції або підказки встигли змінитися, перевір оновлений список.", systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(.orange) }
+            if outdated > 0 { Label("Не змінено: \(outdated). Операції або підказки встигли змінитися, перевір оновлений список.", systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(Color.finamiWarning) }
             if loaded && rows.isEmpty { Text("Немає операцій, для яких є надійна підказка.").foregroundStyle(.secondary) }
             ForEach(rows) { row in
                 Button { toggle(row) } label: { label(row) }

@@ -344,22 +344,3 @@ struct FinamiDesignApplyBar: View {
         }
     }
 }
-
-struct FinamiApprovedDesignStudio: View {
-    @EnvironmentObject private var s: Store
-    @State private var chosen: FinamiDesign?
-    @State private var pro = false
-    @State private var undo: FinamiDesignUndo?
-    @State private var initialized = false
-
-    var body: some View {
-        ScrollView { FinamiDesignGallery(chosen: $chosen, pro: $pro).padding() }
-            .safeAreaInset(edge: .bottom, spacing: 0) { FinamiDesignApplyBar(chosen: $chosen, pro: $pro, undo: $undo) }
-            .finamiPage().navigationTitle("Finami Studio")
-            .onAppear {
-                guard !initialized else { return }
-                initialized = true
-                pro = s.db.preferences?.designDashboard == "analytics"
-            }
-    }
-}

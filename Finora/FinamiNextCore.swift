@@ -11,7 +11,8 @@ func finamiReviewPairs(_ operations:[Operation], limit:Int = 100) -> [FinamiRevi
     var last:[Key:Operation] = [:], output:[FinamiReviewPair] = []
     for o in operations.sorted(by:{$0.date == $1.date ? $0.id < $1.id : $0.date < $1.date}) {
         guard o.kind != .transfer, o.amount > 0, o.groupedBankParts == nil else { continue }
-        let merchant=finamiMerchantKey(o.note)
+        // «SILPO 123» and «Сільпо» are one chain, as for categories.
+        let merchant=finamiCategoryMerchantKey(o.note)
         guard !merchant.isEmpty else {continue}
         let k=Key(account:o.account,kind:o.kind,amount:o.sourceMinor ?? o.amount,merchant:merchant)
         if let previous=last[k], o.date.timeIntervalSince(previous.date) <= 120,

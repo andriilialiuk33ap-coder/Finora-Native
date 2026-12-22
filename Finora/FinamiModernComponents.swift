@@ -39,10 +39,10 @@ struct FinamiModernPaymentRow: View {
     private var labels: some View {
         VStack(alignment:.leading,spacing:4) {
             Text(name).font(.subheadline.weight(.semibold)).fixedSize(horizontal:false,vertical:true)
-            if showDate { Text(date.formatted(.dateTime.day().month(.wide).locale(Locale(identifier:"uk_UA")))).font(.caption).foregroundStyle(.secondary) }
+            if showDate { Text(date.formatted(.finamiDate.day().month(.wide).locale(Locale(identifier:"uk_UA")))).font(.caption).foregroundStyle(.secondary) }
             if prefs.modernPaymentTotal != false, let total { Text("Загальна сума · " + value(total)).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true) }
             if (showRemaining || prefs.modernPaymentRemaining == true), let remaining { Text("Залишок · " + value(remaining)).font(.caption).foregroundStyle(.secondary) }
-            Text(status).font(.caption2.weight(.medium)).foregroundStyle(status == "Прострочено" ? Color.orange : Color.secondary)
+            Text(status).font(.caption2.weight(.medium)).foregroundStyle(status == "Прострочено" ? Color.finamiWarning : Color.secondary)
         }.frame(maxWidth:.infinity,alignment:.leading)
     }
     private var amounts: some View {

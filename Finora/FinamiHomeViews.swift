@@ -44,76 +44,12 @@ struct MonthControl: View {
     }.accessibilityLabel(label)
   }
 }
-struct Home: View {
-  @EnvironmentObject var s: Store
-  @State private var date = Date()
-  @State private var add = false
-  var body: some View {
-    ScrollView {
-      VStack(spacing: 14) {
-        MonthControl(date: $date)
-        let ops = s.month(date)
-        let inc = s.totals(ops, .income)
-        let exp = s.totals(ops, .expense)
-        VStack(alignment: .leading, spacing: 16) {
-          Text("Загальний залишок").font(.subheadline)
-          Text(money(s.db.accounts.reduce(0) { $0 + s.balance($1) })).font(
-            .system(size: 33, weight: .bold, design: .rounded)
-          ).minimumScaleFactor(0.5)
-          HStack {
-            VStack(alignment: .leading) {
-              Text("↓ Доходи").font(.caption)
-              Text(money(inc)).bold()
-            }
-            Spacer()
-            VStack(alignment: .trailing) {
-              Text("↑ Витрати").font(.caption)
-              Text(money(exp)).bold()
-            }
-          }
-          Text("Грошовий потік: \(money(inc-exp))").font(.caption)
-        }.padding(20).frame(maxWidth: .infinity, alignment: .leading).foregroundStyle(.white)
-          .background(
-            LinearGradient(
-              colors: [finoraAccent, Color(red: 0.03, green: 0.29, blue: 0.25)], startPoint: .topLeading,
-              endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 24))
-        Button {
-          add = true
-        } label: {
-          Label("Додати операцію", systemImage: "plus.circle.fill").frame(maxWidth: .infinity)
-        }.buttonStyle(.borderedProminent)
-        if s.db.budget > 0 {
-          Panel {
-            Text("Бюджет місяця").font(.headline)
-            ProgressView(value: max(0, min(1, Double(exp) / Double(s.db.budget)))).tint(
-              exp > s.db.budget ? .red : finoraAccent)
-            Text("\(money(exp)) / \(money(s.db.budget))").font(.subheadline)
-            Text(exp > s.db.budget ? "Ліміт перевищено" : "Залишок \(money(s.db.budget-exp))")
-              .foregroundStyle(.secondary)
-          }
-        }
-        Panel {
-          Text("Категорії витрат").font(.headline)
-          Breakdown(ops: ops)
-        }
-        Panel {
-          Text("Останні операції").font(.headline)
-          ForEach(ops.sorted { $0.date > $1.date }.prefix(5)) { o in OperationRow(o: o) }
-          if ops.isEmpty { Text("Додай першу операцію").foregroundStyle(.secondary) }
-        }
-      }.padding()
-    }.background(Color(uiColor: .systemGroupedBackground)).finamiPage().navigationTitle("Finami").sheet(
-      isPresented: $add
-    ) { OpEditor(.new(Operation(account: s.db.accounts.first?.id ?? cash))) }
-  }
-}
 struct Breakdown: View {
   @EnvironmentObject var store: Store
   var ops: [Operation]
   var body: some View {
     let visible = store.aggregatesMasked ? [] : ops
-    let groups = Dictionary(grouping: visible.filter { $0.expenseValue != 0 }, by: { $0.expenseGroup })
-      .mapValues { $0.reduce(Int64(0)) { $0 + $1.expenseValue } }.filter { $0.value > 0 }.sorted { $0.value > $1.value }
+    let groups = visible.reduce(into: [String: Int64]()) { sums, o in o.eachShare { sums[$0, default: 0] += $1 } }.filter { $0.value > 0 }.sorted { $0.value > $1.value }
     let total = groups.reduce(Int64(0)) { $0 + $1.value }
     if store.aggregatesMasked {
       // Even the order of the categories would reveal something about hidden amounts.

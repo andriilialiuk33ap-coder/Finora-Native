@@ -17,15 +17,13 @@ enum FinamiDesignPolicy {
     /// ChatGPT's four skins (mock-up v9, 2026-12-21), written on keys of their own so the eight designs above stay as they were.
     static let gptLooks = ["Finami GPT Accent", "Finami GPT Premium", "Finami GPT Hybrid", "Finami GPT Night"]
     static let looks = claudeLooks + gptLooks
-    /// The skins whose colours are in FinamiStudioTokens. Claude's «Premium» and «Hybrid» join when their colours exist.
-    static let readyLooks = ["Finami Accent", "Finami Night"] + gptLooks
+    /// The skins whose colours are in FinamiStudioTokens. Since 2026-12-22 («Premium», «Hybrid») these are all of them.
+    static let readyLooks = looks
     static let activeDesigns = studioDesigns + readyLooks
     static func currentDesign(_ name: String?) -> String {
         guard let name else { return "Ivory Ledger" }
         if activeDesigns.contains(name) { return name }
         switch name {
-        // A skin whose colours this version does not have yet opens as the main skin of the new look.
-        case "Finami Premium", "Finami Hybrid": return "Finami Accent"
         case "Dark Classic", "Original Graphite Pro", "Original Obsidian Black", "Black Titanium", "Titanium Mono", "Obsidian", "Graphite", "Graphite Glass": return "Ink Balance"
         case "Wallet Stack", "Digital Bank", "Original Sapphire Blue", "Bank Classic", "Midnight Blue", "Ocean", "Aurora Surface": return "Studio Orbit"
         case "Bento Focus", "Bento Analytics", "Emerald Analytics", "Mosaic", "Levels", "Heat Map": return "Studio Atlas"
@@ -74,6 +72,8 @@ enum FinamiDesignPolicy {
         case "Studio Pulse": return .init(panelPadding: 17, rowSpacing: 12, metricSerif: false, rail: false, menuColumns: 2)
         case "Studio Atlas": return .init(panelPadding: 12, rowSpacing: 8, metricSerif: false, rail: true, menuColumns: 3)
         case "Finami Accent": return .init(panelPadding: 14, rowSpacing: 11, metricSerif: false, rail: false, menuColumns: 1)
+        case "Finami Premium": return .init(panelPadding: 16, rowSpacing: 11, metricSerif: false, rail: false, menuColumns: 1)
+        case "Finami Hybrid": return .init(panelPadding: 15, rowSpacing: 10, metricSerif: false, rail: false, menuColumns: 1)
         case "Finami Night": return .init(panelPadding: 16, rowSpacing: 10, metricSerif: false, rail: false, menuColumns: 1)
         case "Finami GPT Accent": return .init(panelPadding: 15, rowSpacing: 11, metricSerif: false, rail: false, menuColumns: 1)
         case "Finami GPT Premium": return .init(panelPadding: 17, rowSpacing: 11, metricSerif: false, rail: false, menuColumns: 1)

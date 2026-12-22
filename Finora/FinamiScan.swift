@@ -84,9 +84,9 @@ struct FinamiScanView: View {
                             VStack(alignment: .leading, spacing: 5) {
                                 Label(photo.bank ?? "Банк не визначено", systemImage: "doc.text.viewfinder")
                                 Text("\(photo.lines.count) рядків · \(mode.rawValue)").font(.caption).foregroundStyle(.secondary)
-                                if let warning = photo.warning { Text(warning).font(.caption).foregroundStyle(.orange) }
+                                if let warning = photo.warning { Text(warning).font(.caption).foregroundStyle(Color.finamiWarning) }
                                 Label("Відкрити та перевірити", systemImage: "chevron.right").font(.caption)
-                                if s.db.operations.contains(where: { $0.scanFingerprint?.hasPrefix(photo.id + ":") == true }) || s.db.obligations.contains(where: { $0.scanFingerprint == photo.id }) { Text("Раніше імпортовано повністю або частково").font(.caption).foregroundStyle(.orange) }
+                                if s.db.operations.contains(where: { $0.scanFingerprint?.hasPrefix(photo.id + ":") == true }) || s.db.obligations.contains(where: { $0.scanFingerprint == photo.id }) { Text("Раніше імпортовано повністю або частково").font(.caption).foregroundStyle(Color.finamiWarning) }
                             }
                         }.disabled(busy).accessibilityIdentifier("qa.scan.review." + photo.id)
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -146,13 +146,13 @@ struct FinamiScanView: View {
                 Text("\(photo.lines.count) рядків · \(mode.rawValue)")
                     .font(.caption).foregroundStyle(.secondary)
                 if let warning = photo.warning {
-                    Text(warning).font(.caption).foregroundStyle(.orange)
+                    Text(warning).font(.caption).foregroundStyle(Color.finamiWarning)
                 }
-                if !errors.isEmpty { Text("Не всі фото оброблено. Деталі — у списку нижче.").font(.caption).foregroundStyle(.orange) }
+                if !errors.isEmpty { Text("Не всі фото оброблено. Деталі — у списку нижче.").font(.caption).foregroundStyle(Color.finamiWarning) }
             }.padding(.horizontal, 16).padding(.vertical, 8).background(.regularMaterial)
         } else if !errors.isEmpty {
             Label("Не вдалося обробити фото. Перевір повідомлення у списку нижче.", systemImage: "exclamationmark.triangle")
-                .font(.caption).foregroundStyle(.orange)
+                .font(.caption).foregroundStyle(Color.finamiWarning)
                 .accessibilityIdentifier("qa.scan.failed")
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12).background(.regularMaterial)
@@ -233,7 +233,7 @@ private struct ScanSourceSection: View {
     var body: some View {
         Section("Джерело") {
             LabeledContent("Банк", value: photo.bank ?? "Не визначено")
-            if let warning = photo.warning { Text(warning).font(.caption).foregroundStyle(.orange) }
+            if let warning = photo.warning { Text(warning).font(.caption).foregroundStyle(Color.finamiWarning) }
             DisclosureGroup("Показати текст та скриншот", isExpanded: $show) {
                 if let data = photo.image, let image = UIImage(data: data) { Image(uiImage: image).resizable().scaledToFit() }
                 Text(photo.lines.joined(separator: "\n")).font(.caption).textSelection(.enabled)
@@ -275,6 +275,7 @@ private struct ScanTransactionsReview: View {
     @EnvironmentObject private var s: Store
     @Environment(\.dismiss) private var dismiss
     let photo: ScanPhoto
+    private let unread: Int
     @State private var rows: [ScanTransactionEdit]
     @State private var attach = false
     @State private var message = ""
@@ -284,7 +285,9 @@ private struct ScanTransactionsReview: View {
     private let kinds: [Kind] = [.expense,.income,.receipt,.refund,.creditDraw,.creditRepayment,.creditRepaymentIncoming,.movementIn,.movementOut,.unclassifiedCredit,.unclassifiedDebit]
     init(photo: ScanPhoto) {
         self.photo = photo
-        let parsed = FinamiScanParser.transactions(photo.lines)
+        let scan = FinamiScanParser.transactionScan(photo.lines)
+        let parsed = scan.rows
+        unread = scan.unread
         _rows = State(initialValue: (parsed.isEmpty ? [ScanLineDraft(id: "manual-0", note: "", money: nil, date: nil)] : parsed).map(ScanTransactionEdit.init))
     }
     private func fingerprint(_ row: ScanTransactionEdit) -> String { photo.id + ":" + row.id }
@@ -297,7 +300,8 @@ private struct ScanTransactionsReview: View {
             let account = o.account == row.account || (o.kind == .transfer && o.destination == row.account) ? row.account : o.account
             return FinamiScanParser.samePayment(account: row.account, signed: signed, date: row.date, otherAccount: account, otherSigned: native, otherDate: o.date)
         } || rows.contains { other in
-            other.id != row.id && other.chosen && other.account == row.account && other.minor == m && other.kind?.incoming == k.incoming && Calendar.current.isDate(other.date, inSameDayAs: row.date)
+            other.id != row.id && other.chosen && other.account == row.account && other.minor == m && other.kind?.incoming == k.incoming &&
+                FinamiScanParser.samePayment(account: row.account, signed: signed, date: row.date, otherAccount: other.account, otherSigned: signed, otherDate: other.date)
         }
     }
     private func blockers(_ row: ScanTransactionEdit) -> [String] {
@@ -325,6 +329,12 @@ private struct ScanTransactionsReview: View {
     var body: some View {
         FinamiForm {
             ScanSourceSection(photo: photo)
+            if unread > 0 {
+                Section {
+                    Label("Не прочитано сум: \(unread)", systemImage: "exclamationmark.triangle").font(.subheadline.weight(.semibold)).accessibilityIdentifier("qa.scan.unread")
+                    Text("Це може бути інша валюта або дві суми в одному рядку. Звір зі скриншотом і додай ці операції вручну.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
             Section {
                 Text("Вибери операції для імпорту та підтвердь їхні дату, суму, тип і рахунок. Перекази між власними рахунками краще записувати через звичайний редактор переказів.").font(.caption)
                 FinamiOperationAccountPicker(title: "Рахунок для всіх сум цієї валюти", identifier: "qa.scan.common.account", accounts: s.db.accounts, selection: $commonAccount, allowEmpty: true, showsBalances: false, emptyTitle: "Не застосовувати")
@@ -346,7 +356,7 @@ private struct ScanTransactionsReview: View {
                     FinamiOperationAccountPicker(title: "Рахунок", identifier: "qa.scan.row.account." + row.id, accounts: s.db.accounts.filter { $0.code == row.currency }, selection: $row.account, allowEmpty: true, showsBalances: false, emptyTitle: "Вибрати")
                     if row.kind?.isReportCategory == true {
                         FinamiStringSelection(title: "Категорія", identifier: "qa.scan.row.category." + row.id, options: categories(row).map { FinamiSelectionOption(id: $0, title: $0) }, selection: $row.category, searchable: true)
-                        Button("Запропонувати категорію") { if let k = row.kind { row.category = s.smartCategory(row.note, kind: k) } }
+                        Button("Запропонувати категорію") { if let k = row.kind, let found = finamiSuggestedCategory(s.smartCategory(row.note, kind: k), current: row.category) { row.category = found } }
                     }
                     if row.kind == .expense, let service = FinamiScanParser.monthlySubscription(row.note) {
                         Label("Ймовірна підписка · " + service, systemImage: "repeat")
@@ -359,10 +369,10 @@ private struct ScanTransactionsReview: View {
                     }
                     DatePicker("Дата і час", selection: $row.date)
                     Toggle("Дата перевірена", isOn: $row.dateChecked)
-                    if row.chosen { let pending = blockers(row); if pending.isEmpty { Label("Готово до імпорту", systemImage: "checkmark.circle").foregroundStyle(.green) } else { Text("Потрібно: " + pending.joined(separator: "; ")).font(.caption).foregroundStyle(.orange) } }
-                    if exact(row) { Label("Цей рядок уже імпортовано", systemImage: "checkmark.shield").foregroundStyle(.orange) }
+                    if row.chosen { let pending = blockers(row); if pending.isEmpty { Label("Готово до імпорту", systemImage: "checkmark.circle").foregroundStyle(Color.finamiPositive) } else { Text("Потрібно: " + pending.joined(separator: "; ")).font(.caption).foregroundStyle(Color.finamiWarning) } }
+                    if exact(row) { Label("Цей рядок уже імпортовано", systemImage: "checkmark.shield").foregroundStyle(Color.finamiWarning) }
                     else if similar(row) {
-                        Label("Можливий дубль: така сума й напрям на рахунку в той самий день.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                        Label("Можливий дубль: така сума й напрям на рахунку в той самий день.", systemImage: "exclamationmark.triangle").foregroundStyle(Color.finamiWarning)
                         Toggle("Це окрема операція, не дубль", isOn: $row.duplicateOverride)
                     }
                 } header: { Text("Операція \((rows.firstIndex { $0.id == row.id } ?? 0) + 1)") }
@@ -515,27 +525,29 @@ private struct ScanInstallmentReview: View {
         return reasons
     }
     private var valid: Bool { blockers.isEmpty }
+    /// Empty fields are filled from the chosen contract, so with hidden amounts they are covered.
+    private var savedHidden: Bool { !targetID.isEmpty && s.paymentMasked(targetID) }
     var body: some View {
         FinamiForm {
             ScanSourceSection(photo: photo)
             Section("Новий запис або оновлення") {
                 Picker("Запис", selection: $targetID) { Text("Створити розстрочку").tag(""); ForEach(existing) { Text($0.name).tag($0.id) } }
                 Text("Оновлення змінює дані договору, але не створює операцію списання. Історія рахунків не змінюється.").font(.caption)
-                if exact { Label("Скриншот вже пов’язаний з іншим договором. Вибери його для оновлення або спочатку віднови з архіву.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+                if exact { Label("Скриншот вже пов’язаний з іншим договором. Вибери його для оновлення або спочатку віднови з архіву.", systemImage: "exclamationmark.triangle").foregroundStyle(Color.finamiWarning) }
                 else if similar { Toggle("Це інший договір, не дубль", isOn: $duplicateOverride) }
             }
             pumbDetails
             bankFactsDetails
             Section("Дані договору · UAH") {
                 let filled = [total, remaining, monthly].filter { !$0.isEmpty }.count
-                Label("Заповнено сум: \(filled) із 3", systemImage: filled == 3 ? "checkmark.circle" : "exclamationmark.circle").font(.caption).foregroundStyle(filled == 3 ? Color.green : Color.orange)
+                Label("Заповнено сум: \(filled) із 3", systemImage: filled == 3 ? "checkmark.circle" : "exclamationmark.circle").font(.caption).foregroundStyle(filled == 3 ? Color.finamiPositive : Color.finamiWarning)
                 FinamiField("Назва", text: $name)
-                FinamiField("Загальний кредит", text: $total, keyboard: .decimalPad)
-                FinamiField("Поточний залишок", text: $remaining, keyboard: .decimalPad)
-                FinamiField("Щомісячний платіж", text: $monthly, keyboard: .decimalPad)
-                if let t = bankMinor(total), let r = bankMinor(remaining), t >= r, r >= 0 { LabeledContent("Вже погашено", value: s.visibleMoney(t-r)) }
+                FinamiField("Загальний кредит", text: $total, keyboard: .decimalPad, hidden: savedHidden)
+                FinamiField("Поточний залишок", text: $remaining, keyboard: .decimalPad, hidden: savedHidden)
+                FinamiField("Щомісячний платіж", text: $monthly, keyboard: .decimalPad, hidden: savedHidden)
+                if let t = bankMinor(total), let r = bankMinor(remaining), t >= r, r >= 0 { LabeledContent("Вже погашено", value: savedHidden ? "••••" : s.visibleMoney(t-r)) }
                 DatePicker(scanDraft.pumbParts ? "Наступний ненульовий платіж" : "Наступний платіж", selection: $due)
-                if foreign { Text("Виявлено іноземну валюту. Модель розстрочок поки підтримує лише гривню; імпорт цього договору заблоковано.").foregroundStyle(.orange) }
+                if foreign { Text("Виявлено іноземну валюту. Модель розстрочок поки підтримує лише гривню; імпорт цього договору заблоковано.").foregroundStyle(Color.finamiWarning) }
                 if photo.bank != nil && photo.sourceIDs == nil {
                     Toggle("Запам’ятати виправлені підписи та позиції", isOn: $learnLabels)
                     Text("Підписи й позиції запам’ятовуються лише після підтвердження. Позиції працюють на екрані з тією самою структурою. Суми не зберігаються у правилах.").font(.caption).foregroundStyle(.secondary)
@@ -543,7 +555,7 @@ private struct ScanInstallmentReview: View {
             }
             Section("Розпізнано зі скриншота") {
                 Text("Заповнено \([name, total, remaining, monthly].filter { !$0.isEmpty }.count) із 4 текстових полів. \(recognizedDue ? "Дату знайдено." : "Дату потрібно вибрати вручну.")").font(.caption)
-                if photo.lines.isEmpty { Text("Vision не повернув текст. Спробуй інший скриншот або введи дані вручну.").foregroundStyle(.orange) }
+                if photo.lines.isEmpty { Text("Vision не повернув текст. Спробуй інший скриншот або введи дані вручну.").foregroundStyle(Color.finamiWarning) }
                 else {
                     Picker("Куди підставити значення", selection: $sourceAssignment) {
                         Text("Загальний кредит").tag("total"); Text("Поточний залишок").tag("remaining"); Text("Щомісячний платіж").tag("monthly"); Text("Наступна дата").tag("due"); Text("Назва").tag("name")
@@ -595,7 +607,7 @@ private struct ScanInstallmentReview: View {
             Section("Додатково") {
                 if photo.image != nil { Toggle("Зберегти скриншот у договорі", isOn: $attach) }
                 Toggle("Створити нагадування", isOn: $remind)
-                if remind { Picker("Нагадати за", selection: $lead) { Text("У день платежу").tag(0); Text("1 день").tag(1); Text("3 дні").tag(3); Text("7 днів").tag(7) }; Text("Час: 09:00").font(.caption); if (reminderDate ?? .distantPast) <= Date() { Text("Час нагадування минув. Обери інший термін або вимкни нагадування.").foregroundStyle(.orange) } }
+                if remind { Picker("Нагадати за", selection: $lead) { Text("У день платежу").tag(0); Text("1 день").tag(1); Text("3 дні").tag(3); Text("7 днів").tag(7) }; Text("Час: 09:00").font(.caption); if (reminderDate ?? .distantPast) <= Date() { Text("Час нагадування минув. Обери інший термін або вимкни нагадування.").foregroundStyle(Color.finamiWarning) } }
                 if !targetID.isEmpty { Text("Якщо дата змінилася, одноразові пов’язані нагадування будуть перенесені або вимкнені, якщо вже минули. Повторювані перевір у меню нагадувань.").font(.caption) }
             }
             Section("Підтвердження та збереження") {
@@ -603,9 +615,9 @@ private struct ScanInstallmentReview: View {
                 Toggle("Дату перевірено", isOn: $dateChecked).accessibilityIdentifier("qa.scan.confirm.date")
                 Toggle("Я перевірив усі дані", isOn: $checked).accessibilityIdentifier("qa.scan.confirm.all")
                 if blockers.isEmpty {
-                    Label("Готово до збереження", systemImage: "checkmark.circle").foregroundStyle(.green)
+                    Label("Готово до збереження", systemImage: "checkmark.circle").foregroundStyle(Color.finamiPositive)
                 } else {
-                    Text(blockers.joined(separator: "\n")).font(.caption).foregroundStyle(.orange)
+                    Text(blockers.joined(separator: "\n")).font(.caption).foregroundStyle(Color.finamiWarning)
                         .accessibilityIdentifier("qa.scan.blockers")
                 }
                 Button(targetID.isEmpty ? "Додати розстрочку" : "Оновити договір") { save() }
@@ -626,8 +638,8 @@ private struct ScanInstallmentReview: View {
                     if let next = scanDraft.nextAmount { LabeledContent("Найближчий внесок банку", value: s.visibleMoney(next)) }
                     if let next = scanDraft.bankNextDue { LabeledContent("Дата найближчого внеску банку", value: next.formatted(FinamiDateText.day)) }
                     if let end = scanDraft.finalDue { LabeledContent("Кінцевий термін", value: end.formatted(FinamiDateText.day)) }
-                    if scanDraft.monthlyEstimated { Text("Щомісячний внесок розраховано з суми та кількості платежів; перевір за договором.").font(.caption).foregroundStyle(.orange) }
-                    if scanDraft.nextAmount == 0 && (scanDraft.remaining ?? 0) > 0 { Text("Найближчий внесок банку нульовий. Вкажи дату першого ненульового платежу, а не дату нульового внеску.").font(.caption).foregroundStyle(.orange) }
+                    if scanDraft.monthlyEstimated { Text("Щомісячний внесок розраховано з суми та кількості платежів; перевір за договором.").font(.caption).foregroundStyle(Color.finamiWarning) }
+                    if scanDraft.nextAmount == 0 && (scanDraft.remaining ?? 0) > 0 { Text("Найближчий внесок банку нульовий. Вкажи дату першого ненульового платежу, а не дату нульового внеску.").font(.caption).foregroundStyle(Color.finamiWarning) }
                 }
             }
     }

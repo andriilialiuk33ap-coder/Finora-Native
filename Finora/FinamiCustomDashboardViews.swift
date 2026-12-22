@@ -247,7 +247,7 @@ struct DashboardTile: View {
         }
         let next = payments.first
         let prefs = s.db.preferences ?? .init()
-        let dateText = item.showPaymentDate == false || (item.kind == .obligations && !prefs.designShowsUpcoming("date")) ? nil : next.map { $0.date.formatted(.dateTime.day().month(.abbreviated).locale(Locale(identifier:"uk_UA"))) }
+        let dateText = item.showPaymentDate == false || (item.kind == .obligations && !prefs.designShowsUpcoming("date")) ? nil : next.map { $0.date.formatted(.finamiDate.day().month(.abbreviated).locale(Locale(identifier:"uk_UA"))) }
         let amountText = item.showPaymentTotal == false || (item.kind == .obligations && !prefs.designShowsUpcoming("amount")) ? nil : next.map { s.paymentMasked($0.id) ? "••••" : visible($0.amount,$0.currency) }
         return FinamiDashboardPreviewPolicy.payments(count:payments.count,nextAmount:amountText,nextDate:dateText,overdue:next?.overdue == true,masked:false)
     }
@@ -317,13 +317,13 @@ struct DashboardTile: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
     @ViewBuilder private var overviewFlowMetrics: some View {
-        if s.db.preferences?.showIncome == true { metric("Доходи", inc, .green) }
-        if s.db.preferences?.showExpenses != false { metric("Витрати", exp, .orange) }
+        if s.db.preferences?.showIncome == true { metric("Доходи", inc, .finamiPositive) }
+        if s.db.preferences?.showExpenses != false { metric("Витрати", exp, .finamiWarning) }
     }
     var cashFlow: some View {
         VStack(alignment:.leading,spacing:12) {
-            if s.db.preferences?.showIncome == true { metric("Доходи",inc,.green) }
-            if s.db.preferences?.showExpenses != false { metric("Витрати",exp,.orange) }
+            if s.db.preferences?.showIncome == true { metric("Доходи",inc,.finamiPositive) }
+            if s.db.preferences?.showExpenses != false { metric("Витрати",exp, .finamiWarning) }
             if s.db.preferences?.showIncome != true && s.db.preferences?.showExpenses == false { detail("Показники приховано") }
         }
     }
@@ -410,15 +410,17 @@ struct DashboardTile: View {
                 }
             } else { detail("За бажанням") }
             NavigationLink("Грошовий потік") { FinamiPlanningView() }
-        case .uncategorized: value(String(ops.filter{$0.category == "Без категорії"}.count)); detail("Операцій без категорії")
+        // A transfer has no category, so only expenses, incomes and refunds are counted.
+        case .uncategorized: value(String(ops.filter { $0.category == "Без категорії" && $0.kind.isReportCategory }.count)); detail("Операцій без категорії")
         case .goals: obligationSummary([.goal])
-        case .debt: metric("Мені винні", s.db.obligations.filter{$0.kind == .owed}.reduce(0){$0+$1.remaining}, .green); metric("Я винен", s.db.obligations.filter{$0.kind == .owe}.reduce(0){$0+$1.remaining}, .orange)
+        case .debt: metric("Мені винні", s.db.obligations.filter{$0.kind == .owed}.reduce(0){$0+$1.remaining}, .finamiPositive); metric("Я винен", s.db.obligations.filter{$0.kind == .owe}.reduce(0){$0+$1.remaining}, .finamiWarning)
         case .installments: paymentSummary(s.upcomingPayments.filter { $0.kind == ObligationKind.installment.title }, showRemaining: true)
         case .recurring: paymentSummary(s.upcomingPayments.filter { $0.subscription || $0.kind == ObligationKind.recurring.title || $0.kind == ObligationKind.installment.title }, showRemaining: false)
         case .statistics: value(String(ops.count)); detail("Операцій · потік \(visible(inc-exp))")
-        case .fees: amount(s.totals(ops.filter{$0.expenseGroup == "🏦 Комісії"}, .expense))
+        case .fees: amount(s.doneMonth(date).reduce(Int64(0)) { $0 + $1.share(of: "🏦 Комісії") })
         case .ownFunds:
             accountTotal(s.totalOwnFunds, needsRate: s.allTotalsNeedRate); detail("Без кредитних коштів")
+            if let minus = s.otherMinusText(masked: masked) { detail(minus) }
             if s.db.preferences?.showIncome == true || s.db.preferences?.showExpenses != false {
                 Divider().padding(.vertical, 2)
                 if dynamicTypeSize.isAccessibilitySize {
@@ -427,7 +429,7 @@ struct DashboardTile: View {
                     HStack(alignment: .top, spacing: 12) { overviewFlowMetrics }
                 }
             }
-        case .creditDebt: accountTotal(s.totalAccountDebt, needsRate: s.allTotalsNeedRate); detail("Використані кредитні кошти")
+        case .creditDebt: accountTotal(s.totalCreditUsed, needsRate: s.creditTotalsNeedRate); detail("Використані кредитні кошти")
         case .availableCredit: accountTotal(s.totalAvailableCredit, needsRate: s.creditTotalsNeedRate); detail("Не є власними коштами")
         case .review:
             NavigationLink { reviewDestination } label: {

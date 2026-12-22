@@ -21,28 +21,34 @@ func finamiSubscriptionCharge(_ row: BankRow) -> (amount: Int64, currency: Strin
     return (original, currency)
 }
 
-private func finamiWords(_ text: String) -> [String] {
-    finamiMerchantKey(text).split(separator: " ").map(String.init).filter { $0.count >= 3 && !$0.allSatisfy(\.isNumber) }
-}
-/// Every word of the subscription name appears in the bank description, also glued together («YouTubePremium»).
-private func finamiNameMatches(_ name: String, note: String) -> Bool {
-    let words = finamiWords(name), key = finamiMerchantKey(note).replacingOccurrences(of: " ", with: "")
-    return !words.isEmpty && !key.isEmpty && words.allSatisfy { key.contains($0) }
-}
-
 /// An active subscription with the same name words and the same price whose next payment is close to this charge.
 func finamiSubscriptionMatch(row: BankRow, subscriptions: [SubscriptionRecord], records: [FinamiPaidRecord]) -> SubscriptionRecord? {
     guard let charge = finamiSubscriptionCharge(row) else { return nil }
     return subscriptions.filter { r in
         guard r.active, finamiNameMatches(r.name, note: row.note), r.amount == charge.amount, r.currency == charge.currency,
               row.date >= r.next.addingTimeInterval(-10 * 86400), row.date <= r.next.addingTimeInterval(35 * 86400) else { return false }
-        // A charge already recorded for this subscription a week around it is history, not this payment.
-        return !records.contains { $0.paymentID == r.id && $0.currency == r.currency && $0.amount == r.amount && abs($0.paidDate.timeIntervalSince(row.date)) <= 7 * 86400 }
+        // A charge already recorded for this subscription near this date is history, not this payment.
+        let near = Double(finamiRepeatDays(r.period.component, step: r.period.step)) * 86400
+        return !records.contains { $0.paymentID == r.id && $0.currency == r.currency && $0.amount == r.amount && abs($0.paidDate.timeIntervalSince(row.date)) <= near }
     }.sorted { abs($0.next.timeIntervalSince(row.date)) < abs($1.next.timeIntervalSince(row.date)) }.first
 }
 
-/// Whether a payment of the subscription in its currency can be linked to an operation of this account.
-func finamiSubscriptionLinkable(_ r: SubscriptionRecord, accountCode: String) -> Bool { r.currency == accountCode }
+/// An active subscription of this seller whose price can have changed: its payment is close and the amount is another one.
+/// Only a suggestion. With two subscriptions of one seller nobody can tell which of them it is.
+func finamiSubscriptionReprice(row: BankRow, subscriptions: [SubscriptionRecord], records: [FinamiPaidRecord]) -> SubscriptionRecord? {
+    guard let charge = finamiSubscriptionCharge(row) else { return nil }
+    let named = subscriptions.filter { $0.active && finamiNameMatches($0.name, note: row.note) }
+    guard named.count == 1, let r = named.first, r.currency == charge.currency, finamiPriceCanBecome(charge.amount, from: r.amount),
+          row.date >= r.next.addingTimeInterval(-10 * 86400), row.date <= r.next.addingTimeInterval(35 * 86400) else { return nil }
+    let near = Double(finamiRepeatDays(r.period.component, step: r.period.step)) * 86400
+    return records.contains { $0.paymentID == r.id && abs($0.paidDate.timeIntervalSince(row.date)) <= near } ? nil : r
+}
+
+/// Whether a payment of the subscription can be linked to this row: in the currency of the account, or when the bank has
+/// named the amount in the currency of the subscription.
+func finamiSubscriptionLinkable(_ r: SubscriptionRecord, accountCode: String, row: BankRow) -> Bool {
+    r.currency == accountCode || (row.currency.uppercased() == r.currency && (row.original ?? 0) > 0)
+}
 
 struct FinamiSubscriptionProposal: Equatable {
     let name: String
@@ -96,7 +102,7 @@ func finamiSubscriptionProposal(row: BankRow, history: [String: [FinamiCharge]],
 func finamiSubscriptionFromCharge(name: String, amount: Int64, currency: String, period: SubscriptionPeriod, date: Date, calendar: Calendar = .current) -> SubscriptionRecord? {
     let title = bankClean(name)
     guard !title.isEmpty, amount > 0, amount <= 1_000_000_000_000, ["UAH", "USD"].contains(currency),
-          let next = FinamiRecurrence.nextDue(after: date, adding: period.component, step: period.step, calendar: calendar) else { return nil }
+          let next = FinamiRecurrence.nextDue(after: date, adding: period.component, step: period.step, calendar: calendar).map({ FinamiRecurrence.clearOfClockChange($0, calendar: calendar) }) else { return nil }
     var r = SubscriptionRecord(name: title, amount: amount, currency: currency, period: period, next: next)
     r.billingDay = period == .week ? nil : FinamiRecurrence.dayToKeep(nil, for: date, calendar: calendar)
     r.payments = [SubscriptionPayment(date: date, amount: amount, currency: currency, through: next)]

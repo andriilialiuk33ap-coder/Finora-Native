@@ -240,17 +240,14 @@ struct FinamiLookInstallments: View {
 
     private var rows: [Obligation] { s.db.obligations.filter { $0.kind == .installment }.sorted(by: finamiLookOpenFirst) }
     private func money(_ value: Int64, _ o: Obligation) -> String { s.paymentMasked(o.id) ? "••••" : finamiShortMoney(value) }
-    private func count(_ o: Obligation) -> (paid: Int, total: Int)? {
-        finamiPaymentCount(target: o.target, paid: o.paid, monthly: o.monthly, confirmedSchedule: o.confirmedSchedule != nil)
-    }
     private func until(_ o: Obligation) -> String? {
         s.lookPayment(o.id, subscription: false)?.lastDate.map {
-            "до " + $0.formatted(.dateTime.day().month(.abbreviated).year().locale(Locale(identifier: "uk_UA")))
+            "до " + $0.formatted(.finamiDate.day().month(.abbreviated).year().locale(Locale(identifier: "uk_UA")))
         }
     }
     @ViewBuilder private func icon(_ o: Obligation, side: CGFloat) -> some View {
         // The number of payments is not a sum, so it stays visible when amounts are hidden.
-        if let count = count(o) { FinamiLookRing(paid: count.paid, total: count.total, side: side) }
+        if let count = o.lookCount { FinamiLookRing(paid: count.paid, total: count.total, side: side) }
         else { FinamiBrandTile(name: o.name, icon: "creditcard.fill", tint: look.accent, side: min(side, 40), paymentStyle: true).frame(width: side) }
     }
     private func open(_ o: Obligation) { if let payment = s.lookPayment(o.id, subscription: false) { details = payment } else { edit = o } }
@@ -356,6 +353,12 @@ struct FinamiLookInstallments: View {
                 Button("Видалити назавжди", role: .destructive) { s.perform(.purgeInstallment(o), forceSnapshot: true); purge = nil }
                 Button("Скасувати", role: .cancel) { purge = nil }
             } message: { _ in Text("Буде видалено архівний договір і можливість його відновлення. Проведені операції, історія оплат та баланси не змінюються.") }
+    }
+}
+extension Obligation {
+    /// Paid and all payments of a contract, when its numbers give them exactly. A count is not a sum: it stays when sums are hidden.
+    var lookCount: (paid: Int, total: Int)? {
+        finamiPaymentCount(target: target, paid: paid, monthly: monthly, confirmedSchedule: confirmedSchedule != nil)
     }
 }
 /// Open records first, then by date and name; closed ones at the end.

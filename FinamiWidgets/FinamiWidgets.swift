@@ -90,7 +90,7 @@ private struct FinamiWidgetView: View {
             } else if kind == "payments", let snapshot = entry.summary {
                 if let amount = snapshot.dueAmount, let currency = snapshot.dueCurrency, let date = snapshot.dueDate {
                     Text(money(amount,currency)).font(.title2.bold()).minimumScaleFactor(0.5).lineLimit(1).privacySensitive()
-                    Text(date.formatted(.dateTime.day().month(.wide).locale(Locale(identifier:"uk_UA")))).font(.caption).privacySensitive()
+                    Text(date.formatted(Date.FormatStyle(timeZone: TimeZone(identifier: "Europe/Kyiv") ?? .current).day().month(.wide).locale(Locale(identifier:"uk_UA")))).font(.caption).privacySensitive()
                 } else { Text("Немає відкритих даних про платіж").font(.subheadline.weight(.semibold)) }
             } else { Text(kind == "quick" ? "Додати операцію" : "Відкрити Finami").font(.headline); Text(kind == "quick" ? "Натисни для запису" : "Суми приховано").font(.caption2).foregroundStyle(.secondary) }
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)

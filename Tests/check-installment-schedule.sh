@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 # Compile actual payment model, schedule parser, and payment advancement with a minimal reminder stub.
-{ echo 'import Foundation'; echo 'struct PersonalReminder: Codable {}'; cat Finora/Domain/PaymentModels.swift; sed -n '/^func finamiApplyInstallment(/,/^func finamiReminderFingerprint(/p' Finora/FinamiPaymentCore.swift | sed '$d'; } > "$tmp/Models.swift"
+{ echo 'import Foundation'; echo 'struct PersonalReminder: Codable {}'; cat Finora/Domain/PaymentModels.swift; sed -n '/^func finamiApplyInstallment(/,/^func finamiSafeProgressFraction(/p' Finora/FinamiPaymentCore.swift | sed '$d'; } > "$tmp/Models.swift"
 cat > "$tmp/main.swift" <<'SWIFT'
 import Foundation
 func check(_ condition: @autoclosure () -> Bool, _ name: String) { precondition(condition(), name); print("PASS: " + name) }

@@ -8,6 +8,7 @@ struct FinamiGroupedCategoryPicker: View {
     let choose: (String) -> Void
     var kind: Kind = .expense
     var navigate = false
+    var identifier = "qa.editor.category"
     private func option(_ category: String) -> FinamiSelectionOption<String> {
         FinamiSelectionOption(id: category, title: category, icon: finamiCategoryDisplayIcon(category, kind: kind))
     }
@@ -20,6 +21,6 @@ struct FinamiGroupedCategoryPicker: View {
             FinamiSelectionGroup(id: "group:" + group.name, title: group.name, options: group.categories.map(option))
         } + (standalone.isEmpty ? [] : [FinamiSelectionGroup(id: "standalone", title: "Окремі категорії", options: standalone.map(option))])
         let selectedGroup = FinamiCategoryHierarchy.group(selection, parents: parents)
-        FinamiOperationSelection(title: "Категорія", identifier: "qa.editor.category", groups: groups, selection: Binding(get: { selection }, set: { value in if categories.contains(value) { choose(value) } }), searchable: true, selectionLabel: selectedGroup == selection ? selection : selectedGroup + " / " + selection, navigate: navigate, compactGrid: true)
+        FinamiOperationSelection(title: "Категорія", identifier: identifier, groups: groups, selection: Binding(get: { selection }, set: { value in if categories.contains(value) { choose(value) } }), searchable: true, selectionLabel: selectedGroup == selection ? selection : selectedGroup + " / " + selection, navigate: navigate, compactGrid: true)
     }
 }

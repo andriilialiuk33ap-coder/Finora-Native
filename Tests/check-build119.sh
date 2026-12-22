@@ -147,7 +147,9 @@ check(refused(undo, twice), "only the last payment can be undone")
 check(result(.undoPayment(second.id), twice)!.obligations == done.obligations, "the last one can")
 var editedReminder = done
 editedReminder.reminders![0].title = "Changed"
-check(refused(undo, editedReminder), "a changed reminder is not replaced")
+// 22.12.2026: a reminder edited later no longer locks the payment (AI3-34). Its date returns, its new title stays.
+let undoneEdited = result(undo, editedReminder)!
+check(undoneEdited.obligations == [loan] && undoneEdited.reminders!.map(\.title) == ["Changed"] && undoneEdited.reminders![0].date == base.reminders![0].date, "a changed reminder is not replaced")
 
 // Answers from the inbox.
 let event = CapturedPayment(id: UUID().uuidString, date: paid, account: "card", currency: "UAH", minor: 10_000, merchant: "Shop", source: "Apple Pay", incoming: false, clearPurchase: true)

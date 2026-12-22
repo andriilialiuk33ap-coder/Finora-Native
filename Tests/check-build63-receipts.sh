@@ -13,7 +13,8 @@ SWIFT
 cat > "$tmp/main.swift" <<'SWIFT'
 import Foundation
 func check(_ condition: @autoclosure () -> Bool, _ label: String) { precondition(condition(), label); print("PASS: " + label) }
-let date = Date().addingTimeInterval(-60)
+// A fixed day in the middle of a month: a minute ago belonged to another month on the 1st at 00:00 (AI3-93).
+let date = Date(timeIntervalSinceReferenceDate: 802_699_200)
 let a = Account(id:"a",name:"Bank",opening:100000)
 let b = Account(id:"b",name:"Other",opening:0)
 let neutral = Operation(id:"n",kind:.receipt,amount:20000,date:date,category:"🤝 Повернення боргу",account:a.id,bankKey:"n-key",receiptTreatment:.neutral)
@@ -33,7 +34,7 @@ check(FinamiLedgerIndex(operations:ops).balance(a) == 223000 && FinamiLedgerInde
 check(FinamiDashboardMetrics(operations:ops).income == t.income,"dashboard matches reports")
 check(AccountActivity(account:a,operations:ops,month:date).income == t.income,"account income matches reports")
 check(FinamiMonthInsight(month:date).income == 0,"insight model default")
-check(finamiMonthInsights(ops,ending:Date(),months:1).first?.income == t.income,"monthly insights match reports")
+check(finamiMonthInsights(ops,ending:date,months:1).first?.income == t.income,"monthly insights match reports")
 check(FinamiOperationChoice.options(bankIncoming:true,current:.reviewCredit).contains(.receipt) && !FinamiOperationChoice.options(bankIncoming:false,current:.expense).contains(.receipt),"receipt offered only for incoming or manual")
 check(FinamiReceiptTreatment.suggestion("🤝 Повернення боргу") == .neutral && FinamiReceiptTreatment.suggestion("🎁 Подарунок") == .income && FinamiReceiptTreatment.suggestion("💵 Отримані позикові кошти") == .pending,"conservative accounting suggestions")
 let legacyJSON = try JSONEncoder().encode(salary)
@@ -89,7 +90,7 @@ check(!finamiSynchronizeRefundLinks(&foreign),"cross-currency compensation rejec
 reimburse[0].category="Renamed"
 check(finamiSynchronizeRefundLinks(&reimburse) && reimburse[1].expenseGroup=="Renamed","compensation follows original category rename")
 // Independent reference values for a cross-module scenario.
-let fixedDate = Calendar.current.dateInterval(of:.month,for:Date())!.start.addingTimeInterval(60)
+let fixedDate = Calendar.current.dateInterval(of:.month,for:date)!.start.addingTimeInterval(60)
 let bankA = Account(id:"audit-a",name:"Audit A",opening:100000)
 let bankB = Account(id:"audit-b",name:"Audit B",opening:20000)
 let purchase = Operation(id:"audit-buy",kind:.expense,amount:10000,date:fixedDate,category:"Food",account:bankA.id)

@@ -22,7 +22,7 @@ import UIKit
         let center = UNUserNotificationCenter.current()
         let wanted = shortMonths(r)
         for extra in wanted {
-            let trigger = UNCalendarNotificationTrigger(dateMatching: extra.date, repeats: extra.repeats)
+            let trigger = UNCalendarNotificationTrigger(dateMatching: finamiNotificationTime(extra.date), repeats: extra.repeats)
             try await center.add(UNNotificationRequest(identifier: r.requestID + extra.suffix, content: content(r), trigger: trigger))
         }
         let kept = Set(wanted.map { r.requestID + $0.suffix })
@@ -79,14 +79,14 @@ import UIKit
         let fields: Set<Calendar.Component>
         switch r.recurrence { case .once: fields = [.year,.month,.day,.hour,.minute]; case .daily: fields = [.hour,.minute]; case .weekly: fields = [.weekday,.hour,.minute]; case .monthly: fields = [.day,.hour,.minute]; case .yearly: fields = [.month,.day,.hour,.minute] }
         // A calendar recurrence starts at its next matching occurrence, not necessarily at the selected future date.
-        return UNCalendarNotificationTrigger(dateMatching: Calendar.current.dateComponents(fields, from: r.date), repeats: r.recurrence != .once)
+        return UNCalendarNotificationTrigger(dateMatching: finamiNotificationTime(Calendar.current.dateComponents(fields, from: r.date)), repeats: r.recurrence != .once)
     }
     /// The same calendar triggers as the actual scheduler, including short months.
     static func nextDate(_ reminder: PersonalReminder, now: Date = Date()) -> Date? {
         guard finamiReminderNotifies(reminder, now: now) else { return nil }
         let main = trigger(reminder).nextTriggerDate()
         let extra = shortMonths(reminder, now: now).compactMap {
-            UNCalendarNotificationTrigger(dateMatching: $0.date, repeats: $0.repeats).nextTriggerDate()
+            UNCalendarNotificationTrigger(dateMatching: finamiNotificationTime($0.date), repeats: $0.repeats).nextTriggerDate()
         }
         return ([main].compactMap { $0 } + extra).filter { $0 > now }.min()
     }
@@ -272,7 +272,7 @@ struct ReminderList: View {
                     Text(r.recurrence.rawValue + (r.hideDetails ? " · Деталі приховано у сповіщенні" : "")).font(.caption).foregroundStyle(.secondary)
                     if !r.enabled { Text("Вимкнено").font(.caption).foregroundStyle(.secondary) }
                     else if !finamiReminderNotifies(r, now: Date()) { Text("Дата минула").font(.caption).foregroundStyle(.secondary) }
-                    else if authorization != nil && !scheduled.contains(r.id) { Text("Не знайдено у сповіщеннях під час останньої перевірки").font(.caption).foregroundStyle(.orange) }
+                    else if authorization != nil && !scheduled.contains(r.id) { Text("Не знайдено у сповіщеннях під час останньої перевірки").font(.caption).foregroundStyle(Color.finamiWarning) }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }.frame(minHeight: 44, alignment: .leading)
         }.swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -285,7 +285,7 @@ struct ReminderList: View {
             if !missing.isEmpty {
                 // R2 (2026-12-09): the reminders that are saved but would not come, with one button to set them.
                 Section {
-                    Label("Сповіщення не встановлено: \(missing.count)", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Label("Сповіщення не встановлено: \(missing.count)", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Color.finamiWarning)
                     Text("Так буває після перевстановлення Finami або відновлення копії. Нагадування збережені, але iPhone про них не знає.").font(.caption).foregroundStyle(.secondary)
                     Button { setMissing() } label: { Label(settingMissing ? "Встановлюю…" : "Встановити зараз", systemImage: "bell.badge") }
                         .disabled(settingMissing).frame(minHeight: 44).accessibilityIdentifier("qa.reminders.missing.set")
@@ -327,7 +327,7 @@ struct ReminderList: View {
                     Label("Дозвіл на сповіщення є", systemImage: "checkmark.circle").foregroundStyle(.secondary)
                 }
                 if authorization == .denied {
-                    Text("Сповіщення заборонено. Дозволь їх у налаштуваннях iPhone.").foregroundStyle(.orange)
+                    Text("Сповіщення заборонено. Дозволь їх у налаштуваннях iPhone.").foregroundStyle(Color.finamiWarning)
                     Button("Відкрити налаштування") {
                         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                     }
@@ -393,7 +393,7 @@ struct ReminderEditor: View {
             Section("Розклад") {
                 DatePicker("Дата та час", selection: $r.date, displayedComponents: [.date,.hourAndMinute]).environment(\.locale, Locale(identifier: "uk_UA"))
                 Picker("Повторення", selection: $r.recurrence) { ForEach(ReminderRepeat.allCases, id: \.self){Text($0.rawValue).tag($0)} }
-                if r.enabled && !finamiReminderNotifies(r, now: Date()) { Text("Вибери майбутню дату й час або вимкни нагадування.").font(.caption).foregroundStyle(.orange) }
+                if r.enabled && !finamiReminderNotifies(r, now: Date()) { Text("Вибери майбутню дату й час або вимкни нагадування.").font(.caption).foregroundStyle(Color.finamiWarning) }
                 if r.recurrence != .once { Text("Повторення починається з найближчого відповідного дня й часу; для конкретної майбутньої дати обери «Один раз».").font(.caption) }
             }
             Section("Приватність") {

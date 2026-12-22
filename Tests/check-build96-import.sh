@@ -22,6 +22,11 @@ let noUndo = try FinamiImportPreparation.prepare(before:before, operations:[purc
 check(noUndo.database.reconciliationUndo == nil, "ordinary import does not create undo")
 var invalid = refund; invalid.amount = 12346
 check((try? FinamiImportPreparation.prepare(before:before, operations:[purchase,invalid], recordUndo:false)) == nil, "unsafe refund rejected")
+// NEW-102: the owner sees which refund holds the purchase and what to do, never only that a link is wrong.
+do { _ = try FinamiImportPreparation.prepare(before:before, operations:[refund], recordUndo:false); check(false, "a purchase with a refund was deleted") }
+catch { check(error.localizedDescription.contains("«Повернення") && error.localizedDescription.contains("відв’яжи"), "deleting a purchase names its refund: " + error.localizedDescription) }
+do { var d = before; d.operations = [purchase, refund]; var next = d; next.operations.removeFirst(); _ = try FinamiMutationPreparation.prepare(before: d, candidate: next); check(false, "an ordinary deletion went through") }
+catch { check(error is FinamiRefundConflict, "an ordinary deletion names the refund too") }
 before.paidRecords = [.init(paymentID:"sub",scheduledDate:date,paidDate:date,amount:12345,currency:"UAH",accountID:cash,operationID:"p")]
 var changed = purchase; changed.amount += 1
 check((try? FinamiImportPreparation.prepare(before:before, operations:[changed], recordUndo:false)) == nil, "linked debit change rejected")

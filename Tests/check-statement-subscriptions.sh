@@ -23,7 +23,7 @@ let recorded = FinamiPaidRecord(paymentID: "video", scheduledDate: video.next, p
 check(finamiSubscriptionMatch(row: charge, subscriptions: [video], records: [recorded]) == nil, "a payment already recorded nearby is not offered again")
 var paused = video; paused.active = false
 check(finamiSubscriptionMatch(row: charge, subscriptions: [paused], records: []) == nil, "a paused subscription")
-check(finamiSubscriptionLinkable(video, accountCode: "UAH") && !finamiSubscriptionLinkable(SubscriptionRecord(name: "Apple", amount: 119, currency: "USD"), accountCode: "UAH"), "a USD subscription is not linked to a UAH account")
+check(finamiSubscriptionLinkable(video, accountCode: "UAH", row: charge) && !finamiSubscriptionLinkable(SubscriptionRecord(name: "Apple", amount: 119, currency: "USD"), accountCode: "UAH", row: charge), "a USD subscription is not linked to a UAH account")
 
 // A foreign charge keeps its original amount.
 let apple = row(-5459, "APPLE.COM/BILL", "2026-12-02 03:00:00", original: 119, currency: "USD")

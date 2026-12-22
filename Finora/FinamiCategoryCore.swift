@@ -60,6 +60,19 @@ enum FinamiCategoryCore {
                 }
             }
             for i in db.operations.indices where db.operations[i].category == old && (income ? db.operations[i].kind == .income : [.expense, .refund].contains(db.operations[i].kind)) { db.operations[i].category = name }
+            // What a linked refund returns to has the same categories, and so do the parts of a purchase.
+            if !income {
+                for i in db.operations.indices {
+                    if let parts = db.operations[i].split, parts.contains(where: { $0.category == old }) {
+                        db.operations[i].split = parts.map { $0.category == old ? .init(category: name, amount: $0.amount) : $0 }
+                    }
+                    guard var prior = db.operations[i].refundPrior, prior.linkedCategory == old || (prior.kind == .refund && prior.category == old) else { continue }
+                    if prior.linkedCategory == old { prior.linkedCategory = name }
+                    if prior.kind == .refund && prior.category == old { prior.category = name }
+                    db.operations[i].refundPrior = prior
+                }
+            }
+            db.captureLessons?.rename(old, to: name, kinds: income ? [.income] : [.expense, .refund])
             if var rules = db.merchantRules {
                 let prefix = income ? "income:" : "expense:"
                 for key in Array(rules.keys) where key.hasPrefix(prefix) && rules[key] == old { rules[key] = name }
@@ -92,6 +105,7 @@ extension FinamiCategoryCore {
             if merge { list.removeAll { $0 == old } }
             else { list = list.map { $0 == old ? name : $0 } }
             for i in db.operations.indices where db.operations[i].kind == .receipt && db.operations[i].category == old { db.operations[i].category = name }
+            db.captureLessons?.rename(old, to: name, kinds: [.receipt])
             if var rules = db.merchantRules {
                 for key in Array(rules.keys) where key.hasPrefix("receipt:") && rules[key] == old { rules[key] = name }
                 db.merchantRules = rules

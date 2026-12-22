@@ -32,6 +32,8 @@ struct FinamiStatementReconciliation {
     let movementAfter: Int64
     let unresolved: Int
     let incomplete: Bool
+    /// Every row has its operation, but the file holds no balances of the bank to compare with.
+    let onlyBalancesMissing: Bool
     var beforeDifference: Int64? { bankClosing.map { before - $0 } }
     var afterDifference: Int64? { bankClosing.map { after - $0 } }
     var movementDifference: Int64 { movementAfter - bankMovement }
@@ -44,6 +46,7 @@ struct FinamiStatementReconciliation {
         case error(String)
     }
     var diagnosticStatus: DiagnosticStatus {
+        if onlyBalancesMissing { return .warning("Рухи збігаються, але залишків банку у файлі немає") }
         if incomplete { return .error("Неповне зіставлення виписки з рухами рахунку") }
         if unresolved > 0 { return .warning("Невирішених рядків: \(unresolved)") }
         if !matchesBalances { return .warning("Є розбіжності між випискою та балансом") }
@@ -59,7 +62,9 @@ struct FinamiStatementReconciliation {
         func bounded(_ value: Int64) -> Bool { value >= -limit && value <= limit }
         guard [batch.opening, batch.closing].compactMap({ $0 }).allSatisfy(bounded) else { return nil }
         var sum: Int64 = 0
-        var incomplete = batch.rejected != 0 || !(batch.reconciliation?.hasPrefix("Суми") ?? false)
+        let noBalances = batch.opening == nil && batch.closing == nil && batch.reconciliation?.hasPrefix("Увага") != true
+        let totalsMissing = !(batch.reconciliation?.hasPrefix("Суми") ?? false) || batch.opening == nil || batch.closing == nil
+        var incomplete = batch.rejected != 0
         var references = Set<String>()
         for row in batch.rows {
             guard row.signed != 0, bounded(row.signed) else { return nil }
@@ -71,7 +76,6 @@ struct FinamiStatementReconciliation {
             if row.reference != nil && !references.insert(row.key).inserted { incomplete = true }
         }
         if let opening = batch.opening, let closing = batch.closing, closing - opening != sum { incomplete = true }
-        if batch.opening == nil || batch.closing == nil { incomplete = true }
         // Equality of sums alone is not reconciliation: two wrong amounts may cancel.
         // Require each bank leg to match an actual native amount within the period,
         // and flag extra local movements, even when their net sum is zero.
@@ -101,7 +105,8 @@ struct FinamiStatementReconciliation {
         guard [a,b,c,d].allSatisfy(bounded) else { return nil }
         return .init(bankOpening: batch.opening, bankClosing: batch.closing, bankMovement: sum,
                      opening: a, before: b, afterOpening: c, after: d, movementBefore: b-a, movementAfter: d-c,
-                     unresolved: unresolved, incomplete: incomplete)
+                     unresolved: unresolved, incomplete: incomplete || totalsMissing,
+                     onlyBalancesMissing: noBalances && !incomplete && unresolved == 0)
     }
     private static func sameDay(_ a: Date, _ b: Date) -> Bool { FinamiStatementPeriod.calendar.isDate(a, inSameDayAs: b) }
 }

@@ -96,7 +96,11 @@ enum FinamiDatabaseSafety {
             for p in r.payments { try add(p.amount); try date(p.date); try date(p.through) }
         }
         for r in db.paidRecords ?? [] {
-            try add(r.amount); try date(r.scheduledDate); try date(r.paidDate)
+            try add(r.amount); try add(r.chargedAmount ?? 0); try date(r.scheduledDate); try date(r.paidDate)
+            if let u = r.subscriptionUndo {
+                try date(u.beforeNext); try date(u.afterNext); try add(u.beforeAmount ?? 0); try add(u.afterAmount ?? 0)
+                for day in [u.beforeDay, u.afterDay].compactMap({ $0 }) { guard (1...31).contains(day) else { throw Failure.date } }
+            }
             if let u = r.obligationUndo {
                 try add(u.beforePaid); try add(u.afterPaid); try add(u.beforeProgress ?? 0); try add(u.afterProgress ?? 0)
                 try add(u.target); try add(u.monthly); try date(u.beforeDue); try date(u.afterDue)
@@ -121,5 +125,35 @@ enum FinamiDatabaseSafety {
             try unique(incomes.map(\.id))
             for income in incomes { try add(income.amount); try date(income.date) }
         }
+    }
+}
+
+extension Operation {
+    /// The rows of bank statements behind this operation, each with the account of its statement.
+    var bankSides: [(account: String, key: String)] {
+        var sides: [(account: String, key: String)] = []
+        if let bankKey { sides.append((account, bankKey)) }
+        guard kind == .transfer else { return sides }
+        if let groupedBankParts { sides += groupedBankParts.map { (destination, $0.key) } }
+        else if let destinationBankKey { sides.append((destination, destinationBankKey)) }
+        return sides
+    }
+}
+extension Database {
+    mutating func rememberRemoved(_ operation: Operation) {
+        for side in operation.bankSides { removedBankKeys = (removedBankKeys ?? [:]).merging([side.account: [side.key]]) { $0 + $1 } }
+    }
+    /// A row that was recorded again is no longer a deleted one.
+    mutating func forgetRemoved(before: [Operation]) {
+        guard var marks = removedBankKeys else { return }
+        var earlier: [String: Int] = [:]
+        for side in before.flatMap(\.bankSides) { earlier[side.account + "\n" + side.key, default: 0] += 1 }
+        for side in operations.flatMap(\.bankSides) {
+            let name = side.account + "\n" + side.key
+            if let known = earlier[name], known > 0 { earlier[name] = known - 1; continue }
+            if let i = marks[side.account]?.firstIndex(of: side.key) { marks[side.account]?.remove(at: i) }
+        }
+        marks = marks.filter { !$0.value.isEmpty }
+        removedBankKeys = marks.isEmpty ? nil : marks
     }
 }
