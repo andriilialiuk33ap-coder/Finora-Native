@@ -112,6 +112,9 @@ anonymous.obligations[0].paid = 0
 check(result(link(anonymous.operations[0], anonymous), anonymous)?.obligations[0].paid == 10_000, "default category and empty note alone are not a previous payment")
 var noPriorPayment = renamed
 noPriorPayment.obligations[0].paid = 0
+check(result(link(first, noPriorPayment), noPriorPayment)?.obligations[0].paid == 10_000, "a named manual debit is safe on a renamed contract with zero paid")
+noPriorPayment.obligations[0].name = first.note
+check(result(link(first, noPriorPayment), noPriorPayment)?.obligations[0].paid == 10_000, "matching names do not make a first payment a duplicate")
 noPriorPayment.operations[0].bankKey = "QA|statement"
 check(result(link(noPriorPayment.operations[0], noPriorPayment), noPriorPayment)?.obligations[0].paid == 10_000, "a statement debit with nothing paid is not a manual repayment")
 for kind in [ObligationKind.recurring, .owe] {

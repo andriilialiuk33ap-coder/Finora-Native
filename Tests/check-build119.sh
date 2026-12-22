@@ -123,7 +123,9 @@ let linkRequest = FinamiPaymentRequest(payment: payment("loan", base), mode: .ne
 let link = FinamiCommand.linkPayment(linkRequest, currencies: ["card": "UAH"], editor)
 var saved = base
 saved.operations = [draft]
-let linked = result(link, saved)!
+guard let linked = result(link, saved) else {
+    fatalError("First debit on an unpaid installment was rejected: \(String(describing: reason(link, saved)))")
+}
 check(linked.operations == [draft] && linked.paidRecords![0].operationID == "draft", "the edited operation is the payment")
 var changedDraft = saved
 changedDraft.operations[0].note = "Changed elsewhere"

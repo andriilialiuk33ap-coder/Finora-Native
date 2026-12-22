@@ -191,7 +191,10 @@ func finamiEditorPaymentRecord(_ payment: FinamiEditorPayment, after: Obligation
 }
 /// A manual repayment from an older editor can keep the previous contract name.
 func finamiMaybeCounted(_ operation: Operation, for payment: FinamiPayment, in db: Database) -> Bool {
-    guard !payment.subscription else { return false }
+    // A name or category cannot indicate a previously counted debit on an unpaid contract.
+    guard !payment.subscription,
+          let contract = db.obligations.first(where: { $0.id == payment.id }),
+          contract.paid > 0 else { return false }
     if finamiCanAttachHistory(operation, for: payment, in: db) { return true }
     guard operation.category == "Інше", operation.kind == .creditRepayment || operation.kind == .expense else { return false }
     // The contract editor requires a name and copies it into the note. An empty
