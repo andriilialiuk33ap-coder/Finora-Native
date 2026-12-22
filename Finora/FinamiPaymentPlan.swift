@@ -163,6 +163,42 @@ struct FinamiPaymentRequest {
     var draft: Operation? = nil
     var learnCategory = false
     var alreadyCounted = false
+    /// The answer about payments of the contract that were only marked as paid.
+    var marked: FinamiMarkedAnswer? = nil
+}
+
+/// The answer about payments of a contract that were only marked as paid, exactly as they were on the screen.
+enum FinamiMarkedAnswer: Equatable {
+    /// This debit belongs to the marked payment: only the link is missing.
+    case same(FinamiSimilarRecord)
+    /// It is none of them and closes one more payment.
+    case different(Set<FinamiSimilarRecord>)
+    func settles(_ found: [FinamiPaidRecord]) -> Bool {
+        switch self {
+        case .same(let record): return found.contains { FinamiSimilarRecord($0) == record }
+        case .different(let seen): return found.allSatisfy { seen.contains(FinamiSimilarRecord($0)) }
+        }
+    }
+}
+/// History of its own is only for a debit that is none of the marked payments, otherwise one payment gets two records.
+private func finamiNotMarked(_ op: Operation, answer: FinamiMarkedAnswer?, payment: FinamiPayment, records: [FinamiPaidRecord]) -> Bool {
+    let found = finamiMarkedPayments(payment.id, currency: payment.currency, amount: op.sourceMinor ?? op.amount, date: op.date, records: records)
+    if case .same? = answer { return false }
+    return found.isEmpty || answer?.settles(found) == true
+}
+/// Adds the debit to a payment that was only marked as paid. The record keeps its identifier, dates and undo data; the
+/// debt, the schedule and the reminders have already moved when it was marked.
+func finamiAttachMarkedPayment(_ chosen: FinamiSimilarRecord, to operation: Operation, in d: inout Database) throws {
+    var records = d.paidRecords ?? []
+    guard let i = records.firstIndex(where: { $0.operationID == nil && FinamiSimilarRecord($0) == chosen }),
+          !records.contains(where: { $0.operationID == operation.id }), d.operations.contains(where: { $0.id == operation.id }),
+          finamiPaymentDebitKind(operation.kind), operation.date <= Date(), (operation.sourceMinor ?? operation.amount) == records[i].amount,
+          d.accounts.contains(where: { $0.id == operation.account && $0.code == records[i].currency }) else {
+        throw FinamiEditConflict.related("Позначену оплату або списання вже змінено. Відкрий платіж знову.")
+    }
+    records[i].operationID = operation.id
+    records[i].accountID = operation.account
+    d.paidRecords = records
 }
 
 /// A payment entered in the editor of a contract together with its operation.
@@ -309,7 +345,7 @@ func finamiConfirmPayment(_ request: FinamiPaymentRequest, in d: inout Database)
     }
     if request.alreadyCounted {
         guard let op = existing, request.mode == .existing, request.separate.isEmpty,
-              finamiCanAttachHistory(op, for: payment, in: d),
+              finamiCanAttachHistory(op, for: payment, in: d), finamiNotMarked(op, answer: request.marked, payment: payment, records: records),
               let o = d.obligations.first(where: { $0.id == payment.id }) else { throw changed }
         // Undo removes just this link. Neither action advances the schedule or changes the balance.
         let reminders = (d.reminders ?? []).filter { $0.linkedID == o.id }
@@ -324,6 +360,19 @@ func finamiConfirmPayment(_ request: FinamiPaymentRequest, in d: inout Database)
         return
     }
     let linked = added ?? existing
+    // A payment that was only marked as paid has moved the schedule already. Its debit must not move it once more.
+    if !payment.subscription, let linked {
+        let found = finamiMarkedPayments(payment.id, currency: payment.currency, amount: amount, date: linked.date, records: records)
+        if case .same(let chosen)? = request.marked {
+            guard request.marked?.settles(found) == true else { throw changed }
+            if let added { finamiPlacePaymentOperation(added, learn: request.learnCategory, in: &d) }
+            try finamiAttachMarkedPayment(chosen, to: linked, in: &d)
+            return
+        }
+        guard found.isEmpty || request.marked?.settles(found) == true else {
+            throw FinamiEditConflict.related("Таку оплату вже позначено сплаченою. Відкрий платіж і вибери, чи це та сама оплата.")
+        }
+    } else if case .same? = request.marked { throw changed }
     // The operation as it is saved now: the person has answered about this one.
     if let saved = linked.flatMap({ operation in d.operations.first { $0.id == operation.id } }), finamiMaybeCounted(saved, for: payment, in: d),
        !request.separate.contains(FinamiSimilarRecord(saved)) {

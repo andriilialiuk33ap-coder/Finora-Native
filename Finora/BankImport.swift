@@ -537,10 +537,14 @@ struct BankReview: View {
             if let n = finamiPaymentCount(target: o.target, paid: o.paid, monthly: o.monthly, confirmedSchedule: o.confirmedSchedule != nil), n.paid < n.total { return "Зарахувати як платіж \(n.paid + 1) з \(n.total)" }
             return "Зарахувати як платіж"
         case .historical: return "Позначити як уже врахований платіж"
+        case .marked(let id):
+            guard let record = (s.db.paidRecords ?? []).first(where: { $0.id == id }) else { return "Додати до позначеної оплати" }
+            return "Додати до оплати, позначеної \(record.paidDate.formatted(FinamiDateText.day))"
         }
     }
     /// What each answer does to the debt and the next date.
     private func installmentEffect(_ o: Obligation, _ mode: FinamiInstallmentMode, row: BankRow) -> String {
+        if case .marked = mode { return "Цю оплату вже позначено сплаченою. Борг і дата не зміняться, до неї додасться списання." }
         var after = o
         let day = Date.FormatStyle.dateTime.day().month(.abbreviated).locale(Locale(identifier: "uk_UA"))
         guard mode == .current, finamiApplyInstallment(&after, scheduled: o.due, amount: abs(row.signed)) else {
@@ -553,7 +557,7 @@ struct BankReview: View {
         Text("Це новий платіж чи він уже є в сплаченій сумі?").font(.caption.weight(.medium))
         ForEach(modes, id: \.self) { mode in
             Button(installmentTitle(o, mode)) { chooseInstallment(o, mode, row: row) }.buttonStyle(.bordered).font(.caption)
-                .accessibilityIdentifier("qa.statement.installment." + (mode == .current ? "current." : "counted.") + row.id)
+                .accessibilityIdentifier("qa.statement.installment." + (mode == .current ? "current." : mode == .historical ? "counted." : "marked.") + row.id)
             Text(installmentEffect(o, mode, row: row)).font(.caption2).foregroundStyle(.secondary)
         }
     }
@@ -595,7 +599,7 @@ struct BankReview: View {
             ForEach(list) { o in
                 let modes = installmentModes(o, row: row)
                 ForEach(modes, id: \.self) { mode in
-                    Button(modes.count > 1 ? o.name + (mode == .current ? ": новий платіж" : ": уже враховано") : o.name) { chooseInstallment(o, mode, row: row) }
+                    Button(modes.count > 1 ? o.name + (mode == .current ? ": новий платіж" : mode == .historical ? ": уже враховано" : ": уже позначено") : o.name) { chooseInstallment(o, mode, row: row) }
                 }
             }
         }.font(.caption)
@@ -933,8 +937,14 @@ struct BankReview: View {
                 let id = contract.id
                 let tracked = (s.db.paidRecords ?? []).filter { $0.paymentID == id }.reduce(Int64(0)) { $0 + $1.amount }
                 // Checked again with what the earlier rows have just written. The answer itself is never replaced by another one.
-                let possible = finamiInstallmentModes(contract, amount: op.amount, date: op.date, tracked: tracked)
+                let marks = finamiInstallmentMarks(contract, amount: op.amount, date: op.date, records: s.db.paidRecords ?? [])
+                let possible = marks.map { FinamiInstallmentMode.marked($0.id) } + finamiInstallmentModes(contract, amount: op.amount, date: op.date, tracked: tracked)
                 switch possible.first(where: { $0 == choice.mode }) {
+                case .marked(let id)?:
+                    var linked = s.db
+                    guard let record = marks.first(where: { $0.id == id }), (try? finamiAttachMarkedPayment(FinamiSimilarRecord(record), to: op, in: &linked)) != nil,
+                          s.change({ d in d.paidRecords = linked.paidRecords }) else { notes.append("Платіж не прив’язано до «\(contract.name)»."); continue }
+                    notes.append("Списання додано до позначеної оплати «\(contract.name)», борг не змінився.")
                 case .historical?:
                     guard let record = finamiHistoricalPaymentRecord(obligation: contract, operation: op, accounts: s.db.accounts, records: s.db.paidRecords ?? []),
                           s.change({ d in d.paidRecords = (d.paidRecords ?? []) + [record] }) else { notes.append("Платіж не прив’язано до «\(contract.name)»."); continue }
@@ -942,7 +952,7 @@ struct BankReview: View {
                 case .current?:
                     guard let payment = finamiUpcomingPayments(s.db).first(where: { $0.id == id && !$0.subscription }) else { notes.append("Платіж не прив’язано до «\(contract.name)»."); continue }
                     let request = FinamiPaymentRequest(payment: payment, mode: .existing, paidDate: op.date, accountID: account, existing: op, kind: .creditRepayment, amount: op.amount,
-                                                       separate: [FinamiSimilarRecord(op)])
+                                                       separate: [FinamiSimilarRecord(op)], marked: marks.isEmpty ? nil : .different(Set(marks.map { FinamiSimilarRecord($0) })))
                     queue.append(.init(request: request, success: "Платіж зараховано до «\(contract.name)».",
                                        failure: "Платіж не зараховано до «\(contract.name)». Операцію записано, прив’яжи її в розстрочці вручну."))
                 case nil:

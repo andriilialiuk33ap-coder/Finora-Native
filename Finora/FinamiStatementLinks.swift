@@ -126,11 +126,13 @@ func finamiStatementTransfer(base: Operation, row: BankRow, account: String, oth
 
 // MARK: - Installment payments
 
-enum FinamiInstallmentMode: Equatable {
+enum FinamiInstallmentMode: Hashable {
     /// The payment due now: the schedule moves on, as when the payment is confirmed by hand.
     case current
     /// An older payment the remaining debt already reflects: linked as history, the schedule stays.
     case historical
+    /// A payment that was only marked as paid (the identifier of its record): it gets this debit, nothing else changes.
+    case marked(String)
 }
 
 /// How a debit of `amount` on `date` fits the contract, or nil when it does not.
@@ -155,22 +157,32 @@ func finamiInstallmentModes(_ o: Obligation, amount: Int64, date: Date, tracked:
     if tracked >= 0, tracked <= o.paid, amount <= o.paid - tracked { modes.append(.historical) }
     return modes
 }
+/// Payments of the installment that were only marked as paid and can be this debit.
+func finamiInstallmentMarks(_ o: Obligation, amount: Int64, date: Date, records: [FinamiPaidRecord]) -> [FinamiPaidRecord] {
+    o.kind == .installment ? finamiMarkedPayments(o.id, currency: "UAH", amount: amount, date: date, records: records) : []
+}
 /// The contract of a statement row and what the person has said about it.
 struct FinamiInstallmentChoice: Equatable {
     let contract: String
     let mode: FinamiInstallmentMode
 }
-/// The ways left for this row. The other rows of the statement count too: one payment can be the current one, and the
-/// part without records covers only as many debits as fit into it.
+/// The ways left for this row, a payment that was only marked as paid first. The other rows of the statement count too:
+/// one payment can be the current one, one marked payment takes one debit, and the part without records covers only as many debits as fit into it.
 func finamiInstallmentModes(_ o: Obligation, row: BankRow, rows: [BankRow], choices: [String: FinamiInstallmentChoice], records: [FinamiPaidRecord]) -> [FinamiInstallmentMode] {
     var tracked = records.filter { $0.paymentID == o.id }.reduce(Int64(0)) { $0 + $1.amount }
-    var taken = false
+    var taken = false, used = Set<String>()
     for other in rows where other.id != row.id {
         guard let choice = choices[other.id], choice.contract == o.id else { continue }
-        if choice.mode == .current { taken = true } else { tracked += abs(other.signed) }
+        switch choice.mode {
+        case .current: taken = true
+        case .historical: tracked += abs(other.signed)
+        // Its record is a part of tracked already.
+        case .marked(let id): used.insert(id)
+        }
     }
     let modes = finamiInstallmentModes(o, amount: abs(row.signed), date: row.date, tracked: tracked)
-    return taken ? modes.filter { $0 != .current } : modes
+    return finamiInstallmentMarks(o, amount: abs(row.signed), date: row.date, records: records).filter { !used.contains($0.id) }.map { .marked($0.id) }
+        + (taken ? modes.filter { $0 != .current } : modes)
 }
 
 /// Contracts whose payment this debit can be: the same contract digits when both are known, the planned amount otherwise.
@@ -181,12 +193,13 @@ func finamiInstallmentCandidates(row: BankRow, kind: Kind, obligations: [Obligat
     let found = FinamiContractIdentity(bank: row.source, suffix: row.creditContractSuffix)
     return obligations.filter { o in
         let tracked = records.filter { $0.paymentID == o.id }.reduce(Int64(0)) { $0 + $1.amount }
-        guard !finamiInstallmentModes(o, amount: amount, date: row.date, tracked: tracked).isEmpty else { return false }
+        let marks = finamiInstallmentMarks(o, amount: amount, date: row.date, records: records)
+        guard !marks.isEmpty || !finamiInstallmentModes(o, amount: amount, date: row.date, tracked: tracked).isEmpty else { return false }
         let expected = FinamiContractIdentity(bank: o.creditBank, suffix: o.creditContractSuffix)
         switch expected.relation(to: found) {
         case .same: return true
         case .different: return false
-        case .unknown: return amount == o.monthly || amount == o.nextCharge
+        case .unknown: return amount == o.monthly || amount == o.nextCharge || !marks.isEmpty
         }
     }.sorted { a, b in
         let da = abs(a.due.timeIntervalSince(row.date)), db = abs(b.due.timeIntervalSince(row.date))

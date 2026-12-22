@@ -148,6 +148,33 @@ enum FinamiCountedText {
     static let notCounted = "Ця оплата ще не врахована"
     static let detail = "Це списання може вже входити до сплаченої суми. Увімкни перемикач, лише якщо потрібно зарахувати нову оплату."
 }
+/// A debit of a payment that was only marked as paid. The same question in the payment sheet and in the operation.
+struct FinamiMarkedQuestion: View {
+    let found: [FinamiPaidRecord]
+    let amount: String
+    @Binding var answer: FinamiMarkedAnswer?
+    private var question: String {
+        guard found.count == 1, let record = found.first else { return "Уже позначено сплаченими кілька оплат по \(amount). Яка з них ця?" }
+        return "Оплату \(amount) за \(record.scheduledDate.formatted(FinamiDateText.day)) уже позначено сплаченою. Це та сама оплата?"
+    }
+    private func same(_ record: FinamiPaidRecord) -> String {
+        found.count == 1 ? "Це та сама оплата" : "За \(record.scheduledDate.formatted(FinamiDateText.day)), позначено \(record.paidDate.formatted(FinamiDateText.day))"
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(question).font(.subheadline.weight(.medium))
+            ForEach(found) { record in choice(same(record), .same(FinamiSimilarRecord(record)), id: "qa.marked.same." + record.id) }
+            choice("Це інша оплата", .different(Set(found.map { FinamiSimilarRecord($0) })), id: "qa.marked.different")
+            Text("Та сама: списання додасться до позначеної оплати, борг і дата не зміняться. Інша: зарахується ще один платіж.").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+    private func choice(_ title: String, _ value: FinamiMarkedAnswer, id: String) -> some View {
+        let chosen = answer == value
+        return Button { answer = value } label: {
+            Label(title, systemImage: chosen ? "checkmark.circle.fill" : "circle").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        }.buttonStyle(.borderless).accessibilityIdentifier(id).accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+}
 /// The same words wherever a debit can belong to a payment that was already written by hand.
 enum FinamiUnlinkedText {
     static func question(_ found: [SubscriptionPayment], amount: String) -> String {
@@ -208,6 +235,8 @@ struct FinamiPaymentCheckout: View {
     @State private var paymentKind = Kind.creditRepayment
     // The similar records that the person has called different payments.
     @State private var accepted: Set<FinamiSimilarRecord> = []
+    // The answer about payments of this contract that were only marked as paid.
+    @State private var markedAnswer: FinamiMarkedAnswer?
     @State private var saving = false
     @State private var enteredAmount = ""
     /// The remainder the app put in the field itself. Anything typed makes the field the person's own again.
@@ -246,8 +275,25 @@ struct FinamiPaymentCheckout: View {
     private var selected: Operation? { chosen.flatMap { candidates.contains($0) ? $0 : nil } }
     /// A debit that the editor of this contract may have counted already. Nothing is linked before the answer.
     private var maybeCounted: FinamiSimilarRecord? {
-        guard mode == .existing, let selected, finamiMaybeCounted(selected, for: payment, in: s.db) else { return nil }
+        guard !sameAsMarked, mode == .existing, let selected, finamiMaybeCounted(selected, for: payment, in: s.db) else { return nil }
         return FinamiSimilarRecord(selected)
+    }
+    /// Payments only marked as paid that this debit can belong to.
+    private var markedPayments: [FinamiPaidRecord] {
+        guard !payment.subscription, mode != .markOnly, let date = mode == .existing ? selected?.date : paidDate else { return [] }
+        return finamiMarkedPayments(payment.id, currency: payment.currency, amount: amount, date: date, records: s.db.paidRecords ?? [])
+    }
+    private var markedSettled: Bool {
+        let found = markedPayments
+        return found.isEmpty || markedAnswer?.settles(found) == true
+    }
+    private var sameAsMarked: Bool {
+        guard case .same? = markedAnswer else { return false }
+        return !markedPayments.isEmpty && markedSettled
+    }
+    @ViewBuilder private var markedQuestion: some View {
+        let found = markedPayments
+        if !found.isEmpty { FinamiMarkedQuestion(found: found, amount: displayedAmount(amount, currency: payment.currency, account: accountID), answer: $markedAnswer) }
     }
     private var notCounted: Binding<Bool> {
         Binding(get: { maybeCounted.map { accepted.contains($0) } ?? false }, set: { value in accepted = value ? Set([maybeCounted].compactMap { $0 }) : [] })
@@ -256,7 +302,7 @@ struct FinamiPaymentCheckout: View {
         if maybeCounted != nil {
             if let selected, finamiCanAttachHistory(selected, for: payment, in: s.db) {
                 Button("Уже враховано — додати лише до історії") { confirm(alreadyCounted: true) }
-                    .disabled(saving || notCounted.wrappedValue)
+                    .disabled(saving || notCounted.wrappedValue || !markedSettled)
                     .accessibilityIdentifier("qa.payment.historyOnly")
                 Text("Сума боргу й дата наступної оплати залишаться без змін.").font(.caption)
             }
@@ -265,7 +311,7 @@ struct FinamiPaymentCheckout: View {
         }
     }
     private var selection: Binding<String> {
-        Binding(get: { selected?.id ?? "" }, set: { id in chosen = candidates.first(where: { $0.id == id }) })
+        Binding(get: { selected?.id ?? "" }, set: { id in chosen = candidates.first(where: { $0.id == id }); markedAnswer = nil })
     }
     // It switches itself off when something new and similar appears.
     private var separate: Binding<Bool> {
@@ -285,7 +331,8 @@ struct FinamiPaymentCheckout: View {
             if mode == .markOnly, case .same? = answer { dismiss(); return }
         }
         let request = FinamiPaymentRequest(payment: payment, mode: mode, paidDate: paidDate, accountID: accountID, existing: mode == .existing ? selected : nil,
-                                           kind: paymentKind, amount: amount, searchDays: searchDays, separate: alreadyCounted ? [] : accepted, unlinked: answer, alreadyCounted: alreadyCounted)
+                                           kind: paymentKind, amount: amount, searchDays: searchDays, separate: alreadyCounted ? [] : accepted, unlinked: answer, alreadyCounted: alreadyCounted,
+                                           marked: markedPayments.isEmpty ? nil : markedAnswer)
         saving = s.perform(.confirmPayment(request)) { saved in
             saving = false
             if saved { onComplete() }
@@ -316,6 +363,7 @@ struct FinamiPaymentCheckout: View {
         if payment.confirmedSchedule != nil && amount > payment.amount && amount != payment.remaining { return false }
         if mode == .markOnly { return similar.isSubset(of: accepted) }
         guard accounts.contains(where:{$0.id==accountID}) else { return false }
+        guard markedSettled else { return false }
         if mode == .existing { return selected != nil && (maybeCounted == nil || notCounted.wrappedValue) }
         return (payment.currency != "USD" || s.currentRate != nil) && similar.isSubset(of: accepted)
     }
@@ -329,7 +377,7 @@ struct FinamiPaymentCheckout: View {
                     } else if payment.confirmedSchedule != nil && amount > payment.amount && amount != remaining {
                         Text("Для такої суми спочатку онови графік банку.").foregroundStyle(.orange)
                     } else {
-                        LabeledContent("Після сплати", value: s.visibleMoney(remaining - amount, payment.currency))
+                        LabeledContent("Після сплати", value: s.visibleMoney(sameAsMarked ? remaining : remaining - amount, payment.currency))
                             .accessibilityIdentifier("qa.payment.preview")
                     }
                     if remaining != amount {
@@ -375,6 +423,7 @@ struct FinamiPaymentCheckout: View {
                             Text("Обрати існуючу").tag("")
                             ForEach(candidates) { o in Text((o.note.isEmpty ? "Списання" : o.note) + " · " + displayedAmount(o.sourceMinor ?? o.amount,currency:payment.currency,account:o.account,operation:o) + " · " + o.date.formatted(FinamiDateText.dayTime)).tag(o.id) }
                         }.accessibilityIdentifier("qa.payment.existing")
+                        markedQuestion
                         countedQuestion
                         Button("Показати вибране списання") { openedOperation=selected }.disabled(selected == nil)
                         if chosen != nil && selected == nil { Text("Вибране списання змінилося. Перевір його та обери ще раз.").font(.caption).foregroundStyle(.orange) }
@@ -393,6 +442,7 @@ struct FinamiPaymentCheckout: View {
                     }
                 }
                 if mode == .newOperation {
+                    markedQuestion
                     if !candidates.isEmpty {
                         Button("Вибрати наявне списання замість нового") {
                             searchDays = 7
@@ -418,11 +468,11 @@ struct FinamiPaymentCheckout: View {
             if !prepared, early, !hidePayment, payment.kind == "Розстрочка", let remaining = payment.remaining, remaining > 0 { enteredAmount = amountText(remaining); filledAmount = enteredAmount }
             prepared = true
         }
-        .onChange(of:accountID) { _ in chosen=nil;accepted=[] }
-        .onChange(of:paidDate) { _ in chosen=nil;accepted=[] }
-        .onChange(of:enteredAmount) { _ in chosen=nil;accepted=[] }
-        .onChange(of:searchDays) { _ in chosen=nil;accepted=[] }
-        .onChange(of:selectedMode) { _ in chosen=nil;accepted=[] }
+        .onChange(of:accountID) { _ in chosen=nil;accepted=[];markedAnswer=nil }
+        .onChange(of:paidDate) { _ in chosen=nil;accepted=[];markedAnswer=nil }
+        .onChange(of:enteredAmount) { _ in chosen=nil;accepted=[];markedAnswer=nil }
+        .onChange(of:searchDays) { _ in chosen=nil;accepted=[];markedAnswer=nil }
+        .onChange(of:selectedMode) { _ in chosen=nil;accepted=[];markedAnswer=nil }
         .sheet(item:$openedOperation) { OpEditor(.saved($0)) }
         }
     }

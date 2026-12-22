@@ -9,6 +9,8 @@ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 grep -q 'FinamiEditorPayment(before: before, operation:' Finora/FinamiObligationViews.swift
 grep -q 'finamiMaybeCounted(selected, for: payment, in: s.db)' Finora/FinamiPayments.swift
 grep -q 'finamiMaybeCounted(saved, for: payment, in: s.db)' Finora/FinamiOperations.swift
+for file in FinamiPayments FinamiOperations; do grep -q 'FinamiMarkedQuestion(found: found' "Finora/$file.swift"; done
+grep -q 'finamiAttachMarkedPayment(FinamiSimilarRecord(record), to: op' Finora/BankImport.swift
 if grep -nE 'finamiInstallmentMode\(' Finora/BankImport.swift; then
   echo "FAIL: the import offers every possible answer (finamiInstallmentModes), not one guess"; exit 1
 fi
@@ -203,6 +205,82 @@ kept.paidRecords = [history]
 check(kept.obligations[0].paid == 40_000 && result(link(recent, kept), kept) == nil, "«already counted»: the debt stays and the debit is used")
 check(result(link(recent, bank), bank) == nil, "ambiguous installment needs an answer")
 check(result(link(recent, bank, separate: [FinamiSimilarRecord(recent)]), bank)?.obligations[0].paid == 80_000, "«current payment»: the debt becomes smaller once")
+
+// 4. A payment that was only marked as paid gets its debit later (№29).
+for kind in [ObligationKind.recurring, .owe, .installment] {
+    var base = empty
+    base.obligations = [Obligation(id: "debt", kind: kind, name: "Debt", target: 60_000, monthly: 10_000, due: now.addingTimeInterval(-2 * day))]
+    base.reminders = [PersonalReminder(id: "r", title: "Debt", date: now.addingTimeInterval(day), linkedID: "debt")]
+    let mark = FinamiPaymentRequest(payment: upcoming(base), mode: .markOnly, paidDate: now.addingTimeInterval(-day))
+    var marked = result(.confirmPayment(mark), base)!
+    var debit = Operation(id: "bank", kind: .creditRepayment, amount: 10_000, date: now.addingTimeInterval(-day), category: "Без категорії", note: "Bank", account: "card")
+    debit.bankKey = "QA|1"
+    marked.operations = [debit]
+    let record = marked.paidRecords![0]
+    func answer(_ value: FinamiMarkedAnswer?, _ d: Database, counted: Bool = false) -> FinamiCommand {
+        .confirmPayment(FinamiPaymentRequest(payment: upcoming(d), mode: .existing, paidDate: now, accountID: "card", existing: debit, alreadyCounted: counted, marked: value))
+    }
+    let same = FinamiMarkedAnswer.same(FinamiSimilarRecord(record)), different = FinamiMarkedAnswer.different([FinamiSimilarRecord(record)])
+    check(marked.obligations[0].paid == 10_000 && record.operationID == nil, "\(kind): marked once")
+    check(result(answer(nil, marked), marked) == nil, "\(kind): its debit needs an answer")
+    let joined = result(answer(same, marked), marked)!
+    let after = joined.paidRecords![0]
+    check(joined.obligations == marked.obligations && joined.operations == marked.operations && joined.reminders?.map(\.id) == marked.reminders?.map(\.id), "\(kind): the same payment changes no debt, date, operation or reminder")
+    check(joined.paidRecords!.count == 1 && after.id == record.id && after.operationID == "bank" && after.accountID == "card" && after.paidDate == record.paidDate && after.scheduledDate == record.scheduledDate,
+          "\(kind): the marked record only gets the debit")
+    check(eligible(joined).isEmpty && result(answer(same, marked), joined) == nil, "\(kind): the debit cannot be used again")
+    let undone = result(.undoPayment(record.id), joined)!
+    check(undone.obligations == base.obligations && undone.paidRecords!.isEmpty && undone.operations.map(\.id) == ["bank"], "\(kind): cancelling returns the contract and keeps the debit")
+    let twice = result(answer(different, marked), marked)!
+    check(twice.obligations[0].paid == 20_000 && twice.paidRecords!.count == 2, "\(kind): another payment is counted after the answer")
+    // The answer is about what was on the screen.
+    var changed = marked
+    changed.paidRecords![0].amount = 9_000
+    check(result(answer(same, changed), changed) == nil, "\(kind): a changed mark is not used")
+    var gone = marked
+    gone.paidRecords = []
+    check(result(answer(same, gone), gone) == nil, "\(kind): a removed mark is not used")
+    // A new operation and the editor of an operation ask as well.
+    func new(_ value: FinamiMarkedAnswer?, _ d: Database) -> FinamiCommand {
+        .confirmPayment(FinamiPaymentRequest(payment: upcoming(d), mode: .newOperation, paidDate: now, accountID: "card", kind: .creditRepayment, separate: [FinamiSimilarRecord(debit)], marked: value))
+    }
+    check(result(new(nil, marked), marked) == nil, "\(kind): a new debit needs an answer too")
+    let written = result(new(same, marked), marked)!
+    check(written.obligations == marked.obligations && written.operations.count == 2 && written.paidRecords!.count == 1 && written.paidRecords![0].operationID != nil, "\(kind): a new debit joins the mark")
+    func edited(_ value: FinamiMarkedAnswer?) -> FinamiCommand {
+        .linkPayment(FinamiPaymentRequest(payment: upcoming(marked), mode: .newOperation, paidDate: debit.date, accountID: "card", kind: .creditRepayment, draft: debit, marked: value), currencies: ["card": "UAH"], FinamiEditConflictGuard(saved: debit))
+    }
+    check(result(edited(nil), marked) == nil, "\(kind): the editor of the operation asks")
+    check(result(edited(same), marked)?.obligations == marked.obligations, "\(kind): and joins the mark")
+    // Part of the paid amount has no record: history of its own only when the debit is not the marked payment.
+    var partly = marked
+    partly.obligations[0].paid += 10_000
+    check(result(answer(nil, partly, counted: true), partly) == nil && result(answer(same, partly, counted: true), partly) == nil, "\(kind): history does not bypass the question")
+    let apart = result(answer(different, partly, counted: true), partly)!
+    check(apart.obligations == partly.obligations && apart.paidRecords!.count == 2, "\(kind): a different counted payment stays history")
+    // The next month is not asked about.
+    var later = marked
+    later.paidRecords![0].paidDate = now.addingTimeInterval(-29 * day)
+    later.paidRecords![0].scheduledDate = now.addingTimeInterval(-31 * day)
+    check(result(answer(nil, later), later)?.obligations[0].paid == 20_000, "\(kind): the payment of the next month needs no answer")
+}
+// Two marks: the person chooses which one.
+let near = FinamiPaidRecord(id: "near", paymentID: "laptop", scheduledDate: due, paidDate: due, amount: 40_000, currency: "UAH", accountID: nil, operationID: nil)
+let far = FinamiPaidRecord(id: "far", paymentID: "laptop", scheduledDate: due.addingTimeInterval(-15 * day), paidDate: due.addingTimeInterval(-15 * day), amount: 40_000, currency: "UAH", accountID: nil, operationID: nil)
+let foreign = FinamiPaidRecord(id: "usd", paymentID: "laptop", scheduledDate: due, paidDate: due, amount: 40_000, currency: "USD", accountID: nil, operationID: nil)
+check(finamiMarkedPayments("laptop", currency: "UAH", amount: 40_000, date: due, records: [far, known, foreign, near]).map(\.id) == ["near", "far"], "the nearest mark first, without linked and foreign ones")
+check(finamiMarkedPayments("laptop", currency: "UAH", amount: 40_001, date: due, records: [near]).isEmpty && finamiMarkedPayments("x", currency: "UAH", amount: 40_000, date: due, records: [near]).isEmpty, "the sum and the contract have to agree")
+// A statement row, also more than 15 days before the next date.
+var early = laptop
+early.paid = 40_000
+early.due = due.addingTimeInterval(30 * day)
+func way(_ r: BankRow, _ o: Obligation, _ choices: [String: FinamiInstallmentChoice] = [:], _ records: [FinamiPaidRecord] = [near]) -> [FinamiInstallmentMode] {
+    finamiInstallmentModes(o, row: r, rows: [a, b, c], choices: choices, records: records)
+}
+check(way(c, early) == [.marked("near")], "an early debit can join its mark")
+check(finamiInstallmentCandidates(row: c, kind: .creditRepayment, obligations: [early], records: [near]).map(\.id) == ["laptop"], "and the contract is offered")
+check(way(c, partly) == [.marked("near"), .current], "near the due date both answers are offered")
+check(way(c, early, [b.id: FinamiInstallmentChoice(contract: "laptop", mode: .marked("near"))]).isEmpty, "one mark is not used by two rows")
 print("PASS: one debit, one payment")
 SWIFT
 swiftc -swift-version 5 "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiScanCore.swift Finora/AutomationCore.swift Finora/FinamiDatabaseSafety.swift Finora/FinamiRecurrence.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiPaymentCore.swift Finora/FinamiBalanceCore.swift Finora/FinamiNextCore.swift Finora/FinamiCaptureLearning.swift Finora/FinamiEditConflict.swift Finora/FinamiSimilarRecord.swift Finora/FinamiCategoryRule.swift Finora/FinamiCaptureCore.swift Finora/FinamiPaymentPlan.swift Finora/FinamiCommands.swift Finora/FinamiContractIdentity.swift Finora/FinamiAuditCore.swift Finora/FinamiStatementMatch.swift Finora/FinamiStatementLinks.swift "$tmp/main.swift" -o "$tmp/double"

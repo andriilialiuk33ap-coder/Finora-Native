@@ -97,6 +97,15 @@ struct FinamiPaidRecord: Codable, Identifiable {
   var obligationUndo: FinamiObligationUndo? = nil
   var historicalOnly: Bool? = nil
 }
+/// Payments of this contract that were only marked as paid and can be this debit: no operation yet, the same sum, and at
+/// most 20 days between the debit and the day they were marked or planned for, so the next monthly payment is not asked
+/// about. The nearest first. Only a person can say whether it is the same payment.
+func finamiMarkedPayments(_ paymentID: String, currency: String, amount: Int64, date: Date, records: [FinamiPaidRecord]) -> [FinamiPaidRecord] {
+  func distance(_ r: FinamiPaidRecord) -> TimeInterval { min(abs(r.paidDate.timeIntervalSince(date)), abs(r.scheduledDate.timeIntervalSince(date))) }
+  return records.filter { r in
+    r.paymentID == paymentID && r.operationID == nil && r.currency == currency && r.amount == amount && distance(r) <= 20 * 86400
+  }.sorted { a, b in distance(a) == distance(b) ? a.id < b.id : distance(a) < distance(b) }
+}
 struct FinamiObligationUndo: Codable {
   var beforePaid: Int64; var beforeDue: Date; var beforeProgress: Int64?
   var afterPaid: Int64; var afterDue: Date; var afterProgress: Int64?
