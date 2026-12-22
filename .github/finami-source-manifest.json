@@ -1,7 +1,7 @@
 {
   "algorithm": "sha256",
   "files": {
-    ".github/workflows/build.yml": "54f8d8b03477ef2dab4ad4ac26a33f425603f2acb1a6542ea8f31181366dd887",
+    ".github/workflows/build.yml": "8952c7e6c65aa3b6e61093a16ed268aa8adf025dd93999345392038cc62320b2",
     ".github/workflows/quick-compile.yml": "3a5a01d4f47e9419917000e357fedd1bed668a094e83cdfcd895f4523f741c0b",
     ".github/workflows/simulator.yml": "bfac4e09fddb60f3186707a03a8e3725d6a5834b8e81e8ad0aa0b05d671aac42",
     "Config/WidgetGroups.entitlements": "9c3251d250b472b4dfdfebee7fa5cd9f326f1fa695b842773cc3fda399805763",

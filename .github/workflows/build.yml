@@ -21,6 +21,7 @@ jobs:
     uses: ./.github/workflows/simulator.yml
     with:
       # A branch push runs the full simulator tests only. The tested IPA is built for main and for a manual run.
-      build_ipa: ${{ github.event_name != 'push' || github.ref == 'refs/heads/main' }}
+      # The owner asked for a tested IPA of finami-audit-fixes (2026-12-22); drop that name when the branch is merged.
+      build_ipa: ${{ github.event_name != 'push' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/finami-audit-fixes' }}
       # Pushes use Intel: macOS ARM runners were queued or cancelled for capacity in December 2026.
       runner: ${{ inputs.runner || 'macos-26-intel' }}
