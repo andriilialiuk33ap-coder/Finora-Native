@@ -539,7 +539,7 @@ struct BankReview: View {
         case .historical: return "Позначити як уже врахований платіж"
         case .marked(let id):
             guard let record = (s.db.paidRecords ?? []).first(where: { $0.id == id }) else { return "Додати до позначеної оплати" }
-            return "Додати до оплати, позначеної \(record.paidDate.formatted(FinamiDateText.day))"
+            return "Додати до оплати за \(record.scheduledDate.formatted(FinamiDateText.day)), позначеної \(record.paidDate.formatted(FinamiDateText.day))"
         }
     }
     /// What each answer does to the debt and the next date.
@@ -553,12 +553,35 @@ struct BankReview: View {
         let left = subscriptionMoney(after.remaining, "UAH", id: o.id)
         return after.remaining > 0 ? "Борг стане \(left), наступна дата \(after.due.formatted(day))." : "Борг стане \(left), розстрочку буде сплачено."
     }
+    private func installmentIdentifier(_ mode: FinamiInstallmentMode, row: BankRow) -> String {
+        switch mode {
+        case .current: return "qa.statement.installment.current." + row.id
+        case .historical: return "qa.statement.installment.counted." + row.id
+        case .marked(let id): return "qa.statement.installment.marked." + id + "." + row.id
+        }
+    }
+    private func installmentMenuTitle(_ o: Obligation, _ mode: FinamiInstallmentMode, alone: Bool) -> String {
+        switch mode {
+        case .current: return alone ? o.name : o.name + ": новий платіж"
+        case .historical: return alone ? o.name : o.name + ": уже враховано"
+        case .marked: return o.name + ": " + installmentTitle(o, mode).lowercased()
+        }
+    }
     @ViewBuilder private func installmentQuestion(_ o: Obligation, _ modes: [FinamiInstallmentMode], row: BankRow) -> some View {
         Text("Це новий платіж чи він уже є в сплаченій сумі?").font(.caption.weight(.medium))
-        ForEach(modes, id: \.self) { mode in
+        // The nearest marked payments are buttons, the others are in a menu.
+        let far = Array(modes.filter { if case .marked = $0 { return true } else { return false } }.dropFirst(3))
+        ForEach(modes.filter { !far.contains($0) }, id: \.self) { mode in
             Button(installmentTitle(o, mode)) { chooseInstallment(o, mode, row: row) }.buttonStyle(.bordered).font(.caption)
-                .accessibilityIdentifier("qa.statement.installment." + (mode == .current ? "current." : mode == .historical ? "counted." : "marked.") + row.id)
+                .accessibilityIdentifier(installmentIdentifier(mode, row: row))
             Text(installmentEffect(o, mode, row: row)).font(.caption2).foregroundStyle(.secondary)
+        }
+        if !far.isEmpty {
+            Menu("Ще позначені оплати: \(far.count)") {
+                ForEach(far, id: \.self) { mode in
+                    Button(installmentTitle(o, mode)) { chooseInstallment(o, mode, row: row) }.accessibilityIdentifier(installmentIdentifier(mode, row: row))
+                }
+            }.font(.caption)
         }
     }
     @ViewBuilder private func installmentCard(_ row: BankRow, _ found: [Obligation]) -> some View {
@@ -599,7 +622,8 @@ struct BankReview: View {
             ForEach(list) { o in
                 let modes = installmentModes(o, row: row)
                 ForEach(modes, id: \.self) { mode in
-                    Button(modes.count > 1 ? o.name + (mode == .current ? ": новий платіж" : mode == .historical ? ": уже враховано" : ": уже позначено") : o.name) { chooseInstallment(o, mode, row: row) }
+                    Button(installmentMenuTitle(o, mode, alone: modes.count == 1)) { chooseInstallment(o, mode, row: row) }
+                        .accessibilityIdentifier(installmentIdentifier(mode, row: row) + "." + o.id)
                 }
             }
         }.font(.caption)

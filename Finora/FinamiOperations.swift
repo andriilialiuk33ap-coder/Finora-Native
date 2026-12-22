@@ -579,16 +579,15 @@ struct OpEditor: View {
     return finamiMarkedPayments(payment.id, currency: payment.currency, amount: amount, date: o.date, records: s.db.paidRecords ?? [])
   }
   private var markedSettled: Bool {
-    let found = markedPayments
-    return found.isEmpty || markedAnswer?.settles(found) == true
+    finamiMarkedSettled(markedAnswer, markedPayments)
   }
   private var sameAsMarked: Bool {
     guard case .same? = markedAnswer else { return false }
-    return !markedPayments.isEmpty && markedSettled
+    return markedSettled
   }
   @ViewBuilder private func markedQuestion(_ payment: FinamiPayment) -> some View {
     let found = markedPayments
-    if !found.isEmpty {
+    if !found.isEmpty || !markedSettled {
       FinamiMarkedQuestion(found: found, amount: s.privacyPolicy.masksAggregates || s.paymentMasked(payment.id) ? "••••" : s.visibleMoney(nativeAmount ?? payment.amount, payment.currency),
                            answer: $markedAnswer)
     }
@@ -782,7 +781,7 @@ struct OpEditor: View {
               let request = FinamiPaymentRequest(payment: payment, mode: .newOperation, paidDate: operation.date, accountID: operation.account,
                                                  kind: operation.kind, amount: operation.sourceMinor ?? operation.amount,
                                                  separate: acceptedSimilar, unlinked: unlinkedPayments.isEmpty ? nil : unlinkedAnswer, draft: operation, learnCategory: shouldLearn,
-                                                 marked: markedPayments.isEmpty ? nil : markedAnswer)
+                                                 marked: markedAnswer)
               command = .linkPayment(request, currencies: currencies, conflicts)
             }
             savingOperation = s.perform(command) { saved in
@@ -1117,7 +1116,7 @@ struct OpEditor: View {
     exactReceived = ""
     entryCurrency = sourceCode
     linkedPaymentID = ""
-    acceptedSimilar = []
+    acceptedSimilar = []; markedAnswer = nil
     if editorChoice == .withdrawal && o.kind == .transfer && !cashAccounts.contains(where: { $0.id == o.destination }) {
       o.destination = cashAccounts.first(where: { $0.code == sourceCode })?.id ?? cashAccounts.first?.id ?? ""
     } else if o.kind == .transfer && o.account == o.destination { o.destination = "" }
@@ -1166,13 +1165,13 @@ struct OpEditor: View {
       configuredEditor
       .finamiEditor(draft, ready: initialConfigured, saving: savingOperation) { dismiss() }
       .onChange(of:o.account) { _ in accountChanged() }
-      .onChange(of: o.destination) { _ in exactReceived = ""; acceptedSimilar = [] }
-      .onChange(of: entryCurrency) { _ in exactReceived = ""; acceptedSimilar = [] }
+      .onChange(of: o.destination) { _ in exactReceived = ""; acceptedSimilar = []; markedAnswer = nil }
+      .onChange(of: entryCurrency) { _ in exactReceived = ""; acceptedSimilar = []; markedAnswer = nil }
       .onChange(of:linkedPaymentID) { _ in acceptedSimilar=[];unlinkedAnswer=nil;markedAnswer=nil }
-      .onChange(of:amount) { _ in acceptedSimilar=[] }
-      .onChange(of:exactReceived) { _ in acceptedSimilar=[] }
-      .onChange(of:rate) { _ in acceptedSimilar=[] }
-      .onChange(of:o.date) { _ in acceptedSimilar=[] }
+      .onChange(of:amount) { _ in acceptedSimilar=[];markedAnswer=nil }
+      .onChange(of:exactReceived) { _ in acceptedSimilar=[];markedAnswer=nil }
+      .onChange(of:rate) { _ in acceptedSimilar=[];markedAnswer=nil }
+      .onChange(of:o.date) { _ in acceptedSimilar=[];markedAnswer=nil }
       .onChange(of:o.note) { newNote in
         selectedLearningCategory = nil
         if o.kind.isReportCategory && o.category == "Без категорії" && !savedOperation {
@@ -1183,7 +1182,7 @@ struct OpEditor: View {
       .onChange(of: o.kind) { _ in
         exactReceived = ""
         selectedLearningCategory = nil
-        if !finamiPaymentDebitKind(o.kind) { linkedPaymentID="" }; acceptedSimilar=[]
+        if !finamiPaymentDebitKind(o.kind) { linkedPaymentID="" }; acceptedSimilar=[]; markedAnswer=nil
         if o.kind == .transfer {entryCurrency=sourceCode}
         if !categories.contains(o.category) { o.category = categories.first ?? "Інше" }
       }.confirmationDialog("Видалити запис?", isPresented: $confirm, titleVisibility: .visible) {

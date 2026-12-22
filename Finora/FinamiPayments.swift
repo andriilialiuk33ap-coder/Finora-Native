@@ -153,6 +153,12 @@ struct FinamiMarkedQuestion: View {
     let found: [FinamiPaidRecord]
     let amount: String
     @Binding var answer: FinamiMarkedAnswer?
+    @State private var showsAll = false
+    /// The chosen payment was changed or got another debit meanwhile, e.g. in a second window.
+    private var stale: Bool {
+        guard case .same? = answer else { return false }
+        return !finamiMarkedSettled(answer, found)
+    }
     private var question: String {
         guard found.count == 1, let record = found.first else { return "Уже позначено сплаченими кілька оплат по \(amount). Яка з них ця?" }
         return "Оплату \(amount) за \(record.scheduledDate.formatted(FinamiDateText.day)) уже позначено сплаченою. Це та сама оплата?"
@@ -162,8 +168,16 @@ struct FinamiMarkedQuestion: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(question).font(.subheadline.weight(.medium))
-            ForEach(found) { record in choice(same(record), .same(FinamiSimilarRecord(record)), id: "qa.marked.same." + record.id) }
+            if stale {
+                Text("Вибрану позначену оплату вже змінено або пов’язано з іншим списанням. Вибери ще раз.").font(.caption).foregroundStyle(.orange).accessibilityIdentifier("qa.marked.stale")
+            }
+            if !found.isEmpty {
+                Text(question).font(.subheadline.weight(.medium))
+                ForEach(showsAll ? found : Array(found.prefix(3))) { record in choice(same(record), .same(FinamiSimilarRecord(record)), id: "qa.marked.same." + record.id) }
+                if !showsAll && found.count > 3 {
+                    Button("Показати ще \(found.count - 3)") { showsAll = true }.buttonStyle(.borderless).accessibilityIdentifier("qa.marked.more")
+                }
+            }
             choice("Це інша оплата", .different(Set(found.map { FinamiSimilarRecord($0) })), id: "qa.marked.different")
             Text("Та сама: списання додасться до позначеної оплати, борг і дата не зміняться. Інша: зарахується ще один платіж.").font(.caption).foregroundStyle(.secondary)
         }
@@ -284,16 +298,15 @@ struct FinamiPaymentCheckout: View {
         return finamiMarkedPayments(payment.id, currency: payment.currency, amount: amount, date: date, records: s.db.paidRecords ?? [])
     }
     private var markedSettled: Bool {
-        let found = markedPayments
-        return found.isEmpty || markedAnswer?.settles(found) == true
+        finamiMarkedSettled(markedAnswer, markedPayments)
     }
     private var sameAsMarked: Bool {
         guard case .same? = markedAnswer else { return false }
-        return !markedPayments.isEmpty && markedSettled
+        return markedSettled
     }
     @ViewBuilder private var markedQuestion: some View {
         let found = markedPayments
-        if !found.isEmpty { FinamiMarkedQuestion(found: found, amount: displayedAmount(amount, currency: payment.currency, account: accountID), answer: $markedAnswer) }
+        if !found.isEmpty || !markedSettled { FinamiMarkedQuestion(found: found, amount: displayedAmount(amount, currency: payment.currency, account: accountID), answer: $markedAnswer) }
     }
     private var notCounted: Binding<Bool> {
         Binding(get: { maybeCounted.map { accepted.contains($0) } ?? false }, set: { value in accepted = value ? Set([maybeCounted].compactMap { $0 }) : [] })
@@ -332,7 +345,7 @@ struct FinamiPaymentCheckout: View {
         }
         let request = FinamiPaymentRequest(payment: payment, mode: mode, paidDate: paidDate, accountID: accountID, existing: mode == .existing ? selected : nil,
                                            kind: paymentKind, amount: amount, searchDays: searchDays, separate: alreadyCounted ? [] : accepted, unlinked: answer, alreadyCounted: alreadyCounted,
-                                           marked: markedPayments.isEmpty ? nil : markedAnswer)
+                                           marked: markedAnswer)
         saving = s.perform(.confirmPayment(request)) { saved in
             saving = false
             if saved { onComplete() }

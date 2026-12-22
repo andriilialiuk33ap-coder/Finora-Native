@@ -180,11 +180,13 @@ enum FinamiMarkedAnswer: Equatable {
         }
     }
 }
+/// No marks and no answer, or an answer about exactly these marks. A chosen mark that is gone needs a new answer.
+func finamiMarkedSettled(_ answer: FinamiMarkedAnswer?, _ found: [FinamiPaidRecord]) -> Bool { answer?.settles(found) ?? found.isEmpty }
 /// History of its own is only for a debit that is none of the marked payments, otherwise one payment gets two records.
 private func finamiNotMarked(_ op: Operation, answer: FinamiMarkedAnswer?, payment: FinamiPayment, records: [FinamiPaidRecord]) -> Bool {
     let found = finamiMarkedPayments(payment.id, currency: payment.currency, amount: op.sourceMinor ?? op.amount, date: op.date, records: records)
     if case .same? = answer { return false }
-    return found.isEmpty || answer?.settles(found) == true
+    return finamiMarkedSettled(answer, found)
 }
 /// Adds the debit to a payment that was only marked as paid. The record keeps its identifier, dates and undo data; the
 /// debt, the schedule and the reminders have already moved when it was marked.
@@ -369,7 +371,7 @@ func finamiConfirmPayment(_ request: FinamiPaymentRequest, in d: inout Database)
             try finamiAttachMarkedPayment(chosen, to: linked, in: &d)
             return
         }
-        guard found.isEmpty || request.marked?.settles(found) == true else {
+        guard finamiMarkedSettled(request.marked, found) else {
             throw FinamiEditConflict.related("Таку оплату вже позначено сплаченою. Відкрий платіж і вибери, чи це та сама оплата.")
         }
     } else if case .same? = request.marked { throw changed }

@@ -11,6 +11,9 @@ grep -q 'finamiMaybeCounted(selected, for: payment, in: s.db)' Finora/FinamiPaym
 grep -q 'finamiMaybeCounted(saved, for: payment, in: s.db)' Finora/FinamiOperations.swift
 for file in FinamiPayments FinamiOperations; do grep -q 'FinamiMarkedQuestion(found: found' "Finora/$file.swift"; done
 grep -q 'finamiAttachMarkedPayment(FinamiSimilarRecord(record), to: op' Finora/BankImport.swift
+if grep -nE 'marked: marked[A-Za-z]*\.isEmpty' Finora/FinamiPayments.swift Finora/FinamiOperations.swift; then
+  echo "FAIL: the answer about a marked payment is always sent, also when the mark is gone"; exit 1
+fi
 if grep -nE 'finamiInstallmentMode\(' Finora/BankImport.swift; then
   echo "FAIL: the import offers every possible answer (finamiInstallmentModes), not one guess"; exit 1
 fi
@@ -258,11 +261,25 @@ for kind in [ObligationKind.recurring, .owe, .installment] {
     check(result(answer(nil, partly, counted: true), partly) == nil && result(answer(same, partly, counted: true), partly) == nil, "\(kind): history does not bypass the question")
     let apart = result(answer(different, partly, counted: true), partly)!
     check(apart.obligations == partly.obligations && apart.paidRecords!.count == 2, "\(kind): a different counted payment stays history")
-    // The next month is not asked about.
+    // However long ago it was marked, one debit is never counted without an answer (Codex, 22.12).
     var later = marked
     later.paidRecords![0].paidDate = now.addingTimeInterval(-29 * day)
     later.paidRecords![0].scheduledDate = now.addingTimeInterval(-31 * day)
-    check(result(answer(nil, later), later)?.obligations[0].paid == 20_000, "\(kind): the payment of the next month needs no answer")
+    let older = FinamiSimilarRecord(later.paidRecords![0])
+    check(result(answer(nil, later), later) == nil, "\(kind): an old mark needs an answer too")
+    check(result(answer(.same(older), later), later)?.obligations == later.obligations, "\(kind): and can take its debit")
+    check(result(answer(.different([older]), later), later)?.obligations[0].paid == 20_000, "\(kind): the payment of the next month is counted after the answer")
+    // The chosen mark got another debit in a second window: the answer is refused, not turned into a new payment.
+    var taken = marked
+    var second = debit
+    second.id = "second"
+    taken.operations.append(second)
+    taken.paidRecords![0].operationID = "second"
+    taken.paidRecords![0].accountID = "card"
+    check(result(answer(same, taken), taken) == nil, "\(kind): a mark used in another window is not replaced by a new payment")
+    let free = finamiMarkedPayments("debt", currency: "UAH", amount: 10_000, date: now, records: taken.paidRecords!)
+    check(free.isEmpty && !finamiMarkedSettled(same, free) && finamiMarkedSettled(nil, free) && finamiMarkedSettled(.different([]), free), "\(kind): the screens wait for a new answer")
+    check(!finamiMarkedSettled(nil, marked.paidRecords!) && !finamiMarkedSettled(.different([]), marked.paidRecords!) && finamiMarkedSettled(same, marked.paidRecords!), "\(kind): a new mark needs its own answer")
 }
 // Two marks: the person chooses which one.
 let near = FinamiPaidRecord(id: "near", paymentID: "laptop", scheduledDate: due, paidDate: due, amount: 40_000, currency: "UAH", accountID: nil, operationID: nil)
