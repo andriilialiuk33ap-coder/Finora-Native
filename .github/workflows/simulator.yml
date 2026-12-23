@@ -227,6 +227,12 @@ jobs:
               if [ "$waited" -ge "$limit" ]; then
                 echo "::warning title=part $PART::$* did not finish in $limit s and was stopped."
                 kill -KILL "$pid" 2>/dev/null
+                # Build 51202094852: simctl stayed even after SIGKILL and a plain `wait` held the part for 83 minutes.
+                for _ in 1 2 3; do kill -0 "$pid" 2>/dev/null || break; sleep 5; done
+                if kill -0 "$pid" 2>/dev/null; then
+                  echo "::warning title=part $PART::$1 could not be stopped; going on without it."
+                  return 137
+                fi
                 break
               fi
               sleep 5; waited=$((waited + 5))

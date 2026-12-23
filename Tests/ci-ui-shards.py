@@ -17,36 +17,99 @@ ROOT = Path(__file__).resolve().parent.parent
 SOURCE = ROOT / 'UITests/FinamiUITests.swift'
 TARGET = 'FinamiUITests'
 CLASS = 'FinamiUITests'
-# Tests whose cost is in helpers or in the system (OCR, relaunches, screenshots), not in their own lines.
-EXTRA = {
-    # Weight the repeated app launches, not just the few lines calling a shared helper.
-    'testB131StudioHomes': 90,
-    'testB131GlassAndInk': 75,
-    'testB131OrbitAndPulse': 90,
-    'testB131AtlasAndPrism': 75,
-    'testRetiredDesignsOpenNearestStudioHome': 100,
-    'testNewHomesHideAmountsAndCharts': 45,
-    'testOperationSelectionSheets': 48,
-    'testAccountVisibilityHidesAndShowsOnHome': 30,
-    'testUseExistingDebitFromCheckout': 36,
-    'testLaunchPerformance': 60,
-    'testRealVisionOCRPopulatesInstallmentFields': 60,
-    'testRealVisionOCRPopulatesTwoColumnInstallmentFields': 60,
-    'testPumbZeroNextPaymentOCR': 60,
+# Seconds each test took on the Intel runner (builds 148, 150 and 151, 2026-12-22). Lines of code say little about it:
+# the three longest tests met in part 1 and it ran far longer than the others. Only the balance of the parts depends on
+# these numbers; a test without one still runs and counts as LINE seconds for each of its lines.
+SECONDS = {
+    'testAccountReportFieldsIndependentAndPersist': 187,
+    'testAccountVisibilityHidesAndShowsOnHome': 120,
+    'testAllFiveTabsOpen': 172,
+    'testAllUpcomingPaymentsAndArchive': 110,
+    'testAppearanceSheetsSelectionAndPersistence': 584,
+    'testB131AtlasAndPrism': 214,
+    'testB131GlassAndInk': 228,
+    'testB131OrbitAndPulse': 228,
+    'testB131StudioHomes': 162,
+    'testB138ActionCenterRoutes': 169,
+    'testBalanceReconciliationPersists': 226,
+    'testBrokenScheduleLeadsToHealthCheck': 165,
+    'testCaptureLinksExistingExpense': 239,
+    'testCashFlowIncomeAndSimulation': 320,
+    'testCashFlowShowsBothDailyAmountsAndSavesScenario': 154,
+    'testCategoryIconAndNamePersist': 453,
+    'testCollapsedDashboardPreviewPersistsAndRespectsPrivacy': 77,
+    'testCompactAccountGridAlignmentAndDetails': 65,
+    'testConceptCreationMenu': 84,
+    'testDashboardSizeChangesAndPersists': 124,
+    'testDesignGalleryAppliesAndRestores': 134,
+    'testDiagnosticsRunsLocalParser': 78,
+    'testDuplicateSubscriptionPeriod': 160,
+    'testExistingOperationLinksToInstallment': 175,
+    'testExportAndRulesScreensOpen': 76,
+    'testFullInstallmentPreview': 125,
+    'testFutureObligationsOpen': 44,
+    'testGlobalSearchOpensReconciliation': 83,
+    'testHealthCheckNamesBrokenSchedule': 85,
+    'testHiddenAccountMasksDerivedAmounts': 201,
+    'testHiddenAmountsCanBeShownAgain': 182,
+    'testHiddenSubscriptionFromSearch': 71,
+    'testHomeAccountTemplateAndRightPersist': 232,
+    'testHomeQuickActionsOpenEditor': 66,
+    'testHomeReviewOpensMatchingOperations': 43,
+    'testImportHubOpensAndShowsReview': 105,
+    'testInboxFiltersAndDiagnostics': 99,
+    'testInboxSavedCategoryCanBeSelectedAndPersisted': 154,
+    'testInboxShowsSavedOperationsThatNeedAnswers': 51,
+    'testIncomingOperationsFromJournal': 231,
+    'testIndependentAccountPrivacyAndLayout': 61,
+    'testInstallmentCollapsePersists': 121,
+    'testInstallmentPaidFromSelectedAccount': 264,
+    'testLaunchPerformance': 98,
+    'testLookAccountsAndVisibility': 79,
+    'testLookAllPaymentsAndDetails': 78,
+    'testLookBalanceCardSwitchesAndHides': 27,
+    'testLookDataChecksAreTabs': 72,
+    'testLookHidesTotalsOfAHiddenAccount': 29,
+    'testLookHomeAndCalendar': 40,
+    'testLookOperationWindowAndEditor': 80,
+    'testManualSubscriptionPaymentIsNotRepeated': 191,
+    'testMoreReselectReturnsToRoot': 76,
+    'testNewHomesHideAmountsAndCharts': 252,
+    'testNextScreensOpen': 125,
+    'testNumberPadKeyboardCloses': 78,
+    'testOnlyEightStudioDesignsAvailable': 341,
+    'testOperationSelectionSheets': 484,
+    'testPaymentCalendarOpensAndChangesMonth': 73,
+    'testPumbZeroNextPaymentOCR': 194,
+    'testRealVisionOCRPopulatesInstallmentFields': 244,
+    'testRealVisionOCRPopulatesTwoColumnInstallmentFields': 67,
+    'testRecurringSuggestionCreatesSubscription': 188,
+    'testReminderEditorProtectsChanges': 180,
+    'testRetiredDesignsOpenNearestStudioHome': 301,
+    'testRetiredWalletMigratesToStudioOrbit': 85,
+    'testSeparateManualPurchase': 109,
+    'testStatementImportOpensFromTools': 68,
+    'testStudioHiddenSubscriptionKeepsBalanceTotals': 20,
+    'testStudioMaskedAccountHidesBalanceTotals': 37,
+    'testStudioPlannedOperationsAreShown': 51,
+    'testStudioTabsCoreFlows': 165,
+    'testUnsavedOperationIsOfferedAfterRestart': 134,
+    'testUseExistingDebitFromCheckout': 506,
 }
+LINE = 6
 TEST = re.compile(r'^\s*func (test\w+)\s*\(')
 ANY_FUNC = re.compile(r'^\s*(?:@\w+\s+)*(?:(?:private|fileprivate|override|static|final|public|internal)\s+)*func \w+')
 
 
 def tests():
-    """(name, weight) in source order. The weight is the number of lines up to the next function, plus EXTRA."""
+    """(name, weight) in source order. The weight is its measured time, or an estimate from its lines."""
     lines = SOURCE.read_text(encoding='utf-8').splitlines()
     starts = [i for i, line in enumerate(lines) if ANY_FUNC.match(line)] + [len(lines)]
     found = []
     for index, start in enumerate(starts[:-1]):
         match = TEST.match(lines[start])
         if match:
-            found.append((match.group(1), max(1, starts[index + 1] - start) + EXTRA.get(match.group(1), 0)))
+            found.append((match.group(1), SECONDS.get(match.group(1), LINE * max(1, starts[index + 1] - start))))
     names = [name for name, _ in found]
     # The same rule as the UI release gate, so both always count the same tests.
     expected = len(re.findall(r'^\s*func test\w+\s*\(', SOURCE.read_text(encoding='utf-8'), re.M))

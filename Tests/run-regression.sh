@@ -121,5 +121,6 @@ bash Tests/check-keyboard-dismiss.sh
 
 # B1: every UI test is in exactly one of the four CI parts.
 python3 Tests/ci-ui-shards.py --check
+bash Tests/check-ci-bounded.sh
 
 bash Tests/check-architecture-guards.sh
