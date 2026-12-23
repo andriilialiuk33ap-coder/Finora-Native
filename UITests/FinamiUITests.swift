@@ -65,7 +65,8 @@ final class FinamiUITests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
     private func visible(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertTrue(element.waitForExistence(timeout: 15), "Missing: \(element)", file: file, line: line)
+        // Build 153: one look at the screen took 14 seconds on a busy CI runner, so 15 seconds allowed a single look.
+        XCTAssertTrue(element.waitForExistence(timeout: 45), "Missing: \(element)", file: file, line: line)
     }
     private func awaitValue(_ element: XCUIElement, _ value: String, file: StaticString = #filePath, line: UInt = #line) {
         // On a busy CI runner a single accessibility snapshot can take over 15 seconds.
@@ -1770,7 +1771,8 @@ final class FinamiUITests: XCTestCase {
             let field = app.descendants(matching: .any).matching(identifier: id).firstMatch
             for _ in 0..<8 { if field.exists { break }; app.swipeUp() }
             visible(field, file: file, line: line)
-            let expected = amount.formatted(.currency(code: "UAH").locale(Locale(identifier: "uk_UA")))
+            // The app writes a real minus «−» (the owner's choice), Foundation writes a hyphen.
+            let expected = amount.formatted(.currency(code: "UAH").locale(Locale(identifier: "uk_UA"))).replacingOccurrences(of: "-", with: "−")
             awaitValue(field, expected, file: file, line: line)
         }
         openCreditReconciliation()
