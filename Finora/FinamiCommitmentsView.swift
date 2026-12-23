@@ -22,7 +22,7 @@ struct FinamiCommitmentsView: View {
         return values.isEmpty ? "—" : values.sorted { $0.key < $1.key }.map { finamiShortMoney($0.value, $0.key) }.joined(separator: " · ")
     }
     private func title(_ month: FinamiCommitmentMonth) -> String {
-        sameMonth(month.start, Date()) ? "До кінця місяця" : monthName(month.start).capitalized
+        sameMonth(month.start, Date()) ? "До кінця місяця" : finamiSentenceCase(monthName(month.start))
     }
     // One hue and direct amounts. Dollars have no bar: the two currencies are never compared.
     @ViewBuilder private func bar(_ month: FinamiCommitmentMonth, highest: Int64) -> some View {

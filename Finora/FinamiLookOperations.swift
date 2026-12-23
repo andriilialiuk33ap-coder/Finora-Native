@@ -6,6 +6,14 @@ import SwiftUI
 
 extension Store {
     /// «Рахунок  100 → 200» for every account that a removal changes. Hidden sums stay hidden.
+    /// Every deletion of one operation goes through here, so each of them can be returned.
+    @discardableResult func removeOperation(_ saved: Operation, _ conflicts: FinamiEditConflictGuard<Operation>, completion: @escaping @MainActor (Bool) -> Void) -> Bool {
+        let place = db.operations.firstIndex { $0.id == saved.id } ?? 0
+        return perform(.removeOperation(saved.id, conflicts)) { removed in
+            if removed { self.removedOperation = FinamiRemovedOperation(operation: conflicts.opened ?? saved, place: place) }
+            completion(removed)
+        }
+    }
     func removalLines(_ saved: Operation, masked: Bool) -> [String] {
         let affected = db.accounts.filter { $0.id == saved.account || (saved.kind == .transfer && $0.id == saved.destination) }
         let hidden = masked || operationAmountsMasked(saved) || affected.contains { accountMasked($0.id) }
@@ -14,6 +22,38 @@ extension Store {
             let before = nativeBalance(account)
             guard let after = FinamiRemovalPreview.after(saved, account: account, balance: before) else { return account.name + "  —" }
             return account.name + "  " + visibleMoney(before, account.code) + " → " + visibleMoney(after, account.code)
+        }
+    }
+}
+
+/// «Операцію видалено · Повернути». It names no shop and no sum, so nothing hidden is shown. Its colours are the
+/// inverted ones of the system: readable in every design and theme.
+struct FinamiUndoBar: View {
+    @EnvironmentObject private var s: Store
+    let removed: FinamiRemovedOperation
+    @State private var returning = false
+    var body: some View {
+        HStack(spacing: 12) {
+            Text("Операцію видалено").font(.subheadline).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button {
+                returning = s.perform(.restoreOperation(removed)) { _ in
+                    returning = false
+                    if s.removedOperation?.id == removed.id { s.removedOperation = nil }
+                }
+            } label: {
+                Text("Повернути").font(.subheadline.weight(.bold)).underline().frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).disabled(returning).accessibilityIdentifier("qa.undo.return")
+        }
+        .foregroundStyle(Color(uiColor: .systemBackground))
+        .padding(.horizontal, 16).background(Color.primary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .task(id: removed.id) {
+            // VoiceOver needs more time to reach the button.
+            let speaks = UIAccessibility.isVoiceOverRunning
+            if speaks { UIAccessibility.post(notification: .announcement, argument: "Операцію видалено. Кнопка «Повернути» внизу екрана.") }
+            do { try await Task.sleep(nanoseconds: speaks ? 40_000_000_000 : 10_000_000_000) } catch { return }
+            if !returning, s.removedOperation?.id == removed.id { s.removedOperation = nil }
         }
     }
 }
@@ -224,7 +264,7 @@ struct FinamiLookOperationWindow: View {
     }
     private func remove() {
         guard !removing, let saved = live(line.main), saved == divided ?? line.main else { s.error = FinamiEditConflict.changed.localizedDescription; return }
-        removing = s.perform(.removeOperation(saved.id, FinamiEditConflictGuard(saved: saved))) { removed in
+        removing = s.removeOperation(saved, FinamiEditConflictGuard(saved: saved)) { removed in
             removing = false
             if removed { dismiss() }
         }

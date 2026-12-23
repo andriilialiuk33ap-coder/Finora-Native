@@ -50,7 +50,13 @@ import UIKit
         // So the page learns the final state right after both.
         Task { @MainActor in
             let shown = (editing as? UITextField).map { Self.needsDoneBar($0.keyboardType) } ?? false
-            if numberPad != shown { numberPad = shown }
+            guard numberPad != shown else { return }
+            numberPad = shown
+            // CI build 151: moving from a field with letters to a number pad left the open keyboard without «Готово».
+            // The page adds the button only now, so the keyboard is asked for its bar once more. The text stays.
+            guard shown, let field = editing as? UITextField else { return }
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            if numberPad, editing === field { field.reloadInputViews() }
         }
     }
 

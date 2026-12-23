@@ -70,6 +70,7 @@ struct Root: View {
   @State private var conceptVoice = false
   @State private var conceptScan = false
   @State private var conceptExtra: FinamiConceptExtraAction?
+  @State private var addRecord: FinamiLookNew?
   @State private var widgetCalendar = false
   @State private var widgetPlanning = false
   private func routeWidget() {
@@ -94,7 +95,7 @@ struct Root: View {
       let covered = lockState.keepsScreens(enabled: lockEnabled) && FinamiPrivacyShield.shared.lock(in: sceneReference.scene, model: lockModel)
       lockState.left(enabled: lockEnabled, covered: covered)
       if !lockState.keepsScreens(enabled: lockEnabled) {
-        widgetAdd = false; quickActions = false; conceptVoice = false; conceptScan = false; conceptExtra = nil; widgetCalendar = false; widgetPlanning = false
+        widgetAdd = false; quickActions = false; conceptVoice = false; conceptScan = false; conceptExtra = nil; addRecord = nil; widgetCalendar = false; widgetPlanning = false
       }
     }
     if p == .active, lockState.asksOnReturn(enabled: lockEnabled) { unlock() }
@@ -116,9 +117,19 @@ struct Root: View {
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .environment(\.finamiShell, FinamiShellActions(add: { quickActions = true }, selectTab: { tab = $0 }))
   }
+  private func openExtra(_ action: FinamiConceptExtraAction) {
+    switch action {
+    case .debt: addRecord = .debtChoice
+    case .reminder: addRecord = .reminder
+    default: conceptExtra = action
+    }
+  }
+  @ViewBuilder private var undoBar: some View {
+    if let removed = store.removedOperation { FinamiUndoBar(removed: removed) }
+  }
   @ViewBuilder private var dock: some View {
     if let design = FinamiDesign(rawValue: store.db.preferences?.design ?? ""), design.usesConceptLayout {
-      FinamiConceptNavigation(selection: $tab, showingActions: $quickActions, homeTitle: "Головна", accent: navigationAccent, onAdd: { widgetAdd = true }, onVoice: { conceptVoice = true }, onScan: { conceptScan = true }, onExtra: { conceptExtra = $0 }, onReselect: { reselect($0) })
+      FinamiConceptNavigation(selection: $tab, showingActions: $quickActions, homeTitle: "Головна", accent: navigationAccent, onAdd: { widgetAdd = true }, onVoice: { conceptVoice = true }, onScan: { conceptScan = true }, onExtra: { openExtra($0) }, onReselect: { reselect($0) })
     } else {
       FinamiFusionCrystal(selection: $tab, homeTitle: "Головна", accent: navigationAccent, lowEffects: store.db.preferences?.designLowEffects == true, onReselect: { reselect($0) })
     }
@@ -136,7 +147,8 @@ struct Root: View {
         FinamiRecoveryView()
       } else {
         VStack(spacing: 0) {
-          tabs
+          tabs.finamiLookAdd($addRecord)
+          undoBar
           // Reserve layout space rather than overlaying a nested bottom inset.
           if !keyboardVisible { dock }
         }
@@ -188,6 +200,8 @@ struct Root: View {
           case .installment: ObligationEditor(.new(Obligation(kind: .installment)))
           case .subscription: SubscriptionEditor(.new(SubscriptionRecord()))
           case .goal: ObligationEditor(.new(Obligation(kind: .goal)))
+          // Opened by openExtra: a debt starts with a question.
+          case .debt, .reminder: EmptyView()
           }
         }.environmentObject(store)
       }

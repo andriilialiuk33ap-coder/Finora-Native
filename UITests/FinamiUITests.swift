@@ -487,6 +487,43 @@ final class FinamiUITests: XCTestCase {
         visible(add)
         XCTAssertFalse(app.buttons["qa.home.scan"].exists)
     }
+    // Review 3: a debt and a reminder start from «＋» too.
+    func testAddMenuOpensDebtAndReminder() {
+        app.terminate()
+        app.launchArguments = ["--finami-qa", "--finami-qa-reset", "--finami-qa-concept", "finamiAccent"]
+        app.launch()
+        let add = app.buttons["qa.concept.add"]
+        func choose(_ key: String) {
+            waitHittable(add, "plus-" + key); add.tap()
+            let row = app.buttons["qa.concept.add." + key].firstMatch
+            visible(row)
+            for _ in 0..<4 { if row.isHittable { break }; app.swipeUp() }
+            waitSettled(row, "add-" + key); row.tap()
+        }
+        choose("debt")
+        let owed = app.buttons["Мені винні"].firstMatch
+        visible(owed); capture("add-debt-question"); waitSettled(owed, "debt-owed"); owed.tap()
+        visible(app.navigationBars.buttons["Скасувати"].firstMatch); capture("add-debt")
+        app.navigationBars.buttons["Скасувати"].firstMatch.tap()
+        choose("reminder")
+        visible(app.navigationBars["Нагадування"]); capture("add-reminder")
+    }
+    // Review 3: an operation deleted by mistake comes back with one tap.
+    func testDeletedOperationReturns() {
+        app.terminate()
+        app.launchArguments = ["--finami-qa", "--finami-qa-reset", "--finami-qa-link-fixture"]
+        app.launch()
+        let tab = tabButton("Операції"); visible(tab); tab.tap()
+        let debit = app.staticTexts["QA existing debit"]; visible(debit); debit.tap()
+        let remove = app.buttons["Видалити операцію"]
+        revealEditorControl(remove); remove.tap()
+        let confirm = app.buttons["Видалити"].firstMatch
+        visible(confirm); waitSettled(confirm, "delete-confirm"); confirm.tap()
+        let back = app.buttons["qa.undo.return"]
+        visible(back); XCTAssertFalse(debit.exists); capture("operation-deleted"); back.tap()
+        visible(debit); waitForDisappearance(back)
+        XCTAssertEqual(app.staticTexts.matching(identifier: "QA existing debit").count, 1)
+    }
     // №14: iOS can close Finami in the background. What was typed is offered in the next new operation.
     func testUnsavedOperationIsOfferedAfterRestart() {
         app.terminate()

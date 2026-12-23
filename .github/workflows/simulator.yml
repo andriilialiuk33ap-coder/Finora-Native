@@ -306,6 +306,7 @@ jobs:
             set +m
             tail -n +1 -f "$log" &
             local tailer=$!
+            disown "$tailer"
             local start=$SECONDS moved=$SECONDS size=-1 now reason="" samples=0 sampled=-1000 no_app_said=""
             # Every 5 s, so a pause is noticed within 5 s of the threshold (ChatGPT, 15.12: 20 s missed pauses of build 49484861597).
             while kill -0 "$pid" 2>/dev/null; do
@@ -324,12 +325,18 @@ jobs:
               kill -INT "$pid" 2>/dev/null
               for _ in $(seq 1 18); do kill -0 "$pid" 2>/dev/null || break; sleep 5; done
               kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
+              # As in bounded(): a process that SIGKILL does not end must not hold the part.
+              for _ in 1 2 3; do kill -0 "$pid" 2>/dev/null || break; sleep 5; done
               break
             done
-            wait "$pid"
-            local status=$?
+            local status=137
+            if [ -n "$reason" ] && kill -0 "$pid" 2>/dev/null; then
+              echo "::warning title=part $PART::xcodebuild could not be stopped; going on without it."
+            else
+              wait "$pid"
+              status=$?
+            fi
             kill "$tailer" 2>/dev/null
-            wait "$tailer" 2>/dev/null
             if [ -n "$reason" ] && [ "$status" -eq 0 ]; then status=124; fi
             return "$status"
           }

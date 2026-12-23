@@ -21,7 +21,7 @@ check(FinamiOperationTotals([]) == .init(expense: 0, income: 0), "an empty list"
 check(FinamiOperationTotals([op("a", .expense, .max, "m"), op("b", .expense, 1, "m")]) == nil, "an overflow is not a number")
 let show: (Int64) -> String = { String($0) }
 check(FinamiOperationTotals(expense: 200, income: 0).dayText(show) == "витрати −200", "the title of a day")
-check(FinamiOperationTotals(expense: 0, income: 500).dayText(show) == "витрат немає", "a day of transfers or income does not say 0,00")
+check(FinamiOperationTotals(expense: 0, income: 500).dayText(show) == "надходження +500" && FinamiOperationTotals(expense: 0, income: 0).dayText(show) == "витрат немає", "a day of income says how much, a day of transfers does not say 0,00")
 check(FinamiOperationTotals(expense: -50, income: 0).dayText(show) == "повернення +50", "more returned than spent")
 
 // One line for two bank legs of a move between own accounts

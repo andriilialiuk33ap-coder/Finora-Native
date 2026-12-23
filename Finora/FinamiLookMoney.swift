@@ -125,7 +125,7 @@ struct FinamiLookBudgets: View {
         let days = FinamiHomeMonth(today)?.daysLeft ?? 1
         let time = "\(days) " + finamiUkrainianCount(days, "день", "дні", "днів") + " до кінця місяця"
         if masked { return time }
-        return (usage.actual > budget ? "перевищено на \(finamiShortMoney(usage.actual - budget))" : "лишилось \(finamiShortMoney(budget - usage.actual))") + " · " + time
+        return finamiBudgetText(usage, budget: budget) { finamiShortMoney($0) } + " · " + time
     }
     @ViewBuilder private func summary(_ month: [Operation]) -> some View {
         let budget = s.db.budget

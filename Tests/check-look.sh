@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-{ echo 'import Foundation'; sed -n '/^struct AppearancePreferences:/,/^struct IzanamiTheme:/p' Finora/IzanamiFeatures.swift | sed '$d'; } > "$tmp/Preferences.swift"
+{ echo 'import Foundation'; sed -n '/^struct AppearancePreferences:/,/^struct IzanamiTheme:/p' Finora/IzanamiFeatures.swift | sed '$d'; sed -n '/^func finamiLeadingEmoji/,/^\/\/\/ The SF Symbol/p' Finora/IzanamiFeatures.swift; } > "$tmp/Preferences.swift"
 cat > "$tmp/main.swift" <<'SWIFT'
 import Foundation
 func check(_ value: @autoclosure () -> Bool, _ label: String) { precondition(value(), label); print("PASS: " + label) }
@@ -12,14 +12,14 @@ func day(_ y: Int, _ m: Int, _ d: Int) -> Date { calendar.date(from: DateCompone
 
 // Home blocks
 var home = FinamiLookHomeLayout(stored: nil, compact: nil)
-check(home.shown == [.balance, .attention, .reminders, .subscriptions, .toPay, .installments, .withDebts, .cashflow], "the approved order of a fresh home, with the installments (owner's note 9)")
+check(home.shown == [.balance, .attention, .reminders, .subscriptions, .toPay, .installments, .withDebts, .cashflow, .categories], "the approved order of a fresh home, with the installments (owner's note 9) and the category ring (А)")
 check(home.compact == [.withDebts] && home.hiddenCount == 2, "one compact block; only blocks of the new look are offered")
 let grouped = FinamiLookBlockGroup.all.flatMap(\.blocks)
 check(grouped.count == FinamiLookBlock.allCases.count && Set(grouped).count == grouped.count, "every block is offered in exactly one group")
 home.hide(.reminders); check(!home.shown.contains(.reminders) && home.hiddenGroups.first?.blocks == [.reminders], "a hidden main block can be added again")
 home.show(.reminders); check(home.shown == FinamiLookBlock.main, "a main block returns to its place")
-home.show(.accounts); home.show(.accounts); check(home.shown.last == .accounts && home.shown.count == 9, "another block goes to the end, once")
-home.move(from: IndexSet(integer: 8), to: 0); check(home.shown.first == .accounts && home.shown.count == 9, "moved to the top")
+home.show(.accounts); home.show(.accounts); check(home.shown.last == .accounts && home.shown.count == 10, "another block goes to the end, once")
+home.move(from: IndexSet(integer: 9), to: 0); check(home.shown.first == .accounts && home.shown.count == 10, "moved to the top")
 home.move(from: IndexSet(integer: 0), to: 3); check(Array(home.shown.prefix(3)) == [.balance, .attention, .accounts], "moved down like a list does")
 let before = home; home.move(from: IndexSet(integer: 40), to: 0); home.move(from: IndexSet(integer: 0), to: 99); check(home == before, "a move outside the list changes nothing")
 home.step(.balance, by: -1); check(home == before, "the first block cannot go higher")
@@ -56,6 +56,18 @@ var newer = FinamiLookHomeLayout(stored: ["balance", "fromTheFuture"], compact: 
 newer.setCompact(.withDebts, true)
 check(newer.storedCompact == ["balance", "withDebts", "fromTheFuture"], "the size of a block of a newer version survives saving again")
 check(FinamiLookHomeLayout(stored: nil, compact: ["fromTheFuture"]).storedCompact == ["fromTheFuture"], "also on a home that keeps the usual order")
+// The ring of categories (А, 2026-12-23).
+let ringRows: [(key: String, value: Int64)] = [("🛒 Продукти", 520_000), ("Дім", 360_000), ("Їжа", 290_000), ("Транспорт", 170_000), ("Кіно", 70_000), ("Одяг", 50_000)]
+let ring = finamiLookCategoryShares(ringRows, limit: 4)!
+check(ring.map(\.name) == ["🛒 Продукти", "Дім", "Їжа", "Транспорт", "Інші · 2"] && ring.last!.amount == 120_000 && ring.last!.isRest, "four largest categories and the rest together")
+check(ring.map(\.percent) == ["36%", "25%", "20%", "12%", "8%"], "the same rounded shares as in Reports")
+check(ring.first!.start == 0 && ring.last!.end == 1 && zip(ring, ring.dropFirst()).allSatisfy { $0.end == $1.start }, "the arcs close the ring without gaps or overlaps")
+check(finamiLookCategoryShares(Array(ringRows.prefix(5)), limit: 4)!.map(\.name).last == "Кіно", "a single remaining category keeps its own name")
+check(finamiLookCategoryShares([("А", 1_000_000), ("Б", 100)], limit: 4)!.map(\.percent) == ["100%", "<1%"], "a tiny share is not shown as zero")
+check(finamiLookCategoryShares([], limit: 4)! .isEmpty && finamiLookCategoryShares([("А", -5), ("Б", 0)], limit: 4)!.isEmpty, "nothing spent, nothing to draw")
+check(finamiLookCategoryShares([("А", .max), ("Б", .max)], limit: 4) == nil, "sums that cannot be added draw nothing")
+check(finamiCategoryParts("🛒 Продукти").emoji == "🛒" && finamiCategoryParts("🛒 Продукти").name == "Продукти" && finamiCategoryParts(" Дім ").emoji == nil && finamiCategoryParts(" Дім ").name == "Дім", "the icon in a name is told apart from the name")
+check(finamiCategoryParts("🏠").emoji == nil && finamiCategoryParts("🏠").name == "🏠", "a name of one icon stays a name")
 home.reset(); check(home == FinamiLookHomeLayout(stored: nil, compact: nil), "reset")
 
 // Attention
@@ -221,6 +233,14 @@ check(FinamiDesignPolicy.readyLooks == FinamiDesignPolicy.looks && FinamiDesignP
 let premium = FinamiStudioTokens.resolve("Finami Premium", dark: true)!, hybrid = FinamiStudioTokens.resolve("Finami Hybrid", dark: true)!
 check(premium.background == 0x0C0C0E && premium.surface == 0x1B1B1F && premium.accent == 0xE3C078, "Premium: black and gold, as approved (3А)")
 check(hybrid.background == 0x12151C && hybrid.surface == 0x1F242E && hybrid.accent == 0x7FB0FF, "Hybrid: graphite and blue, as approved (3В)")
+// The quiet fill of rows and buttons (FinamiLook.wash) and the texts that keep their meaning, in the light theme.
+for (name, wash) in [("Finami Premium", UInt32(0xF7F7F6)), ("Finami Hybrid", 0xE9EEF6)] {
+    let t = FinamiStudioTokens.resolve(name, dark: false)!
+    for page in [wash, t.background, t.surface, t.soft] { check([t.ink, t.muted, t.accent, 0x0A6C46, 0x9C4F0A, 0xB3262E].allSatisfy { FinamiStudioTokens.contrast($0, page) >= 4.5 }, "\(name) light: every text on \(String(page, radix: 16))") }
+}
+let whiteGold = FinamiStudioTokens.resolve("Finami Premium", dark: false)!
+check(whiteGold.background == 0xF7F7F6 && whiteGold.line == 0xECEBE8 && FinamiStudioTokens.contrast(0x271B04, 0xE3C078) >= 4.5, "Premium light: white with a gold button, as approved (Б)")
+check([whiteGold.ink, whiteGold.muted, whiteGold.accent, 0xB3262E].allSatisfy { FinamiStudioTokens.contrast($0, 0xF0EFEC) >= 4.5 }, "and its quiet buttons are readable")
 for name in FinamiDesignPolicy.looks where !FinamiDesignPolicy.readyLooks.contains(name) { check(FinamiDesignPolicy.currentDesign(name) == "Finami Accent", "a skin without colours opens the main one: " + name) }
 for name in FinamiDesignPolicy.readyLooks { for dark in [false, true] {
     let t = FinamiStudioTokens.resolve(name, dark: dark)!
@@ -237,6 +257,8 @@ from pathlib import Path
 def text(name): return Path('Finora/' + name).read_text(encoding='utf-8')
 calendar, payments, reports, parts, windows = text('FinamiLookCalendar.swift'), text('FinamiPayments.swift'), text('FinamiLookReports.swift'), text('FinamiLookParts.swift'), text('FinamiLookWindows.swift')
 checks = {
+    "the gold button of the light Premium is wired": '(finamiPaletteColor(0xE3C078), finamiPaletteColor(0x271B04)) : (accent, onAccent)' in parts and 'finamiPaletteColor(0xF0EFEC)' in parts and 'look.filled.fill : accent' in text('FinamiFusionCrystal.swift'),
+    "the light colours checked above are the ones in use": all(c in parts for c in ('shade(0x28272C, 0xF7F7F6)', 'shade(0x2B323F, 0xE9EEF6)', 'shade(0x8FF0C4, 0x0A6C46)', 'shade(0xFFD2A6, 0x9C4F0A)', 'shade(0xFFB0B4, 0xB3262E)')),
     "a calendar row never opens another payment date": 'upcomingPayments.first(where: { $0.id == event.paymentID })' not in calendar and 'if let target = event.payment {' in calendar,
     "a paid calendar date opens its operation": 'event.operationID' in calendar and '.sheet(item: $operation) { OpEditor(.saved($0))' in calendar and 'operationID: r.operationID' in text('FinamiIntelligence.swift'),
     "a remainder the app filled in is hidden with the account": 'hidePayment && amountFilledByApp' in payments and payments.count('filledAmount = enteredAmount') == 2,
@@ -254,6 +276,8 @@ checks.update({
     "the balance card hides its bar together with any of its sums": 'charts && !ownHidden && !creditHidden { balanceBar(' in home,
     "accounts on Home have the same line as in their window": 'case .accounts: accounts(' in home and 's.lookAccountLine(' in home and 's.lookAccountLine(' in money,
     "a hidden account or block hides its line on Home": 'masked: hidden || s.accountMasked(account.id)' in home,
+    "the category ring follows its eye, the private mode and the switch of charts": 'case .categories: categories(compact, hidden: isHidden([.categories], stored))' in home and 'if hidden || s.aggregatesMasked { Text(finamiHiddenCategoriesText)' in home and 'if charts { FinamiLookCategoryRing(' in home,
+    "one icon for one category on the old home too": 'finamiCategoryParts(entry.key)' in text('FinamiConceptViews.swift') and 'Text(entry.key).font(.subheadline.weight(.medium)); Spacer' not in text('FinamiConceptViews.swift'),
     "the calendar on Home is the calendar of the screen and follows the eye of its block": 'FinamiLookCalendar(home: true, compact: compact).environment(\\.finamiMask, hidden)' in home and 'blockMask || s.privateAmounts || s.paymentMasked(event.paymentID)' in calendar,
 })
 for name, ok in checks.items():

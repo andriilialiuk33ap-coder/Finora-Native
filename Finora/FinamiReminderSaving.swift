@@ -28,6 +28,12 @@ func finamiReminderID(request: String) -> String? {
 func finamiReminderNotifies(_ r: PersonalReminder, now: Date) -> Bool {
     r.enabled && (r.recurrence != .once || r.date > now)
 }
+/// The reminder that «Нагадати» opens: one that will still come, else one that is only switched off. A single reminder
+/// whose time has passed is not one of them: then a new one is made.
+func finamiReminderToEdit(_ reminders: [PersonalReminder], for id: String, now: Date) -> PersonalReminder? {
+    let linked = reminders.filter { $0.linkedID == id && ($0.recurrence != .once || $0.date > now) }
+    return linked.first { $0.enabled } ?? linked.first
+}
 func finamiChangedReminders(_ before: [PersonalReminder], _ after: [PersonalReminder]) -> Set<String> {
     guard before != after else { return [] }
     let old = Dictionary(before.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })

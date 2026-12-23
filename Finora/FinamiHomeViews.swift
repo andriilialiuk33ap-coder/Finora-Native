@@ -25,13 +25,13 @@ struct MonthControl: View {
     HStack(spacing: 10) {
       monthButton(-1, icon:"chevron.left", label:"Попередній місяць")
       if dashboardStyle {
-        Label(monthName(date).capitalized,systemImage:"calendar")
+        Label(finamiSentenceCase(monthName(date)),systemImage:"calendar")
           .font(.subheadline.weight(.semibold)).multilineTextAlignment(.center)
           .frame(maxWidth:.infinity,minHeight:44).padding(.horizontal,4)
           .background(Color.primary.opacity(0.055),in:RoundedRectangle(cornerRadius:14))
       } else {
         Spacer()
-        Text(monthName(date).capitalized).font(.headline)
+        Text(finamiSentenceCase(monthName(date))).font(.headline)
         Spacer()
       }
       monthButton(1, icon:"chevron.right", label:"Наступний місяць")

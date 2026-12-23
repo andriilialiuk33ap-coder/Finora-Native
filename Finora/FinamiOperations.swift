@@ -324,10 +324,12 @@ struct Operations: View {
       }
     }
   }
+  /// With a category filter a split purchase counts only with its part of that category, as in Reports.
+  private var shareCategory: String? { categoryFilter == "all" ? nil : categoryFilter }
   private func lookHidden(_ rows: [Operation]) -> Bool { s.privacyPolicy.masksAggregates || rows.contains(where: s.operationAmountsMasked) }
   private func lookDaySum(_ rows: [Operation]) -> String? {
     guard !rows.isEmpty else { return nil }
-    return lookHidden(rows) ? "••••" : FinamiOperationTotals(rows)?.dayText { finamiShortMoney($0) }
+    return lookHidden(rows) ? "••••" : FinamiOperationTotals(rows, category: shareCategory)?.dayText { finamiShortMoney($0) }
   }
   private func lookDayTitle(_ day: Date) -> String {
     let calendar = Calendar.current
@@ -348,7 +350,7 @@ struct Operations: View {
     return (finamiLookDay(from) + " – " + finamiLookDay(to), values)
   }
   private func lookSummary(_ values: [Operation]) -> some View {
-    let period = lookPeriod(values), hidden = lookHidden(period.rows), totals = FinamiOperationTotals(period.rows)
+    let period = lookPeriod(values), hidden = lookHidden(period.rows), totals = FinamiOperationTotals(period.rows, category: shareCategory, before: finamiPlannedFrom(Date()))
     return FinamiLookCard(.balance) {
       VStack(alignment: .leading, spacing: 10) {
         ViewThatFits(in: .horizontal) {
@@ -455,7 +457,7 @@ struct Operations: View {
         }
         Section {
           Picker("Рахунок", selection: accountBinding) { Text("Усі").tag("all"); ForEach(s.db.accounts) { Text($0.name).tag($0.id) } }
-          Picker("Категорія", selection: $categoryFilter) { Text("Усі").tag("all"); ForEach(Array(Set(s.db.operations.map(\.category))).sorted(), id: \.self) { Text($0).tag($0) } }
+          Picker("Категорія", selection: $categoryFilter) { Text("Усі").tag("all"); ForEach(finamiFilterCategories(s.db.operations), id: \.self) { Text($0).tag($0) } }
           Toggle("Лише непереглянуті", isOn: $reviewOnly)
         }
         Section("Більше") {
@@ -632,7 +634,7 @@ struct Operations: View {
           FinamiComponentStylePicker(component: "operations", title: "Стиль операцій")
           Picker("Тип", selection: filterBinding) { Text("Усі").tag("all"); ForEach(Kind.allCases) { Text($0.title).tag($0.rawValue) }; Text("Зняття готівки").tag("cashWithdrawal") }
           Picker("Рахунок", selection: accountBinding) { Text("Усі").tag("all"); ForEach(s.db.accounts) { Text($0.name).tag($0.id) } }
-          Picker("Категорія", selection: $categoryFilter) { Text("Усі").tag("all"); ForEach(Array(Set(s.db.operations.map(\.category))).sorted(), id: \.self) { Text($0).tag($0) } }
+          Picker("Категорія", selection: $categoryFilter) { Text("Усі").tag("all"); ForEach(finamiFilterCategories(s.db.operations), id: \.self) { Text($0).tag($0) } }
           Toggle("Потребують уточнення",isOn:$reviewOnly)
           Picker("Банк джерела",selection:$bankFilter){Text("Усі").tag("all");ForEach(Array(Set(s.db.operations.compactMap(\.sourceBank))).sorted(),id:\.self){Text($0).tag($0)}}
           Toggle("Обмежити період",isOn:$usePeriod)
@@ -729,7 +731,8 @@ struct OpEditor: View {
   @ViewBuilder private func markedQuestion(_ payment: FinamiPayment) -> some View {
     let found = markedPayments
     if !found.isEmpty || !markedSettled {
-      FinamiMarkedQuestion(found: found, amount: s.privacyPolicy.masksAggregates || s.paymentMasked(payment.id) ? "••••" : s.visibleMoney(nativeAmount ?? payment.amount, payment.currency),
+      FinamiMarkedQuestion(found: found, amount: nativeAmount ?? payment.amount,
+                           money: { s.privacyPolicy.masksAggregates || s.paymentMasked(payment.id) ? "••••" : s.visibleMoney($0, payment.currency) },
                            answer: $markedAnswer)
     }
   }
@@ -951,7 +954,7 @@ struct OpEditor: View {
   private func removeOperation() {
     guard !financialLocked else { return }
     guard !savingOperation else { return }
-    savingOperation = s.perform(.removeOperation(o.id, conflicts)) { removed in
+    savingOperation = s.removeOperation(o, conflicts) { removed in
       savingOperation = false
       if removed { dismiss() }
     }
@@ -1132,6 +1135,7 @@ struct OpEditor: View {
   private var compensationSelection: Binding<String> {
     Binding(get: { o.refundOriginalID ?? "" }, set: { value in
       o.refundOriginalID = value.isEmpty ? nil : value
+      o.receiptExpenseCategory = compensationChoices.first { $0.id == value }.map { finamiRefundPart($0, amount: converted ?? 0) }
     })
   }
   private func compensationTitle(_ original: Operation) -> String {
@@ -1158,6 +1162,11 @@ struct OpEditor: View {
         if o.receiptTreatment == .reimbursement {
           TextField("Пошук початкової витрати", text: $compensationSearch)
           compensationPicker
+          if let original = s.db.operations.first(where: { $0.id == o.refundOriginalID }), !original.splitParts.isEmpty {
+            Picker("За яку частину покупки", selection: Binding(get: { o.receiptExpenseCategory ?? original.category }, set: { o.receiptExpenseCategory = $0 })) {
+              ForEach(original.shares, id: \.category) { Text($0.category).tag($0.category) }
+            }.accessibilityIdentifier("qa.receipt.part")
+          }
           if !compensationValid { Text("Обери витрату UAH, яка ще не була компенсована повністю.").font(.caption).foregroundStyle(Color.finamiWarning) }
         }
         Text("Баланс рахунку збільшується завжди. Компенсація зменшує витрати початкової категорії. Позики не створюють договір автоматично.").font(.caption).foregroundStyle(.secondary)
@@ -1317,9 +1326,12 @@ struct OpEditor: View {
   }
   /// Both at once: with one after the other the first change would make the accounts equal and clear the destination.
   private func swapAccounts() {
+    // In another currency the same number would be another sum: what was received is what leaves now.
+    let exchange = sourceCode == destinationCode ? nil : finamiSwappedExchange(received: received, rate: usedRate)
     var next = o
     next.account = o.destination; next.destination = o.account
     o = next
+    if let exchange { amount = amountText(exchange.amount); rate = exchange.rate }
   }
   private var duplicateReview: some View {
     NavigationStack {

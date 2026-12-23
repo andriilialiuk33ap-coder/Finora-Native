@@ -247,12 +247,14 @@ func finamiInstallmentCandidates(row: BankRow, kind: Kind, obligations: [Obligat
     return obligations.filter { o in
         let tracked = records.filter { $0.paymentID == o.id }.reduce(Int64(0)) { $0 + $1.amount }
         let marks = finamiInstallmentMarks(o, amount: amount, date: row.date, records: records)
+        // Without the digits of the contract only the same sum names it.
+        let exact = marks.contains { $0.amount == amount }
         guard !marks.isEmpty || !finamiInstallmentModes(o, amount: amount, date: row.date, tracked: tracked).isEmpty else { return false }
         let expected = FinamiContractIdentity(bank: o.creditBank, suffix: o.creditContractSuffix)
         switch expected.relation(to: found) {
         case .same: return true
         case .different: return false
-        case .unknown: return amount == o.monthly || amount == o.nextCharge || !marks.isEmpty
+        case .unknown: return amount == o.monthly || amount == o.nextCharge || exact
         }
     }.sorted { a, b in
         let da = abs(a.due.timeIntervalSince(row.date)), db = abs(b.due.timeIntervalSince(row.date))

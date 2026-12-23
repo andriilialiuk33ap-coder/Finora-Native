@@ -22,7 +22,7 @@ struct FinamiMonthProgress: Equatable {
 func finamiPaymentCount(target: Int64, paid: Int64, monthly: Int64, confirmedSchedule: Bool) -> (paid: Int, total: Int)? {
     guard !confirmedSchedule, target > 0, monthly > 0, paid >= 0, paid <= target else { return nil }
     let (whole, rest) = target.quotientAndRemainder(dividingBy: monthly)
-    let total = whole + (rest > 0 ? 1 : 0)
+    let total = whole + (rest == 0 || (whole > 0 && finamiRoundingTail(rest, monthly: monthly)) ? 0 : 1)
     guard total >= 1, total <= 600 else { return nil }
     // A contract paid in full has every payment done, even when the last one was smaller or it was closed early.
     let done = paid >= target ? total : min(total, paid / monthly)

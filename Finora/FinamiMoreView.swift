@@ -49,7 +49,7 @@ struct More: View {
         NavigationLink { FinamiExchangeDiaryView() } label: { FinamiMenuLabel(title:"Журнал USDT",icon:"arrow.left.arrow.right",color:.green) }.accessibilityIdentifier("qa.next.usdt")
         }
       FinamiMenuGroup("Планування") {
-        NavigationLink { FinamiBrandSettings() } label: { FinamiMenuLabel(title: "Brand Icons", icon: "photo.on.rectangle", color: .purple) }
+        NavigationLink { FinamiBrandSettings() } label: { FinamiMenuLabel(title: "Значки банків і сервісів", icon: "photo.on.rectangle", color: .purple) }
         NavigationLink { FinamiPlanningView() } label: { FinamiMenuLabel(title: "Грошовий потік", icon: "chart.line.uptrend.xyaxis", color: .teal) }.accessibilityIdentifier("qa.planning.open")
         NavigationLink { FinamiCreditCenter() } label: { FinamiMenuLabel(title: "Кредити", icon: "creditcard.fill", color: .orange) }
         NavigationLink { FinamiEnvelopesView() } label: { FinamiMenuLabel(title: "Ліміти категорій", icon: "envelope.fill", color: .green) }

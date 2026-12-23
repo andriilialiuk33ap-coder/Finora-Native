@@ -9,10 +9,11 @@ struct FinamiOperationTotals: Equatable {
     let income: Int64
     init(expense: Int64, income: Int64) { self.expense = expense; self.income = income }
     /// nil: the sum does not fit, and a wrong number must not be shown.
-    init?(_ rows: [Operation]) {
+    /// category: only its share of a split purchase. before: later operations are planned, Reports do not count them either.
+    init?(_ rows: [Operation], category: String? = nil, before: Date? = nil) {
         var expense: Int64 = 0, income: Int64 = 0
-        for row in rows {
-            let spent = expense.addingReportingOverflow(row.expenseValue), got = income.addingReportingOverflow(row.incomeValue)
+        for row in rows where before.map({ row.date < $0 }) ?? true {
+            let spent = expense.addingReportingOverflow(category.map(row.share) ?? row.expenseValue), got = income.addingReportingOverflow(row.incomeValue)
             guard !spent.overflow, !got.overflow, spent.partialValue != .min else { return nil }
             expense = spent.partialValue; income = got.partialValue
         }
@@ -20,8 +21,15 @@ struct FinamiOperationTotals: Equatable {
     }
     /// The right side of a day's title. A day of transfers has no expenses, it does not have «0,00 ₴».
     func dayText(_ money: (Int64) -> String) -> String {
-        expense > 0 ? "витрати −" + money(expense) : expense < 0 ? "повернення +" + money(-expense) : "витрат немає"
+        expense > 0 ? "витрати −" + money(expense) : expense < 0 ? "повернення +" + money(-expense) : income > 0 ? "надходження +" + money(income) : "витрат немає"
     }
+}
+
+/// Every category that the list can be filtered by, also one that exists only in the parts of split purchases.
+func finamiFilterCategories(_ operations: [Operation]) -> [String] {
+    var names = Set<String>()
+    for o in operations { names.insert(o.category); for part in o.splitParts { names.insert(part.category) } }
+    return names.sorted()
 }
 
 /// One line of the list. `other` is the second bank record of the same move between own accounts.

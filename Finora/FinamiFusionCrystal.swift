@@ -72,7 +72,7 @@ struct FinamiFusionCrystal: View {
 }
 
 enum FinamiConceptExtraAction: String, Identifiable {
-    case transfer, installment, subscription, goal
+    case transfer, installment, subscription, goal, debt, reminder
     var id: String { rawValue }
 }
 
@@ -102,6 +102,7 @@ struct FinamiConceptNavigation: View {
     @EnvironmentObject private var s: Store
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var phase
+    @Environment(\.finamiLook) private var look
     @State private var pendingAction: Int? = nil
     private var design: FinamiDesign { FinamiDesign(rawValue: s.db.preferences?.design ?? "") ?? .darkClassic }
     private var surface: Color { finamiDesignSurface(design, scheme: scheme) }
@@ -300,8 +301,8 @@ struct FinamiConceptNavigation: View {
             studioTab(0, palette); studioTab(1, palette)
             Button { showingActions = true } label: {
                 ZStack {
-                    Circle().fill(accent)
-                    Image(systemName: "plus").font(.title2.weight(.semibold)).foregroundStyle(finamiOnAccent(s.db.preferences, scheme: scheme))
+                    Circle().fill(design.isLook ? look.filled.fill : accent)
+                    Image(systemName: "plus").font(.title2.weight(.semibold)).foregroundStyle(design.isLook ? look.filled.ink : finamiOnAccent(s.db.preferences, scheme: scheme))
                 }.frame(width: 48, height: 48)
                     .frame(minWidth: 44, maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel("Додати операцію").accessibilityIdentifier("qa.concept.add")
@@ -335,6 +336,8 @@ struct FinamiConceptNavigation: View {
                                 actionRow(4, "Створити розстрочку", "Оплата частинами", "calendar", "installment")
                                 actionRow(5, "Додати підписку", "Регулярний платіж", "repeat", "subscription")
                                 actionRow(6, "Фінансова ціль", "Накопичення на мету", "target", "goal")
+                                actionRow(7, "Записати борг", "Мені винні або я винен", "person.2", "debt")
+                                actionRow(8, "Створити нагадування", "Сповіщення у вибраний день", "bell", "reminder")
                             }
                         }.modifier(FinamiConceptPanel(design: design)).padding()
                     }.background(finamiScreenBackground(s.db.preferences))
@@ -364,7 +367,7 @@ struct FinamiConceptNavigation: View {
     private func performPendingAction() {
         let action = pendingAction; pendingAction = nil
         guard phase == .active else { return }
-        switch action { case 0: onAdd(); case 1: onVoice(); case 2: onScan(); case 3: onExtra(.transfer); case 4: onExtra(.installment); case 5: onExtra(.subscription); case 6: onExtra(.goal); default: break }
+        switch action { case 0: onAdd(); case 1: onVoice(); case 2: onScan(); case 3: onExtra(.transfer); case 4: onExtra(.installment); case 5: onExtra(.subscription); case 6: onExtra(.goal); case 7: onExtra(.debt); case 8: onExtra(.reminder); default: break }
     }
     private func tab(_ index: Int) -> some View {
         Button { select(index) } label: {

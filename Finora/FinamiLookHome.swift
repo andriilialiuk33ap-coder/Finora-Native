@@ -48,6 +48,7 @@ struct FinamiLookHome: View {
     @EnvironmentObject private var s: Store
     @Environment(\.finamiLook) private var look
     @Environment(\.finamiShell) private var shell
+    @AppStorage(FinamiFocusMonth.key) private var focusMonth = ""
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var today = Date()
     @State private var editing = false
@@ -105,6 +106,7 @@ struct FinamiLookHome: View {
         case .installments: installments(compact, hidden: isHidden([.installments, .obligations], stored))
         case .withDebts: withDebts(compact, hidden: isHidden([.balance, .ownFunds, .debt], stored))
         case .cashflow: cashflow(compact, hidden: isHidden([.cashflow], stored))
+        case .categories: categories(compact, hidden: isHidden([.categories], stored))
         case .accounts: accounts(compact, hidden: isHidden([.accounts], stored))
         case .paymentCalendar: calendar(compact, hidden: isHidden([.paymentCalendar], stored))
         }
@@ -121,7 +123,7 @@ struct FinamiLookHome: View {
         return .init(own: s.allTotalsNeedRate ? nil : s.ownFundsToday(today), limit: noCredit ? nil : s.totalCreditLimit,
                      free: noCredit ? nil : s.totalAvailableCredit, used: noCredit ? nil : s.totalCreditUsed)
     }
-    private func paint(_ part: FinamiLookBalance.Part) -> Color { part == .own ? look.accent : part == .free ? look.creditBar : look.expenseBar }
+    private func paint(_ part: FinamiLookBalance.Part) -> Color { part == .own ? look.bar : part == .free ? look.creditBar : look.expenseBar }
     private func title(_ part: FinamiLookBalance.Part) -> String { part == .own ? "Власні" : part == .free ? "Вільний кредит" : "Використано" }
     private func balanceText(_ value: Int64?, needsRate: Bool, masked: Bool) -> String {
         masked ? "••••" : value.map { finamiShortMoney($0) } ?? (needsRate ? Store.needsRateText : "Недоступно")
@@ -342,9 +344,11 @@ struct FinamiLookHome: View {
     }
     @ViewBuilder private func reminders(_ compact: Bool, hidden: Bool) -> some View {
         let rows = notices(hidden: hidden), shown = Array(rows.prefix(compact ? 1 : 3))
+        // The page behind it lists reminders only, so debts and limits are shown here but not counted.
+        let count = rows.filter { $0.id.hasPrefix("reminder-") }.count
         FinamiLookCard(.reminders) {
             VStack(alignment: .leading, spacing: 8) {
-                NavigationLink { ReminderList() } label: { FinamiLookHeading(title: "Нагадування", value: rows.isEmpty ? "немає" : "\(rows.count) · усі ›").frame(minHeight: 44).contentShape(Rectangle()) }
+                NavigationLink { ReminderList() } label: { FinamiLookHeading(title: "Нагадування", value: count > 0 ? "\(count) · усі ›" : rows.isEmpty ? "немає" : "усі ›").frame(minHeight: 44).contentShape(Rectangle()) }
                     .accessibilityIdentifier("qa.look.reminders.all")
                 if rows.isEmpty && !compact {
                     NavigationLink { ReminderEditor(.new(.init(date: Date().addingTimeInterval(3600)))) } label: { FinamiLookEmpty(text: "Додати нагадування", icon: "plus.circle").contentShape(Rectangle()) }
@@ -391,7 +395,7 @@ struct FinamiLookHome: View {
             let x: (Double) -> CGFloat = { side / 2 + width * CGFloat($0) }
             ZStack(alignment: .topLeading) {
                 Capsule().fill(look.track).frame(height: 3).offset(y: 38)
-                Capsule().fill(look.skin.flat ? look.accent : look.dayBar.opacity(0.7)).frame(width: x(place), height: 3).offset(y: 38)
+                Capsule().fill(look.skin.flat ? look.bar : look.dayBar.opacity(0.7)).frame(width: x(place), height: 3).offset(y: 38)
                 Capsule().fill(look.today).frame(width: 3, height: 23).position(x: x(place), y: 39.5)
                 Text("сьогодні").font(.system(size: 11)).foregroundStyle(look.today).fixedSize()
                     .position(x: min(max(x(place), 26), box.size.width - 26), y: 8)
@@ -547,7 +551,7 @@ struct FinamiLookHome: View {
     private func cashflow(_ compact: Bool, hidden: Bool) -> some View {
         let figures = s.dashboardMetrics(today), masked = hidden || s.aggregatesMasked, top = max(figures.income, figures.expense)
         let difference = figures.income.subtractingReportingOverflow(figures.expense).partialValue, month = finamiMonthName(today).lowercased()
-        return Button { shell.selectTab(3) } label: {
+        return Button(action: openMonthReport) {
             FinamiLookCard(.cashflow) {
                 VStack(alignment: .leading, spacing: 10) {
                     FinamiLookHeading(title: "Доходи та витрати", value: month)
@@ -561,12 +565,58 @@ struct FinamiLookHome: View {
             }
         }.buttonStyle(.plain).accessibilityHint("Відкрити звіти")
     }
+    /// The blocks are about this month, so Reports open on it and not on the year.
+    private func openMonthReport() {
+        focusMonth = ""
+        if s.db.preferences?.reportsPeriod != "month" { s.changeAppearance { $0.reportsPeriod = "month" } }
+        shell.selectTab(3)
+    }
+
+    // MARK: Categories
+
+    private func categoryRow(_ share: FinamiLookCategoryShare, color: Color) -> some View {
+        let parts = finamiCategoryParts(share.name)
+        return HStack(alignment: .firstTextBaseline, spacing: 7) {
+            Circle().fill(color).frame(width: 8, height: 8).accessibilityHidden(true)
+            // One icon for one category: the one from its name, or none.
+            if let emoji = parts.emoji { Text(emoji).font(.subheadline).accessibilityHidden(true) }
+            Text(parts.name).font(.subheadline).foregroundStyle(share.isRest ? look.muted : look.ink)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 1).frame(maxWidth: .infinity, alignment: .leading)
+            Text(share.percent).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(look.ink).fixedSize()
+        }.accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(parts.name), \(share.percent), \(finamiShortMoney(share.amount))")
+    }
+    private func categories(_ compact: Bool, hidden: Bool) -> some View {
+        let figures = s.dashboardMetrics(today), month = finamiMonthName(today).lowercased()
+        return Button(action: openMonthReport) {
+            FinamiLookCard {
+                VStack(alignment: .leading, spacing: 10) {
+                    FinamiLookHeading(title: "Категорії витрат", value: month)
+                    // Even the order of the categories would say something about hidden sums.
+                    if hidden || s.aggregatesMasked { Text(finamiHiddenCategoriesText).font(.subheadline).foregroundStyle(look.muted).fixedSize(horizontal: false, vertical: true) }
+                    else if let shares = finamiLookCategoryShares(figures.categories, limit: compact ? 2 : 4) {
+                        if shares.isEmpty { Text("Витрат за \(month) ще немає").font(.subheadline).foregroundStyle(look.muted) }
+                        else {
+                            let colors = shares.indices.map { shares[$0].isRest ? look.muted : FinamiDesignCategoryChart.categoryColor(at: $0) }
+                            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(spacing: 14))
+                            layout {
+                                if charts { FinamiLookCategoryRing(shares: shares, colors: colors, total: finamiShortMoney(figures.expense), side: compact ? 92 : 124) }
+                                VStack(alignment: .leading, spacing: 7) {
+                                    if !charts { Text(finamiShortMoney(figures.expense)).font(.title3.weight(.semibold)).monospacedDigit() }
+                                    ForEach(Array(shares.enumerated()), id: \.element.id) { index, share in categoryRow(share, color: colors[index]) }
+                                }.frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                    } else { Text("Не вдалося порахувати категорії.").font(.subheadline).foregroundStyle(look.warning) }
+                }
+            }
+        }.buttonStyle(.plain).accessibilityHint("Відкрити звіти")
+    }
 }
 
 /// «Четвер, 17 грудня».
 func finamiLookToday(_ date: Date) -> String {
-    let text = date.formatted(.finamiDate.weekday(.wide).day().month(.wide).locale(Locale(identifier: "uk_UA")))
-    return text.prefix(1).uppercased() + text.dropFirst()
+    finamiWeekdayName(date) + ", " + date.formatted(.finamiDate.day().month(.wide).locale(Locale(identifier: "uk_UA")))
 }
 
 // MARK: - Mark as paid

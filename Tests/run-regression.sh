@@ -88,6 +88,7 @@ bash Tests/check-statement-links.sh
 bash Tests/check-statement-subscriptions.sh
 bash Tests/check-subscription-link.sh
 bash Tests/check-double-payment.sh
+bash Tests/check-review3.sh
 bash Tests/check-contract-editor.sh
 bash Tests/check-import-repeats.sh
 bash Tests/check-import-tables.sh

@@ -51,5 +51,5 @@ operation["kind"] = "teleport"; strict["operations"] = [operation]
 let strictData = try JSONSerialization.data(withJSONObject: strict)
 check((try? JSONDecoder().decode(Database.self, from: strictData)) == nil, "an unknown operation still stops the opening, nothing financial is dropped")
 SWIFT
-swiftc Finora/BankCore.swift Finora/MoneyCore.swift Finora/AutomationCore.swift Finora/FinamiScanCore.swift "$tmp/Models.swift" "$tmp/main.swift" -o "$tmp/test"
+swiftc Finora/BankCore.swift Finora/MoneyCore.swift Finora/AutomationCore.swift Finora/FinamiScanCore.swift Finora/FinamiRecurrence.swift "$tmp/Models.swift" "$tmp/main.swift" -o "$tmp/test"
 "$tmp/test"

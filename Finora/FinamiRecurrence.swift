@@ -86,6 +86,10 @@ struct FinamiPlannedOccurrence: Identifiable, Equatable {
     let amount: Int64
     let projected: Bool
 }
+/// What is left of a debt after a whole number of equal payments, when it is only rounding: 10 000 in three payments of
+/// 3 333,33 leaves one kopiyka. The last payment takes it; it is not one more payment a month later.
+func finamiRoundingTail(_ rest: Int64, monthly: Int64) -> Bool { rest > 0 && rest <= monthly / 100 }
+
 /// The only calculation of planned payment dates. The calendar, monthly total, planning, obligations and export use it.
 /// The result is complete, or nil: a partial list would look like a correct smaller total.
 func finamiPlannedOccurrences(id: String, start: Date, amount: Int64, remaining: Int64?, subsequentAmount: Int64? = nil, component: Calendar.Component, step: Int, interval: DateInterval, calendar: Calendar = .current, day: Int? = nil) -> [FinamiPlannedOccurrence]? {
@@ -106,7 +110,11 @@ func finamiPlannedOccurrences(id: String, start: Date, amount: Int64, remaining:
         guard index > 0 else { return min(planned, remaining) }
         let (repeated, first) = following.multipliedReportingOverflow(by: Int64(index - 1))
         let (taken, second) = amount.addingReportingOverflow(repeated)
-        return first || second || taken >= remaining ? 0 : min(planned, remaining - taken)
+        guard !first, !second, taken < remaining else { return 0 }
+        let left = remaining - taken
+        // The payment before this one has already taken the rounding.
+        if finamiRoundingTail(left, monthly: following) { return 0 }
+        return finamiRoundingTail(left - min(planned, left), monthly: following) ? left : min(planned, left)
     }
     var result: [FinamiPlannedOccurrence] = [], previous: Date?
     while true {

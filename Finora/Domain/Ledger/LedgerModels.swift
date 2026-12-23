@@ -370,8 +370,11 @@ func finamiSynchronizeRefundLinks(_ operations:inout [Operation], accountCodes: 
     let lookup=Dictionary(operations.map{($0.id,$0)},uniquingKeysWith:{a,_ in a})
     for i in linked {
         if let id=operations[i].refundOriginalID,let original=lookup[id] {
-            if operations[i].kind == .receipt { operations[i].receiptExpenseCategory = original.category }
-            else { operations[i].category=original.category }
+            // A refund for one part of a split purchase stays with that part.
+            let parts = original.splitParts
+            if operations[i].kind == .receipt {
+                if !parts.contains(where: { $0.category == operations[i].receiptExpenseCategory }) { operations[i].receiptExpenseCategory = original.category }
+            } else if !parts.contains(where: { $0.category == operations[i].category }) { operations[i].category=original.category }
         }
     }
     return true

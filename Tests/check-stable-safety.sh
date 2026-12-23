@@ -103,5 +103,5 @@ try Data(repeating: 0, count: 65_537).write(to:big)
 let withBig = try CaptureInbox.scan(in:dir)
 check("oversized queue file remains isolated without blocking valid event", withBig.events == [event] && withBig.unreadable == 2 && FileManager.default.fileExists(atPath:big.path))
 SWIFT
-swiftc -O -swift-version 5 -warnings-as-errors "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/AutomationCore.swift Finora/FinamiScanCore.swift Finora/FinamiDatabaseSafety.swift WidgetShared/FinamiWidgetData.swift "$tmp/main.swift" -o "$tmp/test"
+swiftc -O -swift-version 5 -warnings-as-errors "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/AutomationCore.swift Finora/FinamiScanCore.swift Finora/FinamiRecurrence.swift Finora/FinamiDatabaseSafety.swift WidgetShared/FinamiWidgetData.swift "$tmp/main.swift" -o "$tmp/test"
 "$tmp/test"

@@ -148,5 +148,5 @@ cat >> "$tmp/Load.swift" <<'SWIFT'
   }
 }
 SWIFT
-swiftc -swift-version 5 -warnings-as-errors "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/AutomationCore.swift Finora/FinamiScanCore.swift Finora/FinamiDatabaseSafety.swift Finora/FinamiAppearanceStorage.swift Finora/FinamiScanFiles.swift Finora/FinamiScanStorage.swift Finora/FinamiSnapshotPolicy.swift Tests/StorageTestSupport.swift "$tmp/QAPersistence.swift" "$tmp/Load.swift" -o "$tmp/load"
+swiftc -swift-version 5 -warnings-as-errors "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/AutomationCore.swift Finora/FinamiScanCore.swift Finora/FinamiRecurrence.swift Finora/FinamiDatabaseSafety.swift Finora/FinamiAppearanceStorage.swift Finora/FinamiScanFiles.swift Finora/FinamiScanStorage.swift Finora/FinamiSnapshotPolicy.swift Tests/StorageTestSupport.swift "$tmp/QAPersistence.swift" "$tmp/Load.swift" -o "$tmp/load"
 "$tmp/load"

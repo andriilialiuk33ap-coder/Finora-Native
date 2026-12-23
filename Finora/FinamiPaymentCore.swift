@@ -165,7 +165,7 @@ func finamiPaymentIntegrityIssues(operations: [Operation], accounts: [Account], 
         }
         if !seenRecords.insert(record.id).inserted { add(.duplicateRecord) }
         if record.amount <= 0 || record.amount > 1_000_000_000_000 || !["UAH", "USD"].contains(record.currency) { add(.invalidRecord) }
-        else if (record.chargedAmount == nil) != (record.chargedCurrency == nil) || (record.chargedAmount ?? 1) <= 0 || record.chargedCurrency == record.currency { add(.invalidRecord) }
+        else if (record.chargedAmount == nil) != (record.chargedCurrency == nil) || (record.chargedAmount ?? 1) <= 0 || (record.chargedCurrency == record.currency && record.chargedAmount == record.amount) { add(.invalidRecord) }
         guard let id = record.operationID else { continue } // mark-only payment
         if !seenLinks.insert(id).inserted { add(.duplicateLink, reference: id) }
         guard let debit = rows[id] else { add(.missingDebit); continue }
@@ -207,6 +207,7 @@ func finamiApplyInstallment(_ o: inout Obligation, scheduled: Date, amount: Int6
         if let first = rows.first { o.due = first.date }
         return true
     }
+    if o.settles(amount) { o.paid = o.target; o.currentDuePaid = nil; return true }
     // Without a monthly amount there is no part of a month to remember: the debt is smaller and its date stays.
     if amount < due { o.currentDuePaid = o.monthly > 0 ? max(0,o.currentDuePaid ?? 0) + amount : nil }
     else {
@@ -232,6 +233,7 @@ func finamiInstallmentPaid(target: Int64?, remaining: Int64?, isEmpty: Bool, isN
 func finamiApplyEditorPayment(_ o: inout Obligation, amount: Int64, calendar: Calendar = .current) -> Bool {
     guard amount > 0, amount <= o.remaining, o.confirmedSchedule == nil else { return false }
     let scheduled = [.owe, .recurring, .installment].contains(o.kind)
+    if scheduled, o.settles(amount) { o.paid = o.target; o.currentDuePaid = nil; return true }
     if scheduled, o.monthly > 0, amount < o.nextCharge {
         o.currentDuePaid = max(0, o.currentDuePaid ?? 0) + amount
     } else {

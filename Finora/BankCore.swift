@@ -25,6 +25,8 @@ struct BankRow: Codable, Identifiable, Hashable {
     /// The bank gave neither a sign nor a clear type. Such a row holds a positive amount and is never recorded without an answer.
     var directionUnknown: Bool? = nil
     var tableLine: Int? = nil
+    /// The direction was chosen by a person. Another answer for the same file gives the same row another key.
+    var directionAnswered: Bool? = nil
     var key: String {
         if let reference { return source + ":" + reference }
         let seconds = date.timeIntervalSince1970
@@ -616,6 +618,7 @@ func bankApplyDirections(_ batch: BankBatch, _ answers: [String: BankDirection])
         var decided = row
         decided.signed = answer == .outgoing ? -abs(row.signed) : abs(row.signed)
         decided.directionUnknown = nil
+        decided.directionAnswered = true
         result.rows.append(decided)
     }
     return result

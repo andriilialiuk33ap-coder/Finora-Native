@@ -143,6 +143,11 @@ struct FinamiBalanceUndoCache {
     }
 }
 
+/// An exchange after its two accounts have changed places: what was received is what leaves now, at the same rate.
+func finamiSwappedExchange(received: Int64?, rate: Decimal?) -> (amount: Int64, rate: String)? {
+    guard let received, received > 0, let rate, rate > 0 else { return nil }
+    return (received, finamiFXRateText(rate))
+}
 func finamiFXRateText(_ rate:Decimal)->String {var input=rate;var rounded=Decimal();NSDecimalRound(&rounded,&input,8,.plain);return NSDecimalNumber(decimal:rounded).stringValue}
 
 func finamiGroupedTransfersPreserved(before:[Operation],after:[Operation])->Bool {
@@ -250,17 +255,25 @@ func finamiStatementReassignments(_ batch:BankBatch,operations:[Operation],targe
     return result
 }
 
+/// The part of a split purchase that a refund of this sum most likely belongs to: the only one that costs exactly as much.
+func finamiRefundPart(_ purchase: Operation, amount: Int64) -> String {
+    let same = purchase.shares.filter { $0.amount == amount }
+    return same.count == 1 ? same[0].category : purchase.category
+}
 /// A refund takes the category of its purchase. What it was before is kept, so a wrong link can be removed completely.
-func finamiLinkRefund(_ id: String, to purchaseID: String, in operations: inout [Operation]) -> Bool {
+/// category: the part of a split purchase that the refund is for; nil is the main one.
+func finamiLinkRefund(_ id: String, to purchaseID: String, category: String? = nil, in operations: inout [Operation]) -> Bool {
     guard let i = operations.firstIndex(where: { $0.id == id }), finamiIsRefundCandidate(operations[i]),
           let purchase = operations.first(where: { $0.id == purchaseID && $0.kind == .expense }) else { return false }
+    let part = category ?? purchase.category
+    guard purchase.shares.contains(where: { $0.category == part }) else { return false }
     var o = operations[i]
     // From one purchase to another: the first state stays.
     if o.refundOriginalID == nil {
-        o.refundPrior = FinamiRefundPrior(kind: o.kind, category: o.category, reviewed: o.classificationReviewed, linkedCategory: purchase.category)
-    } else { o.refundPrior?.linkedCategory = purchase.category }
+        o.refundPrior = FinamiRefundPrior(kind: o.kind, category: o.category, reviewed: o.classificationReviewed, linkedCategory: part)
+    } else { o.refundPrior?.linkedCategory = part }
     o.kind = .refund
-    o.category = purchase.category
+    o.category = part
     o.refundOriginalID = purchase.id
     o.classificationReviewed = true
     operations[i] = o

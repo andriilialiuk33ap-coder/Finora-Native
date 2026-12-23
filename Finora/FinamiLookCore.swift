@@ -16,6 +16,8 @@ enum FinamiLookBlock: String, CaseIterable, Identifiable {
     /// Decision 19: accounts + what others owe − what I owe. It has no old counterpart.
     case withDebts
     case cashflow
+    /// 2026-12-23 (owner, А): the largest categories of the month as a ring.
+    case categories
     case accounts, paymentCalendar
     var id: String { rawValue }
     var title: String {
@@ -28,12 +30,13 @@ enum FinamiLookBlock: String, CaseIterable, Identifiable {
         case .installments: return "Розстрочки"
         case .withDebts: return "Разом з боргами"
         case .cashflow: return "Доходи та витрати"
+        case .categories: return "Категорії витрат"
         case .accounts: return "Рахунки"
         case .paymentCalendar: return "Календар платежів"
         }
     }
-    /// The eight blocks of a fresh home. «Рахунки» and «Календар платежів» can be added.
-    static let main: [Self] = [.balance, .attention, .reminders, .subscriptions, .toPay, .installments, .withDebts, .cashflow]
+    /// The blocks of a fresh home. «Рахунки» and «Календар платежів» can be added.
+    static let main: [Self] = [.balance, .attention, .reminders, .subscriptions, .toPay, .installments, .withDebts, .cashflow, .categories]
     /// A stored name of any release. Decisions 13, 24 and 25: the repeated blocks open as the ones that replaced them.
     /// Since 2026-12-22 (owner) the new home has only its own blocks: an old one opens as the block with the same figures.
     /// The others are in Reports and in the windows of «Ще».
@@ -256,6 +259,43 @@ func finamiPercent(_ part: Int64, of whole: Int64) -> Int? {
     let value = (Double(part) / Double(whole) * 100).rounded()
     guard value.isFinite, abs(value) < 1_000_000 else { return nil }
     return Int(value)
+}
+
+// MARK: - Categories of the month
+
+/// One arc of the ring and its row. `start` and `end` are parts of the whole ring.
+struct FinamiLookCategoryShare: Identifiable, Equatable {
+    let name: String
+    let amount: Int64
+    let percent: String
+    let start: Double
+    let end: Double
+    /// «Інші · 3»: everything after the largest ones.
+    let isRest: Bool
+    var id: String { (isRest ? "rest:" : "category:") + name }
+}
+/// The largest categories and the rest together. A single category after them keeps its own name.
+/// Categories without spending are left out; nil when the sums cannot be added.
+func finamiLookCategoryShares(_ categories: [(key: String, value: Int64)], limit: Int) -> [FinamiLookCategoryShare]? {
+    let rows = categories.filter { $0.value > 0 }.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
+    var whole: Int64 = 0
+    for row in rows {
+        let next = whole.addingReportingOverflow(row.value)
+        if next.overflow { return nil }
+        whole = next.partialValue
+    }
+    guard whole > 0 else { return [] }
+    let top = max(1, limit), kept = rows.count <= top + 1 ? rows.count : top
+    var parts = rows.prefix(kept).map { (name: $0.key, amount: $0.value, isRest: false) }
+    let rest = rows.dropFirst(kept)
+    if !rest.isEmpty { parts.append((name: "Інші · \(rest.count)", amount: rest.reduce(Int64(0)) { $0 + $1.value }, isRest: true)) }
+    var passed: Int64 = 0
+    return parts.map { part in
+        let start = finamiShare(passed, of: whole)
+        passed += part.amount
+        let percent = finamiPercent(part.amount, of: whole) ?? 0
+        return .init(name: part.name, amount: part.amount, percent: percent == 0 ? "<1%" : "\(percent)%", start: start, end: finamiShare(passed, of: whole), isRest: part.isRest)
+    }
 }
 
 // MARK: - Balance card

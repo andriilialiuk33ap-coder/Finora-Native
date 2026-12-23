@@ -50,7 +50,14 @@ struct Obligation: Codable, Identifiable, Equatable {
   var remaining: Int64 { max(0, target - paid) }
   var nextCharge: Int64 {
     if let rows = confirmedSchedule { return rows.first?.amount ?? 0 }
-    return monthly > 0 ? min(max(0, monthly - max(0, currentDuePaid ?? 0)), remaining) : remaining
+    guard monthly > 0 else { return remaining }
+    let charge = min(max(0, monthly - max(0, currentDuePaid ?? 0)), remaining)
+    return finamiRoundingTail(remaining - charge, monthly: monthly) ? remaining : charge
+  }
+  /// The usual amount was paid and only the rounding is left: the contract is settled.
+  func settles(_ amount: Int64) -> Bool {
+    confirmedSchedule == nil && monthly > 0 && amount <= remaining && max(0, currentDuePaid ?? 0) >= monthly - amount
+      && finamiRoundingTail(remaining - amount, monthly: monthly)
   }
   // nil = legacy projection; empty = confirmed schedule fully settled.
   var confirmedScheduleValid: Bool {
@@ -94,7 +101,8 @@ struct FinamiPaidRecord: Codable, Identifiable {
   var currency: String
   var accountID: String?
   var operationID: String?
-  // What the bank took from an account in another currency than the payment. Both are nil in one currency.
+  // What the bank took when it is not the sum of the payment: an account in another currency, or a marked payment whose
+  // debit was a little different (№97). Both are nil when the sums are the same.
   var chargedAmount: Int64? = nil
   var chargedCurrency: String? = nil
   var obligationUndo: FinamiObligationUndo? = nil
@@ -104,6 +112,15 @@ struct FinamiPaidRecord: Codable, Identifiable {
   // Marked payments that a person has called different from the debit of this record. See finamiCalledDifferent.
   var differentFrom: [String]? = nil
 }
+/// The account this contract was paid from last time, when it is still there. The latest saved record wins on the same day.
+func finamiLastPaymentAccount(_ paymentID: String, records: [FinamiPaidRecord], accounts: Set<String>) -> String? {
+  var last: (date: Date, account: String)?
+  for r in records where r.paymentID == paymentID {
+    guard let account = r.accountID, accounts.contains(account) else { continue }
+    if last.map({ r.paidDate >= $0.date }) ?? true { last = (r.paidDate, account) }
+  }
+  return last?.account
+}
 /// «Another payment» stays true for every debit farther from the mark, so an old mark does not ask each month. A nearer
 /// one still asks: it can be the debit of the mark. The answer goes away together with its payment.
 func finamiCalledDifferent(_ id: String, marked: Date, debit: Date, records: [FinamiPaidRecord]) -> Bool {
@@ -112,15 +129,22 @@ func finamiCalledDifferent(_ id: String, marked: Date, debit: Date, records: [Fi
     return r.paidDate >= marked ? debit > r.paidDate : debit < r.paidDate
   }
 }
-/// Payments of this contract that were only marked as paid and can be this debit: no operation yet and the same sum. The
-/// nearest to the debit first, by the day they were marked or planned for. The distance only sorts: without an answer an
-/// old mark would be counted twice (Codex, 22.12). Only a person can say whether it is the same payment.
+/// A marked sum and a debit can be one payment also when the bank took a little more or less, e.g. with a commission
+/// (№97). A completely different sum is not asked about: under a third or over three times, as for a subscription price.
+func finamiMarkedSumFits(_ marked: Int64, debit: Int64) -> Bool { marked > 0 && debit > 0 && marked >= debit / 3 && marked / 3 <= debit }
+/// Payments of this contract that were only marked as paid and can be this debit: no operation yet and a sum that fits.
+/// The same sum first, then the nearest to the debit, by the day they were marked or planned for. The distance only
+/// sorts: without an answer an old mark would be counted twice (Codex, 22.12). Only a person can say whether it is the
+/// same payment.
 func finamiMarkedPayments(_ paymentID: String, currency: String, amount: Int64, date: Date, records: [FinamiPaidRecord]) -> [FinamiPaidRecord] {
   func distance(_ r: FinamiPaidRecord) -> TimeInterval { min(abs(r.paidDate.timeIntervalSince(date)), abs(r.scheduledDate.timeIntervalSince(date))) }
   return records.filter { r in
-    r.paymentID == paymentID && r.operationID == nil && r.currency == currency && r.amount == amount
+    r.paymentID == paymentID && r.operationID == nil && r.currency == currency && finamiMarkedSumFits(r.amount, debit: amount)
       && !finamiCalledDifferent(r.id, marked: r.paidDate, debit: date, records: records)
-  }.sorted { a, b in distance(a) == distance(b) ? a.id < b.id : distance(a) < distance(b) }
+  }.sorted { a, b in
+    if (a.amount == amount) != (b.amount == amount) { return a.amount == amount }
+    return distance(a) == distance(b) ? a.id < b.id : distance(a) < distance(b)
+  }
 }
 struct FinamiObligationUndo: Codable {
   var beforePaid: Int64; var beforeDue: Date; var beforeProgress: Int64?

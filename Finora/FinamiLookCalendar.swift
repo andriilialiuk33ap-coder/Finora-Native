@@ -67,8 +67,8 @@ struct FinamiLookCalendar: View {
         HStack(spacing: 4) {
             Text(title).lineLimit(1)
             Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).accessibilityHidden(true)
-        }.font(.footnote.weight(active ? .semibold : .regular)).foregroundStyle(active ? look.onAccent : look.ink)
-            .padding(.horizontal, 12).frame(minHeight: 36).background(active ? look.accent : look.control, in: Capsule())
+        }.font(.footnote.weight(active ? .semibold : .regular)).foregroundStyle(active ? look.filled.ink : look.ink)
+            .padding(.horizontal, 12).frame(minHeight: 36).background(active ? look.filled.fill : look.control, in: Capsule())
             .frame(minHeight: 44).contentShape(Rectangle())
     }
     private var filters: some View {
@@ -125,10 +125,10 @@ struct FinamiLookCalendar: View {
     }
     private func cell(_ date: Date, events: [FinamiCalendarEvent]) -> some View {
         let chosen = cal.isDate(date, inSameDayAs: selected), isToday = cal.isDate(date, inSameDayAs: today), state = state(events)
-        let fill: Color = chosen ? look.accent : state == .overdue ? look.mark(.red).fill : state == .paid ? look.mark(.green).fill : state == .planned ? look.row : .clear
+        let fill: Color = chosen ? look.filled.fill : state == .overdue ? look.mark(.red).fill : state == .paid ? look.mark(.green).fill : state == .planned ? look.row : .clear
         // Numbers on a red or a green day take the ink of that fill: red on red could not be read.
-        let ink: Color = chosen ? look.onAccent : state == .overdue ? look.mark(.red).ink : state == .paid ? look.mark(.green).ink : look.ink
-        let note: Color = chosen ? look.onAccent : state == .overdue || state == .paid ? ink : look.muted
+        let ink: Color = chosen ? look.filled.ink : state == .overdue ? look.mark(.red).ink : state == .paid ? look.mark(.green).ink : look.ink
+        let note: Color = chosen ? look.filled.ink : state == .overdue || state == .paid ? ink : look.muted
         let mark: String = state == .overdue ? "прострочено" : state == .paid ? "сплачено" : "до сплати"
         let spoken: String = events.isEmpty ? "" : ", платежів: \(events.count), " + mark
         return Button { selected = date } label: {

@@ -60,6 +60,9 @@ struct FinamiHistoryQuery: Hashable {
                 if o.cashWithdrawal != true || ![Kind.transfer, .movementOut].contains(o.kind) { return false }
             } else if kind == Self.movements {
                 if !Self.movementKinds.contains(o.kind) { return false }
+            } else if kind == Kind.income.rawValue {
+                // The same income as in Reports: also a receipt that the person counts as income.
+                if !o.countsAsIncome { return false }
             } else if kind != "all" && o.kind.rawValue != kind { return false }
             if account != "all" && o.account != account && !(o.kind == .transfer && o.destination == account) { return false }
             if category != "all" && o.category != category && !o.splitParts.contains(where: { $0.category == category }) { return false }

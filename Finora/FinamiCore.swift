@@ -7,7 +7,7 @@ func finamiVoiceAmount(_ text: String) -> Int64? {
     let said = text.lowercased()
     guard said.range(of: #"[$€£]|(?<!\p{L})(?:долар|бакс|євро|злот|фунт|usd|eur|pln)"#, options: .regularExpression) == nil else { return nil }
     let number = #"(?<![\d.,])(\d+(?:[ \u00a0\u202f]\d{3})*(?:[,.]\d{1,2})?)(?![.,]?\d)"#
-    let thousands = #"(?:\s*(тисяч\p{L}{0,3}|тис\.?|мільйон\p{L}{0,2}|млн\.?)(?!\p{L})(?:\s+(\d{1,3})(?![.,]?\d))?)?"#
+    let thousands = #"(?:\s*(тисяч\p{L}{0,3}|тис\.?|мільйон\p{L}{0,2}|млн\.?)(?!\p{L})(?:\s+(\d{1,3})(?![.,]?\d)(?!\s*(?:-?(?:го|ого)(?!\p{L})|січн|лют|берез|квітн|травн|червн|липн|серпн|вересн|жовтн|листопад|грудн|числ)))?)?"#
     let unit = #"(?:\s*(грн\.?|гривень|гривн\p{L}{1,3}|₴|uah|копій\p{L}{1,3}|коп\.?)(?!\p{L}))?"#
     let coins = #"(?:\s*(?:та\s+|і\s+)?(\d{1,2})\s*(?:копій\p{L}{1,3}|коп\.?)(?!\p{L}))?"#
     guard let regex = try? NSRegularExpression(pattern: number + thousands + unit + coins) else { return nil }

@@ -8,10 +8,10 @@ extension Store {
     func lookPayment(_ id: String, subscription: Bool) -> FinamiPayment? { upcomingPayments.first { $0.id == id && $0.subscription == subscription } }
     /// The account of the last recorded payment. The record itself does not name an account.
     func lookLastAccount(_ id: String) -> Account? {
-        let last = (db.paidRecords ?? []).filter { $0.paymentID == id && $0.accountID != nil }.max { $0.paidDate < $1.paidDate }
-        return last.flatMap { record in db.accounts.first { $0.id == record.accountID } }
+        let last = finamiLastPaymentAccount(id, records: db.paidRecords ?? [], accounts: Set(db.accounts.map(\.id)))
+        return last.flatMap { account in db.accounts.first { $0.id == account } }
     }
-    func lookReminder(_ id: String) -> PersonalReminder? { (db.reminders ?? []).first { $0.linkedID == id && $0.enabled } }
+    func lookReminder(_ id: String) -> PersonalReminder? { finamiReminderToEdit(db.reminders ?? [], for: id, now: Date()).flatMap { $0.enabled ? $0 : nil } }
     /// «за 1 день», «у день оплати» or the date itself when the reminder has nothing to do with this payment date.
     func lookReminderText(_ id: String, before due: Date) -> String {
         guard let reminder = lookReminder(id), let date = reminderNextDates(now: Date())[reminder.id] else { return "не налаштовано" }
@@ -23,7 +23,7 @@ extension Store {
     }
     /// The linked reminder, or a new one a day before the date at 10:00, never in the past.
     func lookReminderEdit(_ id: String, title: String, due: Date) -> FinamiEdit<PersonalReminder> {
-        if let saved = (db.reminders ?? []).first(where: { $0.linkedID == id }) { return .saved(saved) }
+        if let saved = finamiReminderToEdit(db.reminders ?? [], for: id, now: Date()) { return .saved(saved) }
         let calendar = Calendar.current, eve = calendar.date(byAdding: .day, value: -1, to: due) ?? due
         let morning = calendar.date(bySettingHour: 10, minute: 0, second: 0, of: eve) ?? eve
         return .new(.init(title: title, date: max(Date().addingTimeInterval(3600), morning), linkedID: id, hideDetails: true))

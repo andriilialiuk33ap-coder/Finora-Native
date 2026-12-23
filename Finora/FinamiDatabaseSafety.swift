@@ -143,6 +143,17 @@ extension Database {
     mutating func rememberRemoved(_ operation: Operation) {
         for side in operation.bankSides { removedBankKeys = (removedBankKeys ?? [:]).merging([side.account: [side.key]]) { $0 + $1 } }
     }
+    /// The opposite of rememberRemoved. false: a row of this operation is not marked as deleted any more, so it was recorded again.
+    mutating func forgetRemoved(_ operation: Operation) -> Bool {
+        var marks = removedBankKeys ?? [:]
+        for side in operation.bankSides {
+            guard let i = marks[side.account]?.firstIndex(of: side.key) else { return false }
+            marks[side.account]?.remove(at: i)
+        }
+        marks = marks.filter { !$0.value.isEmpty }
+        removedBankKeys = marks.isEmpty ? nil : marks
+        return true
+    }
     /// A row that was recorded again is no longer a deleted one.
     mutating func forgetRemoved(before: [Operation]) {
         guard var marks = removedBankKeys else { return }

@@ -59,5 +59,5 @@ let futureBytes = try JSONEncoder().encode(future)
 check(FinamiWidgetSnapshot.decode(futureBytes,now:Date()) == nil, "unknown widget schema not displayed")
 check(FinamiWidgetSnapshot.decode(Data(repeating: 0,count:16_385),now:Date()) == nil, "oversized widget payload rejected")
 SWIFT
-swiftc -warnings-as-errors "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/AutomationCore.swift Finora/FinamiScanCore.swift Finora/FinamiDatabaseSafety.swift Finora/FinamiHistoryQuery.swift WidgetShared/FinamiWidgetData.swift "$tmp/main.swift" -o "$tmp/test"
+swiftc -warnings-as-errors "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/AutomationCore.swift Finora/FinamiScanCore.swift Finora/FinamiRecurrence.swift Finora/FinamiDatabaseSafety.swift Finora/FinamiHistoryQuery.swift WidgetShared/FinamiWidgetData.swift "$tmp/main.swift" -o "$tmp/test"
 TZ=Europe/Kyiv "$tmp/test"

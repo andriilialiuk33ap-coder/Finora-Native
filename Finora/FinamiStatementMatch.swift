@@ -108,7 +108,14 @@ struct FinamiEarlierImportIndex {
         }
     }
     func matches(_ row: BankRow) -> [Operation] {
-        (bySigned[row.signed] ?? []).compactMap { entry -> (operation: Operation, distance: TimeInterval)? in
+        var other = row
+        other.signed = 0 - row.signed
+        let key = other.key
+        // The same row, recorded when it was called the other direction. It is a question, never a second record by itself.
+        let answered = row.directionAnswered != true ? [] : (bySigned[other.signed] ?? []).map(\.operation).filter { o in
+            o.bankKey == key || o.destinationBankKey == key || (o.groupedBankParts ?? []).contains { $0.key == key }
+        }
+        return answered + (bySigned[row.signed] ?? []).compactMap { entry -> (operation: Operation, distance: TimeInterval)? in
             let distance = abs(entry.date.timeIntervalSince(row.date))
             return distance <= entry.limit ? (entry.operation, distance) : nil
         }.sorted { $0.distance != $1.distance ? $0.distance < $1.distance : $0.operation.id < $1.operation.id }.map(\.operation)

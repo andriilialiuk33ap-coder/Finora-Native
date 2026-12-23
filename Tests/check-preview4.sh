@@ -61,5 +61,5 @@ require(forward.total == 3000000 && forward.remaining == 1500000 && forward.mont
 let ambiguous = p.installment(["Загальний кредит", "15 000 ₴", "Поточний залишок"])
 require(ambiguous.total == nil && ambiguous.remaining == nil, "QA: a value between two unmatched labels is not guessed")
 SWIFT
-swiftc -warnings-as-errors Finora/BankCore.swift Finora/FinamiScanCore.swift "$tmp/Models.swift" "$tmp/main.swift" -o "$tmp/preview4-tests"
+swiftc -warnings-as-errors Finora/BankCore.swift Finora/FinamiScanCore.swift Finora/FinamiRecurrence.swift "$tmp/Models.swift" "$tmp/main.swift" -o "$tmp/preview4-tests"
 TZ=Europe/Kyiv "$tmp/preview4-tests"

@@ -38,7 +38,7 @@ extension Store {
     }
     func paidRecordAmount(_ record: FinamiPaidRecord, masked: Bool) -> String {
         if masked || paidRecordMasked(record) { return "••••" }
-        // An account in another currency: what the payment costs and what the bank took.
+        // The bank took another sum, or in another currency: what the payment costs and what was taken.
         if let charged = record.chargedAmount, let code = record.chargedCurrency { return visibleMoney(record.amount, record.currency) + " (списано " + visibleMoney(charged, code) + ")" }
         return visibleMoney(record.amount, record.currency)
     }
@@ -224,7 +224,9 @@ enum FinamiCountedText {
 /// A debit of a payment that was only marked as paid. The same question in the payment sheet and in the operation.
 struct FinamiMarkedQuestion: View {
     let found: [FinamiPaidRecord]
-    let amount: String
+    let amount: Int64
+    /// Hides the sum where the screen hides it.
+    let money: (Int64) -> String
     @Binding var answer: FinamiMarkedAnswer?
     @State private var showsAll = false
     /// The chosen payment was changed or got another debit meanwhile, e.g. in a second window.
@@ -233,11 +235,17 @@ struct FinamiMarkedQuestion: View {
         return !finamiMarkedSettled(answer, found)
     }
     private var question: String {
-        guard found.count == 1, let record = found.first else { return "Уже позначено сплаченими кілька оплат по \(amount). Яка з них ця?" }
-        return "Оплату \(amount) за \(record.scheduledDate.formatted(FinamiDateText.day)) уже позначено сплаченою. Це та сама оплата?"
+        guard found.count == 1, let record = found.first else {
+            return found.allSatisfy { $0.amount == amount } ? "Уже позначено сплаченими кілька оплат по \(money(amount)). Яка з них ця?"
+                : "Уже позначено сплаченими кілька оплат. Яка з них це списання на \(money(amount))?"
+        }
+        if record.amount != amount {
+            return "За \(record.scheduledDate.formatted(FinamiDateText.day)) уже позначено сплаченими \(money(record.amount)), а списання — \(money(amount)). Це та сама оплата?"
+        }
+        return "Оплату \(money(amount)) за \(record.scheduledDate.formatted(FinamiDateText.day)) уже позначено сплаченою. Це та сама оплата?"
     }
     private func same(_ record: FinamiPaidRecord) -> String {
-        found.count == 1 ? "Це та сама оплата" : "За \(record.scheduledDate.formatted(FinamiDateText.day)), позначено \(record.paidDate.formatted(FinamiDateText.day))"
+        found.count == 1 ? "Це та сама оплата" : (record.amount == amount ? "" : money(record.amount) + " · ") + "За \(record.scheduledDate.formatted(FinamiDateText.day)), позначено \(record.paidDate.formatted(FinamiDateText.day))"
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -253,6 +261,9 @@ struct FinamiMarkedQuestion: View {
             }
             choice("Це інша оплата", .different(Set(found.map { FinamiSimilarRecord($0) })), id: "qa.marked.different")
             Text("Та сама: списання додасться до позначеної оплати, борг і дата не зміняться. Інша: зарахується ще один платіж.").font(.caption).foregroundStyle(.secondary)
+            if found.contains(where: { $0.amount != amount }) {
+                Text("Якщо та сама, у борзі лишиться позначена сума, а списана збережеться поруч.").font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
     private func choice(_ title: String, _ value: FinamiMarkedAnswer, id: String) -> some View {
@@ -315,6 +326,8 @@ struct FinamiPaymentCheckout: View {
     let onComplete: () -> Void
     @State private var prepared = false
     @State private var accountID = ""
+    /// The account of the last payment, chosen by the app. It is named as such until another one is chosen.
+    @State private var suggestedAccount = ""
     @State private var selectedMode = ""
     // Exactly as it was chosen. If it changes later, it has to be chosen again.
     @State private var chosen: Operation?
@@ -384,7 +397,7 @@ struct FinamiPaymentCheckout: View {
     }
     @ViewBuilder private var markedQuestion: some View {
         let found = markedPayments
-        if !found.isEmpty || !markedSettled { FinamiMarkedQuestion(found: found, amount: displayedAmount(amount, currency: payment.currency, account: accountID), answer: $markedAnswer) }
+        if !found.isEmpty || !markedSettled { FinamiMarkedQuestion(found: found, amount: amount, money: { displayedAmount($0, currency: payment.currency, account: accountID) }, answer: $markedAnswer) }
     }
     private var notCounted: Binding<Bool> {
         Binding(get: { maybeCounted.map { accepted.contains($0) } ?? false }, set: { value in accepted = value ? Set([maybeCounted].compactMap { $0 }) : [] })
@@ -562,6 +575,7 @@ struct FinamiPaymentCheckout: View {
             }
             Section("Звідки сплачено") {
                 Picker("Рахунок", selection:$accountID) { Text("Обрати рахунок").tag(""); ForEach(accounts) { a in Text(a.name + (a.lastFour.map { " ••" + $0 } ?? "") + (a.code == payment.currency ? "" : " · " + a.code)).tag(a.id) } }.accessibilityIdentifier("qa.payment.account")
+                if !suggestedAccount.isEmpty && suggestedAccount == accountID { Text("Підставлено рахунок минулої оплати.").font(.caption).foregroundStyle(.secondary) }
                 if let a = accounts.first(where:{$0.id == accountID}), mode == .newOperation, !hidePayment {
                     LabeledContent("Доступно", value: s.visibleMoney(s.available(a), a.code))
                     if s.available(a) < (a.code == payment.currency ? amount : charged ?? 0) {
@@ -628,6 +642,10 @@ struct FinamiPaymentCheckout: View {
         .onAppear {
             paymentKind = payment.subscription || payment.kind == "Регулярний платіж" ? .expense : .creditRepayment
             if !prepared, early, !hidePayment, payment.kind == "Розстрочка", let remaining = payment.remaining, remaining > 0 { enteredAmount = amountText(remaining); filledAmount = enteredAmount }
+            // A hidden account is not chosen by itself: it would hide the sums of this payment too.
+            if !prepared, accountID.isEmpty, let last = s.lookLastAccount(payment.id), accounts.contains(where: { $0.id == last.id }), !s.accountMasked(last.id) {
+                suggestedAccount = last.id; accountID = last.id
+            }
             prepared = true
         }
         .onChange(of:accountID) { _ in chosen=nil;accepted=[];markedAnswer=nil;chargedText="";suggestCharge() }

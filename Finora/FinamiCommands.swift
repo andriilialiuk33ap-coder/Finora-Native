@@ -10,9 +10,18 @@ struct FinamiBankBalance: Equatable {
     let estimated: Bool
 }
 
+/// An operation that was just deleted, with its place in the list. It is offered for a few seconds only.
+struct FinamiRemovedOperation: Identifiable, Equatable {
+    let id = UUID()
+    let operation: Operation
+    let place: Int
+}
+
 /// A change that can safely wait for another save. It has the new values of its records and what its editor was given,
 /// never a copy of the database. The same command can never be applied twice: after the first time, its record is different.
 enum FinamiCommand {
+    /// Returns an operation that was deleted a moment ago, exactly as it was.
+    case restoreOperation(FinamiRemovedOperation)
     /// moveReminders: when its date changes, its reminders keep their distance from it.
     case saveSubscription(SubscriptionRecord, moveReminders: Bool = true, FinamiEditConflictGuard<SubscriptionRecord>)
     case removeSubscription(String, FinamiEditConflictGuard<SubscriptionRecord>)
@@ -109,6 +118,11 @@ enum FinamiCommand {
             let removed = d.operations.first { $0.id == id }
             try conflicts.remove(id, from: &d.operations)
             if let removed { d.rememberRemoved(removed) }
+        case .restoreOperation(let removed):
+            let operation = removed.operation
+            guard !d.operations.contains(where: { $0.id == operation.id }) else { throw FinamiEditConflict.related("Цю операцію вже повернуто.") }
+            guard d.forgetRemoved(operation) else { throw FinamiEditConflict.related("Цей рядок виписки вже записано знову. Операцію не повернуто, щоб вона не повторилася.") }
+            d.operations.insert(operation, at: min(max(removed.place, 0), d.operations.count))
         case .saveReminder(let reminder, let conflicts):
             try Self.save(reminder, conflicts, in: &d)
         case .removeReminders(let reminders):

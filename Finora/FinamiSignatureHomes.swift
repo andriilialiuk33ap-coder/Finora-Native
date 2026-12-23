@@ -52,7 +52,7 @@ func finamiOnAccent(_ preferences: AppearancePreferences?, scheme: ColorScheme) 
 
 /// "842 ₴", and kopiykas only when there are some.
 func finamiShortMoney(_ minor: Int64, _ code: String = "UAH") -> String {
-    (Decimal(minor) / 100).formatted(.currency(code: code).precision(.fractionLength(minor % 100 == 0 ? 0 : 2)).locale(Locale(identifier: "uk_UA")))
+    finamiRealMinus((Decimal(minor) / 100).formatted(.currency(code: code).precision(.fractionLength(minor % 100 == 0 ? 0 : 2)).locale(Locale(identifier: "uk_UA"))))
 }
 /// Rounded towards zero, so the allowance is never shown larger than it is.
 func finamiWholeMoney(_ minor: Int64) -> String { finamiShortMoney(minor / 100 * 100) }

@@ -279,11 +279,13 @@ func finamiAttachMarkedPayment(_ chosen: FinamiSimilarRecord, to operation: Oper
     }
     let taken = operation.sourceMinor ?? operation.amount, foreign = finamiCharge(of: operation, account: account, currency: records[i].currency)
     // In another currency the caller has already checked the named or the confirmed amount.
-    guard foreign != nil || taken == records[i].amount else { throw FinamiEditConflict.related("Позначену оплату або списання вже змінено. Відкрий платіж знову.") }
+    guard foreign != nil || finamiMarkedSumFits(records[i].amount, debit: taken) else { throw FinamiEditConflict.related("Позначену оплату або списання вже змінено. Відкрий платіж знову.") }
     records[i].operationID = operation.id
     records[i].accountID = operation.account
-    records[i].chargedAmount = foreign?.amount
-    records[i].chargedCurrency = foreign?.currency
+    // The debt has moved by the marked sum and stays so. What the bank really took is kept beside it.
+    let other = foreign == nil && taken != records[i].amount
+    records[i].chargedAmount = other ? taken : foreign?.amount
+    records[i].chargedCurrency = other ? records[i].currency : foreign?.currency
     d.paidRecords = records
 }
 
@@ -299,7 +301,7 @@ func finamiEditorPaymentRecord(_ payment: FinamiEditorPayment, after: Obligation
     let before = payment.before, operation = payment.operation
     let amount = operation.sourceMinor ?? operation.amount
     let (paid, overflow) = before.paid.addingReportingOverflow(amount)
-    guard before.id == after.id, before.kind == after.kind, amount > 0, !overflow, after.paid == paid else { throw FinamiEditConflict.changed }
+    guard before.id == after.id, before.kind == after.kind, amount > 0, !overflow, after.paid == paid || (before.settles(amount) && after.remaining == 0) else { throw FinamiEditConflict.changed }
     guard [.installment, .owe, .recurring].contains(after.kind) else { return nil }
     return FinamiPaidRecord(paymentID: after.id, scheduledDate: before.due, paidDate: operation.date, amount: amount, currency: "UAH",
                             accountID: operation.account, operationID: operation.id,
@@ -511,6 +513,11 @@ func finamiConfirmPayment(_ request: FinamiPaymentRequest, in d: inout Database)
         updated[i].amount = amount
         updated[i].chargedAmount = charge?.amount
         updated[i].chargedCurrency = charge?.currency
+        // Undoing this payment also returns the price that its debit has changed.
+        if repriced, request.price == .always, let old = d.subscriptions?.first(where: { $0.id == payment.id })?.amount, old != amount {
+            if updated[i].subscriptionUndo?.beforeAmount == nil || updated[i].subscriptionUndo?.afterAmount != old { updated[i].subscriptionUndo?.beforeAmount = old }
+            updated[i].subscriptionUndo?.afterAmount = amount
+        }
         d.paidRecords = updated
         settlePrice(entry)
         return

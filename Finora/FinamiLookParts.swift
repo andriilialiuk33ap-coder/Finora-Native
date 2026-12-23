@@ -70,6 +70,11 @@ struct FinamiLook {
     let palette: FinamiHomePalette
     let accent: Color
     let onAccent: Color
+    /// The accent as a filled button, chip or counter. On the light Premium it is real gold with dark text: as text on
+    /// white the same gold would be too pale, so `accent` stays darker there. An accent chosen by the owner is used as it is.
+    let filled: (fill: Color, ink: Color)
+    /// The accent as a bar. No text on it.
+    let bar: Color
 
     init(design: FinamiDesign, preferences: AppearancePreferences, scheme: ColorScheme) {
         skin = FinamiLookSkin(design)
@@ -80,6 +85,9 @@ struct FinamiLook {
         palette = own ?? FinamiHomePalette.of(.ivoryLedger, scheme)!
         accent = finamiResolvedAccent(preferences)
         onAccent = finamiOnAccent(preferences, scheme: scheme)
+        let gold = skin == .premium && !dark && finamiDesignAccent(preferences.designAccent) == nil && preferences.theme == "Preset"
+        filled = gold ? (finamiPaletteColor(0xE3C078), finamiPaletteColor(0x271B04)) : (accent, onAccent)
+        bar = gold ? finamiPaletteColor(0xD9AE55) : accent
     }
 
     var ink: Color { palette.ink }
@@ -164,11 +172,11 @@ struct FinamiLook {
     /// A row inside a card.
     var row: Color { skin.painted ? wash : skin == .night ? (dark ? finamiPaletteColor(0x1F2026) : finamiPaletteColor(0xF1F4F7)) : dark ? .white.opacity(0.07) : .white.opacity(0.92) }
     /// A round button, a chip or a secondary button.
-    var control: Color { skin.painted ? wash : skin == .night ? (dark ? finamiPaletteColor(0x26272E) : finamiPaletteColor(0xE6EBF0)) : dark ? .white.opacity(0.10) : finamiPaletteColor(0x102050).opacity(0.07) }
+    var control: Color { skin == .premium && !dark ? finamiPaletteColor(0xF0EFEC) : skin.painted ? wash : skin == .night ? (dark ? finamiPaletteColor(0x26272E) : finamiPaletteColor(0xE6EBF0)) : dark ? .white.opacity(0.10) : finamiPaletteColor(0x102050).opacity(0.07) }
     /// The quiet fill for rows and buttons (ChatGPT's «wash»).
     private var wash: Color {
         switch skin {
-        case .premium: return shade(0x28272C, 0xF4EEDF)
+        case .premium: return shade(0x28272C, 0xF7F7F6)
         case .hybrid: return shade(0x2B323F, 0xE9EEF6)
         case .gptPremium: return shade(0x1B3355, 0xD5E5F6)
         case .gptHybrid: return shade(0x302F49, 0xE3E3F2)
@@ -190,9 +198,9 @@ struct FinamiLook {
         }
     }
     /// A number beside a row. The night skin puts it on the bright accent.
-    func counter(_ mark: Mark) -> (fill: Color, ink: Color) { skin.flat && mark != .red ? (accent, onAccent) : self.mark(mark) }
+    func counter(_ mark: Mark) -> (fill: Color, ink: Color) { skin.flat && mark != .red ? filled : self.mark(mark) }
     /// The main button of a card or a window.
-    func action(_ mark: Mark = .violet) -> (fill: Color, ink: Color) { skin.flat && mark != .red ? (accent, onAccent) : self.mark(mark) }
+    func action(_ mark: Mark = .violet) -> (fill: Color, ink: Color) { skin.flat && mark != .red ? filled : self.mark(mark) }
 }
 
 extension EnvironmentValues {
@@ -391,7 +399,7 @@ struct FinamiLookBar: View {
         GeometryReader { box in
             ZStack(alignment: .leading) {
                 Capsule().fill(look.track)
-                Capsule().fill(color ?? look.accent).frame(width: share > 0 ? max(height, box.size.width * CGFloat(min(1, share))) : 0)
+                Capsule().fill(color ?? look.bar).frame(width: share > 0 ? max(height, box.size.width * CGFloat(min(1, share))) : 0)
             }
         }.frame(height: height).accessibilityHidden(true)
     }
@@ -416,8 +424,8 @@ struct FinamiLookDateLeaf: View {
     var soon = false
     var late = false
     var body: some View {
-        let fill: Color = late ? look.mark(.red).fill : soon ? look.accent : look.palette.fill(1).color
-        let ink: Color = late ? look.mark(.red).ink : soon ? look.onAccent : look.palette.fill(1).ink
+        let fill: Color = late ? look.mark(.red).fill : soon ? look.filled.fill : look.palette.fill(1).color
+        let ink: Color = late ? look.mark(.red).ink : soon ? look.filled.ink : look.palette.fill(1).ink
         VStack(spacing: 0) {
             Text(date.formatted(.finamiDate.day().locale(Locale(identifier: "uk_UA")))).font(.headline.weight(.bold)).monospacedDigit()
             Text(finamiLookMonthShort(date)).font(.caption2)
@@ -453,6 +461,31 @@ struct FinamiLookRing: View {
                 else { Text("\(paid)/\(total)").font(.system(size: side * 0.22, weight: .bold)).monospacedDigit().foregroundStyle(look.ink).minimumScaleFactor(0.6).lineLimit(1) }
             }
             .accessibilityElement(children: .ignore).accessibilityLabel(total > 0 && paid >= total ? "Погашено" : "Сплачено \(paid) з \(total)")
+    }
+}
+/// Shares of the month's spending with the sum inside. The rows beside it say the same, so VoiceOver skips the ring.
+struct FinamiLookCategoryRing: View {
+    @Environment(\.finamiLook) private var look
+    let shares: [FinamiLookCategoryShare]
+    let colors: [Color]
+    let total: String
+    var side: CGFloat = 124
+    private var width: CGFloat { side * 0.13 }
+    var body: some View {
+        let gap = shares.count > 1 ? 0.008 : 0
+        ZStack {
+            Circle().stroke(look.track, lineWidth: width)
+            ForEach(Array(shares.enumerated()), id: \.element.id) { index, share in
+                // A tiny share still leaves a thin line instead of an arc turned inside out.
+                Circle().trim(from: share.start, to: max(share.start + 0.002, share.end - gap))
+                    .stroke(colors.indices.contains(index) ? colors[index] : look.muted, style: .init(lineWidth: width, lineCap: .butt))
+            }
+        }.rotationEffect(.degrees(-90)).padding(width / 2).frame(width: side, height: side)
+            .overlay {
+                Text(total).font(.system(size: side * 0.13, weight: .semibold)).monospacedDigit().foregroundStyle(look.ink)
+                    .lineLimit(1).minimumScaleFactor(0.5).frame(width: max(0, side - 2 * width - 12))
+            }
+            .accessibilityHidden(true)
     }
 }
 /// Decision 8: the same small card for an account everywhere. Credit is black with a gold edge, cash is green with «₴».

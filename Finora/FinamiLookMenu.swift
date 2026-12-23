@@ -245,7 +245,7 @@ extension Store {
 }
 extension Obligation {
     /// What a contract costs every month: the agreed sum, or the next charge when there is none.
-    var lookMonthly: Int64 { monthly > 0 ? min(monthly, remaining) : nextCharge }
+    var lookMonthly: Int64 { monthly > 0 && !finamiRoundingTail(remaining - min(monthly, remaining), monthly: monthly) ? min(monthly, remaining) : monthly > 0 ? remaining : nextCharge }
 }
 
 struct FinamiLookMenu: View {

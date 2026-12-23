@@ -320,6 +320,8 @@ import UserNotifications
     return value
   }
   @Published var widgetRoute: String? = nil
+  /// Shown above the tab bar for a few seconds with a button that returns it.
+  @Published var removedOperation: FinamiRemovedOperation? = nil
   @Published var error: String? = nil
   @Published var capturePending: [CapturedPayment] = []
   @Published var captureWarning: String? = nil

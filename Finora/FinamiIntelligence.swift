@@ -148,7 +148,7 @@ struct FinamiCalendarGrid: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Button { move(-1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }.accessibilityLabel("Попередній місяць")
-                Spacer(); Text(monthName(month).capitalized).font(.headline); Spacer()
+                Spacer(); Text(finamiSentenceCase(monthName(month))).font(.headline); Spacer()
                 Button { move(1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }.accessibilityLabel("Наступний місяць")
             }.buttonStyle(.plain)
             if !compact {

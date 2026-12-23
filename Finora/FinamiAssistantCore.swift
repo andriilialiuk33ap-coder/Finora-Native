@@ -55,6 +55,12 @@ struct FinamiBudgetUsage: Equatable {
     }
 }
 
+/// «лишилось 3 000 ₴ · ще 500 ₴ записано на майбутні дати»: what is written down ahead is not spent yet, but it is not free.
+func finamiBudgetText(_ usage: FinamiBudgetUsage, budget: Int64, money: (Int64) -> String) -> String {
+    let left = usage.actual > budget ? "перевищено на " + money(usage.actual - budget) : "лишилось " + money(budget - usage.actual)
+    return usage.reserved > 0 ? left + " · ще " + money(usage.reserved) + " записано на майбутні дати" : left
+}
+
 /// Money already spent, operations with a later date and ordinary future spending are kept apart.
 struct FinamiSpendingForecast: Equatable {
     enum Basis: Equatable { case weekdays, days, month, short }

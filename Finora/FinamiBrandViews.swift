@@ -127,7 +127,7 @@ struct FinamiBrandSettings: View {
         Group {
             if theme?.design.isStudio == true && !typeSize.isAccessibilitySize { studioGrid }
             else { list }
-        }.finamiPage().navigationTitle("Brand Icons").searchable(text: $query, prompt: "Банк або сервіс")
+        }.finamiPage().navigationTitle("Значки банків і сервісів").searchable(text: $query, prompt: "Банк або сервіс")
     }
     private var studioGrid: some View {
         ScrollView {

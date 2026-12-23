@@ -22,3 +22,24 @@ took=$((SECONDS - began)); command kill -KILL "$stuck" 2>/dev/null
 [ "$status" -ne 0 ] || fail "a stuck command must not look successful"
 [ "$took" -lt 6 ] || fail "bounded() waited $took s for a command that cannot be stopped"
 echo "PASS: a command that cannot be stopped does not hold the part"
+
+# The same for xcodebuild itself in run_tests(): neither the interrupt nor SIGKILL ends it.
+body=$(tr -d '\r' < .github/workflows/simulator.yml | awk '/^          run_tests\(\) \{/{on=1} on{sub(/^          /,""); print} on&&/^\}/{exit}')
+[ -n "$body" ] || fail "run_tests() is not in simulator.yml"
+eval "$body"
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+TEST_PLAN=plan; SIM_DEVICE=device; deadline=$(( $(date +%s) + 3600 )); stall=1
+sample_app() { return 1; }
+xcodebuild() { echo ran; return 5; }
+stall=60; run_tests "$tmp/a.xcresult" "$tmp/a.log" 10 > /dev/null 2>&1; [ $? -eq 5 ] || fail "run_tests keeps the exit code of xcodebuild"
+[ ! -e "$tmp/a.log.stopped" ] || fail "a finished run is not marked as stopped"
+echo "PASS: run_tests keeps the exit code of xcodebuild"
+kill() { case "$1" in -KILL|-INT) return 0;; esac; command kill "$@"; }
+xcodebuild() { command sleep 14; }
+stall=1; began=$SECONDS
+run_tests "$tmp/b.xcresult" "$tmp/b.log" 10 > /dev/null 2>&1; status=$?
+took=$((SECONDS - began))
+[ "$status" -ne 0 ] || fail "a stuck xcodebuild must not look successful"
+[ -s "$tmp/b.log.stopped" ] || fail "the reason is kept for the report"
+[ "$took" -lt 11 ] || fail "run_tests() waited $took s for an xcodebuild that cannot be stopped"
+echo "PASS: an xcodebuild that cannot be stopped does not hold the part"

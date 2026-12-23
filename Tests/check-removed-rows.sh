@@ -42,10 +42,29 @@ let recorded = try FinamiImportPreparation.prepare(before: without, operations: 
 check(recorded.removedBankKeys == nil, "a recorded row loses its mark")
 check(try removing("coffee2", recorded).removedBankKeys == ["card": [coffee.key]], "and gets one mark after the next deletion")
 check(try FinamiImportPreparation.prepare(before: without, operations: without.operations, recordUndo: false).database.removedBankKeys == ["card": [coffee.key]], "another import keeps the mark")
+// «Повернути» right after a deletion.
+func returned(_ id: String, _ before: Database, after change: (inout Database) -> Void = { _ in }) throws -> Database {
+    let place = before.operations.firstIndex { $0.id == id }!
+    var d = try removing(id, before); change(&d)
+    try FinamiCommand.restoreOperation(.init(operation: before.operations[place], place: place)).apply(to: &d); return d
+}
+for id in ["coffee", "bread"] {
+    let back = try returned(id, d)
+    check(back.operations == d.operations && back.removedBankKeys == nil, "\(id) returns exactly as it was, in its place and without a mark")
+}
+check(try returned("manual", manual).operations == manual.operations, "so does an operation typed by hand")
+check(try returned("coffee", d, after: { $0.operations = [] }).operations.map(\.id) == ["coffee"], "a shorter list does not break it")
+func refused(_ change: (inout Database) -> Void) -> Bool { do { _ = try returned("coffee", d, after: change); return false } catch { return error is FinamiEditConflict } }
+check(refused { $0 = recorded }, "a row that the bank file has recorded again is not doubled")
+check(refused { $0 = d }, "nor is an operation that is already back")
+var both = d; both.operations.append(operation("coffee3", second))
+let one = try returned("coffee", both, after: { d in try! FinamiCommand.removeOperation("coffee3", FinamiEditConflictGuard(saved: both.operations[2])).apply(to: &d) })
+check(one.removedBankKeys == ["card": [coffee.key]], "of two equal deleted rows only one mark goes")
 // Both sides of a transfer come from statements of their own accounts.
 var pair = Database(); pair.accounts = d.accounts
 var transfer = Operation(id: "pair", kind: .transfer, amount: 9_000, date: day, account: "card", destination: "other")
 transfer.bankKey = "out"; transfer.destinationBankKey = "in"; pair.operations = [transfer]
+check(try returned("pair", pair).operations == pair.operations && returned("pair", pair).removedBankKeys == nil, "a transfer returns with both sides")
 check(try removing("pair", pair).removedBankKeys == ["card": ["out"], "other": ["in"]], "both sides of a transfer are remembered")
 transfer.destinationBankKey = nil
 transfer.groupedBankParts = [.init(key: "a", date: day, amount: 4_000, note: "A"), .init(key: "b", date: day, amount: 5_000, note: "B")]

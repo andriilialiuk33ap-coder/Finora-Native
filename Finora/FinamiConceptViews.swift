@@ -248,10 +248,15 @@ struct FinamiConceptDashboard: View {
             }
             ForEach(visible,id:\.key) { entry in
                 VStack(alignment:.leading,spacing:6) {
+                    let parts = finamiCategoryParts(entry.key)
                     HStack(alignment:.top,spacing:8) {
-                        Image(systemName:finamiCategoryDisplayIcon(entry.key,kind:.expense)).foregroundStyle(accent).frame(width:24)
-                        Text(entry.key).font(.subheadline.weight(.medium)); Spacer(minLength:4)
-                        Text(value(entry.value,item)).font(.subheadline.weight(.semibold)).monospacedDigit().minimumScaleFactor(0.65)
+                        // One icon for one category (owner, 2026-12-23), and sums of one size.
+                        Group {
+                            if let emoji = parts.emoji { Text(emoji) }
+                            else { Image(systemName:finamiCategoryDisplayIcon(entry.key,kind:.expense)).foregroundStyle(accent) }
+                        }.frame(width:24).accessibilityHidden(true)
+                        Text(parts.name).font(.subheadline.weight(.medium)); Spacer(minLength:4)
+                        Text(value(entry.value,item)).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).fixedSize()
                     }
                     if pro && !masked(item), let limit = s.db.limits[entry.key], limit > 0 {
                         HStack { Text("Ліміт " + s.visibleMoney(limit)); Spacer(); Text((Double(entry.value)/Double(limit)).formatted(.percent.precision(.fractionLength(0)))) }.font(.caption2).foregroundStyle(.secondary)

@@ -665,7 +665,8 @@ struct BankReview: View {
         case .historical: return "Позначити як уже врахований платіж"
         case .marked(let id):
             guard let record = (s.db.paidRecords ?? []).first(where: { $0.id == id }) else { return "Додати до позначеної оплати" }
-            return "Додати до оплати за \(record.scheduledDate.formatted(FinamiDateText.day)), позначеної \(record.paidDate.formatted(FinamiDateText.day))"
+            let sum = record.amount == abs(row.signed) ? "" : "на \(subscriptionMoney(record.amount, record.currency, id: contract.id)) "
+            return "Додати до оплати \(sum)за \(record.scheduledDate.formatted(FinamiDateText.day)), позначеної \(record.paidDate.formatted(FinamiDateText.day))"
         }
     }
     /// What each answer does to the debt and the next date.

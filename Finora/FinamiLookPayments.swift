@@ -122,7 +122,7 @@ struct FinamiLookAllPayments: View {
         let rows = late + (groups.first { $0.period == .month(month) }?.rows ?? [])
         return FinamiLookCard(.toPay, padding: 18) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("До кінця \(finamiLookMonthGenitive(today))").font(.footnote).foregroundStyle(look.muted)
+                Text("До кінця \(finamiLookMonthGenitive(today))" + (late.isEmpty ? "" : ", разом із простроченими")).font(.footnote).foregroundStyle(look.muted)
                 Text(total(rows, complete: complete)).font(.largeTitle.weight(.bold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
                 Text(finamiLookDueSummary(rows.count, overdue: late.count)).font(.footnote).foregroundStyle(look.muted)
                 if !complete { Text("Перевір дати й суми в графіках платежів").font(.footnote).foregroundStyle(look.warning) }
@@ -170,8 +170,8 @@ private struct FinamiLookQuickFace: View {
     var main = false
     var body: some View {
         VStack(spacing: 6) {
-            Image(systemName: symbol).font(.system(size: 19, weight: .semibold)).foregroundStyle(main ? look.onAccent : look.palette.fill(1).ink)
-                .frame(width: 50, height: 50).background(main ? look.accent : look.palette.fill(1).color, in: Circle())
+            Image(systemName: symbol).font(.system(size: 19, weight: .semibold)).foregroundStyle(main ? look.filled.ink : look.palette.fill(1).ink)
+                .frame(width: 50, height: 50).background(main ? look.filled.fill : look.palette.fill(1).color, in: Circle())
             Text(title).font(.caption).foregroundStyle(look.ink).lineLimit(1).minimumScaleFactor(0.7)
         }.frame(maxWidth: .infinity).contentShape(Rectangle()).accessibilityElement(children: .ignore).accessibilityLabel(title)
     }
@@ -266,7 +266,7 @@ struct FinamiLookPaymentDetails: View {
         let paid = (s.db.paidRecords ?? []).filter { $0.paymentID == payment.id }.count
         let reminders = (s.db.reminders ?? []).filter { $0.linkedID == payment.id }
         let next = reminders.compactMap { s.reminderNextDates(now: Date())[$0.id] }.min()
-        let shown = reminders.isEmpty ? "немає" : next.map(finamiLookDay) ?? "вимкнено"
+        let shown = reminders.isEmpty ? "немає" : next.map(finamiLookDay) ?? (reminders.contains { $0.enabled } ? "дата минула" : "вимкнено")
         return FinamiLookCard {
             VStack(spacing: 0) {
                 if let contract {

@@ -564,6 +564,13 @@ func finamiLeadingEmoji(_ text: String) -> String? {
           scalar.properties.isEmojiPresentation || (scalar.properties.isEmoji && scalar.value > 0x238C) else { return nil }
     return String(first)
 }
+/// «🛒 Продукти» as its icon and its name, so a row shows one icon. A name of an icon alone stays a name.
+func finamiCategoryParts(_ category: String) -> (emoji: String?, name: String) {
+    let whole = category.trimmingCharacters(in: .whitespaces)
+    guard let emoji = finamiLeadingEmoji(whole) else { return (nil, whole) }
+    let name = whole.dropFirst(emoji.count).trimmingCharacters(in: .whitespaces)
+    return name.isEmpty ? (nil, whole) : (emoji, name)
+}
 /// The SF Symbol of an expense category by its words, or nil. Apostrophes are compared in one form (’ ʼ ' `).
 func finamiCategorySymbol(_ category: String) -> String? {
     var name = category.lowercased()
@@ -594,7 +601,7 @@ func finamiStableSlot(_ name: String, count: Int) -> Int {
     for scalar in name.lowercased().unicodeScalars { sum = (sum &* 31 &+ Int(scalar.value)) % 1_000_003 }
     return sum % count
 }
-func currencyMoney(_ amount: Int64, _ currency: String) -> String { (Decimal(amount)/100).formatted(.currency(code: currency).locale(Locale(identifier:"uk_UA"))) }
+func currencyMoney(_ amount: Int64, _ currency: String) -> String { finamiRealMinus((Decimal(amount)/100).formatted(.currency(code: currency).locale(Locale(identifier:"uk_UA")))) }
 extension URL {
     var resourceValuesDate: Date? { (try? resourceValues(forKeys: [.creationDateKey]))?.creationDate }
 }

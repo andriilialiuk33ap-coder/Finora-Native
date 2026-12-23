@@ -16,6 +16,8 @@ for t in numberPad decimalPad phonePad asciiCapableNumberPad; do grep -q "\.$t" 
 if grep -v '^ *//' "$f" | grep -q 'inputAccessoryView'; then fail "SwiftUI owns the accessory view of its fields"; fi
 grep -q 'ToolbarItemGroup(placement: .keyboard)' "$f" || fail "no «Готово» above the number pad"
 grep -q 'if visible && keyboard.numberPad' "$f" || fail "«Готово» must follow the number pad and only the page on screen"
+# CI build 151: after the name field the number pad had no «Готово» for 18 s. The item comes a moment after the field.
+grep -q 'field.reloadInputViews()' "$f" || fail "a keyboard that is already open must ask for its bar again"
 grep -q '\.finamiNumberPadDone()' Finora/FinamiTheme.swift || fail "the shared page does not add «Готово»"
 [ "$(grep -v '^ *//' Finora/*.swift | grep -c 'finamiNumberPadDone()\|placement: *\.keyboard')" -eq 3 ] || fail "«Готово» would be shown twice"
 # FinamiList and FinamiForm sit inside a page. With finamiPage() of their own, one screen would add «Готово» twice.

@@ -289,12 +289,50 @@ for kind in [ObligationKind.recurring, .owe, .installment] {
     check(free.isEmpty && !finamiMarkedSettled(same, free) && finamiMarkedSettled(nil, free) && finamiMarkedSettled(.different([]), free), "\(kind): the screens wait for a new answer")
     check(!finamiMarkedSettled(nil, marked.paidRecords!) && !finamiMarkedSettled(.different([]), marked.paidRecords!) && finamiMarkedSettled(same, marked.paidRecords!), "\(kind): a new mark needs its own answer")
 }
+// №97: the bank took a slightly different sum than the marked one, for example with a commission.
+do {
+    var base = empty
+    base.obligations = [Obligation(id: "debt", kind: .installment, name: "Debt", target: 600_000, monthly: 100_000, due: now.addingTimeInterval(-2 * day))]
+    var marked = result(.confirmPayment(FinamiPaymentRequest(payment: upcoming(base), mode: .markOnly, paidDate: now.addingTimeInterval(-day))), base)!
+    let record = marked.paidRecords![0]
+    for (label, taken) in [("more", Int64(100_500)), ("less", 99_500)] {
+        let debit = Operation(id: "bank", kind: .creditRepayment, amount: taken, date: now.addingTimeInterval(-day), category: "Без категорії", note: "Bank", account: "card")
+        marked.operations = [debit]
+        func answer(_ value: FinamiMarkedAnswer?) -> FinamiCommand {
+            .confirmPayment(FinamiPaymentRequest(payment: upcoming(marked), mode: .existing, paidDate: now, accountID: "card", existing: debit, amount: taken, marked: value))
+        }
+        check(result(answer(nil), marked) == nil, "№97, \(label): a debit near the marked sum needs an answer, the debt does not shrink twice")
+        let joined = result(answer(.same(FinamiSimilarRecord(record))), marked)!
+        let after = joined.paidRecords![0]
+        check(joined.obligations == marked.obligations && joined.paidRecords!.count == 1 && after.amount == 100_000 && after.operationID == "bank", "№97, \(label): the same payment keeps the debt and the marked sum")
+        check(after.chargedAmount == taken && after.chargedCurrency == "UAH", "№97, \(label): what the bank took is kept beside it")
+        let reread = try JSONDecoder().decode(FinamiPaidRecord.self, from: JSONEncoder().encode(after))
+        check(reread.chargedAmount == taken, "№97, \(label): also after saving")
+        var free = joined
+        try finamiUnlinkPayment(record.id, in: &free)
+        check(free.paidRecords![0].chargedAmount == nil && free.paidRecords![0].chargedCurrency == nil, "№97, \(label): unlinking returns a plain mark")
+        check(result(.undoPayment(record.id), joined)!.obligations == base.obligations, "№97, \(label): cancelling returns the contract")
+        check(result(answer(.different([FinamiSimilarRecord(record)])), marked)?.obligations[0].paid == 100_000 + taken, "№97, \(label): another payment is counted after the answer")
+    }
+    // A record cannot claim a charge equal to its own sum, and the debit has to agree with what was kept.
+    var linked = record
+    linked.operationID = "bank"; linked.accountID = "card"; linked.chargedCurrency = "UAH"
+    func issues(_ charged: Int64, debit: Int64) -> [FinamiPaymentIntegrityIssue.Kind] {
+        linked.chargedAmount = charged
+        return finamiPaymentIntegrityIssues(operations: [Operation(id: "bank", kind: .creditRepayment, amount: debit, date: now, account: "card")], accounts: marked.accounts, records: [linked]).map(\.kind)
+    }
+    check(issues(100_500, debit: 100_500).isEmpty && issues(100_500, debit: 100_600) == [.wrongAmount] && issues(100_000, debit: 100_000) == [.invalidRecord], "№97: the data check knows both sums")
+}
 // Two marks: the person chooses which one.
 let near = FinamiPaidRecord(id: "near", paymentID: "laptop", scheduledDate: due, paidDate: due, amount: 40_000, currency: "UAH", accountID: nil, operationID: nil)
 let far = FinamiPaidRecord(id: "far", paymentID: "laptop", scheduledDate: due.addingTimeInterval(-15 * day), paidDate: due.addingTimeInterval(-15 * day), amount: 40_000, currency: "UAH", accountID: nil, operationID: nil)
 let foreign = FinamiPaidRecord(id: "usd", paymentID: "laptop", scheduledDate: due, paidDate: due, amount: 40_000, currency: "USD", accountID: nil, operationID: nil)
 check(finamiMarkedPayments("laptop", currency: "UAH", amount: 40_000, date: due, records: [far, known, foreign, near]).map(\.id) == ["near", "far"], "the nearest mark first, without linked and foreign ones")
-check(finamiMarkedPayments("laptop", currency: "UAH", amount: 40_001, date: due, records: [near]).isEmpty && finamiMarkedPayments("x", currency: "UAH", amount: 40_000, date: due, records: [near]).isEmpty, "the sum and the contract have to agree")
+func marks(_ amount: Int64, _ records: [FinamiPaidRecord]) -> [String] { finamiMarkedPayments("laptop", currency: "UAH", amount: amount, date: due, records: records).map(\.id) }
+check(marks(40_001, [near]) == ["near"] && marks(120_000, [near]) == ["near"] && marks(120_003, [near]).isEmpty && marks(13_333, [near]) == ["near"] && marks(13_332, [near]).isEmpty, "№97: another sum asks too, a completely different one does not")
+var other = near; other.id = "other"; other.amount = 41_000
+check(marks(40_000, [other, far]) == ["far", "other"], "№97: the same sum comes first")
+check(finamiMarkedPayments("x", currency: "UAH", amount: 40_000, date: due, records: [near]).isEmpty, "the contract has to agree")
 // A statement row, also more than 15 days before the next date.
 var early = laptop
 early.paid = 40_000
@@ -304,6 +342,7 @@ func way(_ r: BankRow, _ o: Obligation, _ choices: [String: FinamiInstallmentCho
 }
 check(way(c, early) == [.marked("near")], "an early debit can join its mark")
 check(finamiInstallmentCandidates(row: c, kind: .creditRepayment, obligations: [early], records: [near]).map(\.id) == ["laptop"], "and the contract is offered")
+check(finamiInstallmentCandidates(row: row(0, 41_000), kind: .creditRepayment, obligations: [early], records: [near]).isEmpty, "№97: a near sum alone does not name an unknown contract")
 check(way(c, partly) == [.marked("near"), .current], "near the due date both answers are offered")
 check(way(c, early, [b.id: FinamiInstallmentChoice(contract: "laptop", mode: .marked("near"))]).isEmpty, "one mark is not used by two rows")
 // CW-30: a mark that appeared after the choice in the preview is not «another payment» by itself.
