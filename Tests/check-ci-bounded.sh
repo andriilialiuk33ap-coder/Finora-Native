@@ -40,10 +40,16 @@ free_from=4; settle 600 > /dev/null || fail "settle never fails the part"
 [ "$(grep -c look "$looks")" -eq 5 ] || fail "settle waits until the machine is free twice in a row"
 : > "$looks"; free_from=1000; out=$(settle 60) || fail "a busy machine must not stop the tests"
 case "$out" in *"still busy"*) ;; *) fail "a machine that stays busy is named";; esac
+case "$out" in *"Busiest: "*"idle"*) ;; *) fail "what keeps the machine busy is named";; esac
 top() { return 1; }; settle 600 > /dev/null || fail "an unreadable load must not stop the tests"
 unset -f top; rm -f "$looks"
 [ "$(tr -d '\r' < .github/workflows/simulator.yml | grep -cE '^ +settle [0-9]+$')" -eq 2 ] || fail "both the first run and the retry wait for a free simulator"
 echo "PASS: tests start on a simulator that has finished its own start"
+
+# CI build 160: a test gave the search field 5 s to disappear, while one look at the screen took up to 14 s, and failed twice.
+short=$(tr -d '\r' < UITests/FinamiUITests.swift | grep -nE 'waitFor(Expectations|Existence|NonExistence)\(timeout: ([0-9]|1[0-4])(\.[0-9]+)?\)|(for|evaluatedWith): .*timeout: ([0-9]|1[0-4])(\.[0-9]+)?\)' | grep -v 'XCTAssertFalse')
+[ -z "$short" ] || { echo "$short"; fail "a UI test waits less than 15 s, which is one look at the screen on a busy machine"; }
+echo "PASS: UI tests wait long enough for a busy machine"
 
 # The same for xcodebuild itself in run_tests(): neither the interrupt nor SIGKILL ends it.
 body=$(tr -d '\r' < .github/workflows/simulator.yml | awk '/^          run_tests\(\) \{/{on=1} on{sub(/^          /,""); print} on&&/^\}/{exit}')

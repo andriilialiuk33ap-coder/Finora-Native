@@ -252,7 +252,10 @@ jobs:
               if [ "$free" -ge 2 ]; then echo "The simulator is ready after $waited s ($idle% idle)."; return 0; fi
               sleep 10; waited=$((waited + 12))
             done
-            echo "::warning title=part $PART::The machine is still busy after $limit s ($idle% idle); the tests start anyway."
+            # Build 160: all four parts stayed at 0-7% idle for the whole wait, so the reason is named instead of guessed.
+            local busiest
+            busiest=$(top -l 2 -n 6 -o cpu -s 2 -stats command,cpu 2>/dev/null | tail -n 6 | tr -s ' ' | paste -sd ';' -)
+            echo "::warning title=part $PART::The machine is still busy after $limit s ($idle% idle); the tests start anyway. Busiest: $busiest"
             return 0
           }
           # Build 49542916488: the simulator stopped booting ("Timed out trying to boot simulator"). A restart that does not

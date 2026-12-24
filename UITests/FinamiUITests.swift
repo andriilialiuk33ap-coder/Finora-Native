@@ -268,7 +268,7 @@ final class FinamiUITests: XCTestCase {
         XCTAssertFalse(byID("qa.operations.search").exists)
         let find = byID("qa.operations.search.toggle")
         visible(find); find.tap(); visible(byID("qa.operations.search")); capture("look-operations-filters")
-        find.tap(); expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: byID("qa.operations.search")); waitForExpectations(timeout: 5)
+        find.tap(); waitForDisappearance(byID("qa.operations.search"), "the button now says «\(find.label)»")
         let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "qa.operations.record.")).firstMatch
         for _ in 0..<4 { if row.exists && row.isHittable { break }; app.swipeUp() }
         visible(row); capture("look-operations"); row.tap()
@@ -393,7 +393,7 @@ final class FinamiUITests: XCTestCase {
     func testLookHidesTotalsOfAHiddenAccount() {
         launchConcept("finamiAccent", ["--finami-qa-masked-account"])
         visible(lookBlock)
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "••••")).firstMatch.waitForExistence(timeout: 10), "a hidden account must hide the total")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "••••")).firstMatch.waitForExistence(timeout: 45), "a hidden account must hide the total")
         capture("look-masked")
     }
     // A hidden account hides every total on Home and in Accounts.
@@ -516,7 +516,7 @@ final class FinamiUITests: XCTestCase {
         revealAppearanceControl(night); XCTAssertFalse(apply.isEnabled, "Opening the page must not offer a change"); night.tap()
         revealAppearanceControl(apply); XCTAssertTrue(apply.isEnabled); capture("design-gallery"); apply.tap()
         revealAppearanceControl(undo); capture("design-gallery-applied"); undo.tap()
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: undo)], timeout: 15), .completed)
+        waitForDisappearance(undo)
         tabButton("Головна").tap()
         visible(homeElement("qa.home.design.Finami Accent"))
     }
@@ -609,7 +609,7 @@ final class FinamiUITests: XCTestCase {
         revealSelectionOption(taxi, title: "Категорія", identifier: "qa.editor.category"); taxi.tap()
         revealEditorControl(category); awaitValue(category, "Транспорт / 🚕 Таксі")
         XCUIDevice.shared.press(.home)
-        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 45) || app.state == .runningBackgroundSuspended)
         app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch()
         openEditor()
         let restore = app.buttons["qa.editor.draft.restore"]
@@ -1170,7 +1170,7 @@ final class FinamiUITests: XCTestCase {
         revealScanControl(save)
         save.tap()
         visible(app.navigationBars["Finami Scan"])
-        XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.navigationBars["Перевірка розстрочки"])], timeout: 15) == .completed)
+        waitForDisappearance(app.navigationBars["Перевірка розстрочки"])
         app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch()
         visible(tabButton("Ще")); tabButton("Ще").tap()
         let installment = app.staticTexts["Розстрочка"].firstMatch
@@ -1294,9 +1294,10 @@ final class FinamiUITests: XCTestCase {
         let below = !frame.isNull && frame.midY < app.windows.firstMatch.frame.midY
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: below ? 0.92 : 0.08)).tap()
     }
-    private func waitForDisappearance(_ control: XCUIElement) {
+    // Build 160: one look at the screen took up to 14 seconds, so a short wait is a single look.
+    private func waitForDisappearance(_ control: XCUIElement, _ note: @autoclosure () -> String = "", file: StaticString = #filePath, line: UInt = #line) {
         let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: control)
-        XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 30), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 45), .completed, "Still there: \(control). \(note())", file: file, line: line)
     }
     private var operationRows: XCUIElementQuery {
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "qa.operations.record."))
@@ -1445,7 +1446,7 @@ final class FinamiUITests: XCTestCase {
         let confirm = app.buttons["Відхилити"].firstMatch
         visible(confirm); confirm.tap()
         visible(app.navigationBars["Вхідні операції"])
-        XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: event)], timeout: 15) == .completed)
+        waitForDisappearance(event)
         capture("operations-inbox-resolved")
     }
     func testInboxSavedCategoryCanBeSelectedAndPersisted() {
@@ -1469,7 +1470,7 @@ final class FinamiUITests: XCTestCase {
         let save = app.navigationBars["Операція"].buttons["Зберегти"]
         visible(save); XCTAssertTrue(save.isEnabled); save.tap()
         visible(app.navigationBars["Вхідні операції"])
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: saved)], timeout: 15), .completed)
+        waitForDisappearance(saved)
         // Relaunch without resetting the fixture. The exact operation must still exist and have the selected category.
         app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch()
         visible(tabButton("Операції")); tabButton("Операції").tap()
