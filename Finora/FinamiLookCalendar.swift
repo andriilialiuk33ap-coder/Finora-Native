@@ -63,28 +63,25 @@ struct FinamiLookCalendar: View {
 
     // MARK: Filters and overdue payments
 
-    private func chip(_ title: String, active: Bool) -> some View {
-        HStack(spacing: 4) {
-            Text(title).lineLimit(1)
-            Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).accessibilityHidden(true)
-        }.font(.footnote.weight(active ? .semibold : .regular)).foregroundStyle(active ? look.filled.ink : look.ink)
-            .padding(.horizontal, 12).frame(minHeight: 36).background(active ? look.filled.fill : look.control, in: Capsule())
-            .frame(minHeight: 44).contentShape(Rectangle())
+    private func filter<Options: View>(_ name: String, _ title: String, active: Bool, id: String, @ViewBuilder options: @escaping () -> Options) -> some View {
+        FinamiLookFilterMenu(name: name, title: title, active: active, id: id, options: options)
     }
+    /// Types, states and accounts in one line of the screen, nothing to scroll (owner, 2026-12-23). Very large text puts them one under another.
     private var filters: some View {
         let accountName = account == "all" ? "Усі рахунки" : account == "unknown" ? "Не визначено" : s.db.accounts.first { $0.id == account }?.name ?? "Усі рахунки"
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                Menu { Picker("Тип", selection: $kind) { ForEach(Self.kinds, id: \.0) { Text($0.1).tag($0.0) } } } label: { chip(Self.kinds.first { $0.0 == kind }?.1 ?? "Усі типи", active: kind != "all") }
-                    .accessibilityLabel("Тип платежів").accessibilityIdentifier("qa.look.calendar.kind")
-                Menu { Picker("Стан", selection: $status) { ForEach(Self.states, id: \.0) { Text($0.1).tag($0.0) } } } label: { chip(Self.states.first { $0.0 == status }?.1 ?? "Усі стани", active: status != "all") }
-                    .accessibilityLabel("Стан платежів")
-                Menu {
-                    Picker("Рахунок", selection: $account) {
-                        Text("Усі рахунки").tag("all"); Text("Не визначено").tag("unknown")
-                        ForEach(finamiOrderedAccounts(s.db.accounts)) { Text($0.name).tag($0.id) }
-                    }
-                } label: { chip(accountName, active: account != "all") }.accessibilityLabel("Рахунок")
+        let line = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 6))
+        return line {
+            filter("Тип платежів", Self.kinds.first { $0.0 == kind }?.1 ?? "Усі типи", active: kind != "all", id: "qa.look.calendar.kind") {
+                Picker("Тип", selection: $kind) { ForEach(Self.kinds, id: \.0) { Text($0.1).tag($0.0) } }
+            }
+            filter("Стан платежів", Self.states.first { $0.0 == status }?.1 ?? "Усі стани", active: status != "all", id: "qa.look.calendar.status") {
+                Picker("Стан", selection: $status) { ForEach(Self.states, id: \.0) { Text($0.1).tag($0.0) } }
+            }
+            filter("Рахунок", accountName, active: account != "all", id: "qa.look.calendar.account") {
+                Picker("Рахунок", selection: $account) {
+                    Text("Усі рахунки").tag("all"); Text("Не визначено").tag("unknown")
+                    ForEach(finamiOrderedAccounts(s.db.accounts)) { Text($0.name).tag($0.id) }
+                }
             }
         }
     }

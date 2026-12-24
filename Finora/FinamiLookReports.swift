@@ -149,6 +149,71 @@ struct FinamiLookReports: View {
         }
     }
 
+    /// ПМ2: the end of the running month. A schedule belongs to no account, so there is no forecast for one account.
+    @ViewBuilder private func outlook(_ x: FinamiReportSnapshot) -> some View {
+        if kind == .month && account == nil && x.interval.contains(Date()) {
+            FinamiLookCard {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("До кінця " + finamiLookMonthGenitive(x.interval.start)).font(.headline).foregroundStyle(look.ink).accessibilityAddTraits(.isHeader)
+                    if masked { FinamiLookEmpty(text: "Прогноз сховано разом із сумами.", icon: "eye.slash") }
+                    else if let plan = s.monthOutlook() { outlookRows(plan, x) }
+                    else { Text("Не вдалося порахувати всі платежі. Перевір суми й дати графіків.").font(.subheadline).foregroundStyle(look.warning).fixedSize(horizontal: false, vertical: true) }
+                }
+            }.accessibilityElement(children: .contain).accessibilityIdentifier("qa.look.reports.outlook")
+        }
+    }
+    @ViewBuilder private func outlookRows(_ plan: Store.MonthOutlook, _ x: FinamiReportSnapshot) -> some View {
+        let value = plan.value, muted = look.muted.opacity(0.5)
+        Text("≈ " + finamiShortMoney(value.total)).font(.title2.weight(.bold)).monospacedDigit().foregroundStyle(look.ink).lineLimit(1).minimumScaleFactor(0.6)
+            .accessibilityLabel("Приблизно " + finamiShortMoney(value.total))
+        if charts { FinamiLookStrip(values: [value.spent, value.known, value.ordinary], colors: [look.dayBar, look.expenseBar, muted]) }
+        VStack(spacing: 6) {
+            outlookRow("Вже витрачено", value.spent, look.dayBar)
+            outlookRow("Відомі платежі", value.known, look.expenseBar)
+            outlookRow("Звичайні витрати, приблизно", value.ordinary, muted)
+        }
+        VStack(alignment: .leading, spacing: 4) {
+            if x.previous.expense != 0 { Text(finamiMonthName(x.previousInterval.start).capitalized + ": " + finamiShortMoney(x.previous.expense)) }
+            ForEach(outlookNotes(plan), id: \.self) { Text($0) }
+        }.font(.footnote).foregroundStyle(look.muted).fixedSize(horizontal: false, vertical: true)
+    }
+    private func outlookRow(_ name: String, _ value: Int64, _ color: Color) -> some View {
+        HStack(spacing: 8) {
+            Circle().fill(color).frame(width: 8, height: 8).accessibilityHidden(true)
+            Text(name).foregroundStyle(look.muted).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+            Text(finamiShortMoney(value)).monospacedDigit().foregroundStyle(look.ink)
+        }.font(.subheadline).accessibilityElement(children: .combine)
+    }
+    /// What the sum does not contain, only when there is such a thing.
+    private func outlookNotes(_ plan: Store.MonthOutlook) -> [String] {
+        [plan.value.basis == .short ? "Для звичайних витрат ще замало записів: потрібен хоча б тиждень." : nil,
+         plan.repayments ? "Погашення кредитів і розстрочок сюди не входить." : nil,
+         plan.hidden ? "Приховані підписки сюди не входять." : nil,
+         plan.withoutRate ? "Платежі в доларах сюди не входять: немає курсу." : nil].compactMap { $0 }
+    }
+
+    /// Without this line a month with undecided movements simply looked wrong (owner's note, 2026-12-23).
+    @ViewBuilder private func uncounted(_ x: FinamiReportSnapshot) -> some View {
+        let t = x.totals
+        if let percent = finamiCountedPercent(count: t.count, uncounted: t.uncounted) {
+            NavigationLink { FinamiReportReviewList(ids: x.reviewIDs, account: account, maskAmounts: masked) } label: {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Враховано \(percent)% операцій").font(.subheadline.weight(.semibold)).foregroundStyle(look.warning)
+                        Text("Ще не враховано: " + uncountedDetail(t)).font(.footnote).foregroundStyle(look.muted)
+                    }.multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                    Text("Уточнити \(t.uncounted)").font(.subheadline)
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).accessibilityHidden(true)
+                }.foregroundStyle(look.ink).padding(.horizontal, 12).padding(.vertical, 8).frame(minHeight: 44)
+                    .background(look.row, in: RoundedRectangle(cornerRadius: 12, style: .continuous)).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityElement(children: .combine).accessibilityIdentifier("qa.look.reports.uncounted")
+        }
+    }
+    private func uncountedDetail(_ t: FinamiReportTotals) -> String {
+        [t.uncountedOut != 0 ? "списання " + money(t.uncountedOut) : nil, t.uncountedIn != 0 ? "зарахування " + money(t.uncountedIn) : nil]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
+
     // MARK: Comparison
 
     /// «1–17 листопада», «листопад», «2025 рік», «попередній тиждень».
@@ -178,6 +243,14 @@ struct FinamiLookReports: View {
         case .custom: return "З попереднім періодом"
         }
     }
+    /// «1–23 груд.» while the month runs: a bar with a part of November may not be called «Листопад».
+    private func barName(_ x: FinamiReportSnapshot, previous: Bool) -> String {
+        guard kind == .month else { return previous ? "Раніше" : "Зараз" }
+        let interval = previous ? x.previousInterval : x.interval, calendar = Calendar.current
+        guard let days = finamiComparedDays(current: x.interval, now: Date(), elapsed: elapsed) else { return finamiMonthName(interval.start).capitalized }
+        let length = calendar.range(of: .day, in: .month, for: interval.start)?.count ?? days
+        return "1–\(min(days, length)) " + finamiLookMonthShort(interval.start)
+    }
     private func pairBars(_ a: (String, Int64), _ b: (String, Int64)) -> some View {
         let top = max(1, a.1, b.1)
         return VStack(spacing: 6) {
@@ -197,6 +270,24 @@ struct FinamiLookReports: View {
             (Text(finamiShortMoney(from) + " → ").foregroundColor(look.muted) + Text(finamiShortMoney(to)).foregroundColor(look.ink)).font(.footnote).monospacedDigit()
             Text(percent.map { ($0 > 0 ? "+" : $0 < 0 ? "−" : "") + "\(abs($0))%" } ?? "нове").font(.footnote.weight(.semibold)).monospacedDigit().foregroundStyle(color).frame(minWidth: 48, alignment: .trailing)
         }.frame(minHeight: 32).accessibilityElement(children: .combine)
+    }
+    /// ЧМ2: every reason opens the operations behind it.
+    private func reasonRow(_ reason: FinamiSpendingReason, _ extra: FinamiReportInsights) -> some View {
+        // A category without spending now shows what was spent before.
+        let range = reason.cause == .gone ? extra.previousRange : extra.currentRange
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
+        return NavigationLink {
+            if let range { FinamiReportCategoryOperations(category: reason.category, interval: range, account: account).environment(\.finamiMask, masked) }
+        } label: {
+            layout {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(reason.category).font(.subheadline.weight(.semibold)).foregroundStyle(look.ink)
+                    Text(finamiReasonText(reason.cause, day: finamiLookDay)).font(.footnote).foregroundStyle(look.muted)
+                }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                Text(signed(reason.change)).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(reason.change > 0 ? look.warning : look.positive)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(look.muted).accessibilityHidden(true)
+            }.multilineTextAlignment(.leading).frame(minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityElement(children: .combine)
     }
     @ViewBuilder private func comparison(_ x: FinamiReportSnapshot, _ extra: FinamiReportInsights) -> some View {
         let comparable = s.reportComparison(current: x.interval, previous: x.previousInterval, account: account, elapsed: elapsed)
@@ -218,11 +309,25 @@ struct FinamiLookReports: View {
                     if let sentence = finamiSpendingSentence(current: now.expense, previous: before.expense, period: previousName(x)) {
                         Text(sentence).font(.subheadline).foregroundStyle(look.ink).fixedSize(horizontal: false, vertical: true)
                     } else { Text("За попередній період витрат немає — порівнювати нема з чим.").font(.subheadline).foregroundStyle(look.muted) }
-                    pairBars((kind == .month ? finamiMonthName(x.interval.start).capitalized : "Зараз", now.expense), (kind == .month ? finamiMonthName(x.previousInterval.start).capitalized : "Раніше", before.expense))
+                    pairBars((barName(x, previous: false), now.expense), (barName(x, previous: true), before.expense))
+                    if now.uncounted + before.uncounted > 0 {
+                        Text("Порівняння неповне: є операції без уточнення (зараз \(now.uncounted), раніше \(before.uncounted)).").font(.footnote).foregroundStyle(look.warning).fixedSize(horizontal: false, vertical: true)
+                    }
                     // The same days on both sides as the totals above: a later date of this month does not count yet.
-                    let shifts = finamiCategoryShifts(current: extra.currentCategories, previous: extra.previousCategories, limit: 3)
+                    // The explanation names the same categories, so they are not listed twice.
+                    let explain = prefs.reportsExplain != false && before.expense > 0
+                    let shifts = explain ? [] : finamiCategoryShifts(current: extra.currentCategories, previous: extra.previousCategories, limit: 3)
+                    if before.expense > 0 {
+                        Toggle("Пояснити різницю", isOn: Binding(get: { prefs.reportsExplain != false }, set: { value in s.changeAppearance { $0.reportsExplain = value } }))
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(look.ink).tint(look.accent).frame(minHeight: 44).accessibilityIdentifier("qa.look.reports.explain")
+                    }
+                    if explain {
+                        if extra.reasons.isEmpty { Text("Помітної різниці немає.").font(.footnote).foregroundStyle(look.muted) }
+                        ForEach(extra.reasons) { reasonRow($0, extra) }
+                        if extra.otherChange != 0 { FinamiLookField(label: "Інші категорії разом", value: signed(extra.otherChange), last: true, chevron: false) }
+                    }
                     if !shifts.isEmpty || showIncome {
-                        Text("Найбільше змінилось").font(.subheadline.weight(.semibold)).foregroundStyle(look.ink).padding(.top, 4)
+                        if !shifts.isEmpty { Text("Найбільше змінилось").font(.subheadline.weight(.semibold)).foregroundStyle(look.ink).padding(.top, 4) }
                         ForEach(shifts) { shiftRow($0.category, from: $0.previous, to: $0.current, percent: $0.percent, rising: false) }
                         if showIncome {
                             if now.income == 0 && before.income > 0 {
@@ -407,6 +512,8 @@ struct FinamiLookReports: View {
                     let extra = s.reportInsights(x, account: account, elapsed: elapsed)
                     stepper(x.interval)
                     summary(x)
+                    outlook(x)
+                    uncounted(x)
                     FinamiPlannedNote(planned: x.planned, masked: masked, color: look.muted)
                     comparison(x, extra)
                     days(x, extra)

@@ -389,6 +389,62 @@ struct FinamiLookSegments<Value: Hashable>: View {
             .padding(.horizontal, 3).background(look.control, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
+/// З3 (owner, 2026-12-23): «Зберегти» at the bottom of a window, above the keyboard. Beside it stands what is saved,
+/// or what is still missing. The caller masks the sum.
+struct FinamiSaveBar: View {
+    @Environment(\.finamiLook) private var look
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let sum: String
+    let detail: String
+    var ready = true
+    var missing: String? = nil
+    var saving = false
+    var identifier = "qa.save.bottom"
+    let action: () -> Void
+    var body: some View {
+        let need = finamiSaveLine(ready: ready, missing: missing), off = !ready || saving, paint = look.action(.blue)
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+        layout {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(need ?? sum).font(need == nil ? .title3.weight(.bold) : .subheadline.weight(.semibold)).monospacedDigit()
+                    .foregroundStyle(need == nil ? look.ink : look.warning).lineLimit(2).minimumScaleFactor(0.7)
+                if !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(look.muted).lineLimit(1) }
+            }.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine).accessibilityIdentifier("qa.save.summary")
+            Button(action: action) {
+                Text("Зберегти").font(.headline).lineLimit(1).foregroundStyle(off ? look.muted : paint.ink).padding(.horizontal, 24).frame(minHeight: 50)
+                    .background(off ? look.control : paint.fill, in: RoundedRectangle(cornerRadius: 16, style: .continuous)).contentShape(Rectangle())
+            }.buttonStyle(.plain).disabled(off).accessibilityIdentifier(identifier)
+        }.padding(.horizontal, 16).padding(.vertical, 10).background(look.sheet)
+            .overlay(alignment: .top) { Rectangle().fill(look.line).frame(height: 1) }
+    }
+}
+/// The one place of «Зберегти» for a window: at the bottom in the new look, at the top in the earlier ones.
+private struct FinamiSavePlace: ViewModifier {
+    @EnvironmentObject private var s: Store
+    let sum: String
+    let detail: String
+    let ready: Bool
+    let missing: String?
+    let saving: Bool
+    let identifier: String
+    let action: () -> Void
+    func body(content: Content) -> some View {
+        content
+            .toolbar {
+                if !s.usesNewLook {
+                    ToolbarItem(placement: .confirmationAction) { Button("Зберегти", action: action).disabled(!ready || saving).accessibilityIdentifier(identifier) }
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if s.usesNewLook { FinamiSaveBar(sum: sum, detail: detail, ready: ready, missing: missing, saving: saving, identifier: identifier, action: action) }
+            }
+    }
+}
+extension View {
+    func finamiSave(_ sum: String, _ detail: String, ready: Bool, missing: String?, saving: Bool = false, identifier: String = "qa.save.bottom", action: @escaping () -> Void) -> some View {
+        modifier(FinamiSavePlace(sum: sum, detail: detail, ready: ready, missing: missing, saving: saving, identifier: identifier, action: action))
+    }
+}
 /// A bar for a share from 0 to 1. The number is always written beside it.
 struct FinamiLookBar: View {
     @Environment(\.finamiLook) private var look
@@ -432,6 +488,21 @@ struct FinamiLookDateLeaf: View {
         }.lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(ink).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .padding(.horizontal, 4).frame(width: 46, height: 48).background(fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .accessibilityElement(children: .ignore).accessibilityLabel(finamiLookDay(date))
+    }
+}
+/// A ring filled by a share, with a short text inside.
+struct FinamiLookShareRing: View {
+    @Environment(\.finamiLook) private var look
+    let share: Double
+    let text: String
+    let color: Color
+    var side: CGFloat = 58
+    var body: some View {
+        ZStack {
+            Circle().stroke(look.track, lineWidth: 6)
+            Circle().trim(from: 0, to: min(1, max(0, share))).stroke(color, style: .init(lineWidth: 6, lineCap: .round)).rotationEffect(.degrees(-90))
+            Text(text).font(.footnote.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6).padding(.horizontal, 8)
+        }.padding(3).frame(width: side, height: side).accessibilityHidden(true)
     }
 }
 /// «3/6» inside a ring of equal parts; a long plan gets a smooth ring.
@@ -492,25 +563,91 @@ struct FinamiLookCategoryRing: View {
 struct FinamiLookAccountIcon: View {
     let account: Account?
     var width: CGFloat = 38
-    private var isCash: Bool { account.map { $0.id == cash || $0.accountType == "cash" } ?? false }
-    private var fill: Color {
-        guard let account else { return finamiPaletteColor(0x4A5572) }
-        if account.isCredit { return finamiPaletteColor(0x16171B) }
-        return finamiBankCardColor(account) ?? finamiPaletteColor(0x2F5FD0)
+    /// A card that is only being shown as a choice.
+    var sample: FinamiCardMark? = nil
+    private var mark: FinamiCardMark? {
+        sample ?? account.map { FinamiCardMark.resolve(stored: $0.cardOptions?.mark, id: $0.id, credit: $0.isCredit) }
+    }
+    /// Cash keeps its «₴» until the user chooses a card for it.
+    private var isCash: Bool { sample == nil && account?.cardOptions?.mark == nil && (account.map { $0.id == cash || $0.accountType == "cash" } ?? false) }
+    private var gold: Color { finamiPaletteColor(0xE3C378) }
+    private var paint: (base: Color, light: Color) {
+        if let own = mark?.tint.colours { return (finamiPaletteColor(own.base), finamiPaletteColor(own.light)) }
+        guard let account else { return (finamiPaletteColor(0x4A5572), finamiPaletteColor(0x8D97B3)) }
+        if account.isCredit { return (finamiPaletteColor(0x16171B), gold) }
+        guard let bank = finamiBankCardColor(account) else { return (finamiPaletteColor(0x2F5FD0), finamiPaletteColor(0x7FA6FF)) }
+        return (bank, bank.finamiMixed(with: .white, 0.45))
     }
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: width * 0.13, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: width * 0.13, style: .continuous), paint = self.paint
         ZStack(alignment: .topLeading) {
-            shape.fill(fill)
+            shape.fill(paint.base)
             if isCash {
                 Text("₴").font(.system(size: width * 0.42, weight: .bold)).foregroundStyle(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                RoundedRectangle(cornerRadius: 1.5).fill(finamiPaletteColor(0xE3C378)).frame(width: width * 0.2, height: width * 0.15)
+                // On the tiny card of an operation row a pattern would only be noise.
+                if width >= 24, let mark { FinamiCardPattern(pattern: mark.pattern, color: paint.light) }
+                RoundedRectangle(cornerRadius: 1.5).fill(gold).frame(width: width * 0.2, height: width * 0.15)
                     .padding(.leading, width * 0.13).padding(.top, width * 0.15)
             }
-        }.frame(width: width, height: width * 0.66)
-            .overlay { shape.strokeBorder(account?.isCredit == true ? finamiPaletteColor(0xE3C378) : .white.opacity(0.28), lineWidth: 1) }
+        }.frame(width: width, height: width * 0.66).clipShape(shape)
+            .overlay { shape.strokeBorder(account?.isCredit == true ? gold : .white.opacity(0.28), lineWidth: 1) }
             .rotationEffect(.degrees(-8)).frame(width: width + 2, height: width * 0.82).accessibilityHidden(true)
+    }
+}
+/// The pattern of the small card, drawn in shares of its size.
+struct FinamiCardPattern: View {
+    let pattern: FinamiCardMark.Pattern
+    let color: Color
+    var body: some View {
+        Canvas { context, size in
+            let w = size.width, h = size.height
+            func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * w, y: y * h) }
+            func circle(_ x: CGFloat, _ y: CGFloat, _ radius: CGFloat) -> Path {
+                Path(ellipseIn: CGRect(x: x * w - radius * w, y: y * h - radius * w, width: radius * w * 2, height: radius * w * 2))
+            }
+            switch pattern {
+            case .wave:
+                var wave = Path()
+                wave.move(to: point(0, 0.73))
+                wave.addQuadCurve(to: point(0.5, 0.73), control: point(0.25, 0.45))
+                wave.addQuadCurve(to: point(1, 0.73), control: point(0.75, 1.0))
+                wave.addLine(to: point(1, 1)); wave.addLine(to: point(0, 1)); wave.closeSubpath()
+                context.fill(wave, with: .color(color))
+            case .stripes:
+                for x in [CGFloat(0.56), 0.84] {
+                    var stripe = Path()
+                    stripe.move(to: point(x, 0)); stripe.addLine(to: point(x + 0.18, 0))
+                    stripe.addLine(to: point(x + 0.06, 1)); stripe.addLine(to: point(x - 0.12, 1)); stripe.closeSubpath()
+                    context.fill(stripe, with: .color(color))
+                }
+            case .dots:
+                for x in [CGFloat(0.48), 0.64, 0.80] { for y in [CGFloat(0.30), 0.55, 0.80] { context.fill(circle(x, y, 0.034), with: .color(color)) } }
+            case .rings:
+                for radius in [CGFloat(0.14), 0.07] { context.stroke(circle(0.72, 0.67, radius), with: .color(color), lineWidth: max(1, w * 0.025)) }
+            }
+        }.accessibilityHidden(true)
+    }
+}
+/// One list of a line of filters: the name of what is chosen and an arrow. The calendar and «Операції» share it.
+/// The value may be cut, never the arrow; VoiceOver reads it whole.
+struct FinamiLookFilterMenu<Options: View>: View {
+    @Environment(\.finamiLook) private var look
+    let name: String
+    let title: String
+    let active: Bool
+    let id: String
+    var font: Font = .footnote
+    @ViewBuilder let options: () -> Options
+    var body: some View {
+        Menu(content: options) {
+            HStack(spacing: 4) {
+                Text(title).lineLimit(1).minimumScaleFactor(0.8).truncationMode(.tail)
+                Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).accessibilityHidden(true)
+            }.font(font.weight(active ? .semibold : .regular)).foregroundStyle(active ? look.filled.ink : look.ink)
+                .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 36).background(active ? look.filled.fill : look.control, in: Capsule())
+                .frame(minHeight: 44).contentShape(Rectangle())
+        }.accessibilityLabel(name).accessibilityValue(title).accessibilityIdentifier(id)
     }
 }
 /// Empty and finished states have a text of their own, so an empty card never looks like a broken one.

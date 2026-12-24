@@ -1,6 +1,12 @@
 import Foundation
 
 // All report amounts use the recorded UAH ledger value, never today's FX rate.
+/// «Враховано 96% операцій». Rounded down, so it never says 100% while something is left. nil: nothing is left out.
+func finamiCountedPercent(count: Int, uncounted: Int) -> Int? {
+    guard count > 0, uncounted > 0 else { return nil }
+    return max(0, count - uncounted) * 100 / count
+}
+
 struct FinamiReportTotals {
     var income: Int64 = 0
     var expense: Int64 = 0
@@ -16,6 +22,10 @@ struct FinamiReportTotals {
     var unclassifiedOut: Int64 = 0
     var count = 0
     var review = 0
+    /// Movements nobody has decided about yet. They are in neither income nor spending, so a report has to name them.
+    var uncounted = 0
+    var uncountedIn: Int64 = 0
+    var uncountedOut: Int64 = 0
     var net: Int64 { income - expense }
     var incoming: Int64 { income + neutralReceipts + refunds + transfersIn + creditDraw + creditTopUp + unclassifiedIn }
     // Gross movements are separate from income/expense. For internal transfers,
@@ -44,6 +54,12 @@ struct FinamiReportTotals {
         }
         expense += o.expenseValue
         if o.requiresReview { review += 1 }
+        if o.requiresReview && !o.countsAsIncome {
+            // A receipt answered «Не враховувати» only lacks a category: the decision about its sum is made.
+            if o.kind == .receipt && o.receiptTreatment == .neutral { return }
+            uncounted += 1
+            if o.kind == .unclassifiedDebit { uncountedOut += o.amount - o.neutralFee } else { uncountedIn += o.amount }
+        }
     }
 }
 // Stable per-account display choices, independent of the ledger and report math.
@@ -284,6 +300,20 @@ func finamiComparableTotals(operations: [Operation], current: DateInterval, prev
     return (a,b)
 }
 
+/// The days both sides of the comparison add up while the period still runs; nil when whole periods are compared.
+func finamiComparedDays(current: DateInterval, now: Date, elapsed: Bool, calendar: Calendar = .current) -> Int? {
+    guard elapsed, current.start <= now, now < current.end else { return nil }
+    let end = min(current.end, finamiPlannedFrom(now, calendar: calendar))
+    return max(1, calendar.dateComponents([.day], from: current.start, to: end).day ?? 1)
+}
+/// The months «Операції» offer: this one first and eleven before it, then the month chosen in Reports when it is another one.
+func finamiMonthChoices(today: Date, chosen: Date, calendar: Calendar = .current) -> [Date] {
+    guard let first = calendar.dateInterval(of: .month, for: today)?.start else { return [today] }
+    var months = (0..<12).compactMap { calendar.date(byAdding: .month, value: -$0, to: first) }
+    if let month = calendar.dateInterval(of: .month, for: chosen)?.start, !months.contains(month) { months.append(month) }
+    return months
+}
+
 /// Extra figures for the report overview, from the same ledger values and account rule as FinamiReportSnapshot.
 struct FinamiReportInsights: Equatable {
     /// Expense per category in the previous period; cut to the same number of days while the current one is still running.
@@ -299,6 +329,12 @@ struct FinamiReportInsights: Equatable {
     var averagePerDay: Int64? = nil
     /// Days the average is spread over.
     var days = 0
+    /// The compared days of both periods.
+    var currentRange: DateInterval? = nil
+    var previousRange: DateInterval? = nil
+    /// ЧМ2: why the period is dearer or cheaper, at most three, and the change of all other categories together.
+    var reasons: [FinamiSpendingReason] = []
+    var otherChange: Int64 = 0
     init() {}
     init(operations: [Operation], current: DateInterval, previous: DateInterval, account: String?, expense: Int64, now: Date = Date(), elapsed: Bool, calendar: Calendar = .current) {
         guard current.duration > 0, previous.duration > 0 else { return }
@@ -313,6 +349,8 @@ struct FinamiReportInsights: Equatable {
             }
         } else if now < current.start { currentEnd = current.start }
         days = max(0, calendar.dateComponents([.day], from: current.start, to: currentEnd).day ?? 0)
+        currentRange = DateInterval(start: current.start, end: max(current.start, currentEnd))
+        previousRange = DateInterval(start: previous.start, end: max(previous.start, previousEnd))
         // While the period runs, the days are those passed so far, so only what was spent in them is spread over them:
         // a payment already written for a later date does not raise the average.
         var passed = FinamiReportTotals()
@@ -343,6 +381,100 @@ struct FinamiReportInsights: Equatable {
         incomeSources.filter { $0.value != 0 }.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
     }
 }
+// MARK: Why the period is dearer
+
+struct FinamiSpendingReason: Equatable, Identifiable {
+    enum Cause: Equatable {
+        /// How many and the day of the largest one.
+        case large(Int, Date)
+        /// Purchases now and before.
+        case often(Int, Int), rarer(Int, Int)
+        case subscription(String)
+        case fresh, dearer, cheaper, gone, refunds, refundsBefore
+    }
+    let category: String
+    let change: Int64
+    let cause: Cause
+    var id: String { category }
+}
+func finamiReasonText(_ cause: FinamiSpendingReason.Cause, day: (Date) -> String) -> String {
+    func times(_ count: Int) -> String {
+        let last = count % 10, two = count % 100
+        return "\(count) " + (last == 1 && two != 11 ? "раз" : (2...4).contains(last) && !(12...14).contains(two) ? "рази" : "разів")
+    }
+    switch cause {
+    case .large(let count, let date): return count == 1 ? "велика покупка, " + day(date) : "\(count) великі покупки, найбільша " + day(date)
+    case .often(let now, let before), .rarer(let now, let before): return times(now) + " замість \(before)"
+    case .subscription(let name): return "нова підписка «" + name + "»"
+    case .fresh: return "раніше витрат не було"
+    case .dearer: return "покупки в середньому дорожчі"
+    case .cheaper: return "покупки в середньому дешевші"
+    case .gone: return "цього разу витрат немає"
+    case .refunds: return "більше повернень"
+    case .refundsBefore: return "минулого разу було більше повернень"
+    }
+}
+/// Operations of subscriptions whose very first payment is in this period. names: only those that may be shown.
+func finamiNewSubscriptions(names: [String: String], records: [(payment: String, operation: String?, date: Date)], since start: Date) -> [String: String] {
+    let old = Set(records.filter { $0.date < start }.map(\.payment))
+    var result: [String: String] = [:]
+    for record in records where !old.contains(record.payment) {
+        if let operation = record.operation, let name = names[record.payment] { result[operation] = name }
+    }
+    return result
+}
+extension FinamiReportInsights {
+    /// The same operations and days as the categories of the comparison. Only reasons in the direction of the whole change are named.
+    func explained(_ operations: [Operation], account: String?, newSubscriptions: [String: String]) -> Self {
+        struct Side { var buys: [(amount: Int64, date: Date)] = [], refunds: Int64 = 0, subscriptions: [String: Int64] = [:] }
+        guard let currentRange, let previousRange else { return self }
+        let changes = Set(currentCategories.keys).union(previousCategories.keys).map { (category: $0, change: (currentCategories[$0] ?? 0) - (previousCategories[$0] ?? 0)) }
+        let whole = changes.reduce(Int64(0)) { $0 + $1.change }
+        guard whole != 0 else { return self }
+        let top = changes.filter { whole > 0 ? $0.change > 0 : $0.change < 0 }
+            .sorted { $0.change.magnitude == $1.change.magnitude ? $0.category < $1.category : $0.change.magnitude > $1.change.magnitude }.prefix(3)
+        let wanted = Set(top.map(\.category))
+        var now: [String: Side] = [:], before: [String: Side] = [:]
+        for o in operations where account == nil || o.account == account || (o.kind == .transfer && o.destination == account) {
+            let isNow = o.date >= currentRange.start && o.date < currentRange.end
+            guard isNow || (o.date >= previousRange.start && o.date < previousRange.end) else { continue }
+            // One purchase counts once, also when two of its parts are in the same category.
+            for share in o.shares where wanted.contains(share.category) {
+                var side = (isNow ? now : before)[share.category] ?? Side()
+                if share.amount > 0 {
+                    side.buys.append((share.amount, o.date))
+                    if let name = newSubscriptions[o.id] { side.subscriptions[name, default: 0] += share.amount }
+                } else { side.refunds -= share.amount }
+                if isNow { now[share.category] = side } else { before[share.category] = side }
+            }
+        }
+        func cause(_ category: String, _ change: Int64) -> FinamiSpendingReason.Cause {
+            let a = now[category] ?? Side(), b = before[category] ?? Side(), most = Double(change.magnitude) * 0.6
+            let returned = Double(a.refunds - b.refunds)
+            if change < 0 {
+                if returned >= most { return .refunds }
+                if a.buys.isEmpty { return .gone }
+                return a.buys.count < b.buys.count ? .rarer(a.buys.count, b.buys.count) : .cheaper
+            }
+            if let new = a.subscriptions.max(by: { ($0.value, $1.key) < ($1.value, $0.key) }), Double(new.value) >= most { return .subscription(new.key) }
+            if -returned >= most { return .refundsBefore }
+            guard !b.buys.isEmpty else { return .fresh }
+            let usual = b.buys.reduce(0.0) { $0 + Double($1.amount) } / Double(b.buys.count)
+            var extra = 0.0, count = 0
+            let large = a.buys.filter { Double($0.amount) >= usual * 2 }.sorted { $0.amount > $1.amount }
+            for buy in large.prefix(3) where extra < Double(change.magnitude) * 0.85 {
+                extra += Double(buy.amount) - usual; count += 1
+            }
+            if extra >= most, let first = large.first { return .large(count, first.date) }
+            return a.buys.count > b.buys.count ? .often(a.buys.count, b.buys.count) : .dearer
+        }
+        var result = self
+        result.reasons = top.map { .init(category: $0.category, change: $0.change, cause: cause($0.category, $0.change)) }
+        result.otherChange = whole - top.reduce(Int64(0)) { $0 + $1.change }
+        return result
+    }
+}
+
 /// Change of a total as a fraction; nil when the previous value is zero or negative.
 func finamiChange(current: Int64, previous: Int64) -> Double? {
     guard previous > 0, current >= 0 else { return nil }

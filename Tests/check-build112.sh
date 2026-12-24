@@ -100,6 +100,20 @@ check(status([.good, .good]) == .good && status([.good, .skipped]) == .skipped &
 let report = FinamiHealthReport(items: [item("1", .good), item("2", .review), item("3", .problem), item("4", .review), item("5", .problem, .inbox), item("6", .skipped)])
 check(report.items(in: .records).map(\.id) == ["3", "2", "4", "6", "1"] && report.items(in: .inbox).map(\.id) == ["5"] && report.items(in: .backups).isEmpty && report.count(.review) == 2, "order inside an area")
 check(FinamiHealthItem.Area.allCases.allSatisfy { !$0.title.isEmpty } && Set(FinamiHealthItem.Area.allCases.map(\.title)).count == 6, "six named areas")
+// ПД2 (owner, 2026-12-23): one list of checks, each with its own result.
+let list = FinamiHealthReport(items: records(similar: 3) + balances([.init(account: "a", name: "Картка", currency: "UAH", date: now, difference: -200), .init(account: "b", name: "Готівка", currency: "UAH", date: now, difference: 0)])
+    + [.init(id: "settings", area: .settings, status: .good, title: "Налаштування в порядку", detail: "")])
+let results = Dictionary(uniqueKeysWithValues: FinamiHealthCheck.allCases.map { ($0, list.result(of: $0)) })
+check(results[.reconcile]?.status == .review && results[.reconcile]?.text.hasPrefix("Картка: різниця ") == true, "one difference is named with its account")
+check(results[.similar]?.status == .review && results[.similar]?.text == "Пар чекають відповіді: 3", "similar operations have their own row")
+check(results[.quality]?.status == .good && results[.state]?.status == .good, "they do not make the quality of the data worse")
+check(list.attention == 2, "the headline counts the rows that need a look, not the settings behind them")
+let differences = FinamiHealthReport(items: balances([.init(account: "a", name: "A", currency: "UAH", date: now, difference: 1), .init(account: "b", name: "B", currency: "UAH", date: now, difference: 2)]))
+check(differences.result(of: .reconcile).text == "Варто глянути: 2" && differences.attention == 1, "several differences are counted")
+let hiddenOnly = FinamiHealthReport(items: balances([.init(account: "a", name: "A", currency: "UAH", date: now, difference: nil)]))
+check(hiddenOnly.result(of: .reconcile).status == .skipped && hiddenOnly.attention == 0, "a hidden account says nothing about its difference")
+check(FinamiHealthReport(items: []).result(of: .state).status == .skipped, "nothing checked is never shown as good")
+check(FinamiHealthCheck.allCases.flatMap { list.items(of: $0) }.count == list.items.count, "every result belongs to exactly one row")
 SWIFT
 swiftc "$tmp/Models.swift" Finora/FinamiRecurrence.swift Finora/FinamiHealthCore.swift "$tmp/main.swift" -o "$tmp/test"
 TZ=Europe/Kyiv "$tmp/test"

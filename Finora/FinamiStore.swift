@@ -57,6 +57,12 @@ import UserNotifications
   var upcomingPayments: [FinamiPayment] {
     cachedUpcoming.value(for: [scheduleRevision]) { makeUpcomingPayments() }
   }
+  private var cachedRises = FinamiStamped<[FinamiPriceRise]>()
+  /// Debits that are larger than the price of their subscription. A payment that is answered changes the schedule.
+  func priceRises(_ now: Date = Date()) -> [FinamiPriceRise] {
+    let data = db, payments = upcomingPayments
+    return cachedRises.value(for: [operationsRevision, scheduleRevision, accountCodesRevision, paymentRevision, now.finamiDayStamp()]) { finamiPriceRises(data, payments: payments, now: now) }
+  }
   private var cachedRules = FinamiStamped<FinamiMerchantRules>()
   var merchantRuleIndex: FinamiMerchantRules {
     let rules = db.merchantRules ?? [:]
@@ -67,6 +73,40 @@ import UserNotifications
   func spendingForecast(_ now: Date = Date()) -> FinamiSpendingForecast? {
     let operations = db.operations
     return cachedForecast.value(for: [operationsRevision, now.finamiDayStamp()]) { FinamiAssistant.forecast(operations, now: now) }
+  }
+  /// ПМ2: the end of this month in «Звіти».
+  struct MonthOutlook {
+    let value: FinamiMonthOutlook
+    /// Left out of the sum, so the block has to name it.
+    let hidden: Bool, withoutRate: Bool, repayments: Bool
+  }
+  private var cachedOutlook = FinamiStamped<MonthOutlook?>()
+  /// nil: a schedule or a sum cannot be calculated completely. Privacy of the totals is checked by the screen.
+  func monthOutlook(_ now: Date = Date()) -> MonthOutlook? {
+    let data = db, rate = currentRate
+    let rateStamp = UInt64(bitPattern: Int64(rate?.hashValue ?? 0))
+    return cachedOutlook.value(for: [operationsRevision, scheduleRevision, paymentRevision, privacyRevision, rateStamp, now.finamiDayStamp()]) {
+      let calendar = Calendar.current, today = calendar.startOfDay(for: now)
+      guard let end = calendar.dateInterval(of: .month, for: now)?.end, let due = duePayments(before: end)?.filter({ $0.occurrence.date >= today }) else { return nil }
+      let records = data.paidRecords ?? []
+      // A debt is spending only when its last payment was recorded as spending: usually the purchase itself already was.
+      var spends: [String: Bool] = [:]
+      for payment in due.map(\.payment) where spends[payment.id] == nil {
+        let last = records.filter { $0.paymentID == payment.id && $0.operationID != nil }.max { $0.paidDate < $1.paidDate }?.operationID
+        let operation = last.flatMap { id in data.operations.first { $0.id == id } }
+        spends[payment.id] = operation.map { $0.expenseValue > 0 } ?? (payment.subscription || payment.kind == ObligationKind.recurring.title)
+      }
+      var known: [FinamiKnownPayment] = [], hidden = false, withoutRate = false, repayments = false
+      for row in due {
+        guard spends[row.payment.id] == true else { repayments = true; continue }
+        guard !paymentMasked(row.payment.id) else { hidden = true; continue }
+        let sum = row.occurrence.amount
+        guard let amount = row.payment.currency == "UAH" ? sum : rate.flatMap({ fxMinor(sum, rate: $0) }) else { withoutRate = true; continue }
+        known.append(.init(name: row.payment.name, date: row.occurrence.date, amount: amount, original: sum, currency: row.payment.currency))
+      }
+      guard let value = FinamiAssistant.outlook(data.operations, linked: Set(records.compactMap(\.operationID)), payments: known, now: now) else { return nil }
+      return MonthOutlook(value: value, hidden: hidden, withoutRate: withoutRate, repayments: repayments)
+    }
   }
   private var cachedCash: (revision: UInt64, day: Date, schedule: Bool, value: FinamiCashBase)?
   func knownCashBase(schedule: Bool, now: Date) -> FinamiCashBase? {
@@ -313,15 +353,21 @@ import UserNotifications
   func reportInsights(_ snapshot: FinamiReportSnapshot, account: String?, elapsed: Bool) -> FinamiReportInsights {
     guard snapshot.hasValidPeriod else { return FinamiReportInsights() }
     let day = Calendar.current.startOfDay(for: Date())
-    let key = [snapshot.interval.start.timeIntervalSinceReferenceDate, snapshot.interval.end.timeIntervalSinceReferenceDate, day.timeIntervalSinceReferenceDate].map { String($0) }.joined(separator: "|") + "|" + (account ?? "all") + "|" + String(elapsed) + "|" + String(snapshot.totals.expense) + "|r" + String(operationsRevision)
+    let key = [snapshot.interval.start.timeIntervalSinceReferenceDate, snapshot.interval.end.timeIntervalSinceReferenceDate, day.timeIntervalSinceReferenceDate].map { String($0) }.joined(separator: "|") + "|" + (account ?? "all") + "|" + String(elapsed) + "|" + String(snapshot.totals.expense) + "|r" + String(operationsRevision) + "|p" + String(db.paidRecords?.count ?? 0) + "|h" + (db.preferences?.designHiddenSubscriptions ?? []).sorted().joined(separator: ",") + String(privateAmounts)
     if let insightsCache, insightsCache.key == key { return insightsCache.value }
     let value = FinamiReportInsights(operations: db.operations, current: snapshot.interval, previous: snapshot.previousInterval, account: account, expense: snapshot.totals.expense, elapsed: elapsed)
+      .explained(db.operations, account: account, newSubscriptions: finamiNewSubscriptions(
+        names: Dictionary((db.subscriptions ?? []).filter { !paymentMasked($0.id) }.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first }),
+        records: (db.paidRecords ?? []).map { (payment: $0.paymentID, operation: $0.operationID, date: $0.paidDate) }, since: snapshot.interval.start))
     insightsCache = (key, value)
     return value
   }
   @Published var widgetRoute: String? = nil
   /// Shown above the tab bar for a few seconds with a button that returns it.
-  @Published var removedOperation: FinamiRemovedOperation? = nil
+  @Published var undoOffer: FinamiUndoOffer? = nil
+  /// How many pairs of similar operations wait for an answer. Counted outside the main thread, see `refreshSimilar`.
+  @Published var similarCount = 0
+  var similarStamp: [UInt64] = []
   @Published var error: String? = nil
   @Published var capturePending: [CapturedPayment] = []
   @Published var captureWarning: String? = nil
@@ -908,6 +954,12 @@ import UserNotifications
   func backupData() throws -> Data {
     guard ready, !loading else { throw CocoaError(.fileReadCorruptFile) }
     return try JSONEncoder().encode(FinamiScanStorage.portable(db, file: url))
+  }
+  /// The same copy without stopping the screen: photos make it large.
+  func backupInBackground() async throws -> Data {
+    guard ready, !loading else { throw CocoaError(.fileReadCorruptFile) }
+    let data = db, file = url
+    return try await Task.detached(priority: .utility) { try JSONEncoder().encode(FinamiScanStorage.portable(data, file: file)) }.value
   }
   func backup() throws -> DataFile { DataFile(data: try backupData()) }
   func stageScanImage(_ data: Data) throws -> String {

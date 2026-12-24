@@ -102,6 +102,8 @@ struct Database: Codable {
   /// 2026-12-22, owner's decision: bank keys of operations deleted by hand, by account. The next import holds such a row back
   /// until it is turned on. One key per deletion; a statement removed as a whole leaves none. Older copies decode it as nil.
   var removedBankKeys: [String: [String]]? = nil
+  /// 2026-12-23 (ЧС1): similar operations that a person called different, as `FinamiReviewPair.key`. Older copies decode it as nil.
+  var separatePairs: [String]? = nil
 }
 struct Legacy: Decodable {
   struct Entry: Decodable {

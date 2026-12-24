@@ -11,7 +11,6 @@ extension FinamiLookPlace {
         switch self {
         case .calendar: return "qa.calendar.open"
         case .reminders: return "qa.reminders.open"
-        case .commitments: return "qa.commitments.open"
         case .recurring: return "qa.recurring.open"
         case .forecast: return "qa.planning.open"
         case .credits: return "qa.more.credits"
@@ -19,7 +18,6 @@ extension FinamiLookPlace {
         case .statements: return "qa.statements.open"
         case .importHub: return "qa.smart.hub"
         case .reconcile: return "qa.quick.reconcile"
-        case .exchange: return "qa.next.usdt"
         case .design: return "qa.quick.design"
         case .categories: return "qa.quick.categories"
         case .homeBlocks: return "qa.more.dashboard.settings"
@@ -41,7 +39,7 @@ struct FinamiLookPlacePage: View {
     let place: FinamiLookPlace
     var body: some View {
         switch place {
-        case .calendar, .reminders, .commitments, .recurring, .currency, .credits, .exchange, .forecast, .envelopes: money
+        case .calendar, .reminders, .recurring, .currency, .credits, .forecast, .envelopes: money
         case .inbox, .statements, .importHub, .reconcile, .applePay, .checks, .health, .quality, .review, .insights, .assistant, .diagnostics: data
         case .design, .homeBlocks, .categories, .brands, .widgets, .accountSettings, .currencySettings, .settings, .help: settings
         case .subscriptions, .installments, .debts, .goals, .budgets, .accounts: FinamiLookWindowContent(place: place)
@@ -51,25 +49,27 @@ struct FinamiLookPlacePage: View {
         switch place {
         case .calendar: FinamiLookCalendar()
         case .reminders: ReminderList()
-        case .commitments: FinamiCommitmentsView()
-        case .recurring: Obligations(kind: .recurring)
+        case .recurring: FinamiLookAllPayments(regular: true)
         case .currency: CurrencyCalculator()
         case .credits: FinamiCreditCenter()
-        case .exchange: FinamiExchangeDiaryView()
         case .forecast: FinamiPlanningView()
         default: FinamiEnvelopesView()
         }
     }
     @ViewBuilder private var data: some View {
         switch place {
-        case .inbox: FinamiReportReviewList(ids: [], account: nil, maskAmounts: s.privateAmounts, inboxOnly: true)
+        case .inbox: FinamiLookQueue()
         case .statements: BankCenter()
         case .importHub: FinamiImportHub()
         case .reconcile: FinamiReconciliation()
         case .applePay: AutomationCenter()
         case .insights: FinamiNextInsightsView()
         case .assistant: Insights()
-        default: FinamiLookChecks(opened: place)
+        case .health: FinamiHealthView()
+        case .quality: FinamiAuditView()
+        case .review: FinamiNextReviewView()
+        case .diagnostics: FinamiDiagnostics()
+        default: FinamiHealthView(overview: true)
         }
     }
     @ViewBuilder private var settings: some View {
@@ -83,26 +83,6 @@ struct FinamiLookPlacePage: View {
         case .currencySettings: CurrencySettings()
         case .settings: Settings()
         default: FinamiHelp()
-        }
-    }
-}
-/// «Перевірка даних»: four checks that used to be four rows of «Ще». Each tab is the same page as before.
-private struct FinamiLookChecks: View {
-    @Environment(\.finamiLook) private var look
-    @State private var tab: FinamiLookPlace
-    init(opened: FinamiLookPlace) { _tab = State(initialValue: FinamiLookPlace.checkTabs.contains(opened) ? opened : .health) }
-    @ViewBuilder private var page: some View {
-        switch tab {
-        case .quality: FinamiAuditView()
-        case .review: FinamiNextReviewView()
-        case .diagnostics: FinamiDiagnostics()
-        default: FinamiHealthView()
-        }
-    }
-    var body: some View {
-        page.safeAreaInset(edge: .top, spacing: 0) {
-            FinamiLookSegments(options: [(FinamiLookPlace.health, "Стан"), (.quality, "Якість"), (.review, "Операції"), (.diagnostics, "Діагностика")], selection: $tab, identifier: "qa.look.checks")
-                .padding(.horizontal, 16).padding(.vertical, 6).background(look.sheet)
         }
     }
 }
@@ -230,15 +210,14 @@ extension Store {
             return SubscriptionRecord.monthlyUAH(active, hidden: hiddenSubscriptions).map { finamiShortMoney($0) + "/міс" } ?? count(active.count)
         case .installments: return sum(db.obligations.filter { $0.kind == .installment && $0.remaining > 0 }, \.lookMonthly, suffix: "/міс")
         case .reminders: return count(reminderNextDates(now: now).count)
-        case .recurring: return count(db.obligations.filter { $0.kind == .recurring && $0.remaining > 0 }.count)
+        case .recurring: return count(upcomingPayments.filter { $0.kind != ObligationKind.owe.title }.count)
         case .accounts: return count(db.accounts.count)
         case .debts: return sum(db.obligations.filter { ($0.kind == .owed || $0.kind == .owe) && $0.remaining > 0 }, { $0.kind == .owed ? $0.remaining : -$0.remaining }, signed: true)
-        case .currency: return currentRate.map { "$ " + $0.formatted(.number.precision(.fractionLength(0...2)).locale(Locale(identifier: "uk_UA"))) }
         case .budgets:
             guard db.budget > 0 else { return nil }
             return aggregatesMasked ? "••••" : finamiPercent(FinamiBudgetUsage.calculate(month(now), now: now).actual, of: db.budget).map { "\($0)%" }
         case .goals: return count(db.obligations.filter { $0.kind == .goal && $0.remaining > 0 }.count)
-        case .inbox: return count(attentionCount)
+        case .inbox: return count(lookAttention(now).total)
         default: return nil
         }
     }
@@ -321,7 +300,7 @@ struct FinamiLookMenu: View {
     // MARK: Pinned tiles
 
     private func tile(_ place: FinamiLookPlace) -> some View {
-        let inbox = place == .inbox ? s.attentionCount : 0
+        let inbox = place == .inbox ? s.lookAttention().total : 0
         return VStack(spacing: 6) {
             FinamiLookIcon(symbol: place.icon, mark: mark(Self.marks[place.menuPlace] ?? ""), side: 46, rounded: true)
                 .overlay(alignment: .topTrailing) { if inbox > 0 && !editing { FinamiLookCounter(count: inbox, mark: .red).scaleEffect(0.85).offset(x: 14, y: -9) } }
@@ -459,6 +438,7 @@ struct FinamiLookMenu: View {
         }
         .scrollDismissesKeyboard(.immediately)
         .accessibilityIdentifier("qa.more.scroll")
+        .finamiSimilarCount(s)
         .toolbar(.hidden, for: .navigationBar)
         .finamiPage().navigationTitle("Ще")
         .finamiLookWindow($window).finamiLookAdd($adding)

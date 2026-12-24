@@ -182,12 +182,20 @@ struct FinamiCaptureBatch {
         o.sourceMinor=e.minor; o.entryCurrency=a.code; o.originalAmount=e.minor; o.originalCurrency=a.code; o.exchangeRate=used.map(fxString); o.captureSource=e.source
         return o
     }
+    /// The answer to an earlier message, else what the journal says about the same name.
+    static func hint(for e: CapturedPayment, in database: Database, memory: FinamiAnswerMemory? = nil) -> FinamiCaptureLearning.Suggestion? {
+        if let lesson = FinamiCaptureLearning.suggestion(for: e, lessons: database.captureLessons?.items ?? [:], accounts: database.accounts,
+                                                         categories: { finamiAllowedCategories($0, database: database) }) { return lesson }
+        guard e.directionUnknown != true, !e.merchant.isEmpty,
+              let answer = (memory ?? FinamiAnswerMemory(database.operations)).answer(for: e.merchant, incoming: e.incoming),
+              !answer.kind.isReportCategory || finamiAllowedCategories(answer.kind, database: database).contains(answer.category) else { return nil }
+        return .init(kind: answer.kind, category: answer.category == "Без категорії" ? nil : answer.category, account: nil, confirmations: answer.times)
+    }
     /// The event completed with the earlier answer. nil while an amount, account or direction is still open.
     /// Only plain expenses and income qualify: other types need details that a lesson does not have.
-    static func suggested(_ e: CapturedPayment, in database: Database, rate: Decimal?, category: (String, Kind) -> String) -> FinamiCaptureState.Ready? {
+    static func suggested(_ e: CapturedPayment, in database: Database, memory: FinamiAnswerMemory? = nil, rate: Decimal?, category: (String, Kind) -> String) -> FinamiCaptureState.Ready? {
         guard e.amountMissing != true, e.currencyAssumed != true, e.ambiguousCard != true,
-              let hint = FinamiCaptureLearning.suggestion(for: e, lessons: database.captureLessons?.items ?? [:], accounts: database.accounts,
-                                                          categories: { finamiAllowedCategories($0, database: database) }),
+              let hint = hint(for: e, in: database, memory: memory),
               hint.kind == .expense || hint.kind == .income else { return nil }
         var event = e
         if event.account.isEmpty { event.account = hint.account ?? "" }

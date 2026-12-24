@@ -251,48 +251,42 @@ struct FinamiLookInstallments: View {
         else { FinamiBrandTile(name: o.name, icon: "creditcard.fill", tint: look.accent, side: min(side, 40), paymentStyle: true).frame(width: side) }
     }
     private func open(_ o: Obligation) { if let payment = s.lookPayment(o.id, subscription: false) { details = payment } else { edit = o } }
-    private func headline(_ o: Obligation) -> some View {
-        let parts = [until(o), o.monthly > 0 ? money(o.monthly, o) + " / міс" : nil].compactMap { $0 }
-        return HStack(spacing: 14) {
-            icon(o, side: 76)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Лишилось").font(.footnote).foregroundStyle(look.muted)
-                Text(money(o.remaining, o)).font(.title2.weight(.bold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
-                Text(parts.joined(separator: " · ")).font(.footnote).foregroundStyle(look.muted).fixedSize(horizontal: false, vertical: true)
-            }.frame(maxWidth: .infinity, alignment: .leading)
-        }.accessibilityElement(children: .combine)
+    /// «сплачено 7 350 ₴ з 14 700 ₴ · до 24 бер. 2027 р.»
+    private func progress(_ o: Obligation) -> some View {
+        let parts = ["сплачено \(money(o.paid, o)) з \(money(o.target, o))", o.remaining > 0 ? until(o) : nil].compactMap { $0 }
+        return Text(parts.joined(separator: " · ")).font(.footnote).foregroundStyle(look.muted).fixedSize(horizontal: false, vertical: true)
     }
-    private func fields(_ o: Obligation) -> some View {
-        VStack(spacing: 0) {
-            FinamiLookField(label: "Сплачено", value: money(o.paid, o), chevron: false)
-            FinamiLookField(label: "Усього", value: money(o.target, o), chevron: false)
+    private func more(_ o: Obligation) -> some View {
+        Menu {
+            Button { edit = o } label: { Label("Змінити", systemImage: "pencil") }
             if o.remaining > 0 {
-                Button { open(o) } label: { FinamiLookField(label: "Наступний внесок", value: finamiLookDay(o.due) + " · " + money(o.nextCharge, o)) }
-                Button { reminder = s.lookReminderEdit(o.id, title: o.name, due: o.due) } label: { FinamiLookField(label: "Нагадати", value: s.lookReminderText(o.id, before: o.due)) }
+                Button { reminder = s.lookReminderEdit(o.id, title: o.name, due: o.due) } label: { Label("Нагадати", systemImage: "bell") }
             }
-            if let account = s.lookLastAccount(o.id) { FinamiLookField(label: "Востаннє з рахунку", value: account.name, chevron: false) }
-            Button { open(o) } label: { FinamiLookField(label: "Деталі й історія оплат", value: "", last: true) }
-        }.buttonStyle(.plain)
+            Button { open(o) } label: { Label("Деталі й історія оплат", systemImage: "clock.arrow.circlepath") }
+            Button(role: .destructive) { archive = o } label: { Label("В архів", systemImage: "archivebox") }
+        } label: {
+            Image(systemName: "ellipsis").font(.headline).foregroundStyle(look.ink).frame(width: 48, height: 44)
+                .background(look.control, in: RoundedRectangle(cornerRadius: 12, style: .continuous)).contentShape(Rectangle())
+        }.accessibilityLabel("Інші дії: " + o.name).accessibilityIdentifier("qa.look.installment.more")
     }
-    @ViewBuilder private func actions(_ o: Obligation) -> some View {
-        if let payment = s.lookPayment(o.id, subscription: false) {
-            FinamiLookButtons {
-                Button("Сплачено") { checkout = .init(payment: payment, early: false) }.buttonStyle(FinamiLookButtonStyle(role: .main(.violet))).accessibilityIdentifier("qa.look.installment.pay")
-                Button("Достроково") { checkout = .init(payment: payment, early: true) }.buttonStyle(FinamiLookButtonStyle()).accessibilityIdentifier("qa.look.installment.early")
-            }
-        }
-        FinamiLookButtons {
-            Button("Змінити") { edit = o }.buttonStyle(FinamiLookButtonStyle())
-            Button("В архів") { archive = o }.buttonStyle(FinamiLookButtonStyle(role: .danger))
+    private func actions(_ o: Obligation) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            if let payment = s.lookPayment(o.id, subscription: false) {
+                FinamiLookButtons {
+                    Button("Сплачено") { checkout = .init(payment: payment, early: false) }.buttonStyle(FinamiLookButtonStyle(role: .main(.violet))).accessibilityIdentifier("qa.look.installment.pay")
+                    Button("Достроково") { checkout = .init(payment: payment, early: true) }.buttonStyle(FinamiLookButtonStyle()).accessibilityIdentifier("qa.look.installment.early")
+                }
+            } else { Spacer(minLength: 0) }
+            more(o)
         }
     }
     private func row(_ o: Obligation) -> some View {
         let late = o.remaining > 0 && o.due < Calendar.current.startOfDay(for: Date())
-        let detail = o.remaining == 0 ? "сплачено повністю" : (late ? "прострочено · " : "наступний ") + finamiLookDay(o.due)
+        let detail = o.remaining == 0 ? "сплачено повністю" : (late ? "прострочено · " : "") + finamiLookDay(o.due) + " · " + money(o.nextCharge, o)
         return FinamiLookExpandable(o.id, opened: $opened) {
-            FinamiLookLine(o.name, detail: detail, value: money(o.remaining, o)) { icon(o, side: 40) }
+            FinamiLookLine(o.name, detail: detail, value: money(o.remaining, o), detailColor: late ? look.warning : nil) { icon(o, side: 56) }
         } details: {
-            VStack(alignment: .leading, spacing: 10) { headline(o); fields(o); actions(o) }
+            VStack(alignment: .leading, spacing: 10) { progress(o); actions(o) }
         }
     }
     @ViewBuilder private var archived: some View {
@@ -317,10 +311,9 @@ struct FinamiLookInstallments: View {
     @ViewBuilder private func summary(_ open: [Obligation]) -> some View {
         if !open.isEmpty {
             let masked = open.contains { s.paymentMasked($0.id) }
-            HStack(spacing: 10) {
-                FinamiLookFigure(label: "На місяць", value: masked ? "••••" : finamiSafeSum(open.map(\.lookMonthly)).map { finamiShortMoney($0) } ?? "Недоступно")
-                FinamiLookFigure(label: "Лишилось", value: masked ? "••••" : finamiSafeSum(open.map(\.remaining)).map { finamiShortMoney($0) } ?? "Недоступно")
-            }
+            let monthly = masked ? "••••" : finamiSafeSum(open.map(\.lookMonthly)).map { finamiShortMoney($0) } ?? "недоступно"
+            let rest = masked ? "••••" : finamiSafeSum(open.map(\.remaining)).map { finamiShortMoney($0) } ?? "недоступно"
+            Text("\(monthly) на місяць · лишилось \(rest)").font(.subheadline).monospacedDigit().foregroundStyle(look.muted).fixedSize(horizontal: false, vertical: true)
         }
     }
     private var list: some View {

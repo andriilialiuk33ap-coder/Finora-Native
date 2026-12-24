@@ -465,7 +465,7 @@ struct FinamiHomeAccountSettings: View {
                     Toggle("Використовувати загальні показники", isOn: Binding(get: { options.fields == nil }, set: { v in update { $0.fields = v ? nil : (s.db.preferences?.homeAccountFields ?? HomeAccountField.defaults) } }))
                     if options.fields != nil { ForEach(HomeAccountField.allCases) { f in Toggle(f.title, isOn: field(f)) } }
                 }
-                Section { Button("Скинути індивідуальний дизайн") { update { $0.style = nil; $0.right = nil; $0.fields = nil; $0.accent = nil; $0.face = nil }; s.changeAppearance { $0.setDesignAccountStyle(nil, for: accountID) } } }
+                Section { Button("Скинути індивідуальний дизайн") { update { $0.style = nil; $0.right = nil; $0.fields = nil; $0.accent = nil; $0.face = nil; $0.mark = nil }; s.changeAppearance { $0.setDesignAccountStyle(nil, for: accountID) } } }
             } else { Text("Рахунок не знайдено") }
         }.finamiPage().navigationTitle(account?.name ?? "Оформлення рахунку")
             .toolbar { if closeButton { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } } }

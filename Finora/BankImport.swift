@@ -469,8 +469,10 @@ struct BankReview: View {
     @State private var excluded: Set<String> = []
     @State private var includedMatches: Set<String> = []
     @State private var linked: [String: String] = [:]
-    /// I4: categories the owner picked on this screen. They are used for the new operations and remembered for the merchant.
-    @State private var chosenCategories: [String: String] = [:]
+    /// I4, ВП2: answers the owner picked on this screen. They are used for the new operations and remembered for the merchant.
+    @State private var chosenAnswers: [String: FinamiIncomingChoice] = [:]
+    /// Answers given earlier for the same words. Worked out once per database version, not in the body.
+    @State private var remembered: [String: FinamiAnswerMemory.Answer] = [:]
     /// Step B: rows the owner joined with a recorded leg on another own account (row → that operation).
     @State private var transferPairs: [String: String] = [:]
     /// Step B: rows recorded as a transfer whose other statement is not imported yet (row → the other account).
@@ -496,7 +498,7 @@ struct BankReview: View {
     @State private var saving = false
     @State private var repairAccounts = false
     @State private var confirmedVersion:UInt64? = nil
-    private var protectedIDs:Set<String> {Set((s.db.paidRecords ?? []).compactMap(\.operationID) + (s.db.exchangeDiary ?? []).flatMap{$0.linkedReceiptIDs ?? []})}
+    private var protectedIDs:Set<String> {Set((s.db.paidRecords ?? []).compactMap(\.operationID))}
     private var reassignments:[String:String] {
         guard let target=s.db.accounts.first(where:{$0.id==account}) else{return [:]}
         return finamiStatementReassignments(batch,operations:s.db.operations,target:target,accounts:s.db.accounts,protected:protectedIDs)
@@ -516,6 +518,23 @@ struct BankReview: View {
     private func linksOnly(_ row: BankRow) -> Bool {
         if case .same? = unlinkedAnswers[row.id] { return true }
         return false
+    }
+    private func refreshAnswers() {
+        let memory = FinamiAnswerMemory(s.db.operations)
+        var found: [String: FinamiAnswerMemory.Answer] = [:]
+        for row in batch.rows where row.directionUnknown != true { found[row.id] = memory.answer(for: row.note, incoming: row.signed > 0) }
+        // The other half of a transfer between own cards is asked about, whatever was answered before.
+        let pairs = finamiTransferSuggestions(rows: batch.rows, kinds: Dictionary(batch.rows.map { ($0.id, statementKind(of: $0)) }, uniquingKeysWith: { first, _ in first }), account: account,
+                                              accounts: s.db.accounts, operations: s.db.operations, records: s.db.paidRecords ?? [])
+        for (id, pair) in pairs where pair.counterpart != nil { found[id] = nil }
+        remembered = found
+        refreshSubscriptionHints()
+    }
+    private func choose(_ answer: FinamiIncomingChoice, for row: BankRow) {
+        chosenAnswers[row.id] = answer
+        // A subscription is paid by spending only.
+        if answer.kind != .expense { subscriptionLinks[row.id] = nil; priceAnswers[row.id] = nil; unlinkedAnswers[row.id] = nil; newSubscriptions[row.id] = nil }
+        refreshSubscriptionHints()
     }
     private func refreshSubscriptionHints() {
         let history = finamiChargeHistory(operations: s.db.operations, rows: batch.rows)
@@ -783,16 +802,42 @@ struct BankReview: View {
         }
         return "Схоже, цю операцію вже імпортовано з іншої виписки (\(o.sourceBank ?? "виписка") · \(when)). Її не буде записано, доки ти не ввімкнеш її вручну."
     }
+    /// What the row will be: the earlier answer at once, a question when there is none. A tap changes it.
+    @ViewBuilder private func answerMenu(_ row: BankRow, _ answer: FinamiStatementAnswer) -> some View {
+        let color = answer.open ? Color.finamiWarning : answer.source == .remembered ? Color.finamiPositive : Color.secondary
+        Menu {
+            if row.signed > 0 { FinamiReceivedChoices(later: true) { choose($0, for: row) } }
+            else {
+                Section("Категорія витрат") {
+                    ForEach(finamiAllowedCategories(.expense, database: s.db), id: \.self) { name in Button(name) { choose(.init(kind: .expense, category: name), for: row) } }
+                }
+                Section {
+                    Button("На свій рахунок") { choose(.init(kind: .movementOut), for: row) }
+                    Button("Визначу пізніше") { choose(.init(kind: .unclassifiedDebit), for: row) }
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                if answer.source == .remembered { Image(systemName: "clock.arrow.circlepath") }
+                Text(answer.title).multilineTextAlignment(.leading)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.down").foregroundStyle(.secondary)
+            }.font(.caption).foregroundStyle(color).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+        }.accessibilityLabel(answer.source == .remembered ? "Як минулого разу: " + answer.title : answer.title).accessibilityHint("Змінити відповідь")
+            .accessibilityIdentifier("qa.statement.answer." + row.id)
+        if answer.source == .chosen && !answer.open { Text("Finami запам’ятає цю відповідь для «\(row.note.isEmpty ? "Без опису" : row.note)»").font(.caption2).foregroundStyle(.secondary) }
+    }
     private func rowView(_ row: BankRow, matches: [Operation], earlier: [Operation], otherKeys:FinamiOtherAccountKeys, removed: Set<String>, transfer: FinamiTransferSuggestion?, installments: [Obligation]) -> some View {
         let other = otherKeys.check(row), blocked = other == .recorded
+        let answer = statementAnswer(row)
+        let asks = !blocked && linked[row.id] == nil && transferPairs[row.id] == nil && pendingTransfers[row.id] == nil && FinamiStatementAnswer.editable(statementKind(of: row))
         return VStack(alignment:.leading,spacing:8) {
             Toggle(isOn:Binding(get:{isSelected(row,matches:matches+earlier,otherKeys:otherKeys,removed:removed)},set:{setSelected(row,$0)})) {
                 VStack(alignment:.leading,spacing:4) {
                     Text(row.note.isEmpty ? "Без опису":row.note)
                     Text(statementMoney(row.signed)).bold()
                     Text(row.date.formatted(FinamiDateText.dayTime)).font(.caption)
-                    Text(kind(row).title).font(.caption).foregroundStyle(kind(row).needsReview ? Color.finamiWarning : Color.secondary)
-                    if !kind(row).isReportCategory { Text(category(row)).font(.caption) }
+                    if !asks { Text(answer.title).font(.caption).foregroundStyle(answer.open ? Color.finamiWarning : Color.secondary) }
                     if removed.contains(row.id) { Text("Цю операцію раніше було видалено. Її не буде записано, доки не ввімкнеш її вручну.").font(.caption).foregroundStyle(Color.finamiWarning) }
                     if blocked {Text("Цей ключ уже на іншому рахунку. Повторний запис заблоковано; перевір перенесення або звірку.").font(.caption).foregroundStyle(Color.finamiWarning)}
                     if other == .similar {Text("Такий самий запис (час, сума й опис) уже є на іншому рахунку. Якщо це окрема операція цієї картки, увімкни її. Якщо ні, перевір, чи правильно вибрано рахунок.").font(.caption).foregroundStyle(Color.finamiWarning).accessibilityIdentifier("qa.statement.otherAccount." + row.id)}
@@ -801,13 +846,8 @@ struct BankReview: View {
                     if row.fee>0 {Text("Комісія: "+statementMoney(row.fee)).font(.caption)}
                 }
             }.disabled(blocked).accessibilityIdentifier("qa.statement.new." + row.id)
-            // I4: the category can be fixed here; the choice is remembered for this merchant after the import is saved.
-            if kind(row).isReportCategory && !blocked {
-                Picker("Категорія", selection: Binding(get: { category(row) }, set: { chosenCategories[row.id] = $0 })) {
-                    ForEach(allowedCategories(row), id: \.self) { Text($0).tag($0) }
-                }.font(.caption).accessibilityIdentifier("qa.statement.category." + row.id)
-                if chosenCategories[row.id] != nil { Text("Finami запам’ятає цю категорію для «\(row.note.isEmpty ? "Без опису" : row.note)»").font(.caption2).foregroundStyle(.secondary) }
-            }
+            // I4, ВП2: the answer can be fixed here; it is remembered after the import is saved.
+            if asks { answerMenu(row, answer) }
             if let previous = earlier.first, !blocked {
                 Text(earlierText(previous)).font(.caption).foregroundStyle(Color.finamiWarning).accessibilityIdentifier("qa.statement.earlier." + row.id)
             }
@@ -864,6 +904,12 @@ struct BankReview: View {
                 LabeledContent("Уже імпортовано / повтори",value:String(batch.rows.count-rows.count))
                 if removedCount > 0 { LabeledContent("Видалені раніше, не буде записано", value: String(removedCount)) }
                 LabeledContent("Потребують звірки",value:String(needsReview))
+                // Only what will be written: a transfer or a linked row needs no answer.
+                let written = selected.filter { pendingTransfers[$0.id] == nil }.map { statementAnswer($0) }
+                let filled = written.filter { $0.source == .remembered }.count, open = written.filter(\.open).count
+                if filled > 0 || open > 0 {
+                    Text("Підставлено як минулого разу: \(filled). Лишилося відповісти: \(open).").font(.caption).foregroundStyle(open > 0 ? Color.finamiWarning : Color.finamiPositive).accessibilityIdentifier("qa.statement.answers")
+                }
                 LabeledContent("Нових операцій до запису",value:String(selected.count))
                 LabeledContent("Звірити без списання",value:String(linkedCount))
                 if pairCount > 0 { LabeledContent("Об’єднати в перекази", value: String(pairCount)) }
@@ -890,8 +936,8 @@ struct BankReview: View {
                     }
                 }
             }
-            .onAppear { refreshSubscriptionHints() }
-            .onChange(of: s.databaseVersion) { _ in refreshSubscriptionHints() }
+            .onAppear { refreshAnswers() }
+            .onChange(of: s.databaseVersion) { _ in refreshAnswers() }
             .onAppear { refreshReconciliation() }
             .onChange(of: reconciliationTrigger) { _ in refreshReconciliation() }
             .onChange(of: periodStart) { _ in periodConfirmed = false }
@@ -979,26 +1025,29 @@ struct BankReview: View {
     /// Step B: rows with a duplicate candidate, an earlier import or a key on another account keep their own warnings only.
     private func transferSuggestions(_ rows: [BankRow], matches: [String: [Operation]], earlier: [String: [Operation]], otherKeys: FinamiOtherAccountKeys) -> [String: FinamiTransferSuggestion] {
         let free = rows.filter { (matches[$0.id] ?? []).isEmpty && (earlier[$0.id] ?? []).isEmpty && otherKeys.check($0) == .none && linked[$0.id] == nil }
-        return finamiTransferSuggestions(rows: free, kinds: Dictionary(uniqueKeysWithValues: free.map { ($0.id, kind($0)) }), account: account,
+        return finamiTransferSuggestions(rows: free, kinds: Dictionary(uniqueKeysWithValues: free.map { ($0.id, chosenAnswers[$0.id]?.kind ?? statementKind(of: $0)) }), account: account,
                                          accounts: s.db.accounts, operations: s.db.operations, records: s.db.paidRecords ?? [])
     }
-    private func importedOperation(_ row: BankRow, batchID: String) -> Operation {
-        var o=Operation(kind:kind(row),amount:abs(row.signed),date:row.date,category:category(row),note:row.note,account:account)
+    /// answered: false for half of a transfer, which is neither income nor spending.
+    private func importedOperation(_ row: BankRow, batchID: String, answered: Bool = true) -> Operation {
+        let bank = statementKind(of: row)
+        var o=Operation(kind:bank,amount:abs(row.signed),date:row.date,category:statementCategory(row, bank),note:row.note,account:account)
+        if answered { statementAnswer(row).apply(to: &o) }
         o.importBatch=batchID; o.bankKey=row.key; o.sourceBank=row.source; o.originalAmount=row.original; o.originalCurrency=row.currency; o.bankFee=row.fee; o.bankMCC=row.mcc; o.bankType=row.operationType; o.statementIBAN=batch.statementIBAN; o.bankPostingDate=row.postingDate; o.bankPostingKnown=row.postingKnown; o.creditContractSuffix=row.creditContractSuffix
         return o
     }
-    func kind(_ row: BankRow) -> Kind {
+    func kind(_ row: BankRow) -> Kind { statementAnswer(row).kind }
+    private func category(_ row: BankRow) -> String { statementAnswer(row).category }
+    private func statementAnswer(_ row: BankRow) -> FinamiStatementAnswer {
+        let bank = statementKind(of: row)
+        return FinamiStatementAnswer(bank: bank, bankCategory: statementCategory(row, bank), chosen: chosenAnswers[row.id], remembered: remembered[row.id], allowed: { finamiAllowedCategories($0, database: s.db) })
+    }
+    private func statementKind(of row: BankRow) -> Kind {
         let credit = s.db.accounts.first(where: {$0.id == account})?.isCredit ?? false
         return Kind(rawValue: bankKind(signed:row.signed,note:row.note,mcc:row.mcc,operationType:row.operationType,creditAccount:credit,knownMerchant:row.signed < 0 && s.smartCategory(row.note, kind: .expense) != "Без категорії")) ?? (row.signed > 0 ? .unclassifiedCredit : .unclassifiedDebit)
     }
-    private func allowedCategories(_ row: BankRow) -> [String] {
-        let list = kind(row) == .income ? s.db.incomeCategories.filter { !(s.db.hiddenIncomeCategories ?? []).contains($0) } : s.db.expenseCategories.filter { !(s.db.hiddenExpenseCategories ?? []).contains($0) }
-        let current = category(row)
-        return list.contains(current) ? list : [current] + list
-    }
-    func category(_ row: BankRow) -> String {
-        let k = kind(row); guard k.isReportCategory else {return "Без категорії"}
-        if let chosen = chosenCategories[row.id] { return chosen }
+    private func statementCategory(_ row: BankRow, _ k: Kind) -> String {
+        guard k.isReportCategory else {return "Без категорії"}
         let byName = s.smartCategory(row.note, kind: k)
         if byName != "Без категорії" {return byName}
         let allowed = k == .income ? s.db.incomeCategories.filter { !(s.db.hiddenIncomeCategories ?? []).contains($0) } : s.db.expenseCategories.filter { !(s.db.hiddenExpenseCategories ?? []).contains($0) }
@@ -1041,7 +1090,7 @@ struct BankReview: View {
                 guard row.signed != 0, row.signed >= -FinamiLedgerBounds.amountLimit, row.signed <= FinamiLedgerBounds.amountLimit,
                       usedLegs.insert(id).inserted, let i = positions[id], operations[i].account != account,
                       !(s.db.paidRecords ?? []).contains(where: { $0.operationID == id }),
-                      let merged = finamiStatementTransfer(base: importedOperation(row, batchID: batchID), row: row, account: account, otherAccount: operations[i].account, counterpart: operations[i]) else { return nil }
+                      let merged = finamiStatementTransfer(base: importedOperation(row, batchID: batchID, answered: false), row: row, account: account, otherAccount: operations[i].account, counterpart: operations[i]) else { return nil }
                 operations[i] = merged
                 paired += 1
             } else if let id = linked[row.id] {
@@ -1049,7 +1098,7 @@ struct BankReview: View {
                 matched += 1
             } else if isSelected(row,matches:index.candidates(row) + earlierIndex.matches(row) + index.otherRate(row),otherKeys:otherKeys,removed:removed) {
                 guard row.signed != 0, row.signed >= -FinamiLedgerBounds.amountLimit, row.signed <= FinamiLedgerBounds.amountLimit else { return nil }
-                var o = importedOperation(row, batchID: batchID)
+                var o = importedOperation(row, batchID: batchID, answered: pendingTransfers[row.id] == nil)
                 if let other = pendingTransfers[row.id] {
                     guard s.db.accounts.contains(where: { $0.id == other && $0.code == "UAH" }),
                           let transfer = finamiStatementTransfer(base: o, row: row, account: account, otherAccount: other, counterpart: nil) else { return nil }
@@ -1083,8 +1132,9 @@ struct BankReview: View {
             if await s.replaceOperationsForImport(proposal.operations, expectedVersion: version, recordUndo: proposal.moved > 0) {
                 // I4: after the import is saved, the owner's choices become merchant rules (a separate, small write).
                 let learned = batch.rows.compactMap { row -> (String, Kind, String)? in
-                    guard let chosen = chosenCategories[row.id], proposal.operations.contains(where: { $0.bankKey == row.key && $0.category == chosen }) else { return nil }
-                    return (row.note, kind(row), chosen)
+                    guard let chosen = chosenAnswers[row.id], chosen.kind.isReportCategory,
+                          proposal.operations.contains(where: { $0.bankKey == row.key && $0.kind == chosen.kind && $0.category == chosen.category }) else { return nil }
+                    return (row.note, chosen.kind, chosen.category)
                 }
                 if !learned.isEmpty {
                     s.change { d in

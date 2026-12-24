@@ -113,7 +113,10 @@ struct Reports: View {
     }
     var body: some View {
         // The new look has its own Reports page with the same stored period and account.
-        if FinamiDesign(rawValue: prefs.design ?? "")?.isLook == true { FinamiLookReports() } else { classic }
+        // Hidden sums become «••••» on it; only the older layout still closes the page (owner, 2026-12-23).
+        if FinamiDesign(rawValue: prefs.design ?? "")?.isLook == true { FinamiLookReports() }
+        else if s.privateAmounts { FinamiPrivacyNotice() }
+        else { classic }
     }
     @ViewBuilder private var classic: some View {
         let snapshot = makeSnapshot()
@@ -908,6 +911,8 @@ struct FinamiReportReviewList: View {
     let maskAmounts: Bool
     var includeInbox = false
     var inboxOnly = false
+    /// Without the saved operations, which have their own rows in «Черга справ».
+    var eventsOnly = false
     /// The chosen records include captured purchases that only lack a category.
     var uncategorized = false
     private enum ReviewSheet: Identifiable {
@@ -929,6 +934,89 @@ struct FinamiReportReviewList: View {
     }
     @State private var scope = InboxFilter.all
     @State private var queueAnswer = ""
+    @State private var confirmingAll = false
+    @Environment(\.finamiLook) private var look
+    // 2026-12-23 (owner, idea 3, variant 3б): in the new look a tick confirms one event and the button under the list all of them.
+    private var newLook: Bool { FinamiDesign(rawValue: s.db.preferences?.design ?? "")?.isLook == true }
+    private func suggestion(_ e: CapturedPayment) -> FinamiCaptureState.Ready? {
+        guard let ready = states[e.id]?.ready, states[e.id]?.duplicate != true, !inboxMasked(ready.event) else { return nil }
+        return ready
+    }
+    private func confirmAll(_ shown: [FinamiCaptureState.Ready]) {
+        guard !confirmingAll else { return }
+        confirmingAll = true; queueAnswer = ""
+        s.confirmSuggestions(shown) { saved in
+            confirmingAll = false; refreshStates()
+            if saved < shown.count { queueAnswer = "Підтверджено \(saved) з \(shown.count). Решту перевір окремо." }
+        }
+    }
+    // ВО1: several rows are chosen and answered together.
+    @State private var choosing = false
+    @State private var chosen: Set<String> = []
+    @State private var checked = Date()
+    private var showsEvents: Bool { showsInbox && scope != .saved }
+    private var showsSaved: Bool { !eventsOnly && (scope == .all || scope == .saved) }
+    private var chosenEvents: [CapturedPayment] { showsEvents ? filteredEvents.filter { chosen.contains($0.id) } : [] }
+    private var chosenSaved: [Operation] { showsSaved ? entries.filter { chosen.contains($0.id) } : [] }
+    private var shownIDs: Set<String> { Set((showsEvents ? filteredEvents.map(\.id) : []) + (showsSaved ? entries.map(\.id) : [])) }
+    private func stopChoosing() { choosing = false; chosen = [] }
+    private func reread() async {
+        await s.refreshCapturesInBackground(force: true)
+        refreshStates(); checked = Date(); queueAnswer = s.queueAnswer()
+    }
+    @ViewBuilder private var choiceBar: some View {
+        if choosing {
+            FinamiInboxChoiceBar(events: chosenEvents, saved: chosenSaved) { text in stopChoosing(); queueAnswer = text; refreshStates() }
+        }
+    }
+    @ToolbarContentBuilder private var choiceButtons: some ToolbarContent {
+        ToolbarItemGroup(placement: .navigationBarTrailing) {
+            if newLook {
+                if choosing { Button(chosen == shownIDs ? "Зняти" : "Усі") { chosen = chosen == shownIDs ? [] : shownIDs }.accessibilityIdentifier("qa.inbox.choose.all") }
+                if choosing || !shownIDs.isEmpty {
+                    Button(choosing ? "Готово" : "Вибрати") { if choosing { stopChoosing() } else { queueAnswer = ""; choosing = true } }.accessibilityIdentifier("qa.inbox.choose")
+                }
+            }
+        }
+    }
+    /// The queue is read again by itself while the app is open; the button does it at once.
+    private var refreshRow: some View {
+        HStack(spacing: 8) {
+            Text("Оновлюється саме · перевірено о " + checked.formatted(.finamiDate.hour().minute().locale(Locale(identifier: "uk_UA")))).font(.footnote).foregroundStyle(look.muted).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Button { Task { await reread() } } label: { FinamiLookRound(symbol: "arrow.clockwise", side: 34, mark: .blue).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
+                .buttonStyle(.borderless).disabled(s.captureRefreshInProgress).accessibilityLabel("Перечитати вхідні операції").accessibilityIdentifier("qa.inbox.retry")
+        }
+    }
+    @ViewBuilder private var confirmBar: some View {
+        let shown = newLook && !choosing && showsInbox && scope != .saved ? filteredEvents.compactMap(suggestion) : []
+        if !shown.isEmpty {
+            Button(confirmingAll ? "Підтверджую…" : "Підтвердити \(shown.count)") { confirmAll(shown) }
+                .buttonStyle(FinamiLookButtonStyle(role: .main(.green))).disabled(confirmingAll || !s.captureAnswering.isEmpty)
+                .padding(10).background(look.sheet, in: RoundedRectangle(cornerRadius: look.corner, style: .continuous))
+                .padding(.horizontal, 12).padding(.vertical, 6).accessibilityIdentifier("qa.inbox.confirm.all")
+        }
+    }
+    /// The event with its suggestion and a tick. An event without a tick still needs a choice.
+    private func tickRow(_ e: CapturedPayment, _ ready: FinamiCaptureState.Ready) -> some View {
+        HStack(spacing: 8) {
+            Button { reviewSheet = .incoming(e) } label: {
+                HStack(spacing: 12) {
+                    FinamiIconTile(icon: e.source == "Apple Pay" ? "wallet.pass.fill" : "message.fill", tint: .orange, side: 36)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(e.merchant.isEmpty ? (e.source == "Bank message" ? "Повідомлення банку" : e.source) : e.merchant).font(.subheadline.weight(.semibold))
+                        Text(ready.operation.category + " · " + s.accountName(ready.operation.account)).font(.caption).foregroundStyle(.secondary)
+                        Text(e.date.formatted(FinamiDateText.dayTime)).font(.caption).foregroundStyle(.secondary)
+                    }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(inboxAmount(ready.event)).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                }.frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityIdentifier("qa.inbox.event." + e.id)
+            Button { if !s.confirmSuggestion(ready, completion: { saved in if !saved { refreshStates() } }) { refreshStates() } } label: {
+                FinamiLookRound(symbol: "checkmark", side: 34, mark: .green).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.borderless).disabled(confirmingAll || s.captureAnswering.contains(e.id))
+                .accessibilityLabel("Підтвердити: " + ready.operation.category).accessibilityIdentifier("qa.inbox.confirm." + e.id)
+        }
+    }
     private var filteredEvents: [CapturedPayment] {
         finamiInboxNewestFirst(s.capturePending.filter { event in
             switch scope {
@@ -978,7 +1066,7 @@ struct FinamiReportReviewList: View {
     }
     // One tap repeats an earlier answer. It is offered only when the amount is visible and nothing is left to choose.
     @ViewBuilder private func quickConfirm(_ e: CapturedPayment) -> some View {
-        if let ready = states[e.id]?.ready, states[e.id]?.duplicate != true, !inboxMasked(ready.event) {
+        if let ready = suggestion(e) {
             Button {
                 if !s.confirmSuggestion(ready, completion: { saved in if !saved { refreshStates() } }) { refreshStates() }
             } label: {
@@ -994,16 +1082,21 @@ struct FinamiReportReviewList: View {
         Section("Нові події (\(events.count))") {
             if events.isEmpty { Text(scope == .all ? "Немає нових повідомлень" : "За цим фільтром немає подій").foregroundStyle(.secondary) }
             ForEach(events) { e in
+                if choosing { FinamiInboxChoiceRow(id: e.id, chosen: $chosen) { inboxRow(e) } }
+                else if newLook, let ready = suggestion(e) { tickRow(e, ready) } else {
                 VStack(alignment: .leading, spacing: 8) {
                     Button { reviewSheet = .incoming(e) } label: { inboxRow(e) }
                         .buttonStyle(.plain).accessibilityIdentifier("qa.inbox.event." + e.id)
                     quickConfirm(e)
                 }
+                }
             }
             if let warning = s.captureWarning { Text(warning).font(.caption).foregroundStyle(Color.finamiWarning) }
+            if !(newLook && inboxOnly) {
             Button("Оновити чергу") { s.refreshCaptures(auto: false); queueAnswer = s.queueAnswer() }.disabled(s.captureRefreshInProgress).accessibilityIdentifier("qa.inbox.refresh")
             Button("Повторити автоматичну обробку") { Task { await s.refreshCapturesInBackground(force: true); queueAnswer = s.queueAnswer() } }
                 .disabled(s.captureRefreshInProgress).accessibilityIdentifier("qa.inbox.retry")
+            }
             if !queueAnswer.isEmpty { Text(queueAnswer).font(.caption).foregroundStyle(.secondary) }
         }
     }
@@ -1012,12 +1105,12 @@ struct FinamiReportReviewList: View {
         Section(showsInbox ? "Збережені, потребують уточнення (\(entries.count))" : "") {
             if entries.isEmpty { Text("Усі операції уточнено").foregroundStyle(.secondary) }
             ForEach(entries) { o in
-                Button { reviewSheet = .operation(o) } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        OperationRow(o: o).environment(\.finamiMask, maskAmounts || s.accountMasked(o.account))
-                        reasonLabel(reason(o))
-                    }
-                }.buttonStyle(.plain).accessibilityIdentifier("qa.review.operation." + o.id)
+                let row = VStack(alignment: .leading, spacing: 4) {
+                    OperationRow(o: o).environment(\.finamiMask, maskAmounts || s.accountMasked(o.account))
+                    reasonLabel(reason(o))
+                }
+                if choosing { FinamiInboxChoiceRow(id: o.id, chosen: $chosen) { row } }
+                else { Button { reviewSheet = .operation(o) } label: { row }.buttonStyle(.plain).accessibilityIdentifier("qa.review.operation." + o.id) }
             }
         }
     }
@@ -1026,18 +1119,20 @@ struct FinamiReportReviewList: View {
             if inboxOnly {
                 Section {
                     Picker("Показати", selection: $scope) {
-                        ForEach(InboxFilter.allCases, id: \.self) { filter in Text(filter.rawValue).tag(filter) }
+                        ForEach(InboxFilter.allCases.filter { !eventsOnly || $0 != .saved }, id: \.self) { filter in Text(filter.rawValue).tag(filter) }
                     }.pickerStyle(.menu).accessibilityIdentifier("qa.inbox.filter")
-                    NavigationLink("Журнали та звірка") { FinamiInboxDiagnostics() }
-                        .accessibilityIdentifier("qa.inbox.diagnostics")
+                    if newLook { refreshRow }
                 }
                 if scope != .saved { inboxSection }
-                if scope == .all || scope == .saved { savedSection }
+                if showsSaved { savedSection }
             }
             else { Section { Text("Оберіть операцію та уточніть її тип або категорію. Дохід — лише справжнє надходження, а не переказ власних коштів або кредит.").font(.caption) }; savedSection; if includeInbox { inboxSection } }
-        }.accessibilityIdentifier(inboxOnly ? "qa.inbox.scroll" : "qa.review.scroll").finamiPage().navigationTitle(inboxOnly ? "Вхідні операції" : "Уточнення операцій")
+        }.accessibilityIdentifier(inboxOnly ? "qa.inbox.scroll" : "qa.review.scroll").finamiPage().navigationTitle(choosing ? "Вибрано \(chosenEvents.count + chosenSaved.count)" : inboxOnly ? "Вхідні операції" : "Уточнення операцій")
+            .toolbar { choiceButtons }
+            .safeAreaInset(edge: .bottom, spacing: 0) { if choosing { choiceBar } else { confirmBar } }
             .onAppear { if showsInbox { s.refreshCaptures(auto: false) }; refreshStates() }
-            .onChange(of: s.capturePending) { _ in refreshStates() }
+            .onChange(of: scope) { _ in chosen = [] }
+            .onChange(of: s.capturePending) { _ in refreshStates(); checked = Date() }
             .onChange(of: s.databaseVersion) { _ in refreshStates() }
             .sheet(item: $reviewSheet) { item in
                 switch item {
@@ -1048,7 +1143,7 @@ struct FinamiReportReviewList: View {
     }
 }
 
-private struct FinamiReportCategoryOperations: View {
+struct FinamiReportCategoryOperations: View {
     @EnvironmentObject private var s: Store
     @Environment(\.finamiMask) private var mask
     let category: String

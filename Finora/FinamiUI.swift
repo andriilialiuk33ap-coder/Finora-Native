@@ -72,10 +72,10 @@ enum FinamiDesign: String, CaseIterable, Identifiable {
         case .finamiPremium: return "Premium"
         case .finamiHybrid: return "Hybrid"
         case .finamiNight: return "Нічний"
-        case .gptAccent: return "Акцент · ChatGPT"
-        case .gptPremium: return "Premium · ChatGPT"
-        case .gptHybrid: return "Hybrid · ChatGPT"
-        case .gptNight: return "Нічний · ChatGPT"
+        case .gptAccent: return "Акцент 2"
+        case .gptPremium: return "Premium 2"
+        case .gptHybrid: return "Hybrid 2"
+        case .gptNight: return "Нічний 2"
         case .testMain: return "ТЕСТ ОСНОВНИЙ"
         case .gridPrecision, .ledgerCompact, .titaniumMono, .studioCrisp, .crimsonPulse, .auroraSurface, .bentoAnalytics, .bankClassic: return rawValue
         case .horizon: return "Горизонт"
@@ -394,7 +394,7 @@ struct FinamiHelp:View {
         Section("Автоматизація — покроково") {NavigationLink {AutomationCenter()} label:{Label("Центр автоматизації та інструкції",systemImage:"bolt.fill")};NavigationLink {BankCenter()} label:{Label("Імпорт виписок і банки",systemImage:"building.columns")}}
         Section("Finami Scan") { NavigationLink { FinamiScanView() } label: { Label("Імпорт зі скриншотів", systemImage: "doc.viewfinder") }; Text("1. Зроби скриншот операції або розстрочки в банку. 2. Обери тип та фото. 3. Перевір суми, дати, рахунок і дублікати. 4. Підтвердь імпорт. Для оновлення розстрочки обери існуючий договір.") }
         Section("Налаштування та планування") {
-            NavigationLink("Змінити оформлення") { AppearanceView() }
+            NavigationLink("Змінити оформлення") { FinamiLookGallery() }
             NavigationLink("Додати нагадування") { ReminderList() }
             NavigationLink("Календар платежів") { CalendarView() }
             NavigationLink("Звірити рахунки") { FinamiReconciliation() }

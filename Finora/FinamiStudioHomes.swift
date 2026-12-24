@@ -761,7 +761,7 @@ struct FinamiStudioHome: View {
             FinamiStudioCard(palette: p) {
                 HStack {
                     heading("Категорії витрат", p); Spacer()
-                    NavigationLink("Звіт") { if s.privateAmounts { FinamiPrivacyNotice() } else { Reports() } }.font(.subheadline).frame(minHeight: 44)
+                    NavigationLink("Звіт") { Reports() }.font(.subheadline).frame(minHeight: 44)
                 }
                 if blockHidden { Text(finamiHiddenCategoriesText).font(.caption).foregroundStyle(p.muted) }
                 else if visible.isEmpty { Text("Немає витрат цього місяця").foregroundStyle(p.muted) }
@@ -1122,71 +1122,5 @@ struct FinamiStudioHome: View {
             .sheet(item: $account) { item in
                 FinamiConceptAccountDetails(account: item, date: today, masked: items.contains { $0.kind == .accounts && $0.hideAmounts == true })
             }
-    }
-}
-
-/// A non-financial gallery thumbnail. Distinct geometry follows the home layout above, not a screenshot.
-struct FinamiStudioThumbnail: View {
-    let design: FinamiDesign
-    let palette: FinamiHomePalette
-    private var capital: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text("Власні кошти").font(.system(size: 9))
-            Text("48 520 ₴").font(.system(size: 22, weight: .bold)).monospacedDigit().minimumScaleFactor(0.5)
-        }.padding(8).frame(maxWidth: .infinity, alignment: .leading).background(palette.surface, in: RoundedRectangle(cornerRadius: 8))
-    }
-    /// 2026-12-10: rows with coloured category and logo tiles, as on the redesigned home.
-    private var lines: some View {
-        VStack(spacing: 7) { ForEach(0..<3, id: \.self) { i in HStack(spacing: 5) { RoundedRectangle(cornerRadius: 4).fill([Color.orange, .green, .purple][i].opacity(0.85)).frame(width: 15, height: 15); Capsule().fill(palette.muted.opacity(0.50)).frame(width: CGFloat(32 + 4 * i), height: 4); Spacer(minLength: 0); Capsule().fill(palette.ink.opacity(0.7)).frame(width: 24, height: 4) } } }.padding(8).background(palette.surface, in: RoundedRectangle(cornerRadius: 8))
-    }
-    private var tiles: some View {
-        HStack(spacing: 4) { ForEach(0..<4, id: \.self) { i in
-            let icon = Image(systemName: ["plus","arrow.left.arrow.right","viewfinder","ellipsis"][i]).font(.system(size: 11, weight: .semibold))
-            if design.isFinanceStudio { Circle().fill(palette.fill(1).color).frame(width: 26, height: 26).overlay { icon.foregroundStyle(palette.fill(1).ink) }.frame(maxWidth: .infinity) }
-            else { RoundedRectangle(cornerRadius: 6).fill(palette.surface).frame(height: 33).overlay { icon.foregroundStyle(palette.fill(0).color) } }
-        } }
-    }
-    /// B shows its number on the page itself.
-    private var plainCapital: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text("Власні кошти").font(.system(size: 9)).foregroundStyle(palette.muted)
-            Text("48 520 ₴").font(.system(size: 24, weight: .heavy, design: .rounded)).monospacedDigit().minimumScaleFactor(0.5)
-        }.padding(.vertical, 4).frame(maxWidth: .infinity)
-    }
-    private var cards: some View {
-        HStack(spacing: 6) { ForEach(0..<2, id: \.self) { i in let fill = palette.fill(design.isFinanceStudio ? i : 1); VStack(alignment: .leading, spacing: 6) { Image(systemName: "creditcard").font(.caption); Capsule().fill(fill.ink.opacity(0.65)).frame(width: 35,height: 4) }.padding(8).frame(maxWidth: .infinity, minHeight: design.isFinanceStudio ? 44 : nil, alignment: .leading).foregroundStyle(fill.ink).background(fill.color, in: RoundedRectangle(cornerRadius: 9)) } }
-    }
-    /// A · Класичний: the main figure on the accent card.
-    private var filledCapital: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text("Власні кошти").font(.system(size: 9))
-            Text("48 520 ₴").font(.system(size: 22, weight: .bold)).monospacedDigit().minimumScaleFactor(0.5)
-        }.padding(8).frame(maxWidth: .infinity, alignment: .leading).foregroundStyle(palette.fill(0).ink).background(palette.fill(0).color, in: RoundedRectangle(cornerRadius: 10))
-    }
-    /// B: short facts in a row.
-    private var facts: some View {
-        HStack(spacing: 5) { ForEach(0..<2, id: \.self) { i in VStack(alignment: .leading, spacing: 4) { Capsule().fill(palette.muted.opacity(0.6)).frame(width: 28, height: 3); Text(["1 240 ₴", "250 ₴"][i]).font(.system(size: 11, weight: .bold)) }.padding(7).frame(maxWidth: .infinity, alignment: .leading).background(palette.surface, in: RoundedRectangle(cornerRadius: 7)) } }
-    }
-    @ViewBuilder private var sections: some View {
-        switch design {
-        case .ivoryLedger: filledCapital; tiles; lines
-        case .nordicSlate: capital; tiles; cards; lines
-        case .metroGlass: cards; capital; tiles; lines
-        case .inkBalance: capital; lines; lines; tiles
-        case .studioOrbit: plainCapital; tiles; facts; lines
-        case .studioPulse: plainCapital; tiles; facts; lines
-        case .studioAtlas: plainCapital; tiles; facts; lines
-        case .studioPrism: plainCapital; tiles; facts; lines
-        default: capital
-        }
-    }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack { Image(systemName: "wallet.pass.fill").foregroundStyle(palette.fill(0).color); Text("Finami").font(.system(size: 13, weight: .bold)); Spacer(); Image(systemName: "eye").font(.caption) }
-            sections
-            Spacer(minLength: 0)
-            // Both interfaces: the round add button in the middle of the bottom menu.
-            HStack(spacing: 0) { ForEach(0..<5, id: \.self) { i in Image(systemName: ["house", "list.bullet", "plus.circle.fill", "chart.bar.xaxis", "ellipsis"][i]).font(.system(size: i == 2 ? 18 : 12)).foregroundStyle(i == 0 || i == 2 ? palette.fill(0).color : palette.muted).frame(maxWidth: .infinity) } }.frame(height: 26)
-        }.padding(8).foregroundStyle(palette.ink).background(palette.background)
     }
 }

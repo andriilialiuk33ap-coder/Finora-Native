@@ -1,11 +1,11 @@
 import SwiftUI
 
-// B132: old identifiers remain readable; only eight Studio designs are selectable.
+// 2026-12-23: every earlier design was removed from the choice. Old identifiers remain readable.
 extension FinamiDesign {
-    /// Only the eight B131/B132 layouts are available to users.
+    /// The nearest known drawing of an earlier name, for UI tests in the simulator. A person's stored name becomes a look at the start.
     var replacement: FinamiDesign? {
         if isStudio { return nil }
-        return FinamiDesign(rawValue: FinamiDesignPolicy.currentDesign(rawValue)) ?? .ivoryLedger
+        return FinamiDesign(rawValue: FinamiDesignPolicy.legacyDesign(rawValue)) ?? .ivoryLedger
     }
 }
 
@@ -22,9 +22,7 @@ extension FinamiDesign {
         let old = db.preferences?.design
         let target = FinamiDesignPolicy.currentDesign(old)
         guard old != target else { return false }
-        return changeAppearance { p in
-            p.selectStudioLayout(target, keepSimple: true)
-        }
+        return changeAppearance { $0.adoptLook(target) }
     }
 }
 

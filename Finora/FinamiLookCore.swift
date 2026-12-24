@@ -19,6 +19,10 @@ enum FinamiLookBlock: String, CaseIterable, Identifiable {
     /// 2026-12-23 (owner, А): the largest categories of the month as a ring.
     case categories
     case accounts, paymentCalendar
+    /// 2026-12-23 (owner, Л3): the limits of categories as rings. It can be added and has no old counterpart: «Бюджет» was the whole month.
+    case limits = "categoryLimits"
+    /// 2026-12-23 (owner, Ц1б): goals with what is left and the monthly sum. It can be added.
+    case goals
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -33,9 +37,11 @@ enum FinamiLookBlock: String, CaseIterable, Identifiable {
         case .categories: return "Категорії витрат"
         case .accounts: return "Рахунки"
         case .paymentCalendar: return "Календар платежів"
+        case .limits: return "Ліміти категорій"
+        case .goals: return "Цілі"
         }
     }
-    /// The blocks of a fresh home. «Рахунки» and «Календар платежів» can be added.
+    /// The blocks of a fresh home. «Рахунки», «Ліміти категорій», «Цілі» and «Календар платежів» can be added.
     static let main: [Self] = [.balance, .attention, .reminders, .subscriptions, .toPay, .installments, .withDebts, .cashflow, .categories]
     /// A stored name of any release. Decisions 13, 24 and 25: the repeated blocks open as the ones that replaced them.
     /// Since 2026-12-22 (owner) the new home has only its own blocks: an old one opens as the block with the same figures.
@@ -57,7 +63,7 @@ struct FinamiLookBlockGroup: Equatable, Identifiable {
     var id: String { title }
     static let all: [Self] = [
         .init(title: "Основні", blocks: FinamiLookBlock.main),
-        .init(title: "Гроші", blocks: [.accounts]),
+        .init(title: "Гроші", blocks: [.accounts, .limits, .goals]),
         .init(title: "Платежі", blocks: [.paymentCalendar])
     ]
 }
@@ -133,22 +139,61 @@ struct FinamiLookAttention: Equatable {
     let uncategorized: Int
     let review: Int
     let overdue: Int
-    init(attention: [String], review: [String], pending: Int, overdue: Int) {
+    /// Pairs of similar saved operations.
+    let duplicates: Int
+    init(attention: [String], review: [String], pending: Int, overdue: Int, duplicates: Int = 0) {
         let all = Set(attention).union(review), clarify = Set(review)
         incoming = max(0, pending)
         self.review = clarify.count
         uncategorized = all.count - clarify.count
         self.overdue = max(0, overdue)
+        self.duplicates = max(0, duplicates)
     }
     var operations: Int { incoming + uncategorized + review }
-    var isEmpty: Bool { operations == 0 && overdue == 0 }
-    /// The small block: operations open the inbox, missed payments the calendar, so each counted item can be reached
-    /// (2026-12-21, found by ChatGPT: «Переглянути все» counted missed payments but opened only the inbox).
-    enum Row: Equatable { case operations, overdue }
-    var compactRows: [Row] { (operations > 0 ? [.operations] : []) + (overdue > 0 ? [.overdue] : []) }
+    var isEmpty: Bool { total == 0 }
+    /// The rows of «Черга справ» (ЧС1): what is late first, then what waits for an answer.
+    enum Row: CaseIterable { case overdue, incoming, review, uncategorized, duplicates }
+    func count(_ row: Row) -> Int {
+        switch row {
+        case .overdue: return overdue
+        case .incoming: return incoming
+        case .review: return review
+        case .uncategorized: return uncategorized
+        case .duplicates: return duplicates
+        }
+    }
+    var rows: [Row] { Row.allCases.filter { count($0) > 0 } }
+    var total: Int { operations + overdue + duplicates }
     var caption: String {
         if operations > 0 { return "\(operations) " + finamiUkrainianCount(operations, "операція", "операції", "операцій") }
-        return overdue > 0 ? "\(overdue) " + finamiUkrainianCount(overdue, "платіж", "платежі", "платежів") : "усе розібрано"
+        if overdue > 0 { return "\(overdue) " + finamiUkrainianCount(overdue, "платіж", "платежі", "платежів") }
+        return duplicates > 0 ? "\(duplicates) " + finamiUkrainianCount(duplicates, "справа", "справи", "справ") : "усе розібрано"
+    }
+}
+
+// MARK: - One payment, one block
+
+struct FinamiLookPaymentKey: Hashable {
+    let id: String, day: Date
+    init(id: String, date: Date) { self.id = id; day = Calendar.current.startOfDay(for: date) }
+}
+/// ОП3 (owner, 2026-12-23): the blocks of Home stay, but a payment is named in one of them. Its own block comes first,
+/// «Що оплатити» names the rest, and a reminder about a payment that is already named is not repeated.
+struct FinamiLookPaymentPlaces: Equatable {
+    /// Rows of «Що оплатити», at most three.
+    let toPay: [FinamiLookPaymentKey]
+    /// Planned payments that did not fit and those named in their own blocks.
+    let more: Int, elsewhere: Int
+    /// Payments that some block names.
+    let ids: Set<String>
+    /// subscriptions, installments: what these blocks name when they are shown; installments name something in the small size too.
+    init(shown: [FinamiLookBlock], compact: Set<FinamiLookBlock>, subscriptions: [FinamiLookPaymentKey], installments: [FinamiLookPaymentKey], planned: [FinamiLookPaymentKey]) {
+        let own = Set((shown.contains(.subscriptions) && !compact.contains(.subscriptions) ? subscriptions : []) + (shown.contains(.installments) ? installments : []))
+        let rest = planned.filter { !own.contains($0) }, open = shown.contains(.toPay) && !compact.contains(.toPay)
+        toPay = open ? Array(rest.prefix(3)) : []
+        more = rest.count - min(3, rest.count)
+        elsewhere = planned.count - rest.count
+        ids = Set(own.map(\.id)).union(toPay.map(\.id))
     }
 }
 
@@ -177,6 +222,21 @@ func finamiLookPaymentGroups<Row>(_ due: [Row], every: [Row], today: Date, date:
     if !later.isEmpty { groups.append(.init(period: .later, rows: later)) }
     return groups
 }
+/// РП2: the filters of «Регулярні платежі».
+enum FinamiRegularFilter: String, CaseIterable {
+    case all, subscriptions, installments, other
+    var title: String { self == .all ? "Усі" : self == .subscriptions ? "Підписки" : self == .installments ? "Розстрочки" : "Інші" }
+    func keeps(subscription: Bool, installment: Bool) -> Bool {
+        switch self {
+        case .all: return true
+        case .subscriptions: return subscription
+        case .installments: return installment
+        case .other: return !subscription && !installment
+        }
+    }
+}
+/// Late payments and the nearest month are open; the other months are one row with a sum until they are touched.
+func finamiOpensByItself(_ period: FinamiLookPaymentPeriod, first: Date?) -> Bool { period == .overdue || first.map { period == .month($0) } == true }
 /// «вчора», «14 днів тому»; a date that is not past is «сьогодні».
 func finamiLookOverdueText(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
     let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
@@ -259,6 +319,32 @@ func finamiPercent(_ part: Int64, of whole: Int64) -> Int? {
     let value = (Double(part) / Double(whole) * 100).rounded()
     guard value.isFinite, abs(value) < 1_000_000 else { return nil }
     return Int(value)
+}
+
+// MARK: - Limits of categories
+
+/// One ring of «Ліміти категорій».
+struct FinamiLookLimit: Identifiable, Equatable {
+    enum Level { case calm, near, over }
+    let category: String
+    let spent: Int64
+    let limit: Int64
+    var id: String { category }
+    var share: Double { finamiShare(spent, of: limit) }
+    /// Refunds can be larger than the spending: that is still nothing spent.
+    var percent: Int { max(0, finamiPercent(spent, of: limit) ?? 0) }
+    /// Below zero: the limit is exceeded by that much.
+    var left: Int64 {
+        let (value, overflow) = limit.subtractingReportingOverflow(spent)
+        return overflow ? (spent < 0 ? .max : .min) : value
+    }
+    var level: Level { spent > limit ? .over : share >= 0.8 ? .near : .calm }
+}
+/// The limit closest to its end first. While sums are hidden the order is only the alphabet, so it says nothing about them.
+func finamiLookLimits(_ limits: [String: Int64], masked: Bool, spent: (String) -> Int64) -> [FinamiLookLimit] {
+    let rows = limits.filter { $0.value > 0 }.map { FinamiLookLimit(category: $0.key, spent: masked ? 0 : spent($0.key), limit: $0.value) }
+    func used(_ row: FinamiLookLimit) -> Double { Double(row.spent) / Double(row.limit) }
+    return rows.sorted { masked || used($0) == used($1) ? $0.category < $1.category : used($0) > used($1) }
 }
 
 // MARK: - Categories of the month
@@ -389,6 +475,30 @@ func finamiGoalMonthly(remaining: Int64, until due: Date, now: Date, calendar: C
     let parts = Int64(max(1, months))
     return remaining / parts + (remaining % parts > 0 ? 1 : 0)
 }
+/// З3: the first thing a window still needs before it can save.
+func finamiFirstMissing(_ steps: [(met: Bool, missing: String)]) -> String? { steps.first { !$0.met }?.missing }
+/// The line beside a closed «Зберегти». It is never without a reason, also for a rule that has no words of its own.
+func finamiSaveLine(ready: Bool, missing: String?) -> String? { ready ? nil : missing ?? "Перевір поля" }
+/// ПП3: what «Зберегти» of «Перевірка платежу» still waits for; nil when it can save.
+func finamiCaptureBlock(unanswered: Bool, direction: Bool, amount: Bool, account: Bool, ready: Bool) -> String? {
+    if unanswered { return "Спершу дай відповідь" }
+    if !direction { return "Вибери напрям" }
+    if !amount { return "Введи суму" }
+    if !account { return "Вибери рахунок" }
+    return ready ? nil : "Перевір рахунок і курс"
+}
+/// Which fields the window of an account shows for its type. A field that is already written is never out of sight.
+struct FinamiAccountFields: Equatable {
+    let card: Bool, limit: Bool
+    init(card: Bool, limit: Bool) { self.card = card; self.limit = limit }
+    init(type: String, filled: Bool) { self.init(card: type != "cash" || filled, limit: type == "credit") }
+}
+func finamiAccountVisibility(hidden: [String]) -> String { hidden.isEmpty ? "видно всюди" : "сховано: " + hidden.joined(separator: ", ") }
+/// The last line of a goal on Home.
+enum FinamiGoalPlan: Equatable { case done, late(String), monthly(String, Int64) }
+func finamiGoalPlan(remaining: Int64, monthly: Int64?, day: String) -> FinamiGoalPlan {
+    remaining <= 0 ? .done : monthly.map { .monthly(day, $0) } ?? .late(day)
+}
 /// Monthly price of one subscription; the same rounding as `SubscriptionRecord.monthlyUAH`.
 func finamiMonthlyPrice(_ amount: Int64, perYear: Int64) -> Int64? {
     guard amount >= 0, perYear > 0 else { return nil }
@@ -401,8 +511,8 @@ func finamiMonthlyPrice(_ amount: Int64, perYear: Int64) -> Int64? {
 
 /// Every destination of «Ще». The raw value is stored in the pinned and hidden lists, so it never changes.
 enum FinamiLookPlace: String, CaseIterable, Identifiable {
-    case calendar, subscriptions, installments, reminders, commitments, recurring
-    case accounts, debts, currency, credits, exchange
+    case calendar, subscriptions, installments, reminders, recurring
+    case accounts, debts, currency, credits
     case budgets, goals, forecast, envelopes
     case inbox, statements, importHub, reconcile, applePay
     case checks, health, quality, review, insights, assistant, diagnostics
@@ -414,18 +524,16 @@ enum FinamiLookPlace: String, CaseIterable, Identifiable {
         case .subscriptions: return "Підписки"
         case .installments: return "Розстрочки"
         case .reminders: return "Нагадування"
-        case .commitments: return "Зобов’язання"
         case .recurring: return "Регулярні платежі"
         case .accounts: return "Рахунки"
         case .debts: return "Борги"
-        case .currency: return "Валюта"
+        case .currency: return "Конвертер валют"
         case .credits: return "Кредитні картки"
-        case .exchange: return "Журнал USDT"
         case .budgets: return "Бюджети й ліміти"
         case .goals: return "Цілі"
         case .forecast: return "Прогноз"
         case .envelopes: return "Ліміти категорій"
-        case .inbox: return "Вхідні"
+        case .inbox: return "Черга справ"
         case .statements: return "Виписки"
         case .importHub: return "Імпорт і експорт"
         case .reconcile: return "Звірка"
@@ -449,25 +557,24 @@ enum FinamiLookPlace: String, CaseIterable, Identifiable {
         }
     }
     /// A short name for a pinned tile.
-    var short: String { self == .calendar ? "Календар" : self == .budgets ? "Бюджети" : title }
+    var short: String { self == .calendar ? "Календар" : self == .budgets ? "Бюджети" : self == .currency ? "Конвертер" : self == .inbox ? "Справи" : title }
     var icon: String {
         switch self {
         case .calendar: return "calendar"
         case .subscriptions: return "repeat"
         case .installments: return "creditcard"
         case .reminders: return "bell"
-        case .commitments: return "list.bullet.rectangle"
         case .recurring: return "arrow.triangle.2.circlepath"
         case .accounts: return "wallet.pass"
         case .debts: return "person.2"
-        case .currency, .currencySettings: return "dollarsign.circle"
+        case .currency: return "arrow.triangle.2.circlepath"
+        case .currencySettings: return "dollarsign.circle"
         case .credits: return "creditcard.fill"
-        case .exchange: return "arrow.left.arrow.right"
         case .budgets: return "chart.pie"
         case .goals: return "target"
         case .forecast: return "chart.line.uptrend.xyaxis"
         case .envelopes: return "tray.2"
-        case .inbox: return "tray.and.arrow.down"
+        case .inbox: return "checklist"
         case .statements: return "doc.text"
         case .importHub: return "square.and.arrow.down"
         case .reconcile: return "checkmark.circle"
@@ -489,22 +596,23 @@ enum FinamiLookPlace: String, CaseIterable, Identifiable {
         case .help: return "questionmark.circle"
         }
     }
-    /// The tabs of «Перевірка даних» (approved merge). Each keeps its own name for the search and for a stored pin.
-    static let checkTabs: [Self] = [.health, .quality, .review, .diagnostics]
+    /// The rows of «Перевірка даних» (ПД2, owner, 2026-12-23). Each keeps its own name for the search and for a stored pin.
+    static let checkPages: [Self] = [.reconcile, .review, .quality, .health, .diagnostics]
     /// The row of «Ще» that leads to this place.
-    var menuPlace: Self { Self.checkTabs.contains(self) ? .checks : self }
+    var menuPlace: Self { Self.checkPages.contains(self) ? .checks : self }
     /// More words the search understands.
     var keywords: String {
         switch self {
         case .calendar: return "календар платежі оплата графік"
         case .installments: return "кредит частинами договір"
+        case .recurring: return "зобов’язання майбутні підписка розстрочка"
         case .debts: return "позичив винен борг"
-        case .currency: return "курс долар калькулятор usd"
+        case .currency: return "валюта курс долар калькулятор обмін usd"
         case .statements: return "банк pdf excel csv"
         case .importHub: return "скриншот чек імпорт"
         case .reconcile: return "баланс залишок звірити"
         case .applePay: return "автоматизація повідомлення wallet"
-        case .inbox: return "нові операції уточнити"
+        case .inbox: return "вхідні нові операції уточнити дублікат прострочені"
         case .design: return "тема колір вигляд темна світла"
         case .settings: return "копія резервна захист face id експорт"
         case .credits: return "ліміт пільговий"
@@ -524,8 +632,8 @@ struct FinamiLookPlaceGroup: Identifiable {
         .init(title: "Платежі", places: [.calendar, .subscriptions, .installments, .reminders]),
         .init(title: "Гроші", places: [.accounts, .debts, .currency]),
         .init(title: "План", places: [.budgets, .goals, .forecast]),
-        .init(title: "Дані", places: [.inbox, .statements, .importHub, .reconcile, .applePay, .checks], closed: true),
-        .init(title: "Інше", places: [.commitments, .recurring, .credits, .exchange, .envelopes, .insights, .assistant], closed: true)
+        .init(title: "Дані", places: [.inbox, .statements, .importHub, .applePay, .checks], closed: true),
+        .init(title: "Інше", places: [.recurring, .credits, .envelopes, .insights, .assistant], closed: true)
     ]
     /// The page behind the gear.
     static let settings: [Self] = [
@@ -548,7 +656,8 @@ struct FinamiLookMenuLayout: Equatable {
             var seen = Set<FinamiLookPlace>()
             return names.compactMap(FinamiLookPlace.init(rawValue:)).filter { seen.insert($0).inserted }
         }
-        self.pins = Array((pins.map(places) ?? Self.standardPins).prefix(Self.mostPins))
+        // «Зобов’язання» became a part of «Регулярні платежі» (2026-12-23).
+        self.pins = Array((pins.map { places($0.map { $0 == "commitments" ? "recurring" : $0 }) } ?? Self.standardPins).prefix(Self.mostPins))
         self.hidden = places(hidden ?? [])
         self.toggled = Set(toggled ?? [])
     }

@@ -14,6 +14,17 @@ struct ScanLineDraft: Identifiable {
     var note: String
     var money: ScanMoney?
     var date: Date?
+    /// Money received, though the screen shows no plus.
+    var incoming = false
+    var order: ScanOrderDraft? = nil
+}
+/// An exchange order: how much was sold, the fee and the price. The hryvnias are the money of the line itself.
+struct ScanOrderDraft: Equatable {
+    var gross: Int64?
+    var fee: Int64
+    var rate: String?
+    /// The buyer has not paid yet, or the order was cancelled.
+    var unsettled: Bool
 }
 struct ScanBalanceDraft {
     var own: ScanMoney?
@@ -47,7 +58,7 @@ struct ScanInstallmentDraft {
 }
 enum FinamiScanParser {
     static let number = #"[+−-]?\s*(?:\d{1,3}(?:[ \u00A0\u202F]\d{3})+|\d+)(?:[,.]\d{1,2})?"#
-    static let currency = #"(?:₴|грн\.?|UAH|USD|\$)"#
+    static let currency = #"(?:₴|грн\.?|UAH|USD(?!\p{L})|\$)"#
     static let datePattern = #"(?<!\d)(?:\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2})(?:(?:,\s*|[ T])\d{2}:\d{2}(?::\d{2})?)?(?!\d)"#
     static func matches(_ pattern: String, in text: String) -> [String] {
         guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return [] }
@@ -128,6 +139,7 @@ enum FinamiScanParser {
     /// unread: lines that look like an amount of an operation but could not be read: another currency, two amounts in one line,
     /// more than one hundred rows. The person is told how many there are instead of losing them silently.
     static func transactionScan(_ lines: [String], now: Date = Date()) -> (rows: [ScanLineDraft], unread: Int) {
+        if let order = orderDetail(lines) { return ([order], 0) }
         // A bank transaction detail screen contains balances as well as one signed payment.
         if let detail = transactionDetail(lines) { return ([detail], 0) }
         if isPrivatDetail(lines) { return ([], 0) } // ambiguous detail must not import account balance
@@ -220,11 +232,47 @@ enum FinamiScanParser {
             let text = clean.joined(separator: " ").lowercased()
             guard text.contains("успішно"), !["неуспішно", "відхилено", "скасовано", "очікує"].contains(where: { text.contains($0) }) else { return nil }
         }
-        let candidates = clean.indices.filter { $0 < balanceIndex && money(clean[$0])?.signed == true }
+        var candidates = clean.indices.filter { $0 < balanceIndex && money(clean[$0])?.signed == true }
+        // «Переказ коштів»: money received has no sign there, a payment has a minus.
+        var incoming = false
+        if candidates.isEmpty, !privat {
+            let text = clean.joined(separator: " ").lowercased()
+            guard !["неуспішно", "відхилено", "скасовано", "очікує"].contains(where: { text.contains($0) }) else { return nil }
+            candidates = clean.indices.filter { $0 < balanceIndex && money(clean[$0]) != nil }
+            incoming = true
+        }
         guard candidates.count == 1, let i = candidates.first, let amount = money(clean[i]), amount.minor != 0 else { return nil }
         let merchant = i > 0 ? bankRedact(clean[i-1]) : ""
         let dates = clean.compactMap(date)
-        return ScanLineDraft(id: String(i), note: merchant, money: amount, date: Set(dates).count == 1 ? dates.first : nil)
+        return ScanLineDraft(id: String(i), note: merchant, money: amount, date: Set(dates).count == 1 ? dates.first : nil, incoming: incoming)
+    }
+    /// One order of an exchange is one record: the quantity, the price and the fee are its parts, not operations.
+    private static func orderDetail(_ lines: [String]) -> ScanLineDraft? {
+        let clean = lines.map(bankClean), text = clean.joined(separator: " ").lowercased()
+        guard text.contains("тип ордера"), text.contains("usdt") else { return nil }
+        let sale = text.range(of: #"продаж\s+usdt"#, options: .regularExpression) != nil
+        guard sale || text.range(of: #"купівля\s+usdt"#, options: .regularExpression) != nil else { return nil }
+        // The value stands after its label or alone on the next line.
+        func value(_ label: String, decimals: Int = 2) -> String? {
+            let figure = #"(?<![\d.,])(?:\d{1,3}(?:[ \u00A0\u202F]\d{3})+|\d+)(?:[,.]\d{1,"# + String(decimals) + #"})?(?![\d.,])"#
+            for i in clean.indices {
+                guard let found = clean[i].range(of: label, options: .caseInsensitive) else { continue }
+                let tail = String(clean[i][found.upperBound...])
+                if tail.contains(where: \.isNumber) { return matches(figure, in: tail).first }
+                guard i + 1 < clean.count, clean[i + 1].range(of: #"^\W*\d[\d\s,.]*(?:usdt|грн\.?|uah|₴)?\s*$"#, options: [.regularExpression, .caseInsensitive]) != nil else { continue }
+                return matches(figure, in: clean[i + 1]).first
+            }
+            return nil
+        }
+        guard let fiat = value("сума фіату").flatMap(bankMinor), fiat > 0 else { return nil }
+        let gross = value("загальна кількість").flatMap(bankMinor), sent = value("сума переказу").flatMap(bankMinor)
+        var fee = value("комісія").flatMap(bankMinor) ?? 0
+        if let gross, let sent, sent > 0, sent <= gross { fee = gross - sent }
+        let rate = value("ціна usdt", decimals: 4)?.filter { !$0.isWhitespace }.replacingOccurrences(of: ",", with: ".")
+        let unsettled = ["буде скасовано", "ордер скасовано", "очікує"].contains { text.contains($0) }
+        let dates = Set(clean.compactMap(date))
+        return ScanLineDraft(id: "order", note: sale ? "Продаж USDT" : "Купівля USDT", money: ScanMoney(minor: sale ? fiat : -fiat, currency: "UAH", signed: true),
+                             date: dates.count == 1 ? dates.first : nil, incoming: sale, order: ScanOrderDraft(gross: gross, fee: fee, rate: rate, unsettled: unsettled))
     }
     // Short dates on a future payment screen omit the year. Infer the next occurrence
     // relative to import time; the review must still explicitly confirm the date.

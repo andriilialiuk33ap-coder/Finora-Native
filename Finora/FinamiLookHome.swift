@@ -18,7 +18,7 @@ extension Store {
     }
     /// «Потребує уваги»: the same saved operations, captured payments and missed dates that the lists behind the rows show.
     func lookAttention(_ now: Date = Date()) -> FinamiLookAttention {
-        .init(attention: attentionOperationIDs, review: reviewOperationIDs, pending: capturePending.count, overdue: lookOverdue(now).count)
+        .init(attention: attentionOperationIDs, review: reviewOperationIDs, pending: capturePending.count, overdue: lookOverdue(now).count, duplicates: similarCount)
     }
     /// Missed dates, the earliest first. Without a complete schedule every late payment still counts once.
     func lookOverdue(_ now: Date = Date()) -> [FinamiDuePayment] {
@@ -79,6 +79,7 @@ struct FinamiLookHome: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 header
+                FinamiLookPriceRises(now: today, hidden: isHidden([.subscriptions], stored))
                 if layout.shown.isEmpty {
                     FinamiLookCard {
                         FinamiLookEmpty(text: "Усі блоки сховано. Натисни олівець угорі, щоб повернути їх.", icon: "square.grid.2x2")
@@ -91,6 +92,7 @@ struct FinamiLookHome: View {
             }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 20)
         }
         .modifier(FinamiTodayModifier(today: $today))
+        .finamiSimilarCount(s)
         .sheet(isPresented: $editing) { FinamiLookHomeEditor().environmentObject(s) }
         .sheet(isPresented: $paying) { FinamiLookPayList().environment(\.finamiMask, payMask).environmentObject(s) }
         .sheet(item: $payment) { FinamiPaymentDetails(payment: $0).environment(\.finamiMask, payMask).environmentObject(s) }
@@ -109,6 +111,8 @@ struct FinamiLookHome: View {
         case .categories: categories(compact, hidden: isHidden([.categories], stored))
         case .accounts: accounts(compact, hidden: isHidden([.accounts], stored))
         case .paymentCalendar: calendar(compact, hidden: isHidden([.paymentCalendar], stored))
+        case .limits: limits(compact)
+        case .goals: goals(compact, hidden: isHidden([.goals], stored))
         }
     }
     /// The eye of an old block also covers the new block with the same sum.
@@ -227,58 +231,102 @@ struct FinamiLookHome: View {
         FinamiLookCalendar(home: true, compact: compact).environment(\.finamiMask, hidden)
     }
 
+    // MARK: Limits of categories
+
+    /// Л3: three rings. The small size leaves out what is left; every limit is in the window behind the card.
+    private func limits(_ compact: Bool) -> some View {
+        let masked = s.aggregatesMasked, month = s.month(today)
+        let all = finamiLookLimits(s.db.limits, masked: masked) { FinamiBudgetUsage.calculate(month, now: today, category: $0).actual }
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 14)) : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
+        return Button { window = .budgets } label: {
+            FinamiLookCard {
+                VStack(alignment: .leading, spacing: 12) {
+                    FinamiLookHeading(title: "Ліміти категорій", value: all.isEmpty ? "›" : "\(all.count) · усі ›")
+                    if all.isEmpty { FinamiLookEmpty(text: "Лімітів ще немає. Натисни, щоб задати.", icon: "speedometer") }
+                    else { layout { ForEach(all.prefix(3)) { limitRing($0, masked: masked, compact: compact) } } }
+                }
+            }
+        }.buttonStyle(.plain).accessibilityHint("Відкрити бюджети й ліміти").accessibilityIdentifier("qa.look.limits.open")
+    }
+    private func limitRing(_ row: FinamiLookLimit, masked: Bool, compact: Bool) -> some View {
+        let over = row.level == .over && !masked
+        let color = row.level == .over ? look.dangerBar : row.level == .near ? look.expenseBar : look.incomeBar
+        let left = masked ? "••••" : over ? "+" + finamiShortMoney(row.left == .min ? .max : -row.left) : "ще " + finamiShortMoney(row.left)
+        let spoken = masked ? "Суми приховано" : "\(row.percent)%, " + (over ? "перевищено на " + String(left.dropFirst()) : "лишилось " + String(left.dropFirst(3)))
+        return VStack(spacing: 4) {
+            FinamiLookShareRing(share: masked ? 0 : row.share, text: masked ? "••" : "\(row.percent)%", color: color)
+            Text(row.category).font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.8)
+            if !compact { Text(left).font(.footnote).monospacedDigit().foregroundStyle(over ? look.danger : look.muted).lineLimit(1).minimumScaleFactor(0.7) }
+        }.frame(maxWidth: .infinity).accessibilityElement(children: .ignore).accessibilityLabel(row.category).accessibilityValue(spoken)
+    }
+
+    // MARK: Goals
+
+    /// Ц1б: what is set aside, what is left and how much a month reaches the goal in time. The small size shows the nearest goal.
+    private func goals(_ compact: Bool, hidden: Bool) -> some View {
+        let all = s.db.obligations.filter { $0.kind == .goal }.sorted(by: finamiLookOpenFirst)
+        let shown = Array(all.prefix(compact ? 1 : 3))
+        return Button { window = .goals } label: {
+            FinamiLookCard {
+                VStack(alignment: .leading, spacing: 12) {
+                    FinamiLookHeading(title: "Цілі", value: all.isEmpty ? "›" : "\(all.count) · усі ›")
+                    if all.isEmpty { FinamiLookEmpty(text: "Цілей ще немає. Натисни, щоб додати першу.", icon: "target") }
+                    ForEach(shown) { o in
+                        if o.id != shown.first?.id { Divider().overlay(look.line) }
+                        goalRow(o, masked: hidden || s.paymentMasked(o.id))
+                    }
+                }.multilineTextAlignment(.leading)
+            }
+        }.buttonStyle(.plain).accessibilityHint("Відкрити цілі").accessibilityIdentifier("qa.look.goals.open")
+    }
+    private func goalRow(_ o: Obligation, masked: Bool) -> some View {
+        // The last day is not late yet: all that is left is needed today.
+        let monthly = Calendar.current.isDate(o.due, inSameDayAs: today) ? o.remaining : finamiGoalMonthly(remaining: o.remaining, until: o.due, now: today)
+        let plan = finamiGoalPlan(remaining: o.remaining, monthly: monthly, day: finamiLookDay(o.due))
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
+            // The share of a hidden goal would give its sums away.
+            FinamiLookShareRing(share: masked ? 0 : finamiShare(o.paid, of: o.target), text: masked ? "••" : "\(finamiPercent(o.paid, of: o.target) ?? 0)%", color: look.incomeBar)
+            VStack(alignment: .leading, spacing: 3) {
+                FinamiLookPair(masked ? "••••" : finamiShortMoney(o.paid), weight: .semibold) { Text(o.name) }.font(.subheadline)
+                Group {
+                    if plan != .done { FinamiLookPair(masked ? "••••" : finamiShortMoney(o.remaining), color: look.muted) { Text("Залишилося") } }
+                    switch plan {
+                    case .done: Text("Готово").foregroundColor(look.positive)
+                    case .late(let day): Text("Термін минув " + day).foregroundColor(look.danger)
+                    case .monthly(let day, let sum): FinamiLookPair(masked ? "••••" : "≈ " + finamiShortMoney(sum), color: look.positive) { Text("До \(day), щомісяця") }
+                    }
+                }.font(.footnote).foregroundStyle(look.muted)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }.accessibilityElement(children: .combine)
+    }
+
     // MARK: Attention
 
-    private func attentionRow<Destination: View>(_ title: String, _ count: Int, _ symbol: String, _ mark: FinamiLook.Mark, _ id: String, @ViewBuilder destination: () -> Destination) -> some View {
-        NavigationLink(destination: destination) {
-            HStack(spacing: 10) {
-                FinamiLookIcon(symbol: symbol, mark: mark, side: 30)
-                Text(title).font(.subheadline).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-                FinamiLookCounter(count: count, mark: mark)
-            }.foregroundStyle(look.ink).padding(.horizontal, 10).padding(.vertical, 7).frame(minHeight: 44)
-                .background(look.row, in: RoundedRectangle(cornerRadius: 14, style: .continuous)).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityElement(children: .combine).accessibilityIdentifier("qa.look.attention." + id)
-    }
     @ViewBuilder private func attention(_ compact: Bool) -> some View {
         let state = s.lookAttention(today)
-        let review = Set(s.reviewOperationIDs)
         FinamiLookCard(.attention) {
             VStack(alignment: .leading, spacing: 10) {
                 FinamiLookHeading(title: "Потребує уваги", value: state.caption)
                 if state.isEmpty { if !compact { FinamiLookEmpty(text: "Нових операцій і прострочених платежів немає.") } }
-                else if compact {
-                    VStack(spacing: 6) {
-                        ForEach(state.compactRows, id: \.self) { row in
-                            switch row {
-                            case .operations:
-                                attentionRow(state.overdue > 0 ? "Операції" : "Переглянути все", state.operations, "exclamationmark", .blue, "all") { inbox }
-                            case .overdue:
-                                attentionRow(state.overdue == 1 ? "Прострочений платіж" : "Прострочені платежі", state.overdue, "clock", .red, "overdue") { FinamiLookCalendar() }
-                            }
-                        }
-                    }
-                } else {
-                    VStack(spacing: 6) {
-                        if state.incoming > 0 { attentionRow("Нові операції", state.incoming, "tray.and.arrow.down", .blue, "incoming") { inbox } }
-                        if state.uncategorized > 0 {
-                            attentionRow("Без категорії", state.uncategorized, "tag", .orange, "uncategorized") {
-                                FinamiReportReviewList(ids: s.attentionOperationIDs.filter { !review.contains($0) }, account: nil, maskAmounts: s.privateAmounts, uncategorized: true)
-                            }
-                        }
-                        if state.review > 0 {
-                            attentionRow("Потребують уточнення", state.review, "questionmark", .violet, "review") {
-                                FinamiReportReviewList(ids: s.reviewOperationIDs, account: nil, maskAmounts: s.privateAmounts)
-                            }
-                        }
-                        if state.overdue > 0 {
-                            attentionRow(state.overdue == 1 ? "Прострочений платіж" : "Прострочені платежі", state.overdue, "clock", .red, "overdue") { FinamiLookCalendar() }
-                        }
-                    }
-                }
+                else if compact { FinamiLookTaskLink(title: "Переглянути все", count: state.total, symbol: "checklist", mark: .blue, id: "all") { FinamiLookQueue() } }
+                else { VStack(spacing: 6) { ForEach(state.rows, id: \.self) { row in FinamiLookTaskLink(row, state) } } }
             }
         }
     }
-    private var inbox: some View { FinamiReportReviewList(ids: [], account: nil, maskAmounts: s.privateAmounts, inboxOnly: true) }
+
+    // MARK: One payment, one block
+
+    private var nextSubscriptions: [FinamiPayment] { Array(s.upcomingPayments.filter(\.subscription).prefix(2)) }
+    private func openInstallments(_ compact: Bool) -> [Obligation] {
+        Array(s.db.obligations.filter { $0.kind == .installment && $0.remaining > 0 }.sorted(by: finamiLookOpenFirst).prefix(compact ? 1 : 3))
+    }
+    private var places: FinamiLookPaymentPlaces {
+        let layout = s.lookHome, compact = Set(layout.compact)
+        return .init(shown: layout.shown, compact: compact, subscriptions: nextSubscriptions.map { .init(id: $0.id, date: $0.date) },
+                     installments: openInstallments(compact.contains(.installments)).map { .init(id: $0.id, date: $0.due) },
+                     planned: (s.lookPlanned(today) ?? []).map { .init(id: $0.payment.id, date: $0.occurrence.date) })
+    }
 
     // MARK: Reminders
 
@@ -343,14 +391,22 @@ struct FinamiLookHome: View {
         }.frame(minHeight: 44).contentShape(Rectangle()).accessibilityElement(children: .combine)
     }
     @ViewBuilder private func reminders(_ compact: Bool, hidden: Bool) -> some View {
-        let rows = notices(hidden: hidden), shown = Array(rows.prefix(compact ? 1 : 3))
+        let all = notices(hidden: hidden), named = places.ids
+        // The payment itself is already on Home, so its reminder only comes as a notification.
+        let rows = all.filter { row in
+            if case .reminder(let reminder) = row.target, let id = reminder.linkedID { return !named.contains(id) }
+            return true
+        }
+        let shown = Array(rows.prefix(compact ? 1 : 3))
         // The page behind it lists reminders only, so debts and limits are shown here but not counted.
-        let count = rows.filter { $0.id.hasPrefix("reminder-") }.count
+        let count = all.filter { $0.id.hasPrefix("reminder-") }.count
         FinamiLookCard(.reminders) {
             VStack(alignment: .leading, spacing: 8) {
-                NavigationLink { ReminderList() } label: { FinamiLookHeading(title: "Нагадування", value: count > 0 ? "\(count) · усі ›" : rows.isEmpty ? "немає" : "усі ›").frame(minHeight: 44).contentShape(Rectangle()) }
+                NavigationLink { ReminderList() } label: { FinamiLookHeading(title: "Нагадування", value: count > 0 ? "\(count) · усі ›" : all.isEmpty ? "немає" : "усі ›").frame(minHeight: 44).contentShape(Rectangle()) }
                     .accessibilityIdentifier("qa.look.reminders.all")
-                if rows.isEmpty && !compact {
+                if rows.isEmpty && !all.isEmpty {
+                    Text("Нагадування про платежі прийдуть вчасно. Самі платежі показано в інших блоках.").font(.footnote).foregroundStyle(look.muted).fixedSize(horizontal: false, vertical: true)
+                } else if rows.isEmpty && !compact {
                     NavigationLink { ReminderEditor(.new(.init(date: Date().addingTimeInterval(3600)))) } label: { FinamiLookEmpty(text: "Додати нагадування", icon: "plus.circle").contentShape(Rectangle()) }
                 }
                 ForEach(shown) { row in
@@ -420,7 +476,7 @@ struct FinamiLookHome: View {
         let records = (s.db.subscriptions ?? []).filter(\.active), hiddenIDs = Set(s.db.preferences?.designHiddenSubscriptions ?? [])
         let masked = hidden || s.privateAmounts || records.contains { hiddenIDs.contains($0.id) }
         let monthly = masked ? nil : SubscriptionRecord.monthlyUAH(records, hidden: hiddenIDs)
-        let next = s.upcomingPayments.filter(\.subscription).prefix(2)
+        let next = nextSubscriptions
         Button { window = .subscriptions } label: {
             FinamiLookCard(.subscriptions) {
                 VStack(alignment: .leading, spacing: 10) {
@@ -429,7 +485,7 @@ struct FinamiLookHome: View {
                     else if !compact {
                         // The scale shows days, not money, so it stays when amounts are hidden.
                         if !typeSize.isAccessibilitySize { scale(charges(records)) }
-                        ForEach(Array(next)) { payment in
+                        ForEach(next) { payment in
                             FinamiLookPair(hidden || s.paymentMasked(payment.id) ? "••••" : finamiShortMoney(payment.amount, payment.currency)) {
                                 HStack(spacing: 9) {
                                     FinamiSubscriptionTile(id: payment.id, name: payment.name, tint: look.accent, side: 26)
@@ -475,16 +531,19 @@ struct FinamiLookHome: View {
                     }.accessibilityElement(children: .combine).accessibilityIdentifier("qa.look.toPay.overdue")
                 }
                 if !compact, let planned, !planned.isEmpty {
+                    let split = places, names = Set(split.toPay)
+                    let rows = Array(planned.filter { names.contains(.init(id: $0.payment.id, date: $0.occurrence.date)) }.prefix(3))
                     VStack(spacing: 0) {
-                        ForEach(planned.prefix(3), id: \.occurrence.id) { row in
+                        ForEach(rows, id: \.occurrence.id) { row in
                             let face = FinamiLookPair(hidden || s.paymentMasked(row.payment.id) ? "••••" : finamiShortMoney(row.occurrence.amount, row.payment.currency)) {
                                 Text(row.payment.name) + Text(" · " + finamiLookDay(row.occurrence.date)).foregroundColor(look.muted)
                             }.font(.subheadline).padding(.horizontal, 10).frame(minHeight: 44).contentShape(Rectangle())
                             // A later date of the same payment opens nothing: the details are about the earliest unpaid one.
                             if row.isFirstUnpaid { Button { openPayment(row.payment, hidden) } label: { face } } else { face }
                         }
-                        if planned.count > 3 {
-                            Button { openPayList(hidden) } label: { Text("Ще \(planned.count - 3) ›").font(.footnote).foregroundStyle(look.muted).padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle()) }
+                        let more = [split.more > 0 ? "Ще \(split.more)" : nil, split.elsewhere > 0 ? "У своїх блоках: \(split.elsewhere)" : nil].compactMap { $0 }
+                        if !more.isEmpty {
+                            Button { openPayList(hidden) } label: { Text(more.joined(separator: " · ") + " ›").font(.footnote).foregroundStyle(look.muted).padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle()) }
                         }
                     }
                 }
@@ -500,8 +559,8 @@ struct FinamiLookHome: View {
 
     /// Every row has its own sum, hidden by its own contract, so there is no total that could give one away.
     private func installments(_ compact: Bool, hidden: Bool) -> some View {
-        let open = s.db.obligations.filter { $0.kind == .installment && $0.remaining > 0 }.sorted(by: finamiLookOpenFirst)
-        let shown = Array(open.prefix(compact ? 1 : 3)), day = Calendar.current.startOfDay(for: today)
+        let open = s.db.obligations.filter { $0.kind == .installment && $0.remaining > 0 }
+        let shown = openInstallments(compact), day = Calendar.current.startOfDay(for: today)
         return Button { window = .installments } label: {
             FinamiLookCard(.toPay) {
                 VStack(alignment: .leading, spacing: 14) {
@@ -511,7 +570,7 @@ struct FinamiLookHome: View {
                         VStack(alignment: .leading, spacing: 6) {
                             FinamiLookPair(hidden || s.paymentMasked(o.id) ? "••••" : finamiShortMoney(o.remaining), weight: .semibold) { Text(o.name) }.font(.subheadline)
                             if let count { FinamiLookSteps(paid: count.paid, total: count.total) }
-                            (Text((late ? "прострочено · " : "наступний ") + finamiLookDay(o.due)).foregroundColor(late ? look.danger : look.muted)
+                            (Text((late ? "прострочено · " : "наступний ") + finamiLookDay(o.due) + " · " + (hidden || s.paymentMasked(o.id) ? "••••" : finamiShortMoney(o.nextCharge))).foregroundColor(late ? look.danger : look.muted)
                                 + Text(count.map { " · сплачено \($0.paid) з \($0.total)" } ?? "").foregroundColor(look.muted)).font(.footnote).fixedSize(horizontal: false, vertical: true)
                         }.accessibilityElement(children: .combine)
                     }
@@ -693,7 +752,7 @@ struct FinamiLookHomeEditor: View {
         }
     }
     private func symbol(_ block: FinamiLookBlock) -> String {
-        DashboardKind(rawValue: block.rawValue)?.icon ?? (block == .withDebts ? "person.2" : "square")
+        DashboardKind(rawValue: block.rawValue)?.icon ?? (block == .withDebts ? "person.2" : block == .limits ? "speedometer" : "square")
     }
     private func face(_ block: FinamiLookBlock) -> some View {
         let tone = Self.tone(block), paint = look.card(tone == .balance && look.skin == .night ? .plain : tone)

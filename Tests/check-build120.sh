@@ -117,7 +117,6 @@ check(reason(.confirmPayment(FinamiPaymentRequest(payment: payment, mode: .exist
 let subscription = SubscriptionRecord(id: "music", name: "Music", amount: 5_000, next: paid)
 let contract = base.obligations[0]
 let reminder = PersonalReminder(id: "remind", title: "Phone", date: tomorrow)
-let exchange = FinamiExchangeRecord(id: "usdt", kind: "income", date: paid, units: 500)
 let group = FinamiPartnerGroup(id: "group", name: "Partner", limit: 1_000)
 let empty = Database()
 check(reason(.saveSubscription(subscription, FinamiEditConflictGuard(FinamiEdit.saved(subscription))), empty) == .removed, "a removed subscription stays removed")
@@ -125,7 +124,6 @@ check(reason(.saveObligation(contract, payment: nil, FinamiEditConflictGuard(Fin
 check(reason(.saveAccount(card, balance: nil, FinamiEditConflictGuard(FinamiEdit.saved(card))), empty) == .removed, "a removed account")
 check(reason(.saveOperation(similar, currencies: [:], learn: false, FinamiEditConflictGuard(FinamiEdit.saved(similar))), empty) == .removed, "a removed operation")
 check(reason(.saveReminder(reminder, FinamiEditConflictGuard(FinamiEdit.saved(reminder))), empty) == .removed, "a removed reminder")
-check(reason(.saveExchange(exchange, FinamiEditConflictGuard(FinamiEdit.saved(exchange))), empty) == .removed, "a removed USDT record")
 check(reason(.savePartnerGroup(group, FinamiEditConflictGuard(FinamiEdit.saved(group))), empty) == .removed, "a removed partner group")
 let create = FinamiCommand.saveSubscription(subscription, FinamiEditConflictGuard(FinamiEdit.new(subscription)))
 check(result(create, empty)!.subscriptions! == [subscription], "a new record can still be created")

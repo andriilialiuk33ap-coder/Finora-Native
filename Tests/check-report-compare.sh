@@ -59,6 +59,20 @@ let changed: [(name: String, value: Int64)] = [("A", 2000), ("B", 30000), ("C", 
 check(finamiBreakdown(changed, amount: \.value, name: \.name, masked: true, fixed: ["B", "A", "D"]).spent.map(\.name) == hidden.spent.map(\.name), "hidden sums: changing them does not change the order")
 check(finamiBreakdown(rows, amount: \.value, name: \.name, masked: true).spent.map(\.name) == ["A", "B", "D"], "hidden sums without an order of their own: by name")
 check(finamiBreakdown(rows, amount: \.value, name: \.name, masked: true, fixed: ["D"]).spent.map(\.name) == ["D", "A", "B"], "unknown names follow the fixed ones, by name")
+// Owner's note 2026-12-23: «Звіти» left undecided movements out of income and spending without a word.
+let undecidedOut = Operation(kind: .unclassifiedDebit, amount: 4000, date: day(2026, 12, 3), category: "Без категорії", account: "a")
+let undecidedIn = Operation(kind: .unclassifiedCredit, amount: 9000, date: day(2026, 12, 3), category: "Без категорії", account: "a")
+var waiting = Operation(kind: .receipt, amount: 500, date: day(2026, 12, 3), category: "👤 Переказ від іншої людини", account: "a"); waiting.receiptTreatment = .pending
+var gift = Operation(kind: .receipt, amount: 800, date: day(2026, 12, 3), category: "Без категорії", account: "a"); gift.receiptTreatment = .income
+var returned = Operation(kind: .receipt, amount: 300, date: day(2026, 12, 3), category: "🤝 Повернення боргу", account: "a"); returned.receiptTreatment = .neutral
+var left = FinamiReportTotals(); [undecidedOut, undecidedIn, waiting, gift, returned, ops[1]].forEach { left.add($0) }
+check(left.uncounted == 3 && left.uncountedIn == 9500 && left.uncountedOut == 4000, "undecided movements are counted apart; a counted receipt without a category and a neutral one are not among them")
+check(left.income == 800 && left.expense == 10000, "and they still change neither income nor spending")
+check(finamiComparedDays(current: december, now: today, elapsed: true, calendar: calendar) == 17, "the bars name the days they add up: 1–17")
+check(finamiComparedDays(current: december, now: today, elapsed: false, calendar: calendar) == nil && finamiComparedDays(current: november, now: today, elapsed: true, calendar: calendar) == nil, "whole periods keep the name of the month")
+let months = finamiMonthChoices(today: day(2026, 12, 23), chosen: day(2025, 3, 5), calendar: calendar)
+check(months.count == 13 && calendar.isDate(months[0], equalTo: day(2026, 12, 1), toGranularity: .month) && calendar.isDate(months[1], equalTo: day(2026, 11, 1), toGranularity: .month) && calendar.isDate(months[12], equalTo: day(2025, 3, 1), toGranularity: .month), "Operations offer this month first, a year back, and an older month chosen in Reports")
+check(finamiMonthChoices(today: day(2026, 12, 23), chosen: day(2026, 11, 5), calendar: calendar).count == 12, "a month of the list is not repeated")
 check(FinamiReportInsights().currentCategories.isEmpty, "an empty report")
 // 2026-12-21 (found by ChatGPT): «Без категорії» opens the captured purchases it counts
 var applePay = Operation(kind: .expense, amount: 4200, date: day(2026, 12, 8), category: "Без категорії", account: "a"); applePay.captureSource = "Apple Pay"
@@ -72,6 +86,28 @@ check(finamiReviewEntries(queue, ids: [unsure.id, applePay.id], inbox: false, ac
 check(finamiReviewEntries(queue, ids: [], inbox: true, account: nil).map(\.id) == [unsure.id, applePay.id], "the inbox: everything that needs an answer, newest first")
 check(finamiReviewEntries(queue, ids: [manual.id], inbox: false, uncategorized: true, account: nil).isEmpty, "a record typed by hand is not asked about")
 check(finamiReviewEntries(queue, ids: [applePay.id], inbox: false, uncategorized: true, account: "b").isEmpty, "one account")
+// ЧМ2 (owner, 2026-12-23): why the period is dearer, in words. The sums are those of the comparison.
+func buy(_ category: String, _ amount: Int64, _ date: Date, id: String = UUID().uuidString, kind: Kind = .expense) -> Operation { Operation(id: id, kind: kind, amount: amount, date: date, category: category, account: "a") }
+func why(_ list: [Operation], account: String? = nil, new: [String: String] = [:], now: Date = day(2027, 1, 10)) -> FinamiReportInsights {
+    FinamiReportInsights(operations: list, current: december, previous: november, account: account, expense: 0, now: now, elapsed: true, calendar: calendar).explained(list, account: account, newSubscriptions: new)
+}
+let gifts = [buy("Подарунки", 1000, day(2026, 11, 3)), buy("Подарунки", 15000, day(2026, 12, 12)), buy("Подарунки", 9000, day(2026, 12, 14))]
+let cafe = (1...8).map { buy("Кафе", 1000, day(2026, 11, $0)) } + (1...14).map { buy("Кафе", 1000, day(2026, 12, $0)) }
+let film = buy("Підписки", 2000, day(2026, 12, 9), id: "film")
+let dearer = why(gifts + cafe + [film], new: ["film": "Кіно"])
+check(dearer.reasons.map(\.category) == ["Подарунки", "Кафе", "Підписки"] && dearer.reasons.map(\.change) == [23000, 6000, 2000], "the largest reasons first")
+check(dearer.reasons.map(\.cause) == [.large(2, day(2026, 12, 12)), .often(14, 8), .subscription("Кіно")], "large purchases, more often, a new subscription")
+check(dearer.reasons.reduce(dearer.otherChange) { $0 + $1.change } == dearer.currentCategories.values.reduce(0, +) - dearer.previousCategories.values.reduce(0, +), "the reasons and the rest add up to the difference")
+check(why([film]).reasons.first?.cause == .fresh, "a hidden subscription is not named")
+check(why([buy("Одяг", 1000, day(2026, 11, 3)), buy("Одяг", 1100, day(2026, 12, 3))]).reasons.first?.cause == .dearer, "a slightly dearer purchase is not a large one")
+let cheaper = why((1...9).map { buy("Таксі", 1000, day(2026, 11, $0)) } + (1...4).map { buy("Таксі", 1000, day(2026, 12, $0)) } + [buy("Кафе", 100, day(2026, 12, 2)), buy("Одяг", 3000, day(2026, 11, 2))])
+check(cheaper.reasons.map(\.cause) == [.rarer(4, 9), .gone] && cheaper.otherChange == 100, "a cheaper month names what became less, the rest is one sum")
+check(why([buy("Техніка", 5000, day(2026, 11, 2)), buy("Техніка", 5000, day(2026, 12, 2)), buy("Техніка", 4000, day(2026, 12, 3), kind: .refund)]).reasons.first?.cause == .refunds, "a refund is named as a refund")
+check(why([buy("Техніка", 5000, day(2026, 11, 2)), buy("Техніка", 4000, day(2026, 11, 3), kind: .refund), buy("Техніка", 5000, day(2026, 12, 2))]).reasons.first?.cause == .refundsBefore, "without last month's refund the purchases are not dearer")
+check(why(cafe, now: day(2026, 12, 8)).reasons.isEmpty && why([]).reasons.isEmpty, "the same days, the same spending: nothing to explain")
+check(why(cafe, account: "b").reasons.isEmpty, "another account")
+check(finamiReasonText(.often(14, 8)) { _ in "" } == "14 разів замість 8" && finamiReasonText(.often(2, 1)) { _ in "" } == "2 рази замість 1" && finamiReasonText(.large(1, day(2026, 12, 12))) { _ in "12 груд." } == "велика покупка, 12 груд." && finamiReasonText(.large(3, day(2026, 12, 12))) { _ in "12 груд." } == "3 великі покупки, найбільша 12 груд.", "in words")
+check(finamiNewSubscriptions(names: ["s": "Кіно", "old": "Музика"], records: [(payment: "s", operation: "film", date: day(2026, 12, 9)), (payment: "old", operation: "m2", date: day(2026, 12, 9)), (payment: "old", operation: "m1", date: day(2026, 8, 9)), (payment: "secret", operation: "x", date: day(2026, 12, 9))], since: december.start) == ["film": "Кіно"], "new: its first payment is in this period; a subscription without a visible name is left out")
 SWIFT
 swiftc -swift-version 5 -warnings-as-errors "$tmp/Models.swift" Finora/FinamiReportCore.swift "$tmp/main.swift" -o "$tmp/test"
 "$tmp/test"

@@ -46,6 +46,8 @@ struct AppearancePreferences: Codable {
     var reportsShowIncoming: Bool? = nil
     var reportsCompareElapsed: Bool? = nil
     var reportsShowComparison: Bool? = nil
+    /// «Пояснити різницю» in «Порівняння» (ЧМ2). nil: on.
+    var reportsExplain: Bool? = nil
     var reportsShowAccounts: Bool? = nil
     var reportsShowReview: Bool? = nil
     var reportsCategoryLimit: Int? = nil
@@ -163,69 +165,6 @@ struct IzanamiLabel: View {
         }.frame(minHeight: 46, alignment: .leading).padding(.vertical, 2)
     }
 }
-struct AppearanceView: View {
-    @EnvironmentObject var s: Store
-    @State private var studioChosen: FinamiDesign?
-    @State private var studioPro = false
-    @State private var studioInitialized = false
-    @State private var studioUndo: FinamiDesignUndo?
-
-    func binding<T>(_ key: WritableKeyPath<AppearancePreferences,T>) -> Binding<T> {
-        Binding(get: { (s.db.preferences ?? .init())[keyPath: key] }, set: { value in
-            s.changeAppearance { p in p[keyPath: key] = value }
-        })
-    }
-
-    private func initializeStudioIfNeeded() {
-        guard !studioInitialized else { return }
-        studioInitialized = true
-        studioPro = s.db.preferences?.designDashboard == "analytics"
-    }
-
-    var body: some View {
-        FinamiForm {
-            Section {
-                // 2026-12-20: the new look has its own page: Claude's skins, then ChatGPT's (2026-12-21).
-                NavigationLink { FinamiLookGallery() } label: {
-                    LabeledContent("Новий дизайн", value: "Claude · ChatGPT")
-                }.accessibilityIdentifier("qa.design.newLook")
-            }
-            Section {
-                // P3: the family cards draw their own surface, so the form row stays clear.
-                FinamiDesignGallery(chosen: $studioChosen, pro: $studioPro)
-                    .listRowBackground(Color.clear)
-            }
-            Section("Кольорові стилі") {
-                FinamiAccentPicker()
-            }
-            Section("Додатково") {
-                NavigationLink("Розширені параметри та мої пресети") { FinamiDesignLab() }
-                NavigationLink("Приватність сум") { FinamiHiddenAmountsView() }
-            }
-
-            Section("Інтерфейс") {
-                Button("Відновити вигляд за макетом") { s.changeAppearance { $0.applyStudioBlueprint(FinamiDesignPolicy.currentDesign($0.design)) } }
-                    .accessibilityIdentifier("qa.design.resetAppearance")
-                Text("Відновлює кольори, шрифт, тему, картки й відступи. Приховування сум, блоки та фінансові дані не змінюються.").font(.caption).foregroundStyle(.secondary)
-                FinamiAppearancePicker(kind: .template)
-                FinamiAppearancePicker(kind: .mode)
-                FinamiAppearancePicker(kind: .font)
-                Toggle("Великі іконки", isOn: binding(\.largeIcons))
-                Toggle("Яскраве підсвічування", isOn: binding(\.glow))
-                Toggle("Кольорові акценти", isOn: Binding(get:{s.db.preferences?.colorfulDashboard ?? true},set:{binding(\.colorfulDashboard).wrappedValue=$0}))
-            }
-
-
-        }
-        .accessibilityIdentifier("qa.design.settings")
-        .scrollContentBackground(.hidden)
-        .background(finamiScreenBackground(s.db.preferences))
-        .safeAreaInset(edge: .bottom, spacing: 0) { FinamiDesignApplyBar(chosen: $studioChosen, pro: $studioPro, undo: $studioUndo) }
-        .finamiPage().navigationTitle("Finami Design")
-        .onAppear { initializeStudioIfNeeded() }
-    }
-}
-
 enum OperationSort: String, CaseIterable {
     case newest = "Спочатку нові", oldest = "Спочатку старі", largest = "Сума ↓", smallest = "Сума ↑", category = "Категорія А–Я", name = "Назва А–Я"
     func orders(_ a: Operation, _ b: Operation) -> Bool {
@@ -513,6 +452,9 @@ struct PersonalReminder: Codable, Identifiable, Equatable {
     var requestID: String { Self.requestID(id) }
 }
 enum SubscriptionPeriod: String, Codable, CaseIterable { case week = "Тиждень", month = "Місяць", year = "Рік"; var component: Calendar.Component { self == .week ? .day : self == .month ? .month : .year }; var step: Int { self == .week ? 7 : 1 } }
+extension SubscriptionPeriod {
+    var every: String { self == .week ? "Щотижня" : self == .month ? "Щомісяця" : "Щороку" }
+}
 struct SubscriptionPayment: Codable, Identifiable, Equatable { var id = UUID().uuidString; var date: Date; var amount: Int64; var currency: String; var through: Date }
 struct SubscriptionRecord: Codable, Identifiable, Equatable {
     var id = UUID().uuidString; var name = ""; var amount: Int64 = 0; var currency = "UAH"; var period: SubscriptionPeriod = .month; var next = Date(); var active = true; var automatic = false; var notes = ""; var payments: [SubscriptionPayment] = []
@@ -618,16 +560,26 @@ struct SnapshotView: View {
     }
 }
 struct CurrencyCalculator: View {
-    @State private var amount = ""; @AppStorage("izanami.converter.rate") private var rate = ""; @State private var usd = true
+    @EnvironmentObject private var s: Store
+    @State private var amount = ""; @State private var rate = ""; @State private var usd = true
+    @AppStorage("izanami.converter.rate") private var ownRate = ""
+    /// Filled once: a rate typed here stays while the page is open.
+    @State private var opened = false
     var result: Int64? { guard let a = cents(amount), a >= 0, let r = fxRate(rate) else { return nil }; return fxMinor(a, rate: r, divide: !usd) }
     var body: some View {
         FinamiForm {
             Picker("Напрямок",selection:$usd){Text("USD → UAH").tag(true);Text("UAH → USD").tag(false)}.pickerStyle(.segmented)
             FinamiField("Сума", text: $amount, keyboard: .decimalPad)
-            FinamiField("Власний курс: грн за 1 USD", text: $rate, keyboard: .decimalPad)
+            FinamiField("Курс: грн за 1 USD", text: $rate, keyboard: .decimalPad)
             if let result { Text(currencyMoney(result, usd ? "UAH" : "USD")).font(.largeTitle.bold()) }
-            Text("Довідковий калькулятор. Не створює валютної операції та не змінює баланс.").font(.caption)
+            Text("Курс узято з налаштувань застосунку, його можна змінити тут лише для розрахунку. Операція не створюється, баланс не змінюється.").font(.caption)
         }.finamiPage().navigationTitle("Конвертер валют")
+            .onAppear {
+                guard !opened else { return }
+                opened = true
+                rate = finamiConverterRate(app: s.db.currencyPreferences?.usdRate, own: ownRate)
+            }
+            .onChange(of: rate) { value in if value != s.db.currencyPreferences?.usdRate { ownRate = value } }
     }
 }
 

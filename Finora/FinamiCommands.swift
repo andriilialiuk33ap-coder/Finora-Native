@@ -17,6 +17,26 @@ struct FinamiRemovedOperation: Identifiable, Equatable {
     let place: Int
 }
 
+/// What «Повернути» needs after events were put away together (ВО1).
+struct FinamiReturnedInbox {
+    let ids: Set<String>
+    /// Only texts that were not handled before. The others stay known.
+    let fingerprints: Set<String>
+    let saved: [FinamiRemovedOperation]
+    /// d: the database before the events were put away.
+    init(events: [CapturedPayment], saved: [FinamiRemovedOperation], in d: Database) {
+        ids = Set(events.map(\.id))
+        fingerprints = Set(events.compactMap(\.messageFingerprint)).subtracting(d.captureMessageFingerprints ?? [])
+        self.saved = saved
+    }
+    func apply(to d: inout Database) throws {
+        guard ids.isSubset(of: d.captureHandled ?? []), ids.isDisjoint(with: d.operations.map(\.id)) else { throw FinamiEditConflict.related("Ці події вже повернуто.") }
+        d.captureHandled?.removeAll { ids.contains($0) }
+        d.captureMessageFingerprints?.removeAll { fingerprints.contains($0) }
+        if !saved.isEmpty { try FinamiCommand.restoreOperations(saved).apply(to: &d) }
+    }
+}
+
 /// A change that can safely wait for another save. It has the new values of its records and what its editor was given,
 /// never a copy of the database. The same command can never be applied twice: after the first time, its record is different.
 enum FinamiCommand {
@@ -34,10 +54,12 @@ enum FinamiCommand {
     case saveOperation(Operation, currencies: [String: String], learn: Bool, FinamiEditConflictGuard<Operation>)
     case saveManualExpense(Operation, currency: String, learn: Bool, separate: Set<FinamiSimilarRecord>)
     case removeOperation(String, FinamiEditConflictGuard<Operation>)
+    /// Several chosen operations at once: all of them or none. The same command with its sides swapped takes it back.
+    case changeOperations(before: [Operation], after: [Operation])
+    case removeOperations([Operation])
+    case restoreOperations([FinamiRemovedOperation])
     case saveReminder(PersonalReminder, FinamiEditConflictGuard<PersonalReminder>)
     case removeReminders([PersonalReminder])
-    case saveExchange(FinamiExchangeRecord, FinamiEditConflictGuard<FinamiExchangeRecord>)
-    case removeExchange(String, FinamiEditConflictGuard<FinamiExchangeRecord>)
     case savePartnerGroup(FinamiPartnerGroup, FinamiEditConflictGuard<FinamiPartnerGroup>)
     case removePartnerGroup(String, FinamiEditConflictGuard<FinamiPartnerGroup>)
     case confirmPayment(FinamiPaymentRequest)
@@ -47,6 +69,11 @@ enum FinamiCommand {
     /// The payment stays in the history without its debit. Nothing else changes.
     case unlinkPayment(String)
     case answerCapture(FinamiCaptureAnswer)
+    case returnInbox(FinamiReturnedInbox)
+    /// «Це різні операції». different: false takes the answer back.
+    case separatePairs([FinamiReviewPair], different: Bool)
+    /// Several steps of one action: all of them or none.
+    indirect case group([FinamiCommand])
     /// From the archive, exactly as it was shown there.
     case restoreInstallment(Obligation)
     /// Delete only the archived contract, keeping recorded debits and paid history.
@@ -118,6 +145,26 @@ enum FinamiCommand {
             let removed = d.operations.first { $0.id == id }
             try conflicts.remove(id, from: &d.operations)
             if let removed { d.rememberRemoved(removed) }
+        case .changeOperations(let before, let after):
+            let old = Dictionary(before.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let new = Dictionary(after.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            guard !old.isEmpty, old.count == before.count, Set(old.keys) == Set(new.keys), after.count == before.count else { throw FinamiEditConflict.changed }
+            guard d.operations.filter({ old[$0.id] == $0 }).count == old.count else { throw FinamiEditConflict.changed }
+            guard Set(finamiLinkedOperations(d)).isDisjoint(with: old.keys), after.allSatisfy({ o in d.accounts.contains { $0.id == o.account } }) else {
+                throw FinamiEditConflict.related("Частина вибраних операцій тим часом змінилася. Вибери їх ще раз.")
+            }
+            d.operations = d.operations.map { new[$0.id] ?? $0 }
+        case .removeOperations(let operations):
+            let chosen = Dictionary(operations.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            guard !chosen.isEmpty, d.operations.filter({ chosen[$0.id] == $0 }).count == chosen.count else { throw FinamiEditConflict.changed }
+            guard finamiRemovable(operations, in: d).count == operations.count else {
+                throw FinamiEditConflict.related("Частину вибраних операцій видалити не можна. Вибери їх ще раз.")
+            }
+            d.operations.removeAll { chosen[$0.id] != nil }
+            for operation in chosen.values { d.rememberRemoved(operation) }
+        case .restoreOperations(let removed):
+            // From the first place to the last one, so each of them finds the list as it was.
+            for row in removed.sorted(by: { $0.place < $1.place }) { try Self.restoreOperation(row).apply(to: &d) }
         case .restoreOperation(let removed):
             let operation = removed.operation
             guard !d.operations.contains(where: { $0.id == operation.id }) else { throw FinamiEditConflict.related("Цю операцію вже повернуто.") }
@@ -129,15 +176,6 @@ enum FinamiCommand {
             var list = d.reminders ?? []
             for reminder in reminders { try FinamiEditConflictGuard(saved: reminder).remove(reminder.id, from: &list) }
             d.reminders = list
-        case .saveExchange(let record, let conflicts):
-            try Self.save(record, conflicts, in: &d)
-        case .removeExchange(let id, let conflicts):
-            var list = d.exchangeDiary ?? []
-            try conflicts.remove(id, from: &list)
-            guard finamiExchangeBalance(list) != nil else {
-                throw FinamiEditConflict.related("Видалення призведе до від’ємного залишку USDT.")
-            }
-            d.exchangeDiary = list
         case .savePartnerGroup(let group, let conflicts):
             try Self.save(group, conflicts, in: &d)
         case .removePartnerGroup(let id, let conflicts):
@@ -157,6 +195,16 @@ enum FinamiCommand {
             try finamiUnlinkPayment(id, in: &d)
         case .answerCapture(let answer):
             try answer.apply(to: &d)
+        case .returnInbox(let returned):
+            try returned.apply(to: &d)
+        case .separatePairs(let pairs, let different):
+            let known = Set(d.operations.map(\.id)), keys = Set(pairs.map(\.key))
+            guard !pairs.isEmpty, pairs.allSatisfy({ known.contains($0.first) && known.contains($0.second) }) else { throw FinamiEditConflict.changed }
+            let rest = (d.separatePairs ?? []).filter { !keys.contains($0) }, all = different ? rest + keys.sorted() : rest
+            d.separatePairs = all.isEmpty ? nil : all
+        case .group(let steps):
+            guard !steps.isEmpty else { throw FinamiEditConflict.changed }
+            for step in steps { try step.apply(to: &d) }
         case .restoreInstallment(let contract):
             try FinamiEditConflictGuard(saved: contract).place(of: contract.id, in: d.removedInstallments ?? [])
             guard finamiRestoreInstallment(contract.id, into: &d) else { throw FinamiEditConflict.changed }
@@ -254,18 +302,6 @@ enum FinamiCommand {
         d.reminders = list
     }
 
-    private static func save(_ record: FinamiExchangeRecord, _ conflicts: FinamiEditConflictGuard<FinamiExchangeRecord>, in d: inout Database) throws {
-        var list = d.exchangeDiary ?? []
-        try conflicts.save(record, in: &list)
-        let receipts = record.linkedReceiptIDs ?? []
-        let matched = receipts.isEmpty
-            || finamiExchangeReceiptTotal(ids: receipts, operations: d.operations, accounts: d.accounts, date: record.date) == record.receivedUAH
-        guard matched, finamiExchangeBalance(list) != nil else {
-            throw FinamiEditConflict.related("Журнал USDT або вибрані зарахування тим часом змінилися. Перевір суми та залишок.")
-        }
-        d.exchangeDiary = list
-    }
-
     private static func save(_ group: FinamiPartnerGroup, _ conflicts: FinamiEditConflictGuard<FinamiPartnerGroup>, in d: inout Database) throws {
         var list = d.partnerGroups ?? []
         try conflicts.save(group, in: &list)
@@ -275,4 +311,66 @@ enum FinamiCommand {
         }
         d.partnerGroups = list
     }
+}
+
+// MARK: - Several operations at once
+
+/// Operations that something else counts on: a payment, a refund with its purchase or a grouped check.
+/// Their category and account are changed only one by one.
+func finamiLinkedOperations(_ d: Database) -> [String] {
+    var ids = (d.paidRecords ?? []).compactMap(\.operationID)
+    for o in d.operations {
+        if let original = o.refundOriginalID { ids += [original, o.id] }
+        if o.groupedBankParts != nil { ids.append(o.id) }
+    }
+    return ids
+}
+/// What can be deleted together. A purchase stays while its refund stays.
+func finamiRemovable(_ rows: [Operation], in d: Database) -> [Operation] {
+    let chosen = Set(rows.map(\.id))
+    let fixed = Set((d.paidRecords ?? []).compactMap(\.operationID)
+        + d.operations.filter { !chosen.contains($0.id) }.compactMap(\.refundOriginalID))
+    return rows.filter { $0.groupedBankParts == nil && !fixed.contains($0.id) }
+}
+/// One change of the chosen operations. Those that cannot be changed together are left out and counted.
+struct FinamiBulkChange {
+    let before: [Operation]
+    let after: [Operation]
+    let skipped: Int
+    private init(_ rows: [Operation], _ d: Database, allowed: (Operation) -> Bool, change: (inout Operation) -> Void) {
+        let linked = Set(finamiLinkedOperations(d))
+        let chosen = rows.filter { !linked.contains($0.id) && allowed($0) }
+        let pairs = chosen.map { old -> (Operation, Operation) in var next = old; change(&next); return (old, next) }.filter { $0.0 != $0.1 }
+        before = pairs.map(\.0); after = pairs.map(\.1); skipped = rows.count - chosen.count
+    }
+    /// A split purchase keeps its parts, so it is changed in its own window.
+    static func category(_ name: String, kind: Kind, _ rows: [Operation], in d: Database) -> Self {
+        Self(rows, d, allowed: { $0.kind == kind && $0.splitParts.isEmpty }, change: { $0.category = name })
+    }
+    /// An answer for records whose type or category is still open. It never changes the direction of money.
+    static func answered(_ kind: Kind, category name: String, _ rows: [Operation], in d: Database) -> Self {
+        Self(rows, d, allowed: { !kind.needsReview && kind != .transfer && $0.kind != .transfer && $0.kind.incoming == kind.incoming && $0.splitParts.isEmpty && ($0.requiresReview || $0.needsCaptureAttention) }, change: {
+            $0.kind = kind; $0.category = name; $0.classificationReviewed = true
+            $0.receiptTreatment = kind == .receipt ? FinamiReceiptTreatment.suggestion(name) : nil
+        })
+    }
+    /// The amounts stay as they are, so only accounts of the same currency fit. A transfer has two accounts.
+    static func account(_ target: Account, _ rows: [Operation], in d: Database) -> Self {
+        let codes = Dictionary(d.accounts.map { ($0.id, $0.code) }, uniquingKeysWith: { first, _ in first })
+        return Self(rows, d, allowed: { $0.kind != .transfer && codes[$0.account] == target.code }, change: { $0.account = target.id })
+    }
+}
+/// What the long press has chosen. A row of two bank records is chosen with both of them.
+struct FinamiChosenOperations: Equatable {
+    private(set) var ids: Set<String> = []
+    func contains(_ line: FinamiChosenIDs) -> Bool { line.chosenIDs.allSatisfy(ids.contains) }
+    mutating func toggle(_ line: FinamiChosenIDs) { if contains(line) { ids.subtract(line.chosenIDs) } else { ids.formUnion(line.chosenIDs) } }
+    /// all: what the list shows. Records that a filter hides or that were deleted are never changed.
+    func rows(_ all: [Operation]) -> [Operation] { all.filter { ids.contains($0.id) } }
+}
+protocol FinamiChosenIDs { var chosenIDs: [String] { get } }
+/// «2 операції», «5 операцій», «21 операція».
+func finamiOperationCount(_ n: Int) -> String {
+    let ten = n % 10, hundred = n % 100
+    return "\(n) " + (ten == 1 && hundred != 11 ? "операція" : (2...4).contains(ten) && !(12...14).contains(hundred) ? "операції" : "операцій")
 }

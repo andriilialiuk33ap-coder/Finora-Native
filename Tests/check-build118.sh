@@ -8,7 +8,7 @@ if grep -nE 'startSaving\(|changeInBackground\(' Finora/FinamiSubscriptionViews.
   Finora/FinamiOperations.swift Finora/FinamiNextViews.swift Finora/FinamiReminderViews.swift; then
   echo "FAIL: an editor saves its record only with a checked command"; exit 1
 fi
-test "$(cat Finora/*.swift | grep -cE '_conflicts *= *State\(initialValue: *FinamiEditConflictGuard\(edit\)\)')" = 6
+test "$(cat Finora/*.swift | grep -cE '_conflicts *= *State\(initialValue: *FinamiEditConflictGuard\(edit\)\)')" = 5
 if grep -rnE 'ReminderScheduler\.(cancel|set|schedule)' Finora --include='*.swift'; then
   echo "FAIL: only FinamiReminderSync changes the notifications of reminders"; exit 1
 fi
@@ -194,24 +194,14 @@ check(result(postpone, loanGone) != nil, "an older reminder without its payment 
 check(result(.removeReminders(allReminders), base)!.reminders!.isEmpty, "unchanged reminders can be removed")
 check(reason(.removeReminders([reminder]), renewed) == .changed, "a newer reminder stays")
 
-// The USDT journal and partner groups.
-let income = FinamiExchangeRecord(id: "in", kind: "income", date: december, units: 500)
+// The USDT journal was removed at the owner's word (2026-12-23). Its records stay in the file, but hold no operation any more:
+// without the page nobody could untie them.
 let receipt = Operation(id: "receipt", kind: .income, amount: 20_000, date: january, account: "card", sourceBank: "Test")
-base.exchangeDiary = [income]
-base.operations.append(receipt)
 let sale = FinamiExchangeRecord(id: "out", kind: "sale", date: january, units: 400, receivedUAH: 20_000, rate: "42", linkedReceiptIDs: ["receipt"])
-let sell = FinamiCommand.saveExchange(sale, editor(sale, [income]))
-check(result(sell, base)!.exchangeDiary! == [income, sale], "a sale with its receipt is saved")
-var noReceipt = base
-noReceipt.operations.removeAll { $0.id == "receipt" }
-var emptied = base
-emptied.exchangeDiary = [FinamiExchangeRecord(id: "in", kind: "income", date: december, units: 300)]
-check(related(reason(sell, noReceipt)), "a sale is checked with the newest receipts")
-check(reason(sell, emptied) != nil, "and with the newest balance")
-var sold = base
-sold.exchangeDiary = [income, sale]
-check(related(reason(.removeExchange("in", FinamiEditConflictGuard(saved: income)), sold)), "the balance never becomes negative")
-check(result(.removeExchange("out", FinamiEditConflictGuard(saved: sale)), sold)!.exchangeDiary! == [income], "a sale can be removed")
+base.exchangeDiary = [FinamiExchangeRecord(id: "in", kind: "income", date: december, units: 500), sale]
+base.operations.append(receipt)
+check(!finamiLinkedOperations(base).contains("receipt") && finamiRemovable([receipt], in: base) == [receipt], "a receipt of the removed journal can be changed and deleted")
+check(result(.removeReminders([]), base)!.exchangeDiary! == base.exchangeDiary!, "the records themselves are kept")
 let group = base.partnerGroups![0]
 var bigger = group
 bigger.limit = 900_000

@@ -73,7 +73,10 @@ struct FinamiDiagnostics: View {
     private func stamp(_ t: Double) -> String { t > 0 ? Date(timeIntervalSince1970: t).formatted(FinamiDateText.dayTime) : "Ще не отримано" }
     var body: some View {
         FinamiList {
-            Section { NavigationLink("Перевірка стану") { FinamiHealthView() } }
+            Section {
+                NavigationLink("Перевірка стану") { FinamiHealthView() }
+                NavigationLink("Журнали та звірка") { FinamiInboxDiagnostics() }.accessibilityIdentifier("qa.inbox.diagnostics")
+            }
             Section("Версія застосунку") {
                 LabeledContent("Версія / Build",value:FinamiBuildInfo.version)
                 LabeledContent("Оформлення",value:FinamiBuildInfo.edition)

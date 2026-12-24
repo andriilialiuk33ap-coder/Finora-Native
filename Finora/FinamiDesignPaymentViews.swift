@@ -1,15 +1,6 @@
 import SwiftUI
 import UIKit
 
-struct FinamiDesignSizePicker: View {
-    @EnvironmentObject private var s: Store
-    var component: String
-    var body: some View {
-        Picker("Розмір · " + FinamiDesignPolicy.componentTitle(component), selection: Binding(get: { (s.db.preferences ?? .init()).designSize(for: component) }, set: { v in s.changeAppearance { $0.setDesignSize(v, for: component) } })) {
-            ForEach(FinamiDesignPolicy.componentSizes, id: \.self) { Text($0).tag($0) }
-        }
-    }
-}
 struct FinamiInstallmentDesign: View {
     @EnvironmentObject private var s: Store
     @Environment(\.finamiMask) private var masked

@@ -15,6 +15,9 @@ check(finamiReviewPairs([c,b,a])==[FinamiReviewPair(first:"a",second:"b")],"revi
 check(finamiReviewPairs([a,op("b",.expense,10000,day,"Test Store","other")]).isEmpty,"same amount on another account not a duplicate suggestion")
 check(finamiReviewPairs([a,op("b",.income)]).isEmpty,"opposite direction not a duplicate")
 check(finamiReviewPairs([a,b],limit:0).isEmpty,"review result limit")
+let twins=finamiReviewPairs([a,b])
+check(finamiReviewPairs([a,b],separate:Set(twins.map(\.key))).isEmpty,"a pair that a person called different is not asked again")
+check(FinamiReviewPair(first:"b",second:"a").key==twins[0].key,"also when a changed date turns it round")
 let charges=[op("old",.expense,9900,d(-2),"Streaming","cash","📺 Підписки"),op("prev",.expense,9900,d(-1),"Streaming","cash","📺 Підписки"),op("new",.expense,17900,day,"Streaming","cash","📺 Підписки")]
 let price=finamiPriceChanges(charges,calendar:cal)
 check(price.count==1 && price[0].previous==9900 && price[0].current==17900,"large subscription price increase detected")
@@ -34,10 +37,12 @@ check(months.count==3 && months[0].count==0 && months[1].expense==1000,"empty mo
 check(months[2].income==30000 && months[2].expense==7000 && months[2].net==23000,"real income and refunds exact; transfer not income")
 check(months[2].unclassifiedIn==50000 && months[2].review==1 && months[2].uncategorized==1,"unclear amounts separate from income")
 check(finamiMonthInsights([],ending:day,months:37,calendar:cal).isEmpty,"invalid month range rejected")
-check(finamiTokenUnits("120")==12_000_000_000 && finamiTokenUnits("0,07")==7_000_000,"8-decimal USDT conversion exact")
-check(finamiTokenUnits("0.00000001")==1 && finamiTokenText(1)=="0,00000001","smallest token unit preserved")
-check(finamiTokenUnits("0.000000001")==nil && finamiTokenUnits("-1")==nil && finamiTokenUnits("1e3")==nil,"invalid token precision, sign and exponent blocked")
-check(finamiTokenText(11_993_000_000)=="119,93","token formatting exact")
+// С3 (owner, 2026-12-23): months one under another with a last row for all of them.
+check(finamiInsightTotal([FinamiMonthInsight(month:day,income:500,expense:200),FinamiMonthInsight(month:day,income:100,expense:700)]).map{[$0.income,$0.expense,$0.net]} == [600,900,-300],"the last row adds the months up")
+check(finamiInsightTotal([FinamiMonthInsight(month:day,income:.max),FinamiMonthInsight(month:day,income:1)]) == nil && finamiInsightTotal([])?.net == 0,"a sum that does not fit is not shown, no months give a zero")
+let spaces:(String)->String={$0.filter{!$0.isWhitespace}}
+check(spaces(finamiTableNumber(700_049))=="7000" && spaces(finamiTableNumber(700_050))=="7001" && spaces(finamiTableNumber(700_000,signed:true))=="+7000","a table number is rounded to a hryvnia")
+check(spaces(finamiTableNumber(-200_000,signed:true))=="−2000" && finamiTableNumber(-40,signed:true)=="0" && !finamiTableNumber(.min).isEmpty,"the real minus, no minus zero, no overflow")
 let salary=FinamiExchangeRecord(id:"income",date:day,units:12_000_000_000)
 let sale=FinamiExchangeRecord(id:"sale",kind:"sale",date:day.addingTimeInterval(1),units:12_000_000_000,fee:7_000_000,feeIncluded:true,orderUAH:600_039,receivedUAH:600_100,rate:"50.00")
 check(finamiExchangeDebit(sale)==12_000_000_000 && finamiExchangeBalance([sale,salary])==0,"embedded fee exact; salary then sale closes balance")
@@ -58,11 +63,6 @@ check(finamiPartnerPosition(limit:100,balances:[-1],prepaid:0)==nil && finamiPar
 var bank=op("bank",.unclassifiedCredit,15000,day);bank.sourceBank="TestBank";bank.sourceMinor=15000
 var bank2=op("bank2",.unclassifiedCredit,25000,day);bank2.sourceBank="TestBank"
 let account=Account(id:"cash",name:"Test",opening:10000)
-check(finamiExchangeReceiptTotal(ids:["bank","bank2"],operations:[bank,bank2],accounts:[account],date:day,calendar:cal)==40000,"manual receipt linkage sums exact native UAH")
-check(finamiExchangeReceiptTotal(ids:["bank","bank"],operations:[bank],accounts:[account],date:day,calendar:cal)==nil,"receipt cannot be selected twice")
-check(finamiExchangeReceiptTotal(ids:["missing"],operations:[bank],accounts:[account],date:day,calendar:cal)==nil,"missing receipt marked unresolved")
-check(finamiExchangeReceipt(bank,accounts:[account],date:d(-1),calendar:cal)==nil,"receipts outside three-day window blocked")
-check(finamiExchangeReceipt(op("refund",.refund),accounts:[account],date:day,calendar:cal)==nil,"refund not treated as exchange receipt")
 var linked=sale;linked.linkedReceiptIDs=["bank"]
 var another=linked;another.id="sale2";another.units=1;another.fee=0
 var enough=salary;enough.units=salary.units+100

@@ -49,8 +49,7 @@ private struct FinamiHealthInput {
     /// nil only when it was cancelled.
     func report(isCancelled: () -> Bool) -> FinamiHealthReport? {
         let day: (Date) -> String = { $0.formatted(.finamiDate.day().month(.wide).year().locale(Locale(identifier: "uk_UA"))) }
-        let start = Calendar.current.date(byAdding: .day, value: -30, to: now) ?? now
-        let similar = finamiReviewPairs(database.operations.filter { $0.date >= start && $0.date <= now }).count
+        let similar = finamiReviewPairs(database.operations, separate: Set(database.separatePairs ?? [])).count
         if isCancelled() { return nil }
         let issues = finamiAuditIssues(operations: database.operations, accounts: database.accounts, records: database.paidRecords ?? [])
         if isCancelled() { return nil }
@@ -139,7 +138,10 @@ struct FinamiHealthView: View {
         let date: Date
         let report: FinamiHealthReport
     }
+    /// ПД2: «Перевірка даних» is the same check, shown as one row for each page.
+    var overview = false
     @EnvironmentObject private var s: Store
+    @Environment(\.finamiLook) private var look
     @Environment(\.scenePhase) private var phase
     @AppStorage(FinamiExportStamp.key) private var exported: Double = 0
     @State private var attempt = 0
@@ -244,9 +246,88 @@ struct FinamiHealthView: View {
             NavigationLink { destination(target) } label: { label(item) }.accessibilityIdentifier(identifier)
         }
     }
-    var body: some View {
-        let current = run
-        let shown = finished.flatMap { $0.run == current ? $0 : nil }
+    // MARK: «Перевірка даних»
+
+    private func mark(_ status: FinamiHealthItem.Status) -> FinamiLook.Mark {
+        switch status {
+        case .good: return .green
+        case .skipped: return .blue
+        case .review: return .orange
+        case .problem: return .red
+        }
+    }
+    @ViewBuilder private func page(_ check: FinamiHealthCheck) -> some View {
+        switch check {
+        case .reconcile: FinamiReconciliation()
+        case .similar: FinamiNextReviewView()
+        case .quality: FinamiAuditView()
+        case .state: FinamiHealthView()
+        }
+    }
+    private func title(_ check: FinamiHealthCheck) -> String {
+        switch check {
+        case .reconcile: return "Звірка з банком"
+        case .similar: return "Схожі операції"
+        case .quality: return "Якість даних"
+        case .state: return "Стан застосунку"
+        }
+    }
+    private func symbol(_ check: FinamiHealthCheck) -> String {
+        switch check {
+        case .reconcile: return "checkmark.circle"
+        case .similar: return "doc.on.doc"
+        case .quality: return "checkmark.seal"
+        case .state: return "heart.text.square"
+        }
+    }
+    private func overviewRow<Page: View>(_ title: String, _ text: String, symbol: String, mark: FinamiLook.Mark, id: String, @ViewBuilder page: @escaping () -> Page) -> some View {
+        NavigationLink(destination: page) {
+            HStack(spacing: 12) {
+                FinamiLookIcon(symbol: symbol, mark: mark)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(look.ink)
+                    Text(text).font(.footnote).foregroundStyle(look.muted).fixedSize(horizontal: false, vertical: true)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(look.muted).accessibilityHidden(true)
+            }.padding(.vertical, 6).frame(minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityElement(children: .combine).accessibilityIdentifier("qa.look.checks." + id)
+    }
+    private func headline(_ report: FinamiHealthReport) -> String {
+        let count = report.attention
+        if count > 0 { return "Є \(count) " + finamiUkrainianCount(count, "річ, яку варто глянути", "речі, які варто глянути", "речей, які варто глянути") }
+        return report.status == .good ? "Усе гаразд" : "Помилок не знайдено, частину не перевірено"
+    }
+    private func overviewList(_ shown: Finished?) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                FinamiLookCard {
+                    if !s.storageHealthy && !s.loading {
+                        Text("Базу не відкрито, тому перевірку не виконано.").font(.headline).foregroundStyle(look.danger)
+                    } else if let shown {
+                        HStack(spacing: 12) {
+                            FinamiLookIcon(symbol: shown.report.status.icon, mark: mark(shown.report.status))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(headline(shown.report)).font(.headline).foregroundStyle(look.ink).fixedSize(horizontal: false, vertical: true)
+                                Text("Перевірено " + shown.date.formatted(FinamiDateText.dayTime)).font(.footnote).foregroundStyle(look.muted)
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                        }.accessibilityElement(children: .combine)
+                    } else { ProgressView("Перевірка…").frame(maxWidth: .infinity, minHeight: 44) }
+                }.accessibilityIdentifier("qa.look.checks.summary")
+                FinamiLookCard {
+                    VStack(spacing: 2) {
+                        ForEach(FinamiHealthCheck.allCases, id: \.self) { check in
+                            let result = shown?.report.result(of: check)
+                            overviewRow(title(check), result?.text ?? "Ще не перевірено", symbol: symbol(check), mark: mark(result?.status ?? .skipped), id: "\(check)") { page(check) }
+                        }
+                        overviewRow("Діагностика", "Журнали й технічні дані", symbol: "stethoscope", mark: .blue, id: "diagnostics") { FinamiDiagnostics() }
+                    }
+                }
+                Button("Перевірити ще раз") { attempt += 1 }.buttonStyle(FinamiLookButtonStyle(role: .main(.blue))).disabled(shown == nil).accessibilityIdentifier("qa.look.checks.run")
+                Text("Перевірка лише читає дані на цьому iPhone і нічого не змінює.").font(.footnote).foregroundStyle(look.muted)
+            }.padding(16)
+        }.accessibilityIdentifier("qa.look.checks.scroll")
+    }
+    private func fullList(_ shown: Finished?) -> some View {
         FinamiList {
         FinamiScreenIntro(title: "Стан даних", detail: "Перевірка локальної бази та резервних копій без змін у даних.", icon: "heart.text.square")
             Section {
@@ -264,7 +345,12 @@ struct FinamiHealthView: View {
         }
         .modifier(FinamiOriginalListSurface())
         .accessibilityIdentifier("qa.health.scroll")
-        .finamiPage().navigationTitle("Перевірка стану")
+    }
+    var body: some View {
+        let current = run
+        let shown = finished.flatMap { $0.run == current ? $0 : nil }
+        Group { if overview { overviewList(shown) } else { fullList(shown) } }
+        .finamiPage().navigationTitle(overview ? "Перевірка даних" : "Перевірка стану")
         .task(id: current) { await check(current) }
         // A permission may have changed in iPhone settings.
         .onChange(of: phase) { value in

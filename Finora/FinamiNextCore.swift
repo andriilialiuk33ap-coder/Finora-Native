@@ -4,8 +4,11 @@ import Foundation
 struct FinamiReviewPair: Identifiable, Equatable {
     let first: String, second: String
     var id: String { first + "|" + second }
+    /// The same for both orders: a changed date can turn the pair round.
+    var key: String { [first, second].sorted().joined(separator: "|") }
 }
-func finamiReviewPairs(_ operations:[Operation], limit:Int = 100) -> [FinamiReviewPair] {
+/// separate: keys of the pairs that a person already called different.
+func finamiReviewPairs(_ operations:[Operation], separate:Set<String> = [], limit:Int = 100) -> [FinamiReviewPair] {
     guard limit > 0 else { return [] }
     struct Key: Hashable { let account:String; let kind:Kind; let amount:Int64; let merchant:String }
     var last:[Key:Operation] = [:], output:[FinamiReviewPair] = []
@@ -16,7 +19,7 @@ func finamiReviewPairs(_ operations:[Operation], limit:Int = 100) -> [FinamiRevi
         guard !merchant.isEmpty else {continue}
         let k=Key(account:o.account,kind:o.kind,amount:o.sourceMinor ?? o.amount,merchant:merchant)
         if let previous=last[k], o.date.timeIntervalSince(previous.date) <= 120,
-           o.id != previous.id { output.append(.init(first:previous.id,second:o.id)) }
+           o.id != previous.id, case let pair = FinamiReviewPair(first:previous.id,second:o.id), !separate.contains(pair.key) { output.append(pair) }
         last[k]=o
         if output.count >= limit {break}
     }
@@ -59,6 +62,22 @@ struct FinamiMonthInsight: Identifiable, Equatable {
     var count=0, review=0, uncategorized=0
     var net:Int64 {income-expense}
 }
+/// The last row of the table, or nil when a sum does not fit.
+func finamiInsightTotal(_ rows:[FinamiMonthInsight])->FinamiMonthInsight? {
+    var total=FinamiMonthInsight(month:rows.first?.month ?? .distantPast)
+    for r in rows {
+        let (income,a)=total.income.addingReportingOverflow(r.income), (expense,b)=total.expense.addingReportingOverflow(r.expense)
+        guard !a && !b && !income.subtractingReportingOverflow(expense).overflow else{return nil}
+        total.income=income;total.expense=expense
+    }
+    return total
+}
+/// «7 000», «+7 000» or «−2 000»: whole hryvnias, without the sign of the currency, so three sums fit side by side.
+func finamiTableNumber(_ minor:Int64, signed:Bool=false)->String {
+    let size=minor.magnitude/100+(minor.magnitude%100>=50 ? 1:0)
+    let text=size.formatted(.number.locale(Locale(identifier:"uk_UA")))
+    return size==0 ? text : minor<0 ? "−"+text : signed ? "+"+text : text
+}
 func finamiMonthInsights(_ operations:[Operation], ending:Date, months:Int=12, calendar:Calendar = .current)->[FinamiMonthInsight] {
     guard (1...36).contains(months), let last=calendar.dateInterval(of:.month,for:ending)?.start else{return []}
     let starts=(0..<months).compactMap{calendar.date(byAdding:.month,value:-$0,to:last)}.reversed()
@@ -79,26 +98,7 @@ func finamiMonthInsights(_ operations:[Operation], ending:Date, months:Int=12, c
 }
 
 // 5.9: exact 8-decimal exchange diary. Separate from the existing 2-decimal bank ledger.
-// A journal entry is evidence, not a second income or bank movement.
-func finamiTokenUnits(_ input:String)->Int64? {
-    let t=input.trimmingCharacters(in:.whitespacesAndNewlines).replacingOccurrences(of:",",with:".")
-    guard t.range(of:#"^[0-9]{1,10}(\.[0-9]{1,8})?$"#,options:.regularExpression) != nil else{return nil}
-    let parts=t.split(separator:".",omittingEmptySubsequences:false)
-    guard let whole=Int64(parts[0]) else{return nil}
-    let fraction=parts.count==2 ? String(parts[1]) : ""
-    guard let frac=Int64(fraction+String(repeating:"0",count:8-fraction.count)) else{return nil}
-    let (scaled,o1)=whole.multipliedReportingOverflow(by:100_000_000)
-    let (value,o2)=scaled.addingReportingOverflow(frac)
-    return !o1 && !o2 && value<=1_000_000_000_000_000 ? value:nil
-}
-func finamiTokenText(_ n:Int64)->String {
-    guard n>=0 else{return "—"}
-    let whole=n/100_000_000, fraction=n%100_000_000
-    let digits=String(fraction)
-    var tail=String(repeating:"0",count:8-digits.count)+digits
-    while tail.last=="0" {tail.removeLast()}
-    return tail.isEmpty ? String(whole):"\(whole),\(tail)"
-}
+// The page was removed at the owner's word (2026-12-23). Records of earlier versions are still read, checked and saved.
 func finamiExchangeDebit(_ record:FinamiExchangeRecord)->Int64? {
     guard record.units>0,record.units<=1_000_000_000_000_000,record.fee>=0,record.fee<=1_000_000_000_000_000,record.receivedUAH>=0,record.receivedUAH<=1_000_000_000_000,record.orderUAH>=0,record.orderUAH<=1_000_000_000_000 else{return nil}
     if record.kind == "income" {return record.fee==0 && record.orderUAH==0 && record.receivedUAH==0 ? 0:nil}
@@ -129,26 +129,6 @@ func finamiPartnerPosition(limit:Int64, balances:[Int64], prepaid:Int64)->(used:
     return (used,max(0,limit-used),max(0,used-limit))
 }
 
-// Receipt matching is informational, never changes the type, amount or destination of bank rows.
-func finamiExchangeReceipt(_ operation:Operation, accounts:[Account], date:Date, calendar:Calendar = .current)->Int64? {
-    let days=calendar.dateComponents([.day],from:calendar.startOfDay(for:date),to:calendar.startOfDay(for:operation.date)).day ?? Int.max
-    guard (-1...1).contains(days) else{return nil}
-    if operation.kind == .transfer, operation.groupedBankParts != nil, accounts.contains(where:{$0.id==operation.destination && $0.code=="UAH"}) {
-        return operation.destinationMinor ?? operation.amount
-    }
-    guard operation.kind.incoming, operation.kind != .refund, operation.sourceBank != nil, accounts.contains(where:{$0.id==operation.account && $0.code=="UAH"}) else{return nil}
-    return operation.sourceMinor ?? operation.amount
-}
-func finamiExchangeReceiptTotal(ids:[String], operations:[Operation], accounts:[Account], date:Date, calendar:Calendar = .current)->Int64? {
-    guard Set(ids).count==ids.count else{return nil}
-    let lookup=Dictionary(operations.map{($0.id,$0)},uniquingKeysWith:{a,_ in a})
-    var total:Int64=0
-    for id in ids {
-        guard let o=lookup[id],let amount=finamiExchangeReceipt(o,accounts:accounts,date:date,calendar:calendar),amount>0 else{return nil}
-        let (next,overflow)=total.addingReportingOverflow(amount);guard !overflow else{return nil};total=next
-    }
-    return total
-}
 func finamiValidPartnerGroups(_ groups:[FinamiPartnerGroup])->Bool {
     var ids=Set<String>(), contracts=Set<String>()
     for g in groups {

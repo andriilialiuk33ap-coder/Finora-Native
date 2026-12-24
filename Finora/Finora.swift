@@ -111,7 +111,7 @@ struct Root: View {
       NavigationStack { Accounts().toolbar { NavigationLink { FinamiGlobalSearch() } label: { Image(systemName:"magnifyingglass") }.accessibilityLabel("Пошук Finami") }.finamiTabStack(2) }.toolbar(.hidden, for: .tabBar).tabItem {
         Label("Рахунки", systemImage: "wallet.pass.fill")
       }.id("tab-2-\(tabResets[2])").tag(2)
-      NavigationStack { Group { if store.privateAmounts { FinamiPrivacyNotice() } else { Reports().toolbar { NavigationLink { FinamiGlobalSearch() } label: { Image(systemName:"magnifyingglass") }.accessibilityLabel("Пошук Finami") } } }.finamiTabStack(3) }.toolbar(.hidden, for: .tabBar).tabItem { Label("Звіти", systemImage: "chart.bar.xaxis") }.id("tab-3-\(tabResets[3])").tag(3)
+      NavigationStack { Reports().toolbar { NavigationLink { FinamiGlobalSearch() } label: { Image(systemName:"magnifyingglass") }.accessibilityLabel("Пошук Finami") }.finamiTabStack(3) }.toolbar(.hidden, for: .tabBar).tabItem { Label("Звіти", systemImage: "chart.bar.xaxis") }.id("tab-3-\(tabResets[3])").tag(3)
       NavigationStack { More().finamiTabStack(4) }.toolbar(.hidden, for: .tabBar).tabItem { Label("Ще", systemImage: "ellipsis.circle") }.id("tab-4-\(tabResets[4])").tag(4)
     }.toolbar(.hidden, for: .tabBar)
       .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -125,7 +125,7 @@ struct Root: View {
     }
   }
   @ViewBuilder private var undoBar: some View {
-    if let removed = store.removedOperation { FinamiUndoBar(removed: removed) }
+    if let offer = store.undoOffer { FinamiUndoBar(offer: offer) }
   }
   @ViewBuilder private var dock: some View {
     if let design = FinamiDesign(rawValue: store.db.preferences?.design ?? ""), design.usesConceptLayout {
@@ -154,12 +154,13 @@ struct Root: View {
         }
         // Below the lock nothing is seen, touched or read aloud, even if its window were missing.
         .opacity(locked ? 0 : 1).allowsHitTesting(!locked).accessibilityHidden(locked)
-        // Build 126: an older design becomes the nearest new one, once, after a successful start.
+        // 2026-12-23: an earlier design becomes «Акцент», once, after a successful start or a restored copy.
         .onAppear { store.adoptNewDesignIfRetired() }
         .onChange(of: store.db.preferences?.design) { _ in store.adoptNewDesignIfRetired() }
         .task(id: phase) {
           guard phase == .active else {return}
           do { try await Task.sleep(nanoseconds: 350_000_000) } catch { return }
+          Task { await FinamiAutoCopy.run(store) }
           while !Task.isCancelled {
             await store.refreshCapturesInBackground()
             // Activation already checks at once; while the app stays open a payment rarely arrives, so wake less often.

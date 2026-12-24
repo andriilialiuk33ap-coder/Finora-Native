@@ -53,11 +53,13 @@ struct Obligations: View {
             .accessibilityIdentifier("qa.recurring.suggestions")
         }
       }
+      if !(kind == .recurring && s.usesNewLook) {
       Section("Загальний залишок") {
         let contracts = s.db.obligations.filter { $0.kind == kind }
         let hideTotal = masked || contracts.contains { s.paymentMasked($0.id) }
         Text(hideTotal ? "••••" : s.visibleMoney(contracts.reduce(0) { $0 + $1.remaining }))
           .font(.title.bold())
+      }
       }
       ForEach(s.db.obligations.filter { $0.kind == kind }) { o in
         let collapsed = kind == .installment && (s.db.preferences?.isDesignCardCollapsed(o.id, subscription: false) ?? false)
@@ -318,11 +320,7 @@ struct ObligationEditor: View {
           Button("Видалити", role: .destructive) { confirm = true }
         }
         if let saveBlocker { Text(saveBlocker).font(.caption).foregroundStyle(Color.finamiWarning).accessibilityIdentifier("qa.obligation.blocker") }
-      }.finamiSaving(saving).finamiPage().navigationTitle(o.kind.title).navigationBarTitleDisplayMode(.inline).toolbar {
-        ToolbarItem(placement: .confirmationAction) {
-          Button("Зберегти", action: save).disabled(!valid || saving)
-        }
-      }
+      }.finamiSaving(saving).finamiPage().navigationTitle(o.kind.title).navigationBarTitleDisplayMode(.inline).finamiSave(amountsHidden ? "••••" : baseTarget.map { s.visibleMoney($0) } ?? "—", o.name.isEmpty ? o.kind.title : o.name, ready: valid, missing: saveBlocker, saving: saving, action: save)
       .finamiEditor(draft, saving: saving) { dismiss() }
       .confirmationDialog("Видалити запис?", isPresented: $confirm) {
         Button("Видалити", role: .destructive, action: remove)

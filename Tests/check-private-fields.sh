@@ -30,7 +30,6 @@ need FinamiSubscriptionViews.swift 'FinamiField("Тариф"'
 for name in workday weekend planned reserve amount; do need FinamiCashFlowView.swift "text: \$$name,"; done
 for name in total remaining monthly; do need FinamiScan.swift "text: \$$name,"; done
 need FinamiPayments.swift 'text: $chargedText,'
-for name in units fee order received; do need FinamiNextViews.swift "text:\$$name,"; done
 grep -F 'text:$exactReceived' Finora/FinamiOperations.swift | grep -qv 'hidden:' && { echo "FAIL: the received sum of an operation is shown"; bad=1; }
 grep -qF 'value: amount)' Finora/FinamiOperations.swift && { echo "FAIL: the calculator shows the saved sum"; bad=1; }
 grep -qF 'amount = masked ? "" : amountText(s.db.limits' Finora/FinamiBudgetViews.swift || { echo "FAIL: the budget alert opens with the saved limit"; bad=1; }

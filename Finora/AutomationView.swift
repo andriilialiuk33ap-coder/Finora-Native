@@ -119,10 +119,10 @@ import UserNotifications
     // MARK: Answers given earlier
 
     func captureSuggestion(_ e: CapturedPayment) -> FinamiCaptureLearning.Suggestion? {
-        FinamiCaptureLearning.suggestion(for: e, lessons: db.captureLessons?.items ?? [:], accounts: db.accounts, categories: { self.allowedCategories($0) })
+        FinamiCaptureBatch.hint(for: e, in: db)
     }
-    private func suggestedCapture(_ e: CapturedPayment) -> FinamiCaptureState.Ready? {
-        FinamiCaptureBatch.suggested(e, in: db, rate: currentRate, category: { smartCategory($0, kind: $1) })
+    private func suggestedCapture(_ e: CapturedPayment, memory: FinamiAnswerMemory? = nil) -> FinamiCaptureState.Ready? {
+        FinamiCaptureBatch.suggested(e, in: db, memory: memory, rate: currentRate, category: { smartCategory($0, kind: $1) })
     }
     // The list may be older than the journal, lessons, accounts or categories. The command checks it once more when its
     // turn comes, so only what would be suggested then is saved.
@@ -134,17 +134,33 @@ import UserNotifications
         let answer = FinamiCaptureAnswer(event: shown.event, operation: shown.operation, remember: true, suggestion: (received: live, shown: shown))
         return answerCapture(answer, inbox: inbox, completion: completion)
     }
+    /// «Підтвердити N»: one after another, because each answer can change the next suggestion. What is no longer the same
+    /// or now looks like a duplicate stays in the list for a person.
+    func confirmSuggestions(_ shown: [FinamiCaptureState.Ready], inbox: URL? = nil, saved: Int = 0, completion: @escaping @MainActor (_ saved: Int) -> Void) {
+        guard let first = shown.first else { return completion(saved) }
+        let rest = Array(shown.dropFirst())
+        guard let live = capturePending.first(where: { $0.id == first.event.id }), let now = suggestedCapture(live),
+              now.event == first.event, now.operation == first.operation, captureIndex.candidates(now.event).isEmpty,
+              !captureRepeatedMessage(now.event, handled: db.captureMessageFingerprints ?? []) else {
+            return confirmSuggestions(rest, inbox: inbox, saved: saved, completion: completion)
+        }
+        let started = confirmSuggestion(now, inbox: inbox) { done in
+            self.confirmSuggestions(rest, inbox: inbox, saved: saved + (done ? 1 : 0), completion: completion)
+        }
+        if !started { confirmSuggestions(rest, inbox: inbox, saved: saved, completion: completion) }
+    }
     // One ledger index for the whole list. Building it for every row made a long inbox slow.
     func captureStates() -> [String: FinamiCaptureState] {
         guard !capturePending.isEmpty else { return [:] }
         let index = captureIndex
         let handled = db.captureMessageFingerprints ?? []
         func blocked(_ e: CapturedPayment) -> Bool { captureRepeatedMessage(e, handled: handled) || !index.candidates(e).isEmpty }
+        let memory = FinamiAnswerMemory(db.operations)
         var states: [String: FinamiCaptureState] = [:]
         for e in capturePending {
             var state = FinamiCaptureState(repeated: captureRepeatedMessage(e, handled: handled), duplicate: blocked(e))
             // The completed event has another account or direction, so it is compared with the journal again.
-            if !state.duplicate, let ready = suggestedCapture(e), !blocked(ready.event) { state.ready = ready }
+            if !state.duplicate, let ready = suggestedCapture(e, memory: memory), !blocked(ready.event) { state.ready = ready }
             states[e.id] = state
         }
         return states

@@ -21,5 +21,6 @@ enum FinamiCaptureBackground {
         await store.refreshCapturesInBackground()
         guard !Task.isCancelled else { return }
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "finami.lastBackgroundCapture")
+        await FinamiAutoCopy.run(store)
     }
 }

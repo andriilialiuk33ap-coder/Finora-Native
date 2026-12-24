@@ -281,6 +281,22 @@ import Foundation
         precondition(afterAnswer.isEmpty && taught.captureAnswering.isEmpty && taught.capturePending.isEmpty)
         precondition(!taught.confirmSuggestion(ready,inbox:taughtDir))
         precondition(taught.db.operations.count == 2 && taught.db.captureLessons?.items.values.first?.confirmations == 2)
+        // 2026-12-23: «Підтвердити N». Each answer changes the lesson of the next one; two equal purchases need a person.
+        let several = Store(); several.db = taught.db
+        let severalDir = dir.appendingPathComponent("several",isDirectory:true)
+        for amount in ["91","92","93"] { try CaptureInbox.enqueue(try captureMessage(transferText(amount),account:cash),in:severalDir) }
+        several.refreshCaptures(inbox:severalDir)
+        let offered = several.capturePending.compactMap { several.captureStates()[$0.id]?.ready }
+        precondition(offered.count == 3)
+        var twin = offered[1]; twin = .init(event:twin.event,operation:{ var o = twin.operation; o.amount += 1; return o }(),confirmations:twin.confirmations)
+        var confirmed: [Int] = []
+        several.confirmSuggestions([offered[0],twin,offered[2]],inbox:severalDir) { confirmed.append($0) }
+        precondition(confirmed == [2] && several.db.operations.count == 4 && several.capturePending.map(\.id) == [offered[1].event.id])
+        several.confirmSuggestions(offered,inbox:severalDir) { confirmed.append($0) }
+        precondition(confirmed == [2,1] && several.capturePending.isEmpty && several.db.operations.count == 5)
+        several.confirmSuggestions(offered,inbox:severalDir) { confirmed.append($0) }
+        precondition(confirmed == [2,1,0] && several.db.operations.count == 5)
+        print("PASS: all suggestions are confirmed at once, a changed one stays, nothing is saved twice")
         let restoredLessons = try JSONDecoder().decode(Database.self,from:JSONEncoder().encode(taught.db))
         precondition(restoredLessons.captureLessons == taught.db.captureLessons)
         print("PASS: an earlier answer is offered, never posted by itself, counted and saved")

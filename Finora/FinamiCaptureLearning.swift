@@ -47,3 +47,52 @@ enum FinamiCaptureLearning {
         return Suggestion(kind: lesson.kind, category: category, account: account?.id, confirmations: lesson.confirmations)
     }
 }
+
+/// What the person answered earlier for the same words. It is read from the journal itself, so an answer given in the inbox,
+/// on a screenshot, in a statement or in the editor counts everywhere, and a corrected record corrects the memory too.
+/// It only suggests: nothing is written without a confirmation.
+struct FinamiAnswerMemory {
+    struct Answer: Equatable {
+        let kind: Kind
+        let category: String
+        var treatment: FinamiReceiptTreatment? = nil
+        /// How many of the newest records say the same.
+        let times: Int
+    }
+    private struct Key: Hashable { let words: String, incoming: Bool }
+    private var answers: [Key: Answer] = [:]
+    /// Statements repeat the same words, and cleaning them is slow. The result depends on the text alone.
+    private nonisolated(unsafe) static let cleaned = NSCache<NSString, NSString>()
+    private static func clean(_ note: String) -> String {
+        if let known = cleaned.object(forKey: note as NSString) { return known as String }
+        let words = finamiMerchantKey(note)
+        cleaned.setObject(words as NSString, forKey: note as NSString)
+        return words
+    }
+
+    init(_ operations: [Operation]) {
+        var newest: [Key: [Operation]] = [:]
+        for o in operations.sorted(by: { $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date }) where Self.answered(o) {
+            let clean = Self.clean(o.note)
+            guard !clean.isEmpty else { continue }
+            let key = Key(words: clean, incoming: o.kind.incoming)
+            if newest[key, default: []].count < 3 { newest[key, default: []].append(o) }
+        }
+        for (key, rows) in newest {
+            guard let first = rows.first, rows.allSatisfy({ $0.kind == first.kind && $0.category == first.category && $0.receiptTreatment == first.receiptTreatment }),
+                  // «Переказ» says little, so it needs three equal answers.
+                  rows.count >= 3 || finamiLearnableMerchant(key.words) else { continue }
+            answers[key] = Answer(kind: first.kind, category: first.category, treatment: first.receiptTreatment, times: rows.count)
+        }
+    }
+    func answer(for note: String, incoming: Bool) -> Answer? { answers[Key(words: Self.clean(note), incoming: incoming)] }
+
+    private static func answered(_ o: Operation) -> Bool {
+        switch o.kind {
+        case .income, .expense: return !["", "Без категорії"].contains(o.category) && o.splitParts.isEmpty
+        case .receipt: return !o.requiresReview && !o.isReimbursement
+        case .movementIn, .movementOut: return true
+        default: return false
+        }
+    }
+}

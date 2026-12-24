@@ -19,13 +19,14 @@ struct CalendarView: View {
 }
 struct Categories: View {
   @EnvironmentObject var s: Store
-  @State private var income = false
+  @State private var income: Bool
   @State private var adding = false
   @State private var editing: String? = nil
   @State private var name = ""
   @State private var parent = ""
   @State private var deleting: String? = nil
   @State private var replacement = "Інше"
+  init(income: Bool = false) { _income = State(initialValue: income) }
   private var draft: FinamiEditorDraft<String?> { FinamiEditorDraft(value: editing, fields: [name, parent]) }
   var cats: [String] { income ? s.db.incomeCategories : s.db.expenseCategories }
   var hidden: [String] { income ? s.db.hiddenIncomeCategories ?? [] : s.db.hiddenExpenseCategories ?? [] }

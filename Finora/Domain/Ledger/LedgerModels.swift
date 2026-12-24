@@ -118,6 +118,8 @@ struct AccountCardOptions: Codable, Equatable {
   var accent: String? = nil
   /// FinamiCardFace raw value; nil follows the general choice.
   var face: String? = nil
+  /// The small card of the lists, `FinamiCardMark.stored`; nil is the usual one.
+  var mark: String? = nil
 }
 struct Account: Codable, Identifiable, Equatable {
   var id = UUID().uuidString
@@ -193,6 +195,8 @@ struct Operation: Codable, Identifiable, Equatable {
   var originalAmount: Int64? = nil
   var originalCurrency: String? = nil
   var bankFee: Int64? = nil
+  // Taken before the money arrived, in the entry currency: originalAmount is the sum before it, amount is what was received.
+  var entryFee: Int64? = nil
   var sourceMinor: Int64? = nil
   var destinationMinor: Int64? = nil
   var entryCurrency: String? = nil

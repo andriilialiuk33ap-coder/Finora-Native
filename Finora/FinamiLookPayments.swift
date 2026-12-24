@@ -10,8 +10,14 @@ import PhotosUI
 struct FinamiLookAllPayments: View {
     @EnvironmentObject private var s: Store
     @Environment(\.finamiLook) private var look
-    let filter: String
-    let maskAmounts: Bool
+    var filter = "all"
+    var maskAmounts = false
+    /// РП2 (owner, 2026-12-23): «Регулярні платежі» — subscriptions, installments and the rest by date, months folded.
+    var regular = false
+    @State private var kind = FinamiRegularFilter.all
+    /// Months whose state differs from the usual one.
+    @State private var toggled: Set<FinamiLookPaymentPeriod> = []
+    @State private var adding: FinamiLookNew?
     @State private var today = Calendar.current.startOfDay(for: Date())
     @State private var search = ""
     @State private var calendarMode = false
@@ -20,7 +26,7 @@ struct FinamiLookAllPayments: View {
 
     /// The kinds of the block that opened the list. nil: every payment.
     private var kinds: Set<String>? {
-        switch filter {
+        switch regular ? "recurring" : filter {
         case "installments": return [ObligationKind.installment.title]
         case "subscriptions": return ["Підписка"]
         case "recurring": return ["Підписка", ObligationKind.recurring.title, ObligationKind.installment.title]
@@ -30,14 +36,15 @@ struct FinamiLookAllPayments: View {
     private var term: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
     private func keep(_ payment: FinamiPayment) -> Bool {
         guard kinds?.contains(payment.kind) ?? true else { return false }
+        if regular && !kind.keeps(subscription: payment.subscription, installment: payment.kind == ObligationKind.installment.title) { return false }
         return term.isEmpty || payment.name.localizedCaseInsensitiveContains(term) || payment.kind.localizedCaseInsensitiveContains(term)
     }
-    /// Every date up to the end of the next month, and each payment once. complete is false when a schedule cannot be
+    /// Every date up to the end of the next month (half a year of regular payments), and each payment once. complete is false when a schedule cannot be
     /// calculated: then only the first dates are known and no sum is shown.
     private var plan: (groups: [FinamiLookPaymentGroup<FinamiDuePayment>], complete: Bool) {
         let calendar = Calendar.current
         let start = calendar.dateInterval(of: .month, for: today)?.start ?? today
-        let end = calendar.date(byAdding: .month, value: 2, to: start) ?? today
+        let end = calendar.date(byAdding: .month, value: regular ? 6 : 2, to: start) ?? today
         let every = s.upcomingPayments.filter(keep).map { payment in
             FinamiDuePayment(payment: payment, occurrence: .init(id: "first-" + payment.id, paymentID: payment.id, date: payment.firstDate, amount: payment.amount, projected: false))
         }
@@ -74,7 +81,7 @@ struct FinamiLookAllPayments: View {
     private func detail(_ row: FinamiDuePayment, late: Bool) -> String {
         let date = row.occurrence.date
         var parts = late ? [finamiLookDay(date), finamiLookOverdueText(date, now: today)] : [finamiDaysUntilText(date, now: today), finamiLookDay(date)]
-        if row.payment.subscription { parts.insert("підписка", at: 0) }
+        if row.payment.subscription { parts.insert("підписка", at: 0) } else if regular { parts.insert(row.payment.kind.lowercased(), at: 0) }
         if row.payment.confirmedSchedule != nil { parts.append("за графіком банку") }
         return parts.joined(separator: " · ")
     }
@@ -97,18 +104,32 @@ struct FinamiLookAllPayments: View {
     private func installment(_ payment: FinamiPayment) -> Obligation? {
         payment.subscription ? nil : s.db.obligations.first { $0.id == payment.id && $0.kind == .installment }
     }
-    private func groupCard(_ group: FinamiLookPaymentGroup<FinamiDuePayment>, complete: Bool) -> some View {
+    private func header(_ group: FinamiLookPaymentGroup<FinamiDuePayment>, sum: String?, late: Bool) -> some View {
+        FinamiLookPair(sum ?? "", color: late ? look.danger : look.ink, weight: .semibold) {
+            Text(title(group.period)).fontWeight(.semibold).foregroundColor(late ? look.danger : look.ink).accessibilityAddTraits(.isHeader)
+        }.font(.headline)
+    }
+    private func groupCard(_ group: FinamiLookPaymentGroup<FinamiDuePayment>, complete: Bool, first: Date?) -> some View {
+        // A search shows all it has found.
+        let folds = regular && term.isEmpty, open = !folds || finamiOpensByItself(group.period, first: first) != toggled.contains(group.period)
         let late = group.period == .overdue
         // «Пізніше» lists every payment once, so it has no sum of its own.
         let sum: String? = group.period == .later ? nil : total(group.rows, complete: complete)
         return FinamiLookCard {
             VStack(alignment: .leading, spacing: 6) {
-                FinamiLookPair(sum ?? "", color: late ? look.danger : look.ink, weight: .semibold) {
-                    Text(title(group.period)).fontWeight(.semibold).foregroundColor(late ? look.danger : look.ink).accessibilityAddTraits(.isHeader)
-                }.font(.headline)
-                ForEach(group.rows, id: \.occurrence.id) { row in
-                    if row.occurrence.id != group.rows.first?.occurrence.id { Divider().overlay(look.line) }
-                    rowView(row, late: late)
+                if folds {
+                    Button { if toggled.contains(group.period) { toggled.remove(group.period) } else { toggled.insert(group.period) } } label: {
+                        HStack(spacing: 8) {
+                            header(group, sum: sum, late: late)
+                            Image(systemName: open ? "chevron.up" : "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(look.muted).accessibilityHidden(true)
+                        }.frame(minHeight: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityHint(open ? "Згорнути" : "Розгорнути")
+                } else { header(group, sum: sum, late: late) }
+                if open {
+                    ForEach(group.rows, id: \.occurrence.id) { row in
+                        if row.occurrence.id != group.rows.first?.occurrence.id { Divider().overlay(look.line) }
+                        rowView(row, late: late)
+                    }
                 }
             }
         }.overlay { if late { RoundedRectangle(cornerRadius: look.corner, style: .continuous).strokeBorder(look.danger, lineWidth: 1).allowsHitTesting(false) } }
@@ -133,17 +154,31 @@ struct FinamiLookAllPayments: View {
         let plan = self.plan
         if term.isEmpty { summary(plan.groups, complete: plan.complete) }
         if plan.groups.isEmpty { FinamiLookCard { FinamiLookEmpty(text: term.isEmpty ? "Запланованих платежів немає." : "Нічого не знайдено.", icon: term.isEmpty ? "checkmark.circle" : "magnifyingglass") } }
-        ForEach(plan.groups) { groupCard($0, complete: plan.complete) }
-        if filter == "all" || filter == "installments" {
+        let first = plan.groups.compactMap { group -> Date? in if case .month(let date) = group.period { return date }; return nil }.first
+        ForEach(plan.groups) { groupCard($0, complete: plan.complete, first: first) }
+        if regular { regularLinks }
+        else if filter == "all" || filter == "installments" {
             FinamiLookCard(padding: 12) {
                 FinamiLookLink(title: "Усі розстрочки, включно зі сплаченими", symbol: "creditcard") { Obligations(kind: .installment).environment(\.finamiMask, maskAmounts) }
+            }
+        }
+    }
+    @ViewBuilder private var regularLinks: some View {
+        let found = s.recurringSuggestions.count
+        FinamiLookCard(padding: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                FinamiLookLink(title: found > 0 ? "Можливі регулярні платежі: \(found)" : "Знайти регулярні платежі", symbol: "sparkles") { FinamiRecurringSuggestionsView() }
+                    .accessibilityIdentifier("qa.recurring.suggestions")
+                FinamiLookLink(title: "План по місяцях", symbol: "calendar") { FinamiCommitmentsView() }
+                FinamiLookLink(title: "Усі записи, включно зі сплаченими", symbol: "checkmark.circle") { Obligations(kind: .recurring) }
             }
         }
     }
     private var page: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                FinamiLookSegments(options: [(false, "Список"), (true, "Календар")], selection: $calendarMode, identifier: "qa.upcoming.mode")
+                if regular { FinamiLookChips(options: FinamiRegularFilter.allCases.map { ($0, $0.title) }, selection: $kind, mark: .blue, identifier: "qa.regular.filter") }
+                else { FinamiLookSegments(options: [(false, "Список"), (true, "Календар")], selection: $calendarMode, identifier: "qa.upcoming.mode") }
                 // A search looks through the whole list, not through one month.
                 if calendarMode && term.isEmpty { FinamiLookCalendar(embedded: true, kinds: kinds).environment(\.finamiMask, maskAmounts) }
                 else { list }
@@ -151,7 +186,13 @@ struct FinamiLookAllPayments: View {
         }
     }
     var body: some View {
-        page.finamiPage().navigationTitle("Усі платежі").searchable(text: $search, prompt: "Назва або тип платежу")
+        page.finamiPage().navigationTitle(regular ? "Регулярні платежі" : "Усі платежі").searchable(text: $search, prompt: "Назва або тип платежу")
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    if regular { Button { adding = .paymentChoice } label: { Image(systemName: "plus") }.accessibilityLabel("Додати платіж").accessibilityIdentifier("qa.regular.add") }
+                }
+            }
+            .finamiLookAdd($adding)
             .finamiDay($today)
             .sheet(item: $selected) { payment in FinamiPaymentDetails(payment: payment).environment(\.finamiMask, maskAmounts || s.paymentMasked(payment.id)).environmentObject(s) }
             .confirmationDialog("Видалити розстрочку з активного плану?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { contract in

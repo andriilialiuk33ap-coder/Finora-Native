@@ -94,6 +94,15 @@ struct FinamiConceptAccountDetails: View {
             ScrollView {
                 VStack(spacing: 16) {
                     FinamiHomeAccountCard(accountID: account.id, date: date, fallbackTint: .teal, mode: mode, onAccountsScreen: true)
+                    if s.usesNewLook {
+                        NavigationLink { FinamiCardMarkPage(accountID: account.id) } label: {
+                            HStack(spacing: 12) {
+                                FinamiLookAccountIcon(account: s.db.accounts.first { $0.id == account.id })
+                                Text("Іконка картки").frame(maxWidth: .infinity, alignment: .leading)
+                                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
+                            }.font(.subheadline).frame(minHeight: 44).contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityIdentifier("qa.card.open")
+                    }
                     FinamiInlineAccountHistory(accountID: account.id, blockMasked: masked || (FinamiDesignPolicy.masksAccountType(credit: account.isCredit, hideOwn: s.db.preferences?.accountsHideOwn, hideCredit: s.db.preferences?.accountsHideCredit)))
                 }.environment(\.finamiMask, masked).padding()
             }.finamiPage().navigationTitle("Деталі рахунку").toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }

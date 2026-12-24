@@ -6,12 +6,13 @@ struct FinamiNextReviewView: View {
     @State private var pairs:[FinamiReviewPair]=[]
     @State private var prices:[FinamiPriceChange]=[]
     @State private var edit:Operation?
+    @State private var allDifferent=false
     @State private var running=false
     @State private var analyzedVersion:UInt64?
     private func refresh() async {
         running=true
-        let rows=s.db.operations, version=s.financialRevision
-        let result=await Task.detached(priority:.userInitiated) { (finamiReviewPairs(rows),finamiPriceChanges(rows)) }.value
+        let rows=s.db.operations, version=s.financialRevision, separate=Set(s.db.separatePairs ?? [])
+        let result=await Task.detached(priority:.userInitiated) { (finamiReviewPairs(rows,separate:separate),finamiPriceChanges(rows)) }.value
         if s.financialRevision == version {pairs=result.0;prices=result.1;analyzedVersion=version}
         running=false
     }
@@ -33,8 +34,18 @@ struct FinamiNextReviewView: View {
             }
             if analyzedVersion==s.financialRevision {
                 Section("Схожі операції · \(pairs.count)") {
+                    if !pairs.isEmpty {Text("Якщо це повтор, відкрий зайвий запис і видали його.").font(.caption)}
                     if pairs.isEmpty {Text("Не знайдено за поточними правилами").foregroundStyle(.secondary)}
-                    ForEach(pairs) {pair in VStack(alignment:.leading,spacing:8){row(pair.first);Divider();row(pair.second)}}
+                    ForEach(pairs) {pair in VStack(alignment:.leading,spacing:8){row(pair.first);Divider();row(pair.second)
+                        Button("Це різні операції") { s.markSeparate([pair]) { Task { await refresh(); await s.refreshSimilar() } } }.font(.subheadline).buttonStyle(.borderless).frame(minHeight:44).accessibilityIdentifier("qa.similar.separate")
+                    }}
+                    if pairs.count>1 {
+                        Button("Усі показані — різні операції") {allDifferent=true}.frame(minHeight:44).accessibilityIdentifier("qa.similar.separate.all")
+                            .confirmationDialog("Позначити всі \(pairs.count) пар як різні операції?",isPresented:$allDifferent,titleVisibility:.visible) {
+                                Button("Так, це різні операції") {s.markSeparate(pairs) {Task {await refresh();await s.refreshSimilar()}}}
+                                Button("Скасувати",role:.cancel) {}
+                            } message: {Text("Жоден запис не зміниться і не видалиться. Застосунок більше не питатиме про ці пари.")}
+                    }
                     if pairs.count==100 {Text("Показано не більше 100 пар за один аналіз.").font(.caption)}
                 }
                 Section("Зміни ціни підписок · \(prices.count)") {
@@ -56,6 +67,9 @@ struct FinamiNextReviewView: View {
 
 struct FinamiNextInsightsView: View {
     @EnvironmentObject private var s:Store
+    @Environment(\.finamiLook) private var look
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var opened:Date?
     @State private var end=Date()
     @State private var months=12
     private struct Query:Hashable {let version:UInt64;let end:Date;let months:Int;let hidden:Set<String>}
@@ -72,17 +86,91 @@ struct FinamiNextInsightsView: View {
         guard !Task.isCancelled,query==q else{return}
         computed=rows;applied=q
     }
-    var body:some View {
-        let current=query
-        let data=applied==current ? computed:[]
+    // С3 (owner, 2026-12-23): months one under another; a touch opens what the row is made of.
+    private func lookTable(_ data:[FinamiMonthInsight],ready:Bool)->some View {
         FinamiList {
+            Section {FinamiLookSegments(options:[(3,"3"),(6,"6"),(12,"12"),(24,"24")],selection:$months,identifier:"qa.insights.months")}
+                .listRowBackground(Color.clear).listRowSeparator(.hidden).listRowInsets(EdgeInsets(top:6,leading:0,bottom:6,trailing:0))
+            if !ready {Section {ProgressView("Розрахунок…")}} else {
+                Section {
+                    if !typeSize.isAccessibilitySize {columns("Місяць","Доходи","Витрати","Разом").font(.caption).foregroundStyle(look.muted).accessibilityHidden(true)}
+                    ForEach(Array(data.reversed())) {r in
+                        Button {opened = opened==r.month ? nil:r.month} label:{line(month(r.month),r,dot:needsReview(r))}
+                            .buttonStyle(.plain).accessibilityHint(opened==r.month ? "Згорнути":"Показати подробиці")
+                        if opened==r.month {details(r)}
+                    }
+                    if let total=finamiInsightTotal(data) {line("Усього",total,dot:false).fontWeight(.semibold)}
+                    else {Text("Сума завелика, щоб її показати.").font(.caption).foregroundStyle(look.muted)}
+                } footer:{
+                    VStack(alignment:.leading,spacing:4) {
+                        if data.contains(where:{needsReview($0)}) {Text("\(Text("•").foregroundColor(look.warning)) є операції, які треба уточнити")}
+                        Text("Округлено до гривні. Торкнись місяця, щоб побачити точні суми.")
+                    }
+                }
+            }
+            Section {
+                DisclosureGroup("Як це рахується") {
+                    DatePicker("До дати",selection:$end,in:...Date(),displayedComponents:.date)
+                    Text(explanation).font(.caption)
+                }
+                NavigationLink("Історія позиції рахунків") { FinamiPositionHistoryView() }
+            }
+        }
+    }
+    private func needsReview(_ r:FinamiMonthInsight)->Bool {r.review>0 || r.uncategorized>0}
+    private func month(_ date:Date)->String {
+        let name=finamiSentenceCase(finamiLookMonthShort(date)), calendar=Calendar.current
+        return calendar.isDate(date,equalTo:Date(),toGranularity:.year) ? name : name+" "+String(calendar.component(.year,from:date)%100)
+    }
+    private func number(_ minor:Int64,signed:Bool=false)->String {s.privateAmounts ? "••••" : finamiTableNumber(minor,signed:signed)}
+    private func columns(_ title:String,_ income:String,_ expense:String,_ net:String,color:Color?=nil,dot:Bool=false)->some View {
+        HStack(spacing:6) {
+            HStack(spacing:4) {Text(title);if dot {Text("•").foregroundStyle(look.warning)}}.frame(maxWidth:.infinity,alignment:.leading)
+            Text(income).frame(maxWidth:.infinity,alignment:.trailing)
+            Text(expense).frame(maxWidth:.infinity,alignment:.trailing)
+            Text(net).foregroundStyle(color ?? .primary).frame(maxWidth:.infinity,alignment:.trailing)
+        }.monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+    }
+    @ViewBuilder private func line(_ title:String,_ r:FinamiMonthInsight,dot:Bool)->some View {
+        // The colour would tell the sign of a hidden sum.
+        let color=s.privateAmounts ? look.muted : r.net<0 ? look.danger : look.positive
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment:.leading,spacing:4) {
+                    Text(title+(dot ? " •":"")).fontWeight(.semibold)
+                    LabeledContent("Доходи",value:number(r.income));LabeledContent("Витрати",value:number(r.expense))
+                    LabeledContent("Разом") {Text(number(r.net,signed:true)).foregroundStyle(color)}
+                }
+            } else {columns(title,number(r.income),number(r.expense),number(r.net,signed:true),color:color,dot:dot)}
+        }.font(.subheadline).frame(minHeight:44).contentShape(Rectangle()).accessibilityElement(children:.ignore)
+            .accessibilityLabel("\(title): доходи \(number(r.income)), витрати \(number(r.expense)), разом \(number(r.net,signed:true))"+(dot ? ", є що уточнити":""))
+    }
+    @ViewBuilder private func details(_ r:FinamiMonthInsight)->some View {
+        Group {
+            LabeledContent("Доходи",value:s.visibleMoney(r.income))
+            LabeledContent("Чисті витрати",value:s.visibleMoney(r.expense))
+            LabeledContent("Чистий потік",value:s.visibleMoney(r.net))
+            if r.refunds != 0 {LabeledContent("Повернення",value:s.visibleMoney(r.refunds))}
+            if r.unclassifiedIn != 0 {LabeledContent("Неуточнені зарахування",value:s.visibleMoney(r.unclassifiedIn))}
+            if r.unclassifiedOut != 0 {LabeledContent("Неуточнені списання",value:s.visibleMoney(r.unclassifiedOut))}
+            LabeledContent("Операцій",value:"\(r.count)")
+            if r.review>0 {LabeledContent("Треба уточнити",value:"\(r.review)")}
+            if r.uncategorized>0 {LabeledContent("Витрат без категорії",value:"\(r.uncategorized)")}
+        }.font(.footnote).padding(.leading,12)
+    }
+    private var explanation:String {"Розрахунок за історичною сумою UAH. Перекази, кредити та неуточнені надходження не є доходом. Приховані рахунки, оплати прихованих підписок і виключені рахунки не враховано."}
+    private var plainPeriod:some View {
             Section("Період") {
                 DatePicker("До дати",selection:$end,in:...Date(),displayedComponents:.date)
                 Picker("Місяців",selection:$months) {Text("3").tag(3);Text("6").tag(6);Text("12").tag(12);Text("24").tag(24)}.pickerStyle(.segmented)
                 NavigationLink("Історія позиції рахунків") { FinamiPositionHistoryView() }
-                Text("Розрахунок за історичною сумою UAH. Перекази, кредити та неуточнені надходження не є доходом. Приховані рахунки, оплати прихованих підписок і виключені рахунки не враховано.").font(.caption)
+                Text(explanation).font(.caption)
             }
-            if applied != current {Section {ProgressView("Розрахунок…")}}
+    }
+    private func plainList(_ data:[FinamiMonthInsight],ready:Bool)->some View {
+        FinamiList {
+            plainPeriod
+            if !ready {Section {ProgressView("Розрахунок…")}}
             if !s.privateAmounts && !data.isEmpty {
                 Section("Доходи та чисті витрати") {
                     Chart {
@@ -106,152 +194,12 @@ struct FinamiNextInsightsView: View {
                     if r.review+r.uncategorized>0 {Label("Підсумок попередній — перевір класифікацію",systemImage:"exclamationmark.circle").font(.caption).foregroundStyle(Color.finamiWarning)}
                 }
             }
-        }.finamiPage().navigationTitle("Фінансові підсумки").task(id:current){await refresh(current)}
-    }
-}
-
-struct FinamiExchangeDiaryView:View {
-    @EnvironmentObject private var s:Store
-    @State private var editing:FinamiEdit<FinamiExchangeRecord>?
-    @State private var deleting:FinamiExchangeRecord?
-    @State private var confirmDelete=false
-    private var records:[FinamiExchangeRecord] {s.db.exchangeDiary ?? []}
-    private func token(_ n:Int64)->String {s.privateAmounts ? "••••" : finamiTokenText(n)+" USDT"}
-    var body:some View {
-        FinamiList {
-            Section("Окремий журнал біржі") {
-                Text("Веди вручну зарплату та продаж USDT з точністю до 8 знаків. Це окремий журнал: не створює операцій UAH/USD, не входить у загальний баланс і не замінює банківську звірку. Початковий залишок введи як надходження.").font(.caption)
-                LabeledContent("Залишок за журналом",value:finamiExchangeBalance(records).map{token($0)} ?? "Некоректна історія")
-                Button {editing = .new(FinamiExchangeRecord())} label:{Label("Додати надходження USDT",systemImage:"plus.circle")}
-                Button {editing = .new(FinamiExchangeRecord(kind:"sale"))} label:{Label("Додати продаж USDT",systemImage:"arrow.left.arrow.right")}
-            }
-            Section("Історія") {
-                if records.isEmpty {Text("Записів ще немає").foregroundStyle(.secondary)}
-                ForEach(records.sorted{$0.date>$1.date}) {r in
-                    Button {editing = .saved(r)} label:{VStack(alignment:.leading,spacing:4){
-                        Text(r.kind=="income" ? "Надходження" : "Продаж").font(.headline)
-                        Text(token(r.units)).monospacedDigit()
-                        if r.kind=="sale" {
-                            Text("Комісія: "+token(r.fee)+" · отримано: "+s.visibleMoney(r.receivedUAH)).font(.caption)
-                            if let links=r.linkedReceiptIDs,!links.isEmpty {
-                                let matched=finamiExchangeReceiptTotal(ids:links,operations:s.db.operations,accounts:s.db.accounts,date:r.date)==r.receivedUAH
-                                Label(matched ? "Звірено банківські рядки: \(links.count)" : "Потрібна повторна звірка",systemImage:matched ? "checkmark.circle" : "exclamationmark.circle").font(.caption).foregroundStyle(matched ? Color.finamiPositive:Color.finamiWarning)
-                            }
-                        }
-                        Text(r.date.formatted(FinamiDateText.dayTime)).font(.caption).foregroundStyle(.secondary)
-                    }}.buttonStyle(.plain).swipeActions {Button("Видалити",role:.destructive){deleting=r;confirmDelete=true}}
-                }
-            }
-        }.finamiPage().navigationTitle("Журнал USDT").sheet(item:$editing){FinamiExchangeEditor($0)}
-         .confirmationDialog("Видалити запис журналу?",isPresented:$confirmDelete,titleVisibility:.visible) {
-             Button("Видалити",role:.destructive) {
-                 guard let deleting else{return}
-                 s.perform(.removeExchange(deleting.id,FinamiEditConflictGuard(saved:deleting)))
-             }
-         }
-    }
-}
-private struct FinamiExchangeEditor:View {
-    @EnvironmentObject private var s:Store
-    @Environment(\.dismiss) private var dismiss
-    @State private var record:FinamiExchangeRecord
-    @State private var units:String
-    @State private var fee:String
-    @State private var order:String
-    @State private var received:String
-    @State private var linked:Set<String>
-    @State private var saving=false
-    @State private var conflicts:FinamiEditConflictGuard<FinamiExchangeRecord>
-    init(_ edit:FinamiEdit<FinamiExchangeRecord>) {
-        let record=edit.record
-        _conflicts=State(initialValue:FinamiEditConflictGuard(edit))
-        _record=State(initialValue:record)
-        _units=State(initialValue:record.units==0 ? "" : finamiTokenText(record.units))
-        _fee=State(initialValue:finamiTokenText(record.fee))
-        _order=State(initialValue:record.orderUAH==0 ? "" : amountText(record.orderUAH))
-        _received=State(initialValue:record.receivedUAH==0 ? "" : amountText(record.receivedUAH))
-        _linked=State(initialValue:Set(record.linkedReceiptIDs ?? []))
-    }
-    private var candidate:FinamiExchangeRecord? {
-        guard let n=finamiTokenUnits(units),n>0 else{return nil}
-        var r=record;r.units=n
-        if r.kind=="sale" {
-            guard let f=finamiTokenUnits(fee),let u=bankMinor(received),u>0,let orderValue=order.isEmpty ? Int64(0):bankMinor(order),orderValue>=0 else{return nil}
-            r.fee=f;r.receivedUAH=u;r.orderUAH=orderValue;r.linkedReceiptIDs=linked.isEmpty ? nil:linked.sorted()
-        } else {r.fee=0;r.orderUAH=0;r.receivedUAH=0;r.rate="";r.feeIncluded=true;r.linkedReceiptIDs=nil}
-        return finamiExchangeDebit(r) == nil ? nil:r
-    }
-    private var updated:[FinamiExchangeRecord]? {
-        guard let candidate else{return nil}
-        if let ids=candidate.linkedReceiptIDs,!ids.isEmpty {
-            guard finamiExchangeReceiptTotal(ids:ids,operations:s.db.operations,accounts:s.db.accounts,date:candidate.date)==candidate.receivedUAH else{return nil}
         }
-        let rows=(s.db.exchangeDiary ?? []).filter{$0.id != candidate.id}+[candidate]
-        return finamiExchangeBalance(rows) == nil ? nil:rows
-    }
-    private func save() {
-        guard !saving,updated != nil,let candidate else{return}
-        saving=s.perform(.saveExchange(candidate,conflicts)) {saved in
-            saving=false
-            if saved {dismiss()}
-        }
-    }
-    private var amountsHidden:Bool {s.privateAmounts && (s.db.exchangeDiary ?? []).contains{$0.id==record.id}}
-    private var receipts:[Operation] {
-        let used=Set((s.db.exchangeDiary ?? []).filter{$0.id != record.id}.flatMap{$0.linkedReceiptIDs ?? []})
-        return s.db.operations.filter { o in
-            !used.contains(o.id) && finamiExchangeReceipt(o,accounts:s.db.accounts,date:record.date) != nil && !s.db.accounts.contains{ a in a.hideAmounts == true && (a.id==o.account || a.id==o.destination) }
-        }.sorted{$0.date<$1.date}
-    }
-    private var receiptSection:some View {
-        Section("Звірка банківських надходжень") {
-            Text("Необов’язково. Вибери фактичні гривневі зарахування за сусідні дні. Вони лише пов’язуються з ордером і не створюються повторно. Приховані рахунки не пропонуються.").font(.caption)
-            if !linked.isEmpty {
-                let total=finamiExchangeReceiptTotal(ids:linked.sorted(),operations:s.db.operations,accounts:s.db.accounts,date:record.date)
-                LabeledContent("Вибрано: \(linked.count)",value:total.map{s.visibleMoney($0)} ?? "Потребує звірки")
-                Button("Очистити зв’язки") {linked.removeAll()}
-            }
-            if receipts.isEmpty {Text("Немає доступних банківських рядків").font(.caption).foregroundStyle(.secondary)}
-            ForEach(receipts) {o in
-                Toggle(isOn:Binding(get:{linked.contains(o.id)},set:{v in if v {linked.insert(o.id)}else{linked.remove(o.id)}})) {
-                    VStack(alignment:.leading){Text(s.accountName(o.kind == .transfer ? o.destination:o.account));Text(o.date.formatted(FinamiDateText.dayTime)+" · "+s.visibleMoney(finamiExchangeReceipt(o,accounts:s.db.accounts,date:record.date) ?? 0)).font(.caption).foregroundStyle(.secondary)}
-                }
-            }
-        }
-    }
-    private var draft:FinamiEditorDraft<FinamiExchangeRecord> {
-        FinamiEditorDraft(value:record,fields:[units,fee,order,received,linked.sorted().joined(separator:"|")])
     }
     var body:some View {
-        NavigationStack {
-            FinamiForm {
-                Section("Запис") {
-                    Picker("Тип",selection:$record.kind){Text("Надходження").tag("income");Text("Продаж").tag("sale")}
-                    DatePicker("Дата та час",selection:$record.date,in:...Date())
-                    FinamiField("Сума USDT",text:$units,keyboard:.decimalPad, hidden: amountsHidden)
-                    TextField("Примітка",text:$record.note)
-                }
-                if record.kind=="sale" {
-                    Section("Обмін") {
-                        FinamiField("Комісія USDT",text:$fee,keyboard:.decimalPad, hidden: amountsHidden)
-                        Toggle("Комісія всередині суми",isOn:$record.feeIncluded)
-                        FinamiField("Курс ордера, грн/USDT",text:$record.rate,keyboard:.decimalPad)
-                        FinamiField("Сума ордера UAH (необов’язково)",text:$order,keyboard:.decimalPad, hidden: amountsHidden)
-                        FinamiField("Фактично отримано UAH",text:$received,keyboard:.decimalPad, hidden: amountsHidden)
-                        if let r=candidate,let debit=finamiExchangeDebit(r) {
-                            LabeledContent("Списано з біржі",value:s.privateAmounts ? "••••" : finamiTokenText(debit)+" USDT")
-                            LabeledContent("Продано без комісії",value:s.privateAmounts ? "••••" : finamiTokenText(debit-r.fee)+" USDT")
-                            if r.orderUAH>0 {LabeledContent("Різниця з ордером",value:s.visibleMoney(r.receivedUAH-r.orderUAH))}
-                        }
-                        Text("Фактично отримана сума має пріоритет. Різниця з ордером не є автоматично комісією.").font(.caption)
-                    }
-                }
-                if record.kind=="sale" {receiptSection}
-                if updated==nil {Text("Перевір суми, курс, залишок USDT і суму вибраних зарахувань.").font(.caption).foregroundStyle(Color.finamiWarning)}
-            }.finamiSaving(saving).finamiPage().navigationTitle("USDT").navigationBarTitleDisplayMode(.inline).toolbar {
-                ToolbarItem(placement:.confirmationAction){Button("Зберегти",action:save).disabled(saving || updated==nil)}
-            }.finamiEditor(draft,saving:saving){dismiss()}
-        }
+        let current=query, ready=applied==current, data=ready ? computed:[]
+        Group {if s.usesNewLook {lookTable(data,ready:ready)} else {plainList(data,ready:ready)}}
+        .finamiPage().navigationTitle("Фінансові підсумки").task(id:current){await refresh(current)}
     }
 }
 

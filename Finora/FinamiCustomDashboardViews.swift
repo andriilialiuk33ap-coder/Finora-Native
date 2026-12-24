@@ -54,7 +54,7 @@ struct CustomDashboard: View {
     }
     @ViewBuilder private var reportsLink: some View {
         if conceptDesign?.reportsInMenu == true {
-            NavigationLink { if s.privateAmounts { FinamiPrivacyNotice() } else { Reports() } } label: { Image(systemName: "chart.bar.xaxis") }
+            NavigationLink { Reports() } label: { Image(systemName: "chart.bar.xaxis") }
                 .accessibilityLabel("Звіти").accessibilityIdentifier("qa.home.reports")
         }
     }

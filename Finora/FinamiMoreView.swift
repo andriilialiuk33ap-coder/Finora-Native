@@ -33,11 +33,11 @@ struct More: View {
       }.frame(maxWidth: .infinity, alignment: .leading).padding(18).modifier(FinamiCardStyle(tint: .teal))
       NavigationLink { FinamiGlobalSearch() } label: { FinamiMenuLabel(title:"Пошук Finami",icon:"magnifyingglass",color:.teal) }.buttonStyle(.plain).accessibilityIdentifier("qa.search.open")
       if FinamiDesign(rawValue: s.db.preferences?.design ?? "")?.reportsInMenu == true {
-        NavigationLink { if s.privateAmounts { FinamiPrivacyNotice() } else { Reports() } } label: { FinamiMenuLabel(title:"Звіти",icon:"chart.bar.xaxis",color:.indigo) }.buttonStyle(.plain).accessibilityIdentifier("qa.more.reports")
+        NavigationLink { Reports() } label: { FinamiMenuLabel(title:"Звіти",icon:"chart.bar.xaxis",color:.indigo) }.buttonStyle(.plain).accessibilityIdentifier("qa.more.reports")
       }
       LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: typeSize.isAccessibilitySize ? 1 : 2), alignment: .center, spacing: 8) {
         NavigationLink { Categories() } label: { FinamiQuickMenuTile(title:"Категорії", icon:"tag.fill") }.accessibilityIdentifier("qa.quick.categories")
-        NavigationLink { AppearanceView() } label: { FinamiQuickMenuTile(title:"Finami Design", icon:"paintpalette.fill") }.accessibilityIdentifier("qa.quick.design")
+        NavigationLink { FinamiLookGallery() } label: { FinamiQuickMenuTile(title:"Дизайн", icon:"paintpalette.fill") }.accessibilityIdentifier("qa.quick.design")
         NavigationLink { CalendarView() } label: { FinamiQuickMenuTile(title:"Платежі", icon:"calendar") }
         NavigationLink { FinamiReconciliation() } label: { FinamiQuickMenuTile(title:"Звірка рахунків", icon:"checkmark.circle") }.accessibilityIdentifier("qa.quick.reconcile")
       }.buttonStyle(.plain)
@@ -46,7 +46,6 @@ struct More: View {
         NavigationLink { FinamiAuditView() } label: { FinamiMenuLabel(title:"Якість фінансових даних",icon:"checkmark.shield.fill",color:.teal) }.accessibilityIdentifier("qa.quality.open")
         NavigationLink { FinamiNextReviewView() } label: { FinamiMenuLabel(title:"Центр перевірки операцій",icon:"checkmark.shield",color:.orange) }.accessibilityIdentifier("qa.next.review")
         NavigationLink { FinamiNextInsightsView() } label: { FinamiMenuLabel(title:"Фінансові підсумки",icon:"chart.bar.xaxis",color:.teal) }.accessibilityIdentifier("qa.next.insights")
-        NavigationLink { FinamiExchangeDiaryView() } label: { FinamiMenuLabel(title:"Журнал USDT",icon:"arrow.left.arrow.right",color:.green) }.accessibilityIdentifier("qa.next.usdt")
         }
       FinamiMenuGroup("Планування") {
         NavigationLink { FinamiBrandSettings() } label: { FinamiMenuLabel(title: "Значки банків і сервісів", icon: "photo.on.rectangle", color: .purple) }
@@ -102,7 +101,7 @@ struct More: View {
         Text("Finami · " + FinamiBuildInfo.version + " · " + FinamiBuildInfo.edition + "\nБез реклами, серверів та платних API.").font(.footnote)
           .foregroundStyle(.secondary)
       }
-    }.padding() }.accessibilityIdentifier("qa.more.scroll").background(finamiScreenBackground(s.db.preferences)).finamiPage().navigationTitle("Ще").toolbar{Button{menuSettings=true} label:{Image(systemName:"slider.horizontal.3")}.accessibilityLabel("Налаштування меню")}.sheet(isPresented:$menuSettings){FinamiForm{Toggle("Компактні ілюстрації",isOn:Binding(get:{s.db.preferences?.menuCompact ?? false},set:{v in s.changeAppearance { p in p.menuCompact=v }}));NavigationLink("Студія дизайну"){AppearanceView()};NavigationLink("Блоки головної"){DashboardSettings()};NavigationLink("Рахунки"){FinamiAccountSettings()}}.finamiPage().navigationTitle("Налаштування меню").finamiInSheet{menuSettings=false}}
+    }.padding() }.accessibilityIdentifier("qa.more.scroll").background(finamiScreenBackground(s.db.preferences)).finamiPage().navigationTitle("Ще").toolbar{Button{menuSettings=true} label:{Image(systemName:"slider.horizontal.3")}.accessibilityLabel("Налаштування меню")}.sheet(isPresented:$menuSettings){FinamiForm{Toggle("Компактні ілюстрації",isOn:Binding(get:{s.db.preferences?.menuCompact ?? false},set:{v in s.changeAppearance { p in p.menuCompact=v }}));NavigationLink("Студія дизайну"){FinamiLookGallery()};NavigationLink("Блоки головної"){DashboardSettings()};NavigationLink("Рахунки"){FinamiAccountSettings()}}.finamiPage().navigationTitle("Налаштування меню").finamiInSheet{menuSettings=false}}
   }
 }
 
@@ -274,13 +273,12 @@ private struct FinamiStudioMenu: View {
             item(nil, "Apple Pay і SMS", "bolt", .yellow) { AutomationCenter() }
             item("rates", "Курси валют", "dollarsign.circle", .blue) { CurrencySettings() }
             item(nil, "Конвертер", "arrow.triangle.2.circlepath", .green) { CurrencyCalculator() }
-            item(nil, "Журнал USDT", "bitcoinsign.circle", .mint) { FinamiExchangeDiaryView() }.accessibilityIdentifier("qa.next.usdt")
         }
     }
     private var appearance: some View {
         VStack(alignment: .leading, spacing: 10) {
             section("Налаштування", .purple) {
-                item(nil, "Дизайн", "paintpalette", .purple) { AppearanceView() }.accessibilityIdentifier("qa.quick.design")
+                item(nil, "Дизайн", "paintpalette", .purple) { FinamiLookGallery() }.accessibilityIdentifier("qa.quick.design")
                 item(nil, "Іконки брендів", "photo.on.rectangle", .indigo) { FinamiBrandSettings() }
                 item("categories", "Категорії", "tag", .pink) { Categories() }.accessibilityIdentifier("qa.quick.categories")
                 item(nil, "Віджети iPhone", "rectangle.3.group", .blue) { FinamiWidgetsSettings() }
@@ -288,7 +286,7 @@ private struct FinamiStudioMenu: View {
                 item(nil, "Налаштування рахунків", "creditcard", .green) { FinamiAccountSettings() }
             }
             VStack(spacing: 0) {
-                NavigationLink { AppearanceView() } label: {
+                NavigationLink { FinamiLookGallery() } label: {
                     HStack { Text("Дизайн"); Spacer(); Text(design.title).foregroundStyle(.secondary); Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary) }
                         .frame(minHeight: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel("Обраний дизайн: " + design.title)

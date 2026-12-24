@@ -6,25 +6,35 @@ import WidgetKit
         guard let url = FinamiWidgetSnapshot.url() else { return }
         let availability = FinamiWidgetAvailability.evaluate(hasContainer: true, locked: locked, privateAmounts: store.privateAmounts, storageHealthy: store.storageHealthy, loading: store.loading)
         guard enabled, availability == .ready else { invalidate(url); return }
-        // 2026-12-09 · S1 (owner-approved): the same sum as «Власні кошти» on Home — the included accounts at the end of
-        // today, USD at the current rate. When Home hides it, or the rate is missing, the widget shows «••••», never a smaller sum.
-        let ownMasked = store.privacyPolicy.masksBalanceTotals
-            || (store.currentRate == nil && store.includedAccounts.contains { $0.code == "USD" })
-        let own: Int64 = ownMasked ? 0 : store.ownFundsToday()
-        guard own >= 0 else { invalidate(url); return }
-        // A hidden subscription is skipped, not shown as if there were no payments at all.
-        let hiddenSubscriptions = store.db.preferences?.designHiddenSubscriptions ?? []
-        let payment = store.upcomingPayments.first { item in
-            FinamiWidgetPrivacyPolicy.showsPayment(subscription: item.subscription, id: item.id, hiddenSubscriptions: hiddenSubscriptions)
-        }
-        let prefs = store.db.preferences ?? .init()
-        let snapshot = FinamiWidgetSnapshot(ownUAH: own, dueAmount: payment?.amount, dueCurrency: payment?.currency, dueDate: payment?.date, updated: Date(), appearance: prefs.design, accent: prefs.designAccent, ownMasked: ownMasked ? true : nil)
+        guard let snapshot = Self.snapshot(of: store) else { invalidate(url); return }
         if let old = FinamiWidgetSnapshot.read(), old.ownUAH == snapshot.ownUAH, old.ownMasked == snapshot.ownMasked, old.dueAmount == snapshot.dueAmount, old.dueCurrency == snapshot.dueCurrency, old.dueDate == snapshot.dueDate, old.appearance == snapshot.appearance, old.accent == snapshot.accent, Date().timeIntervalSince(old.updated) < 3600 { return }
         do {
             try JSONEncoder().encode(snapshot).write(to: url, options: [.atomic, .completeFileProtection])
             WidgetCenter.shared.reloadAllTimelines()
         } catch { invalidate(url) /* Widgets are optional. Never block the ledger. */ }
     }
+  // WIDGET_SNAPSHOT_BEGIN (Tests/check-sync.sh compares it with the screens)
+    /// What the widget shows. nil: there is nothing safe to show.
+    static func snapshot(of store: Store, now: Date = Date()) -> FinamiWidgetSnapshot? {
+        // 2026-12-09 · S1 (owner-approved): the same sum as «Власні кошти» on Home — the included accounts at the end of
+        // today, USD at the current rate. When Home hides it, or the rate is missing, the widget shows «••••», never a smaller sum.
+        let ownMasked = store.privacyPolicy.masksBalanceTotals
+            || (store.currentRate == nil && store.includedAccounts.contains { $0.code == "USD" })
+        let own: Int64 = ownMasked ? 0 : store.ownFundsToday(now)
+        guard own >= 0 else { return nil }
+        // A hidden subscription is skipped, not shown as if there were no payments at all.
+        let hiddenSubscriptions = store.db.preferences?.designHiddenSubscriptions ?? []
+        // The nearest unpaid date, as in «Що оплатити». A subscription without a sum made the whole widget empty: the reader
+        // refuses a payment of zero.
+        let payment = store.upcomingPayments.filter { item in
+            item.amount > 0 && FinamiWidgetPrivacyPolicy.showsPayment(subscription: item.subscription, id: item.id, hiddenSubscriptions: hiddenSubscriptions)
+        }.min { $0.firstDate < $1.firstDate }
+        // A bank schedule can have another sum on that date.
+        let sum = payment.flatMap { item in item.confirmedSchedule?.filter { $0.date == item.firstDate && $0.amount > 0 }.first?.amount ?? item.amount }
+        let prefs = store.db.preferences ?? .init()
+        return FinamiWidgetSnapshot(ownUAH: own, dueAmount: sum, dueCurrency: payment?.currency, dueDate: payment?.firstDate, updated: now, appearance: prefs.design, accent: prefs.designAccent, ownMasked: ownMasked ? true : nil)
+    }
+  // WIDGET_SNAPSHOT_END
     private static func invalidate(_ url: URL) {
         guard FileManager.default.fileExists(atPath: url.path) else { return }
         do { try FileManager.default.removeItem(at: url) } catch {

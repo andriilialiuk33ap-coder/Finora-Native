@@ -33,9 +33,10 @@ struct Settings: View {
       }
       Section("Резервні копії") {
         NavigationLink("PDF, Excel, CSV, календар") { FinamiExportView() }
+        NavigationLink("Автоматична копія") { FinamiAutoCopyView() }.accessibilityIdentifier("qa.settings.autocopy")
         NavigationLink("Зашифровані резервні копії") { FinamiSecureBackupView() }
         NavigationLink("Локальні попередні копії") { SnapshotView() }
-        Text("Зберігай експорт JSON у «Файли» / iCloud Drive. Автоматична хмарна синхронізація ще не підключена.").font(.caption)
+        Text("Копію можна зберігати у «Файли» або iCloud Drive вручну чи автоматично. Синхронізації між кількома телефонами немає.").font(.caption)
         Button("Експорт JSON") {
           format = .json
           fileName = "Finami-backup"
@@ -81,7 +82,7 @@ struct Settings: View {
         } else {
           let preview = try JSONDecoder().decode(Database.self,from:data)
           guard !preview.accounts.isEmpty, finamiExchangeBalance(preview.exchangeDiary ?? []) != nil else { throw CocoaError(.fileReadCorruptFile) }
-          restoreSummary = "Рахунків: \(preview.accounts.count), операцій: \(preview.operations.count), договорів: \(preview.obligations.count), записів USDT: \((preview.exchangeDiary ?? []).count). Поточні дані буде замінено; остаточна перевірка перед записом."
+          restoreSummary = "Рахунків: \(preview.accounts.count), операцій: \(preview.operations.count), договорів: \(preview.obligations.count). Поточні дані буде замінено; остаточна перевірка перед записом."
           pending = data
           confirm = true
         }

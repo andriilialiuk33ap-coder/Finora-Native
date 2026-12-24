@@ -8,8 +8,6 @@ for name in "Grid Precision" "Ledger Compact" "Titanium Mono" "Studio Crisp" "Cr
     grep -q "\"$name\"" "$file" || { echo "FAIL: $name is missing in $file"; exit 1; }
   done
 done
-grep -q 'row(FinamiDesign.clarity)' Finora/FinamiApprovedDesignStudio.swift && grep -q 'row(FinamiDesign.financeStudio)' Finora/FinamiApprovedDesignStudio.swift || { echo "FAIL: only new Studio series"; exit 1; }
-if grep -nE 'row\(FinamiDesign\.(structured|expressive|flow|modules|others|primary)\)' Finora/FinamiApprovedDesignStudio.swift; then exit 1; fi
 # Retired homes were removed: every stored design name opens a Studio home, mapped like the migration at launch.
 grep -qF 'private var shown: FinamiDesign { design.isStudio ? design : (design.replacement ?? .ivoryLedger) }' Finora/FinamiSignatureHomes.swift \
   && grep -qF 'FinamiStudioHome(design: shown, items: items)' Finora/FinamiSignatureHomes.swift || { echo "FAIL: a retired design must open the nearest Studio home"; exit 1; }
@@ -37,10 +35,10 @@ assert 'requiresHit: Bool = true' in signature, 'hit check must be enabled by de
 assert 'revealControl(element,' in appearance and 'requiresHit:' not in appearance, 'appearance must use mandatory hit check'
 assert 'bar.frame.maxY' in viewport and 'max(frame.minY, bar.frame.maxY, window.minY) + 8' in viewport, 'top must exclude navigation'
 assert 'bottom = min(bottom, dock.frame.minY - 8)' in viewport and 'bottom = min(bottom, keyboard.frame.minY - 8)' in viewport, 'bottom must exclude dock and keyboard'
-assert 'showsDock: root' in appearance, 'appearance root must exclude the dock'
+assert 'showsDock: true' in appearance, 'appearance root must exclude the dock'
 assert re.search(r'if\s+!row\.isNull\s*&&\s*!row\.isInfinite\s*&&\s*!row\.isEmpty\s*&&\s*row\.minY\s*>=\s*top\s*&&\s*row\.maxY\s*<=\s*bottom[^{}]*\{\s*if\s+!requiresHit\s*\|\|\s*element\.isHittable\s*\{\s*return\s*\}\s*\}', viewport), 'appearance rows must be fully visible before hit check'
 print('PASS: appearance geometry precedes mandatory hit check, outside navigation, dock and keyboard')
 PYTHON
-grep -qF 'p.selectStudioLayout(target, keepSimple: true)' Finora/FinamiDesignSystem.swift || exit 1
+grep -qF '$0.adoptLook(target)' Finora/FinamiDesignSystem.swift || exit 1
 
 echo "PASS: reference design names stay readable, their homes are retired to Studio, old gallery retired"

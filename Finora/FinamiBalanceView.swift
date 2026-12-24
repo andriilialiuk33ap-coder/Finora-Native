@@ -24,7 +24,7 @@ struct FinamiBalanceView: View {
     @State private var acceptEstimate=false
     @State private var availableText=""
     @State private var redundantAdjustment=""
-    private var protected:Set<String> {Set((s.db.paidRecords ?? []).compactMap(\.operationID) + (s.db.exchangeDiary ?? []).flatMap{$0.linkedReceiptIDs ?? []} + s.db.operations.compactMap(\.refundOriginalID))}
+    private var protected:Set<String> {Set((s.db.paidRecords ?? []).compactMap(\.operationID) + s.db.operations.compactMap(\.refundOriginalID))}
     private var banks:[Account] {s.db.accounts.filter{$0.code=="UAH"}}
     // `protected` walks the whole journal: read it once per value, never inside a per-operation filter.
     private var transfers:[Operation] {

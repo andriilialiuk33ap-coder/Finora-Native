@@ -1,8 +1,24 @@
 import SwiftUI
 
-// «Дизайн» of the new look: a big preview of the person's own home in the chosen style, the four styles, «Застосувати», and
-// the settings that belong to the look (theme, background, accent, small icons, brand icons). The eight older styles stay
-// reachable under «Попередні вигляди». Claude's four come first, then ChatGPT's four (2026-12-21).
+// «Дизайн»: a big preview of the person's own home in the chosen style, the eight styles, «Застосувати», the settings that
+// belong to the look, and the choices of input that used to be on the removed page «Finami Design».
+
+/// What "return" restores. Privacy, filters and financial data are never part of a style.
+struct FinamiDesignUndo {
+    let title: String
+    let style: [String: String]
+    let simpleHome: Bool?
+    let charts: [String: String]?
+}
+
+/// The «Світла / Темна / Авто» choice . Stored in the existing `mode`; no new data.
+/// «За дизайном» (preset) shows as the theme the design itself uses.
+func finamiThemeChoice(_ p: AppearancePreferences, design: FinamiDesign) -> String {
+    switch p.mode {
+    case "light", "dark", "system": return p.mode
+    default: return design.scheme == .dark ? "dark" : design.scheme == .light ? "light" : "system"
+    }
+}
 
 struct FinamiLookGallery: View {
     @EnvironmentObject private var s: Store
@@ -12,7 +28,7 @@ struct FinamiLookGallery: View {
     @State private var undo: FinamiDesignUndo?
 
     private var prefs: AppearancePreferences { s.db.preferences ?? .init() }
-    private var current: FinamiDesign { FinamiDesign(rawValue: prefs.design ?? "") ?? .ivoryLedger }
+    private var current: FinamiDesign { FinamiDesign(rawValue: prefs.design ?? "") ?? .finamiAccent }
     private var target: FinamiDesign { chosen ?? (current.isLook ? current : .finamiAccent) }
 
     private func step(_ value: Int) {
@@ -28,7 +44,7 @@ struct FinamiLookGallery: View {
         // Only the skin changes: font, accent, layout and the simple home stay as they were.
         let applied = s.changeAppearance { p in _ = p.chooseLook(design.rawValue) }
         guard applied else { return }
-        undo = FinamiDesignPolicy.activeDesigns.contains(saved.style["design"] ?? "") ? saved : nil
+        undo = FinamiDesignPolicy.readyLooks.contains(saved.style["design"] ?? "") ? saved : nil
         chosen = nil
     }
     private func restore(_ value: FinamiDesignUndo) {
@@ -87,39 +103,28 @@ struct FinamiLookGallery: View {
             Circle().fill(design.tint).frame(width: 12, height: 12).padding(6)
         }.frame(width: 52, height: 52)
     }
-    /// The name under a swatch: the row already says whose style it is.
-    private func name(_ design: FinamiDesign) -> String {
-        switch design {
-        case .gptAccent: return "Акцент"
-        case .gptPremium: return "Premium"
-        case .gptHybrid: return "Hybrid"
-        case .gptNight: return "Нічний"
-        default: return design.title
-        }
-    }
     private var styles: some View {
         VStack(alignment: .leading, spacing: 10) {
-            styleRow("Claude", FinamiDesign.claudeLooks)
-            styleRow("ChatGPT", FinamiDesign.gptLooks)
+            // One list of eight (owner, 2026-12-23): a name and its second version stand one under the other.
+            Text("Стилі").font(.caption.weight(.semibold)).foregroundStyle(look.muted).padding(.leading, 4).accessibilityAddTraits(.isHeader)
+            styleRow(FinamiDesign.claudeLooks)
+            styleRow(FinamiDesign.gptLooks)
         }
     }
-    private func styleRow(_ title: String, _ designs: [FinamiDesign]) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.caption.weight(.semibold)).foregroundStyle(look.muted).padding(.leading, 4).accessibilityAddTraits(.isHeader)
-            HStack(spacing: 6) {
-                ForEach(designs, id: \.self) { design in
-                    let selected = design == target
-                    Button { chosen = design } label: {
-                        VStack(spacing: 5) {
-                            swatch(design)
-                                .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(selected ? look.accent : .clear, lineWidth: 2.5).padding(-3) }
-                            Text(name(design)).font(.footnote.weight(selected ? .semibold : .regular)).foregroundStyle(look.ink).lineLimit(1).minimumScaleFactor(0.8)
-                            Text(design == current ? "зараз" : " ").font(.caption2).foregroundStyle(look.muted)
-                        }.frame(maxWidth: .infinity, minHeight: 88).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                        .accessibilityLabel(design.title + (design == current ? ", обрано зараз" : ""))
-                        .accessibilityAddTraits(selected ? .isSelected : []).accessibilityIdentifier("qa.look.design.\(design.rawValue)")
-                }
+    private func styleRow(_ designs: [FinamiDesign]) -> some View {
+        HStack(spacing: 6) {
+            ForEach(designs, id: \.self) { design in
+                let selected = design == target
+                Button { chosen = design } label: {
+                    VStack(spacing: 5) {
+                        swatch(design)
+                            .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(selected ? look.accent : .clear, lineWidth: 2.5).padding(-3) }
+                        Text(design.title).font(.footnote.weight(selected ? .semibold : .regular)).foregroundStyle(look.ink).lineLimit(1).minimumScaleFactor(0.8)
+                        Text(design == current ? "зараз" : " ").font(.caption2).foregroundStyle(look.muted)
+                    }.frame(maxWidth: .infinity, minHeight: 88).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                    .accessibilityLabel(design.title + (design == current ? ", обрано зараз" : ""))
+                    .accessibilityAddTraits(selected ? .isSelected : []).accessibilityIdentifier("qa.look.design.\(design.rawValue)")
             }
         }
     }
@@ -172,6 +177,34 @@ struct FinamiLookGallery: View {
             }
         }.padding(.vertical, 6)
     }
+    private var font: some View {
+        let fonts = [("preset", "За стилем"), ("default", "Системний"), ("rounded", "Округлений"), ("serif", "Із засічками"), ("monospaced", "Моноширинний")]
+        return Menu {
+            Picker("Шрифт", selection: Binding(get: { prefs.font }, set: { value in s.changeAppearance { $0.font = value } })) {
+                ForEach(fonts, id: \.0) { Text($0.1).tag($0.0) }
+            }
+        } label: { setting("Шрифт", value: fonts.first { $0.0 == prefs.font }?.1 ?? "За стилем") }.accessibilityIdentifier("qa.look.design.font")
+    }
+    private func choice(_ title: String, _ key: WritableKeyPath<AppearancePreferences, Bool?>, usual: Bool, id: String) -> some View {
+        Toggle(title, isOn: Binding(get: { prefs[keyPath: key] ?? usual }, set: { value in s.changeAppearance { $0[keyPath: key] = value } }))
+            .font(.subheadline).foregroundStyle(look.ink).frame(minHeight: 48).accessibilityIdentifier("qa.look.design." + id)
+    }
+    private var input: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Введення операцій").font(.caption.weight(.semibold)).foregroundStyle(look.muted).padding(.leading, 4).accessibilityAddTraits(.isHeader)
+            FinamiLookCard(padding: 14) {
+                VStack(alignment: .leading, spacing: 0) {
+                    choice("Питати перед збереженням", \.designEditorConfirm, usual: false, id: "confirm")
+                    Divider().overlay(look.line)
+                    choice("Пропонувати останній рахунок", \.designEditorLastAccountEnabled, usual: false, id: "lastAccount")
+                    Divider().overlay(look.line)
+                    choice("Клавіатура Finami", \.designEditorKeyboard, usual: false, id: "keyboard")
+                    Divider().overlay(look.line)
+                    choice("Вібровідгук клавіатури", \.designEditorHaptics, usual: true, id: "haptics")
+                }
+            }
+        }
+    }
     private var settings: some View {
         FinamiLookCard(padding: 14) {
             VStack(alignment: .leading, spacing: 0) {
@@ -183,10 +216,15 @@ struct FinamiLookGallery: View {
                 Divider().overlay(look.line)
                 Toggle("Дрібні іконки", isOn: Binding(get: { prefs.menuCompact ?? false }, set: { value in s.changeAppearance { $0.menuCompact = value } }))
                     .font(.subheadline).foregroundStyle(look.ink).frame(minHeight: 48).accessibilityIdentifier("qa.look.design.smallIcons")
-                Divider().overlay(look.line)
-                NavigationLink { FinamiBrandSettings() } label: { setting("Іконки брендів", value: "") }.buttonStyle(.plain)
-                Divider().overlay(look.line)
-                NavigationLink { AppearanceView() } label: { setting("Попередні вигляди", value: "8 стилів") }.buttonStyle(.plain).accessibilityIdentifier("qa.look.design.previous")
+                Group {
+                    Divider().overlay(look.line)
+                    font
+                    Divider().overlay(look.line)
+                    Toggle("Діаграми", isOn: Binding(get: { prefs.noCharts != true }, set: { value in s.changeAppearance { $0.noCharts = !value } }))
+                        .font(.subheadline).foregroundStyle(look.ink).frame(minHeight: 48).accessibilityIdentifier("qa.look.design.charts")
+                    Divider().overlay(look.line)
+                    NavigationLink { FinamiHiddenAmountsView() } label: { setting("Приватність сум", value: "") }.buttonStyle(.plain).accessibilityIdentifier("qa.look.design.privacy")
+                }
                 if let undo {
                     Divider().overlay(look.line)
                     Button("Повернути як було · «\(undo.title)»") { restore(undo) }.font(.subheadline.weight(.semibold)).foregroundStyle(look.accent)
@@ -210,8 +248,10 @@ struct FinamiLookGallery: View {
                     .buttonStyle(FinamiLookButtonStyle(role: .main(.blue), height: 52)).disabled(target == current)
                     .accessibilityIdentifier("qa.look.design.apply")
                 settings
+                input
             }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 24)
         }
+        .accessibilityIdentifier("qa.look.design.scroll")
         .finamiPage().navigationTitle("Дизайн").navigationBarTitleDisplayMode(.inline)
     }
 }

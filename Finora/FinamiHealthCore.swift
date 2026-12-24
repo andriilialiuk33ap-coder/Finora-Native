@@ -28,6 +28,40 @@ struct FinamiHealthItem: Identifiable, Equatable {
     let title: String
     let detail: String
     var target: Target? = nil
+    /// The same in a few words, for a row of «Перевірка даних».
+    var short: String? = nil
+}
+
+/// The rows of «Перевірка даних» (ПД2). Diagnostics has no result of its own.
+enum FinamiHealthCheck: CaseIterable { case reconcile, similar, quality, state }
+extension FinamiHealthReport {
+    static let similarID = "records-similar"
+    func items(of check: FinamiHealthCheck) -> [FinamiHealthItem] {
+        items.filter { item in
+            switch check {
+            case .reconcile: return item.area == .balances
+            case .similar: return item.id == Self.similarID
+            case .quality: return item.area == .records && item.id != Self.similarID
+            case .state: return item.area != .balances && item.area != .records
+            }
+        }
+    }
+    func result(of check: FinamiHealthCheck) -> (status: FinamiHealthItem.Status, text: String) {
+        let rows = items(of: check)
+        // The records are always checked; only what is wrong with them is listed.
+        if rows.isEmpty && !items.isEmpty && check == .similar { return (.good, "Нових схожих немає") }
+        if rows.isEmpty && !items.isEmpty && check == .quality { return (.good, "Суперечностей немає") }
+        let part = FinamiHealthReport(items: rows), wrong = rows.filter { $0.status == .problem || $0.status == .review }
+        switch part.status {
+        case .problem, .review:
+            if wrong.count == 1, let only = wrong.first { return (part.status, only.short ?? only.title) }
+            return (part.status, part.count(.problem) > 0 ? "Помилок: \(part.count(.problem))" + (part.count(.review) > 0 ? ", ще глянути: \(part.count(.review))" : "") : "Варто глянути: \(wrong.count)")
+        case .skipped: return (.skipped, rows.first { $0.status == .skipped }?.title ?? "Не перевірено")
+        case .good: return (.good, check == .reconcile ? "Збігається з банком" : check == .state ? "Усе працює" : "Суперечностей немає")
+        }
+    }
+    /// How many rows need a look.
+    var attention: Int { FinamiHealthCheck.allCases.filter { [.problem, .review].contains(result(of: $0).status) }.count }
 }
 
 struct FinamiHealthReport: Equatable {
@@ -108,7 +142,7 @@ struct FinamiHealthFailure: Equatable {
     let detail: String
     let operation: String?
 }
-/// similar: pairs found among recent operations only. Older ones cannot be marked as checked, so they would stay here forever.
+/// similar: the same number as in «Черга справ». A pair that a person called different is not counted.
 func finamiRecordHealth(operations: Int, issues: [FinamiAuditIssue], failure: FinamiHealthFailure?, similar: Int) -> [FinamiHealthItem] {
     var result: [FinamiHealthItem] = []
     if let failure {
@@ -123,12 +157,13 @@ func finamiRecordHealth(operations: Int, issues: [FinamiAuditIssue], failure: Fi
                             detail: "Знайдено: \(rows.count). " + first.detail, target: .audit))
     }
     if similar > 0 {
-        result.append(.init(id: "records-similar", area: .records, status: .review, title: "Схожі операції за 30 днів",
-                            detail: (similar >= 100 ? "Пар: 100 або більше. " : "Пар: \(similar). ") + "Вони можуть бути справжніми окремими покупками.", target: .duplicates))
+        result.append(.init(id: "records-similar", area: .records, status: .review, title: "Схожі операції",
+                            detail: (similar >= 100 ? "Пар: 100 або більше. " : "Пар: \(similar). ") + "Вони можуть бути справжніми окремими покупками.", target: .duplicates,
+                            short: "Пар чекають відповіді: " + (similar >= 100 ? "100 або більше" : "\(similar)")))
     }
     if result.isEmpty {
         result.append(.init(id: "records", area: .records, status: .good, title: "Суперечностей не знайдено",
-                            detail: "Операцій: \(operations). Перевірено суми, дати, рахунки, банківські ключі, зв’язки оплат і схожі операції за 30 днів."))
+                            detail: "Операцій: \(operations). Перевірено суми, дати, рахунки, банківські ключі, зв’язки оплат і схожі операції."))
     }
     return result
 }
@@ -154,7 +189,7 @@ func finamiBalanceHealth(_ balances: [FinamiHealthBalance], now: Date, calendar:
         let amount = money(Int64(clamping: difference.magnitude), balance.currency)
         result.append(.init(id: "balance-" + balance.account, area: .balances, status: .review, title: balance.name,
                             detail: "Станом на " + day(balance.date) + " у банку на " + amount + (difference > 0 ? " більше" : " менше") + ", ніж у Finami. Причиною може бути блокування коштів, комісія, зміна ліміту або пропущена операція.",
-                            target: .reconciliation))
+                            target: .reconciliation, short: balance.name + ": різниця " + amount))
     }
     if equal > 0 {
         result.append(.init(id: "balances", area: .balances, status: .good, title: "Збігаються з банком: \(equal)", detail: "Порівняно з останнім залишком від банку не старішим за 30 днів."))

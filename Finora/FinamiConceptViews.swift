@@ -442,7 +442,7 @@ struct FinamiConceptDashboard: View {
     private var shortcuts: some View {
         LazyVGrid(columns: shortcutColumns, spacing: 8) {
             if design == .graphitePro {
-                shortcut("Звіти", "chart.bar.xaxis") { if s.privateAmounts { FinamiPrivacyNotice() } else { Reports() } }
+                shortcut("Звіти", "chart.bar.xaxis") { Reports() }
                 shortcut("Бюджети", "chart.pie") { Budgets() }
             }
             shortcut("Мої рахунки", "wallet.pass") { Accounts() }
@@ -450,7 +450,7 @@ struct FinamiConceptDashboard: View {
             shortcut("Розстрочки", "calendar") { Obligations(kind: .installment) }
             shortcut("Категорії", "tag") { Categories() }
             if design != .graphitePro && (pro || design == .sapphireBlue) {
-                shortcut("Звіти", "chart.bar.xaxis") { if s.privateAmounts { FinamiPrivacyNotice() } else { Reports() } }
+                shortcut("Звіти", "chart.bar.xaxis") { Reports() }
                 shortcut("Бюджети", "chart.pie") { Budgets() }
             }
         }.accessibilityIdentifier("qa.original.shortcuts")

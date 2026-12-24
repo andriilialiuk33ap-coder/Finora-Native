@@ -31,7 +31,6 @@ struct FinamiGlobalSearch: View {
                 if matches("вхідні операції транзакції inbox банківські події") { NavigationLink("Вхідні операції") { FinamiReportReviewList(ids: [], account: nil, maskAmounts: s.privateAmounts, inboxOnly: true) } }
                 if matches("автоматизація apple pay sms банківські повідомлення") { NavigationLink("Автоматизація"){AutomationCenter()} }
                 if matches("головна огляд блоки dashboard") { NavigationLink("Блоки головної"){DashboardSettings()} }
-                if matches("usdt біржа зарплата комісія") { NavigationLink("Журнал USDT"){FinamiExchangeDiaryView()} }
                 if matches("підсумки аналітика місяць") { NavigationLink("Фінансові підсумки"){FinamiNextInsightsView()} }
                 if matches("дублікат перевірка ціна підписки") { NavigationLink("Центр перевірки операцій"){FinamiNextReviewView()} }
                 if matches("cash flow планування прогноз залишок бюджет зарплата аванс") { NavigationLink("Грошовий потік"){FinamiPlanningView()} }
@@ -40,7 +39,7 @@ struct FinamiGlobalSearch: View {
                 if matches("конверти бюджет категорії ліміти") { NavigationLink("Ліміти категорій"){FinamiEnvelopesView()} }
                 if matches("імпорт експорт виписка банк аудит звірка") { NavigationLink("Імпорт, експорт та перевірка"){FinamiImportHub()} }
                 if matches("підписки регулярні платежі") { NavigationLink("Підписки"){SubscriptionsView()} }
-                if matches("дизайн стилі тема іконки") { NavigationLink("Finami Design"){AppearanceView()} }
+                if matches("дизайн стилі тема іконки") { NavigationLink("Дизайн"){FinamiLookGallery()} }
                 if matches("захист резервна копія face id налаштування") { NavigationLink("Захист та резервні копії"){Settings()} }
                 if matches("health check стан перевірка помилки графіки копії") { NavigationLink("Перевірка стану"){FinamiHealthView()} }
                 if matches("діагностика версія збірка") { NavigationLink("Діагностика Finami"){FinamiDiagnostics()} }

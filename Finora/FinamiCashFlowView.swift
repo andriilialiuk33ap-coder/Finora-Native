@@ -480,7 +480,7 @@ struct FinamiIncomeEditor: View {
                 if original != nil { Button("Видалити дохід", role: .destructive) { confirm = true } }
             }
             .finamiPage().navigationTitle("Очікуваний дохід").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Зберегти", action: save).disabled(value == nil) } }
+            .finamiSave(s.privateAmounts && original != nil ? "••••" : value.map { "+" + s.visibleMoney($0) } ?? "—", income.name, ready: value != nil, missing: "Введи суму", action: save)
             .finamiEditor(draft) { dismiss() }
             .confirmationDialog("Видалити дохід із прогнозу?", isPresented: $confirm, titleVisibility: .visible) {
                 Button("Видалити", role: .destructive) { store(nil) }

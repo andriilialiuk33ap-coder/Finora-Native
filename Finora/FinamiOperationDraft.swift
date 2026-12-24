@@ -10,6 +10,7 @@ struct FinamiOperationDraft: Codable, Equatable {
     let tags: String
     let payment: String
     let saved: Date
+    var fee: String? = nil
     /// Only what was typed by hand. A scan or a bank row has its own source, which this file does not keep.
     static func kept(_ o: Operation) -> Bool {
         o.sourceBank == nil && o.bankKey == nil && o.captureSource == nil && o.scanImageID == nil && o.scanFingerprint == nil

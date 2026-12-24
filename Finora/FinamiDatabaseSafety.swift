@@ -66,7 +66,7 @@ enum FinamiDatabaseSafety {
                 }
                 guard o.amount > 0, (o.sourceMinor ?? o.amount) > 0, (o.destinationMinor ?? o.amount) > 0 else { throw Failure.amount }
                 try add(o.amount); try add(o.sourceMinor ?? 0); try add(o.destinationMinor ?? 0)
-                try add(o.bankFee ?? 0, signed: true); try add(o.originalAmount ?? 0, signed: true)
+                try add(o.bankFee ?? 0, signed: true); try add(o.entryFee ?? 0, signed: true); try add(o.originalAmount ?? 0, signed: true)
                 try date(o.date)
                 for p in o.groupedBankParts ?? [] { try add(p.amount); try date(p.date); try add(p.originalAmount ?? 0, signed: true) }
             } catch { throw OperationFailure(index: index, id: o.id, underlying: error) }

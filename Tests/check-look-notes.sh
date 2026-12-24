@@ -62,5 +62,7 @@ notice = part(home, 'private func noticeRow(', '\n    }\n')
 assert 'FinamiLookDateLeaf(date: date, soon: row.soon, late: row.late)' in notice
 block = part(home, 'private func installments(', '\n    }\n')
 assert 'FinamiLookSteps(' in block and 'hidden || s.paymentMasked(o.id) ? "••••"' in block and 'window = .installments' in block
+# ОП3: «Що оплатити» leaves this payment out, so its sum has to be here.
+assert 'finamiShortMoney(o.nextCharge)' in block and 'named.contains(id)' in home and 'split.elsewhere' in home
 ok('Home: reminders with a leaf of the date, installments with their steps')
 PY

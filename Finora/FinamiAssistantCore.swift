@@ -93,6 +93,25 @@ struct FinamiSpendingForecast: Equatable {
     }
 }
 
+/// An unpaid date of a payment that is spending. amount is in hryvnia, original in the currency of the payment.
+struct FinamiKnownPayment: Equatable {
+    let name: String
+    let date: Date
+    let amount: Int64
+    let original: Int64
+    let currency: String
+}
+/// ПМ2: what this month may end with. The three parts always add up to the total.
+struct FinamiMonthOutlook: Equatable {
+    let spent: Int64
+    /// Unpaid payments and operations that are written ahead.
+    let known: Int64
+    /// An estimate, without what the known part already covers.
+    let ordinary: Int64
+    let basis: FinamiSpendingForecast.Basis
+    var total: Int64 { spent + known + ordinary }
+}
+
 struct FinamiInsight: Identifiable, Equatable {
     enum Tone: Equatable { case good, neutral, warning }
     let id: String
@@ -304,6 +323,46 @@ enum FinamiAssistant {
     }
     static func forecast(_ operations: [Operation], now: Date, calendar: Calendar = .current) -> FinamiSpendingForecast? {
         forecast(Recent(operations, now: now, calendar: calendar), now: now, calendar: calendar)
+    }
+
+    /// The forecast above with the payments of the schedules. Nothing counts twice: the history of a payment is taken out of
+    /// ordinary spending, and a payment that the journal already has is not expected again.
+    /// linked: operations that a payment record belongs to. nil: the sums do not fit, so there is no partial forecast.
+    static func outlook(_ operations: [Operation], linked: Set<String>, payments: [FinamiKnownPayment], now: Date, calendar: Calendar = .current) -> FinamiMonthOutlook? {
+        let today = calendar.startOfDay(for: now)
+        guard let month = calendar.dateInterval(of: .month, for: now), let tomorrow = calendar.date(byAdding: .day, value: 1, to: today),
+              let near = calendar.date(byAdding: .day, value: -3, to: today),
+              let whole = forecast(Recent(operations, now: now, calendar: calendar), now: now, calendar: calendar) else { return nil }
+        let due = payments.filter { $0.date >= today && $0.date < month.end && $0.amount > 0 }.sorted { $0.date < $1.date }
+        func sameSum(_ row: Operation, _ payment: FinamiKnownPayment) -> Bool {
+            row.amount == payment.amount || (row.originalCurrency == payment.currency && row.originalAmount?.magnitude == payment.original.magnitude)
+        }
+        // An equal sum alone proves nothing about a debit of the past.
+        func named(_ row: Operation, _ payment: FinamiKnownPayment) -> Bool {
+            payment.name.count >= 3 && row.note.localizedCaseInsensitiveContains(payment.name)
+        }
+        var history = linked, candidates: [Operation] = []
+        for row in operations where row.expenseValue > 0 && !linked.contains(row.id) {
+            if row.date >= near && row.date < month.end { candidates.append(row) }
+            if row.date < tomorrow, payments.contains(where: { sameSum(row, $0) && named(row, $0) }) { history.insert(row.id) }
+        }
+        // Every operation covers one date only.
+        var known = whole.planned
+        for payment in due {
+            let found = candidates.firstIndex { row in
+                let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: row.date), to: calendar.startOfDay(for: payment.date)).day ?? .max
+                return (-3...3).contains(days) && sameSum(row, payment) && (row.date >= tomorrow || named(row, payment))
+            }
+            if let found { candidates.remove(at: found); continue }
+            let (sum, overflow) = known.addingReportingOverflow(payment.amount)
+            guard !overflow else { return nil }
+            known = sum
+        }
+        guard let usual = forecast(Recent(operations, now: now, calendar: calendar, excluding: history), now: now, calendar: calendar) else { return nil }
+        let ordinary = usual.ordinary - usual.overlap
+        let (first, one) = whole.actual.addingReportingOverflow(known), (_, two) = first.addingReportingOverflow(ordinary)
+        guard !one, !two else { return nil }
+        return .init(spent: whole.actual, known: known, ordinary: ordinary, basis: usual.basis)
     }
 
     static func insights(_ operations: [Operation], budget: Int64, now: Date, calendar: Calendar = .current, money: (Int64) -> String) -> [FinamiInsight] {

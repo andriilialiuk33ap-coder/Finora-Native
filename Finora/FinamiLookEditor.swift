@@ -3,49 +3,37 @@ import SwiftUI
 // Parts of the operation editor in the new look (note 7, mock-ups 10–14, decisions 7 and 8). Only drawing: the draft, its
 // checks and saving stay in OpEditor.
 
-/// Three equal parts, each in the colour of its type. Other types of the ledger are in the menu under them.
+/// Т1: one button in the colour of its type. Every type of the ledger is in its list.
 struct FinamiLookTypePicker: View {
     @Environment(\.finamiLook) private var look
-    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.isEnabled) private var enabled
     let allowed: [FinamiOperationChoice]
     @Binding var selection: FinamiOperationChoice
     private static let main: [FinamiOperationChoice] = [.expense, .income, .transfer]
     private func mark(_ choice: FinamiOperationChoice) -> FinamiLook.Mark { choice == .expense ? .orange : choice == .income ? .green : .blue }
     private func title(_ choice: FinamiOperationChoice) -> String { choice == .transfer ? "Переказ" : choice.title }
-    private func part(_ choice: FinamiOperationChoice) -> some View {
-        let chosen = choice == selection, paint = look.action(mark(choice))
-        return Button { selection = choice } label: {
-            Text(title(choice)).font(.subheadline.weight(chosen ? .semibold : .regular)).lineLimit(1).minimumScaleFactor(0.75)
-                .foregroundStyle(chosen ? paint.ink : look.ink).frame(maxWidth: .infinity, minHeight: 38)
-                .background(chosen ? paint.fill : .clear, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                .frame(minHeight: 44).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityAddTraits(chosen ? .isSelected : []).accessibilityIdentifier("qa.look.type." + choice.rawValue)
-    }
     var body: some View {
         let main = Self.main.filter(allowed.contains), other = allowed.filter { !Self.main.contains($0) }
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 3)) : AnyLayout(HStackLayout(spacing: 3))
-        VStack(spacing: 6) {
-            if !main.isEmpty {
-                layout { ForEach(main) { part($0) } }.padding(.horizontal, 3)
-                    .background(look.control, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        let paint = look.action(mark(selection)), changes = enabled && allowed.count > 1
+        Menu {
+            Picker("Тип операції", selection: $selection) {
+                ForEach(main + other) { choice in Text(title(choice)).tag(choice) }
             }
-            if !other.isEmpty {
-                Menu {
-                    ForEach(other) { choice in Button(choice.title) { selection = choice } }
-                } label: {
-                    HStack(spacing: 5) {
-                        Text(Self.main.contains(selection) ? "Інший тип" : selection.title).fontWeight(Self.main.contains(selection) ? .regular : .semibold)
-                        Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).accessibilityHidden(true)
-                    }.font(.footnote).foregroundStyle(Self.main.contains(selection) ? look.muted : look.ink).frame(minHeight: 44).contentShape(Rectangle())
-                }.accessibilityLabel("Інший тип операції").accessibilityValue(Self.main.contains(selection) ? "" : selection.title).accessibilityIdentifier("qa.look.type.other")
-            }
-        }
+        } label: {
+            HStack(spacing: 6) {
+                Text(title(selection)).font(.headline).lineLimit(2).minimumScaleFactor(0.75).multilineTextAlignment(.leading)
+                if changes { Image(systemName: "chevron.down").font(.caption.weight(.semibold)).accessibilityHidden(true) }
+            }.foregroundStyle(paint.ink).padding(.horizontal, 14).frame(minHeight: 48)
+                .background(paint.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous)).contentShape(Rectangle())
+        }.disabled(!changes).accessibilityLabel("Тип операції").accessibilityValue(title(selection)).accessibilityIdentifier("qa.look.type")
     }
 }
 
-/// One big sum with its currency beside it. The number opens the pad, the currency opens a short menu.
-struct FinamiLookAmount: View {
+/// Т1 (owner, 2026-12-23): the type on the left, the sum with its currency on the right. The number opens the pad, the
+/// currency a short menu.
+struct FinamiLookAmount<Leading: View>: View {
     @Environment(\.finamiLook) private var look
+    @Environment(\.dynamicTypeSize) private var typeSize
     let text: String
     let hidden: Bool
     @Binding var currency: String
@@ -53,6 +41,7 @@ struct FinamiLookAmount: View {
     let locked: Bool
     let openPad: () -> Void
     let openCalculator: () -> Void
+    @ViewBuilder let leading: () -> Leading
     private var symbol: String { currency == "USD" ? "$" : "₴" }
     private func badge(_ arrow: Bool) -> some View {
         HStack(spacing: 4) {
@@ -61,20 +50,26 @@ struct FinamiLookAmount: View {
         }.foregroundStyle(look.ink).padding(.horizontal, 11).frame(minHeight: 38).background(look.control, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
     }
+    private var sum: some View {
+        HStack(spacing: 8) {
+            Button(action: openPad) {
+                Text(hidden ? "••••" : text.isEmpty ? "0" : text).font(.system(.largeTitle, design: .default).weight(.bold)).monospacedDigit()
+                    .foregroundStyle(text.isEmpty && !hidden ? look.muted : look.ink).lineLimit(1).minimumScaleFactor(0.45)
+                    .frame(maxWidth: .infinity, minHeight: 56, alignment: .trailing).contentShape(Rectangle())
+            }.buttonStyle(.plain).disabled(locked).accessibilityLabel("Сума").accessibilityValue((hidden ? "прихована" : text.isEmpty ? "0" : text) + " " + currency)
+                .accessibilityIdentifier("qa.editor.amount.pad")
+            if canChooseCurrency && !locked {
+                Menu {
+                    Picker("Валюта введення", selection: $currency) { Text("Гривня, ₴").tag("UAH"); Text("Долар, $").tag("USD") }
+                } label: { badge(true) }.accessibilityLabel("Валюта введення").accessibilityValue(currency).accessibilityIdentifier("qa.editor.currency")
+            } else { badge(false).accessibilityHidden(true) }
+        }
+    }
     var body: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 10) {
-                Button(action: openPad) {
-                    Text(hidden ? "••••" : text.isEmpty ? "0" : text).font(.system(.largeTitle, design: .default).weight(.bold)).monospacedDigit()
-                        .foregroundStyle(text.isEmpty && !hidden ? look.muted : look.ink).lineLimit(1).minimumScaleFactor(0.45).frame(minHeight: 56).contentShape(Rectangle())
-                }.buttonStyle(.plain).disabled(locked).accessibilityLabel("Сума").accessibilityValue((hidden ? "прихована" : text.isEmpty ? "0" : text) + " " + currency)
-                    .accessibilityIdentifier("qa.editor.amount.pad")
-                if canChooseCurrency && !locked {
-                    Menu {
-                        Picker("Валюта введення", selection: $currency) { Text("Гривня, ₴").tag("UAH"); Text("Долар, $").tag("USD") }
-                    } label: { badge(true) }.accessibilityLabel("Валюта введення").accessibilityValue(currency).accessibilityIdentifier("qa.editor.currency")
-                } else { badge(false).accessibilityHidden(true) }
-            }
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 10))
+        VStack(alignment: .trailing, spacing: 4) {
+            layout { leading(); sum }.padding(10).background(look.row, in: shape)
             if !locked {
                 Button(action: openCalculator) {
                     Label("Калькулятор", systemImage: "plus.forwardslash.minus").font(.footnote.weight(.medium)).foregroundStyle(look.ink)

@@ -9,10 +9,10 @@ enum FinamiDesignPolicy {
     static let navigationTileHeight: CGFloat = 60
     static let navigationAccessibleHeight: CGFloat = 82
     static let paymentGlyphCorner: CGFloat = 12
-    // B132: the only selectable designs. The raw keys of earlier releases remain decodable.
+    // The eight styles before the new look. Removed on 2026-12-23 (owner): a person cannot choose them and a stored one opens
+    // «Акцент». The names stay readable; only UI tests in the simulator still draw them.
     static let studioDesigns = ["Ivory Ledger", "Nordic Slate", "Metro Glass", "Ink Balance", "Studio Orbit", "Studio Pulse", "Studio Atlas", "Studio Prism"]
-    /// The skins of the new look (decision 20, 2026-12-17). Until both assistants' parts are merged the eight designs above
-    /// stay selectable as «Попередні вигляди», so the owner can always return.
+    /// The skins of the new look (decision 20, 2026-12-17), the only designs a person can choose.
     static let claudeLooks = ["Finami Accent", "Finami Premium", "Finami Hybrid", "Finami Night"]
     /// ChatGPT's four skins (mock-up v9, 2026-12-21), written on keys of their own so the eight designs above stay as they were.
     static let gptLooks = ["Finami GPT Accent", "Finami GPT Premium", "Finami GPT Hybrid", "Finami GPT Night"]
@@ -20,7 +20,10 @@ enum FinamiDesignPolicy {
     /// The skins whose colours are in FinamiStudioTokens. Since 2026-12-22 («Premium», «Hybrid») these are all of them.
     static let readyLooks = looks
     static let activeDesigns = studioDesigns + readyLooks
-    static func currentDesign(_ name: String?) -> String {
+    /// What a stored name opens: one of the eight looks as it is, everything else and nothing at all as «Акцент».
+    static func currentDesign(_ name: String?) -> String { name.flatMap { readyLooks.contains($0) ? $0 : nil } ?? "Finami Accent" }
+    /// The nearest of the known drawings for a name of an earlier release. Never a choice for the person.
+    static func legacyDesign(_ name: String?) -> String {
         guard let name else { return "Ivory Ledger" }
         if activeDesigns.contains(name) { return name }
         switch name {
@@ -47,7 +50,7 @@ enum FinamiDesignPolicy {
     }
 
     static func paradigm(for designName: String?) -> DesignParadigm {
-        switch currentDesign(designName) {
+        switch legacyDesign(designName) {
         case "Studio Orbit", "Studio Pulse", "Studio Atlas", "Studio Prism", "Finami Night", "Finami GPT Night":
             return .studioProTelemetry
         default:
@@ -62,7 +65,7 @@ enum FinamiDesignPolicy {
         let menuColumns: Int
     }
     static func interfaceProfile(_ name: String?) -> InterfaceProfile {
-        switch currentDesign(name) {
+        switch legacyDesign(name) {
         // Interface A «Рідний iOS» keeps the system typeface for amounts, like Wallet and Settings.
         case "Ivory Ledger": return .init(panelPadding: 18, rowSpacing: 12, metricSerif: false, rail: false, menuColumns: 2)
         case "Nordic Slate": return .init(panelPadding: 14, rowSpacing: 10, metricSerif: false, rail: false, menuColumns: 2)
@@ -165,8 +168,14 @@ extension AppearancePreferences {
         if designReportCharts?["categories"] == nil { setDesignChart("Donut", block: "categories") }
         if designReportCharts?["periods"] == nil { setDesignChart("Bar Chart", block: "periods") }
     }
+    /// A removed style opens a look. Its own card shape goes with it; colour, font, theme, privacy and everything else stay.
+    mutating func adoptLook(_ name: String) {
+        guard FinamiDesignPolicy.readyLooks.contains(name) else { return }
+        selectStudioLayout(name, keepSimple: true)
+        designRadius = nil; cardTemplate = "За дизайном"
+    }
     mutating func resetStudioAppearance() {
-        let target = FinamiDesignPolicy.currentDesign(design)
+        let target = FinamiDesignPolicy.legacyDesign(design)
         designAccent = nil; designRadius = nil; mode = "preset"; font = "preset"
         cardTemplate = "За дизайном"; designLayout = "list"; modernAccountGrid = false
         designDashboard = "premium"; modernCompactSpacing = true; designLowEffects = true

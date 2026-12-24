@@ -31,14 +31,14 @@ swiftc -warnings-as-errors WidgetShared/FinamiStudioTokens.swift Finora/FinamiDe
 python3 - <<'PY'
 from pathlib import Path
 read=lambda name: Path(name).read_text()
-home=read('Finora/FinamiStudioHomes.swift'); core=home.split('struct FinamiStudioThumbnail')[0]; studio=read('Finora/FinamiApprovedDesignStudio.swift'); ui=read('Finora/FinamiUI.swift'); routes=read('Finora/FinamiSignatureHomes.swift'); migration=read('Finora/FinamiDesignSystem.swift'); dock=read('Finora/FinamiFusionCrystal.swift')
+home=read('Finora/FinamiStudioHomes.swift'); core=home.split('struct FinamiStudioThumbnail')[0]; studio=read('Finora/FinamiLookGallery.swift'); ui=read('Finora/FinamiUI.swift'); routes=read('Finora/FinamiSignatureHomes.swift'); migration=read('Finora/FinamiDesignSystem.swift'); dock=read('Finora/FinamiFusionCrystal.swift')
 for key in ('ivoryLedger','nordicSlate','metroGlass','inkBalance','studioOrbit','studioPulse','studioAtlas','studioPrism'):
     assert f'case .{key}:' in home and f'.{key}' in ui and f'"{key}"' in read('Finora/FinamiQAFixtures.swift')
 assert 'FinamiStudioHome(' in routes and 'isStudio' in migration and 'studioDock' in dock
 print('PASS: eight real home routes and legacy migration protection')
 assert 's.privacyPolicy.masksAggregates' in core and 's.paymentMasked' in core and 'accountFigure(item, masked: hidden(.accounts))' in core and 'hidden(.recent)' in core and 'plan.isComplete' in core
 print('PASS: common privacy and completeness guards')
-assert 'noCharts == false' in core and 'showIncome' in core and 'showExpenses' in core and 'if charts' in core and 'p.selectStudioLayout(design.rawValue)' in studio
+assert 'noCharts == false' in core and 'showIncome' in core and 'showExpenses' in core and 'if charts' in core and 'p.chooseLook(design.rawValue)' in studio
 print('PASS: chart and income/expense preferences')
 assert 'item.enabled' not in core or 'enabled' in core
 assert '$0.enabled' in core and 'collapsed.contains' in core and 'customizesPayment' in core and 'otherItems' in core
