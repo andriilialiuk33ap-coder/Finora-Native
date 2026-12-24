@@ -3,6 +3,15 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+# BEGIN_KEEP_GOING
+# One failed check no longer hides those after it: builds 156 and 157 showed one failure each. The run still fails at the end.
+: > "$tmp/failed.log"
+bash() {
+  if ! command bash "$@" 2>&1 | tee "$tmp/check.log"; then
+    { echo "FAILED CHECK: $*"; tail -n 25 "$tmp/check.log"; } >> "$tmp/failed.log"
+  fi
+}
+# END_KEEP_GOING
 swift test --scratch-path "$tmp/swiftpm"
 swiftc -warnings-as-errors -typecheck Finora/BankCore.swift Finora/MoneyCore.swift Finora/AutomationCore.swift Finora/FinamiScanCore.swift
 swiftc Finora/BankCore.swift Finora/MoneyCore.swift Finora/AutomationCore.swift Tests/main.swift -o "$tmp/finami-core-tests"
@@ -137,3 +146,7 @@ python3 Tests/ci-ui-shards.py --check
 bash Tests/check-ci-bounded.sh
 
 bash Tests/check-architecture-guards.sh
+
+# BEGIN_RESULT
+if [ -s "$tmp/failed.log" ]; then cat "$tmp/failed.log"; exit 1; fi
+echo "PASS: every check of the regression run"

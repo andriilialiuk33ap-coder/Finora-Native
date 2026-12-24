@@ -249,3 +249,15 @@ assert 'ivoryLinks' not in home
 assert 'active(.review) && !active(.attention)' in home
 print('PASS: no links card on «Класичний», one attention card')
 PY
+python3 - <<'PY'
+import re
+from pathlib import Path
+core = Path('Finora/FinamiLookCore.swift').read_text(encoding='utf-8')
+menu = core.split('static let menu: [Self] = [')[1].split('static let settings')[0]
+ui = Path('UITests/FinamiUITests.swift').read_text(encoding='utf-8')
+# CI build 157: a UI test looked in «Ще» for a group that is behind the gear.
+wanted = set(re.findall(r'let group = app\.buttons\.matching\(NSPredicate\(format: "label BEGINSWITH %@", "([^"]+)"\)', ui))
+lost = wanted - set(re.findall(r'\.init\(title: "([^"]+)"', menu))
+assert wanted and not lost, 'UI tests look in «Ще» for groups that are not there: ' + ', '.join(sorted(lost))
+print('PASS: UI tests open only the groups that «Ще» has')
+PY

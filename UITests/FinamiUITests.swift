@@ -465,10 +465,9 @@ final class FinamiUITests: XCTestCase {
     }
     private func openDesignGallery() {
         tabButton("Ще").tap()
-        let group = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Вигляд")).firstMatch, design = app.buttons["qa.quick.design"]
-        for _ in 0..<6 { if design.exists || (group.exists && group.isHittable) { break }; app.swipeUp() }
-        if !design.exists { visible(group); group.tap() }
-        for _ in 0..<4 { if design.exists && design.isHittable { break }; app.swipeUp() }
+        // «Дизайн» is behind the gear of «Ще», not in its groups.
+        let gear = app.buttons["qa.look.settings"], design = app.buttons["qa.quick.design"]
+        visible(gear); gear.tap(); visible(app.navigationBars["Налаштування"])
         visible(design); design.tap()
         visible(app.navigationBars["Дизайн"])
     }

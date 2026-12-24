@@ -29,7 +29,7 @@ source Tests/model-safety-fixture.sh
   sed -n '/^  func totals(/,/^  func accountName(/p' Finora/FinamiStore.swift
   echo '}'
   sed -n '/^private struct FinamiBoundedCache</,$p' Finora/FinamiStore.swift | sed 's/^private struct/struct/'
-  sed -n '/^extension Store {/,/END_PAYMENT_STORE_CORE/p' Finora/FinamiPayments.swift | sed '/END_PAYMENT_STORE_CORE/q'
+  sed -n -e '/^extension Store {/,/END_PAYMENT_STORE_CORE/p' -e '/END_PAYMENT_STORE_CORE/q' Finora/FinamiPayments.swift
   # The widget is another screen: what it would get, without writing the file.
   echo '@MainActor enum FinamiWidgetBridge {'
   sed -n '/^  \/\/ WIDGET_SNAPSHOT_BEGIN/,/^  \/\/ WIDGET_SNAPSHOT_END/p' Finora/FinamiWidgetBridge.swift

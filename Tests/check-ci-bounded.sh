@@ -7,6 +7,9 @@ cd "$(dirname "$0")/.."
 one_line="sed .*['\"]([0-9]+|\\$|/[^/]*/)[iac] *[^\\\\ ]"
 if grep -nE "$one_line" Tests/*.sh; then echo "FAIL: this sed works only with GNU sed; print the line with echo"; exit 1; fi
 echo "PASS: no sed command that only GNU sed understands"
+# CI build 157: `sed … | sed '/x/q'` leaves early, the first sed then fails with a broken pipe and pipefail ends the check.
+if grep -nE "\\| *(sed ['\"][^'\"]*/q['\"]|head )" $(grep -l pipefail Tests/*.sh | grep -v check-ci-bounded); then echo "FAIL: the reader of this pipe leaves early; let one sed do both"; exit 1; fi
+echo "PASS: no pipe whose reader leaves before the end"
 body=$(tr -d '\r' < .github/workflows/simulator.yml | awk '/^          bounded\(\) \{/{on=1} on{sub(/^          /,""); print} on&&/^\}/{exit}')
 [ -n "$body" ] || { echo "FAIL: bounded() is not in simulator.yml"; exit 1; }
 eval "$body"
@@ -47,3 +50,15 @@ took=$((SECONDS - began))
 [ -s "$tmp/b.log.stopped" ] || fail "the reason is kept for the report"
 [ "$took" -lt 11 ] || fail "run_tests() waited $took s for an xcodebuild that cannot be stopped"
 echo "PASS: an xcodebuild that cannot be stopped does not hold the part"
+
+# The whole regression run: a failed check does not hide the ones after it, and the run still fails.
+body=$(tr -d '\r' < Tests/run-regression.sh | sed -n -e '/^# BEGIN_KEEP_GOING/,/^# END_KEEP_GOING/p')
+ending=$(tr -d '\r' < Tests/run-regression.sh | sed -n -e '/^# BEGIN_RESULT/,$p')
+[ -n "$body" ] && [ -n "$ending" ] || fail "run-regression.sh stops at the first failed check"
+printf 'echo "first reason"; exit 3\n' > "$tmp/bad.sh"; printf 'echo "second ran"\n' > "$tmp/good.sh"
+run() { { echo 'set -euo pipefail'; echo "tmp='$tmp'"; echo "$body"; for f in "$@"; do echo "bash '$tmp/$f'"; done; echo "$ending"; } > "$tmp/all.sh"; command bash "$tmp/all.sh" 2>&1; }
+out=$(run bad.sh good.sh); status=$?
+[ "$status" -ne 0 ] || fail "a failed check must fail the run"
+case "$out" in *"second ran"*"FAILED CHECK"*bad.sh*"first reason"*) ;; *) fail "the checks after a failed one run, and its last lines are repeated at the end";; esac
+run good.sh good.sh > /dev/null || fail "a run without failures must pass"
+echo "PASS: one failed check does not hide the others, and the run fails with its reason at the end"
