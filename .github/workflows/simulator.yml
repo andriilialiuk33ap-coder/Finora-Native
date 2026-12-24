@@ -239,6 +239,22 @@ jobs:
             done
             wait "$pid"
           }
+          # settle <seconds>: waits until the machine is free (60% idle twice in a row). Builds 150-159: a booted simulator still
+          # indexes and prepares itself, so the first tests of a part, and the retry 30 s after a restart, ran out of time:
+          # in build 159 the app needed 80 s to open. It only waits, never fails, and says how long it took.
+          settle() {
+            local limit="$1" waited=0 free=0 idle
+            while [ "$waited" -lt "$limit" ]; do
+              # The first reading of top is an average since the boot; the last one is current.
+              idle=$(top -l 2 -n 0 -s 2 2>/dev/null | awk '/^CPU usage/{v=$7} END{if (v != "") print int(v)}')
+              if [ -z "$idle" ]; then echo "The load of the machine is unknown."; sleep 30; return 0; fi
+              if [ "$idle" -ge 60 ]; then free=$((free + 1)); else free=0; fi
+              if [ "$free" -ge 2 ]; then echo "The simulator is ready after $waited s ($idle% idle)."; return 0; fi
+              sleep 10; waited=$((waited + 12))
+            done
+            echo "::warning title=part $PART::The machine is still busy after $limit s ($idle% idle); the tests start anyway."
+            return 0
+          }
           # Build 49542916488: the simulator stopped booting ("Timed out trying to boot simulator"). A restart that does not
           # finish booting is tried once more after restarting the CoreSimulator service; if it still fails, it says so and
           # returns 1, so no retry is spent on a dead device (ChatGPT, 15.12). At most about 32 minutes.
@@ -253,7 +269,7 @@ jobs:
               fi
               bounded 180 xcrun simctl boot "$SIM_DEVICE" || true
               if bounded 600 xcrun simctl bootstatus "$SIM_DEVICE" -b >> simulator-results/boot.log 2>&1; then
-                sleep 30
+                settle 480
                 return 0
               fi
               echo "::warning title=part $PART simulator restart::Try $try: $SIM_DEVICE did not finish booting."
@@ -346,6 +362,7 @@ jobs:
             bounded 300 xcrun xcresulttool get test-results tests --path "simulator-results/$1.xcresult" > "simulator-results/$2-tests.json" || rm -f "simulator-results/$2-tests.json"
           }
           set +e
+          settle 480
           run_tests simulator-results/FinamiQA.xcresult simulator-results/ui-tests.log 150 "${only[@]}"; status=$?
           # One more attempt only when the test runner itself did not start (a slow simulator) and no test has run.
           if [ "$status" -ne 0 ] \

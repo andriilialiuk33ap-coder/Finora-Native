@@ -30,6 +30,21 @@ took=$((SECONDS - began)); command kill -KILL "$stuck" 2>/dev/null
 [ "$took" -lt 6 ] || fail "bounded() waited $took s for a command that cannot be stopped"
 echo "PASS: a command that cannot be stopped does not hold the part"
 
+# CI builds 150-159: the first tests after a boot ran out of time, because the simulator was still busy with its own start.
+body=$(tr -d '\r' < .github/workflows/simulator.yml | awk '/^          settle\(\) \{/{on=1} on{sub(/^          /,""); print} on&&/^\}/{exit}')
+[ -n "$body" ] || fail "settle() is not in simulator.yml"
+eval "$body"
+looks=$(mktemp)
+top() { echo look >> "$looks"; echo "CPU usage: 1.0% user, 1.0% sys, 98.0% idle"; if [ "$(grep -c look "$looks")" -lt "$free_from" ]; then echo "CPU usage: 70.5% user, 20.0% sys, 9.5% idle"; else echo "CPU usage: 9.0% user, 9.5% sys, 81.5% idle"; fi; }
+free_from=4; settle 600 > /dev/null || fail "settle never fails the part"
+[ "$(grep -c look "$looks")" -eq 5 ] || fail "settle waits until the machine is free twice in a row"
+: > "$looks"; free_from=1000; out=$(settle 60) || fail "a busy machine must not stop the tests"
+case "$out" in *"still busy"*) ;; *) fail "a machine that stays busy is named";; esac
+top() { return 1; }; settle 600 > /dev/null || fail "an unreadable load must not stop the tests"
+unset -f top; rm -f "$looks"
+[ "$(tr -d '\r' < .github/workflows/simulator.yml | grep -cE '^ +settle [0-9]+$')" -eq 2 ] || fail "both the first run and the retry wait for a free simulator"
+echo "PASS: tests start on a simulator that has finished its own start"
+
 # The same for xcodebuild itself in run_tests(): neither the interrupt nor SIGKILL ends it.
 body=$(tr -d '\r' < .github/workflows/simulator.yml | awk '/^          run_tests\(\) \{/{on=1} on{sub(/^          /,""); print} on&&/^\}/{exit}')
 [ -n "$body" ] || fail "run_tests() is not in simulator.yml"

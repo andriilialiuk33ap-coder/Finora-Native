@@ -3,7 +3,7 @@
   "files": {
     ".github/workflows/build.yml": "8952c7e6c65aa3b6e61093a16ed268aa8adf025dd93999345392038cc62320b2",
     ".github/workflows/quick-compile.yml": "3a5a01d4f47e9419917000e357fedd1bed668a094e83cdfcd895f4523f741c0b",
-    ".github/workflows/simulator.yml": "f7ceb002d5155cb97b1c4a1301c2d5ad50d9b0f7ac8c329bee88809228ad6ed8",
+    ".github/workflows/simulator.yml": "1f13a22b7c10b31dc3ae84e6660f91ecfd868f21e79d19ed4d61a2065bce2366",
     "Config/WidgetGroups.entitlements": "9c3251d250b472b4dfdfebee7fa5cd9f326f1fa695b842773cc3fda399805763",
     "FinamiWidgets/FinamiWidgets.swift": "0b5579446302dd32510ac14ed2ec7e5d02cb29ffa08a2b9f06412f5c355333ef",
     "Finora/Assets.xcassets/AppIcon.appiconset/AppIcon.png": "97a04d797542748aebc6994213454f37cd8092bd96f45ea2ff74e07c07270748",
@@ -354,7 +354,7 @@
     "Tests/check-bulk.sh": "6d85ed4cc83256e4dac4518f7c1dd2b9f941e5f7ed2df110b115392231bdda56",
     "Tests/check-capture-concurrency.sh": "c3ea6f6ff18b5ffeb9c22672988a011ac7662c47d1138c45c924a52fab139d52",
     "Tests/check-card-mark.sh": "00edb12ae45466749b466590026a6276c4d12c1298ad919a062737807700ff82",
-    "Tests/check-ci-bounded.sh": "3f109d0cd81a910ae45f5c2d14e3b682d57f3c58c547390b9f2f13f70575a011",
+    "Tests/check-ci-bounded.sh": "27aee13085466af5a7227dadbfd8ed5bb7cf12c18b029c4a948ba2f19c470a76",
     "Tests/check-contract-editor.sh": "42f9d183a82f7d6398b8105ba3dd77a72b9fa611a1710204ee7d1a4101f0d52d",
     "Tests/check-design3-integration.sh": "ea2cbc90e23bbadbabca53ba6d7baaf81d9dbbc3aaebf8abba9e7f401bed5f65",
     "Tests/check-disk-revision.sh": "b4fa02e554461282d2904fe4062b899febe6c4cc2a83e25f5084382476765731",
