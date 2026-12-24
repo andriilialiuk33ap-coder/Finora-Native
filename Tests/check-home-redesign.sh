@@ -261,3 +261,24 @@ lost = wanted - set(re.findall(r'\.init\(title: "([^"]+)"', menu))
 assert wanted and not lost, 'UI tests look in «Ще» for groups that are not there: ' + ', '.join(sorted(lost))
 print('PASS: UI tests open only the groups that «Ще» has')
 PY
+python3 - <<'PY'
+import re
+from pathlib import Path
+ui = Path('UITests/FinamiUITests.swift').read_text(encoding='utf-8')
+app = [line for f in Path('Finora').rglob('*.swift') for line in f.read_text(encoding='utf-8').splitlines()]
+# CI build 158: a UI test waited for a page by the name of its row, but the page has another title.
+text = r'"((?:[^"\\]|\\.)*)"'
+titles = {t for line in app if 'navigationTitle(' in line for t in re.findall(text, line.split('navigationTitle(', 1)[1])}
+titles |= {t for line in app for args in re.findall(r'\btitle: ([^,]+)', line) for t in re.findall(text, args)}
+# The window of a payment is named after its kind.
+kinds = Path('Finora/Domain/PaymentModels.swift').read_text(encoding='utf-8').splitlines()
+titles |= {t for line in kinds if 'return "' in line for t in re.findall(text, line)}
+wanted = {t for t in re.findall(r'navigationBars\["([^"\\]+)"\]', ui) if not re.fullmatch(r'Вибрано \d+', t)}
+lost = wanted - titles
+assert wanted and not lost, 'UI tests wait for pages with titles that no page has: ' + ', '.join(sorted(lost))
+# The same build: windows of the new look were awaited in the earlier design, where they do not exist.
+for name in ('testScanOrderIsOneCard', 'testScanUpdatesKnownInstallment', 'testInboxChoosesSeveral'):
+    body = ui.split('func ' + name + '()', 1)[1].split('\n    }\n', 1)[0]
+    assert 'openLookScan()' in body or 'launchConcept("finamiAccent"' in body, name + ' needs the new look'
+print('PASS: UI tests wait for titles that exist, and for windows of the new look in the new look')
+PY

@@ -18,7 +18,8 @@ final class FinamiUITests: XCTestCase {
             "testCashFlowShowsBothDailyAmountsAndSavesScenario", "testHealthCheckNamesBrokenSchedule",
             "testBrokenScheduleLeadsToHealthCheck", "testReminderEditorProtectsChanges",
             "testFutureObligationsOpen", "testAppearanceSheetsSelectionAndPersistence",
-            "testStatementImportOpensFromTools", "testLook"
+            "testStatementImportOpensFromTools", "testLook",
+            "testScanOrderIsOneCard", "testScanUpdatesKnownInstallment", "testInboxChoosesSeveral"
         ]
         if bootsOwnFixture.contains(where: { name.contains($0) }) { return }
         let fixtures = ["testCaptureLinksExistingExpense":"--finami-qa-match-fixture",
@@ -29,7 +30,6 @@ final class FinamiUITests: XCTestCase {
                         "testManualSubscriptionPaymentIsNotRepeated":"--finami-qa-hidden-subscription-fixture",
                         "testHiddenSubscriptionFromSearch":"--finami-qa-hidden-subscription-fixture",
                         "testIncomingOperationsFromJournal":"--finami-qa-inbox-fixture",
-                        "testInboxChoosesSeveral":"--finami-qa-inbox-fixture",
                         "testInboxFiltersAndDiagnostics":"--finami-qa-inbox-fixture",
                         "testInboxSavedCategoryCanBeSelectedAndPersisted":"--finami-qa-inbox-saved-category-fixture",
                         "testHomeReviewOpensMatchingOperations":"--finami-qa-home-review-fixture",
@@ -41,7 +41,6 @@ final class FinamiUITests: XCTestCase {
                         "testNumberPadKeyboardCloses":"--finami-qa-design-fixture",
                         "testInstallmentPaidFromSelectedAccount":"--finami-qa-payment-fixture",
                         "testInstallmentCollapsePersists":"--finami-qa-payment-fixture",
-                        "testScanUpdatesKnownInstallment":"--finami-qa-link-fixture",
                         "testExistingOperationLinksToInstallment":"--finami-qa-link-fixture",
                         "testRecurringSuggestionCreatesSubscription":"--finami-qa-recurring-fixture"]
         if let fixture = fixtures.first(where: { name.contains($0.key) })?.value { app.launchArguments.append(fixture) }
@@ -483,7 +482,7 @@ final class FinamiUITests: XCTestCase {
         XCTAssertFalse(app.buttons["qa.look.design.previous"].exists)
         capture("eight-looks")
         let privacy = app.buttons["qa.look.design.privacy"]
-        revealAppearanceControl(privacy); privacy.tap(); visible(app.navigationBars["Приватність сум"])
+        revealAppearanceControl(privacy); privacy.tap(); visible(app.navigationBars["Приховані суми"])
     }
     // Amounts hidden by one account used to hide the totals for good: the eye of the totals was switched off.
     func testHiddenAmountsCanBeShownAgain() {
@@ -1099,10 +1098,17 @@ final class FinamiUITests: XCTestCase {
         add(details)
         awaitValue(toggle, "1", file: file, line: line)
     }
+    /// These windows exist only in the new look, where the scan opens from «＋».
+    private func openLookScan() {
+        launchConcept("finamiAccent")
+        let add = app.buttons["qa.concept.add"], scan = app.buttons["qa.concept.add.scan"].firstMatch
+        waitHittable(add, "plus-scan"); add.tap()
+        waitSettled(scan, "add-scan"); scan.tap()
+        visible(app.navigationBars["Finami Scan"])
+    }
     /// СК1: an exchange order is one card with the fee, and «Що це за гроші?» is a list that drops down.
     func testScanOrderIsOneCard() {
-        let scan = app.buttons["qa.home.scan"]
-        visible(scan); scan.tap(); visible(app.navigationBars["Finami Scan"])
+        openLookScan()
         let fixture = app.buttons["qa.scan.fixture.order"]
         for _ in 0..<8 { if fixture.exists && fixture.isHittable { break }; app.swipeUp() }
         visible(fixture); fixture.tap()
@@ -1122,8 +1128,7 @@ final class FinamiUITests: XCTestCase {
     }
     /// РО4: a new screenshot of a known installment opens its update and says what was paid.
     func testScanUpdatesKnownInstallment() {
-        let scan = app.buttons["qa.home.scan"]
-        visible(scan); scan.tap(); visible(app.navigationBars["Finami Scan"])
+        openLookScan()
         let fixture = app.buttons["qa.scan.fixture.update"]
         for _ in 0..<8 { if fixture.exists && fixture.isHittable { break }; app.swipeUp() }
         visible(fixture); fixture.tap()
@@ -1363,6 +1368,7 @@ final class FinamiUITests: XCTestCase {
     }
     /// ВО1: a chosen event is put away after a question and can be returned.
     func testInboxChoosesSeveral() {
+        launchConcept("finamiAccent", ["--finami-qa-inbox-fixture"])
         tabButton("Операції").tap()
         let inbox = app.descendants(matching: .any).matching(identifier: "qa.operations.inbox").firstMatch
         for _ in 0..<6 { if inbox.exists && inbox.isHittable { break }; app.swipeUp() }
@@ -1378,9 +1384,10 @@ final class FinamiUITests: XCTestCase {
         visible(delete); delete.tap()
         let confirm = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Видалити", "qa.inbox.choice.delete")).firstMatch
         visible(confirm); confirm.tap()
-        visible(app.navigationBars["Вхідні операції"])
+        // The offer to return stays for 10 seconds, so it is looked for first.
         let back = app.buttons["qa.undo.return"]
         visible(back); back.tap()
+        visible(app.navigationBars["Вхідні операції"])
         visible(app.buttons["qa.inbox.event.00000000-0000-4000-8000-000000000068"])
     }
 
