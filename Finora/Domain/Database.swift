@@ -104,6 +104,12 @@ struct Database: Codable {
   var removedBankKeys: [String: [String]]? = nil
   /// 2026-12-23 (ЧС1): similar operations that a person called different, as `FinamiReviewPair.key`. Older copies decode it as nil.
   var separatePairs: [String]? = nil
+  /// №7: categories whose unspent limit is added to the next month. nil: none, as before.
+  var limitCarry: [String]? = nil
+  mutating func carryLimit(_ category: String, _ on: Bool) {
+    let rest = (limitCarry ?? []).filter { $0 != category }, all = on ? rest + [category] : rest
+    limitCarry = all.isEmpty ? nil : all
+  }
 }
 struct Legacy: Decodable {
   struct Entry: Decodable {

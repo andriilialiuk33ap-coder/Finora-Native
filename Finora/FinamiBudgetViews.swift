@@ -15,7 +15,7 @@ struct Budgets: View {
   @State private var today = Calendar.current.startOfDay(for: Date())
   private var masked: Bool { s.privacyPolicy.masksAggregates }
   var body: some View {
-    let month = s.month(today)
+    let month = s.month(today), limits = s.monthLimits(today)
     FinamiList {
       FinamiScreenIntro(title: "Бюджет місяця", detail: "Фактичні витрати та заплановані операції — окремі показники. Натисни ліміт, щоб змінити його.", icon: "chart.pie")
       Section("Загальний бюджет") {
@@ -50,7 +50,7 @@ struct Budgets: View {
           } label: {
             BudgetRow(
               name: c, usage: FinamiBudgetUsage.calculate(month, now: today, category: c),
-              limit: s.db.limits[c] ?? 0)
+              limit: limits[c]?.total ?? 0)
           }.buttonStyle(.plain)
         }
       }

@@ -18,7 +18,8 @@ source Tests/model-safety-fixture.sh
   sed -n '/^func currencyMoney(/p' Finora/IzanamiFeatures.swift
   sed -n '/^func money(/p; /^func sameMonth(/,/^}/p' Finora/Finora.swift
   sed -n '/^struct FinamiCalendarEvent:/,/^}/p' Finora/FinamiIntelligence.swift | sed '/var tint: Color/d'
-  sed -n '/^@MainActor extension Store {/,/^}/p' Finora/FinamiIntelligence.swift | sed -n '/complete is false when/,$p' | sed '1i @MainActor extension Store {'
+  echo '@MainActor extension Store {'
+  sed -n '/^@MainActor extension Store {/,/^}/p' Finora/FinamiIntelligence.swift | sed -n '/complete is false when/,$p'
 } > "$tmp/Parts.swift"
 # The Store itself: its data, revisions, caches and figures. Only saving and SwiftUI are left out.
 { echo 'import Foundation'
@@ -30,7 +31,9 @@ source Tests/model-safety-fixture.sh
   sed -n '/^private struct FinamiBoundedCache</,$p' Finora/FinamiStore.swift | sed 's/^private struct/struct/'
   sed -n '/^extension Store {/,/END_PAYMENT_STORE_CORE/p' Finora/FinamiPayments.swift | sed '/END_PAYMENT_STORE_CORE/q'
   # The widget is another screen: what it would get, without writing the file.
-  sed -n '/^  \/\/ WIDGET_SNAPSHOT_BEGIN/,/^  \/\/ WIDGET_SNAPSHOT_END/p' Finora/FinamiWidgetBridge.swift | sed -e '1i @MainActor enum FinamiWidgetBridge {' -e '$a }'
+  echo '@MainActor enum FinamiWidgetBridge {'
+  sed -n '/^  \/\/ WIDGET_SNAPSHOT_BEGIN/,/^  \/\/ WIDGET_SNAPSHOT_END/p' Finora/FinamiWidgetBridge.swift
+  echo '}'
 } > "$tmp/Store.swift"
 cat > "$tmp/main.swift" <<'SWIFT'
 import Foundation
@@ -84,6 +87,7 @@ let shops = ["Bread House", "Coffee Point", "Metro Taxi", "Book Shop"], categori
     add("Календар", calendar.complete, events)
     let advice: [String] = s.assistantInsights(now).map { $0.id + $0.title + $0.detail }
     add("Помічник", advice, s.spendingForecast(now) as Any)
+    add("Ліміти категорій", s.monthLimits(now).sorted { $0.key < $1.key }.map { "\($0.key) \($0.value.base)+\($0.value.carried)" })
     let outlook = s.monthOutlook(now)
     add("Прогноз місяця", outlook?.value as Any, outlook?.hidden as Any, outlook?.withoutRate as Any, outlook?.repayments as Any)
     var hints: [String] = s.recurringCandidates.map(\.id)
@@ -188,6 +192,7 @@ let shops = ["Bread House", "Coffee Point", "Metro Taxi", "Book Shop"], categori
         var o = Operation(id: "split\(dice.next())", kind: .expense, amount: 50_000, date: day(Int.random(in: -9...2, using: &dice)), category: "Продукти", note: "Market", account: "card")
         o.split = [FinamiSplitPart(category: "Кафе", amount: 12_000)]; d.operations.append(o); return "покупка на дві категорії"
     case 26: d.operations.append(Operation(id: "move\(dice.next())", kind: .transfer, amount: 40_000, date: day(-1), category: "Без категорії", note: "Move", account: "card", destination: cash)); return "переказ між рахунками"
+    case 28: let c = categories.randomElement(using: &dice)!; d.limits[c] = Int64.random(in: 0...900_000, using: &dice); d.carryLimit(c, Bool.random(using: &dice)); return "ліміт категорії"
     case 27: d.subscriptions!.append(SubscriptionRecord(id: "free\(dice.next())", name: "Free", amount: 0, next: day(0))); return "підписка без суми"
     case 20: d.preferences?.hideAmounts = Bool.random(using: &dice); return "око: приховати суми"
     default: d.preferences?.designHiddenSubscriptions = Bool.random(using: &dice) ? ["music"] : []; return "прихована підписка"
@@ -198,7 +203,7 @@ let shops = ["Bread House", "Coffee Point", "Metro Taxi", "Book Shop"], categori
     var removed: FinamiRemovedOperation?, done: [String: Int] = [:], refused = 0, changed: Set<String> = []
     var before = Dictionary(uniqueKeysWithValues: answers(live))
     for step in 0..<300 {
-        let kind = step < 56 ? step % 28 : Int.random(in: 0...27, using: &dice)
+        let kind = step < 58 ? step % 29 : Int.random(in: 0...28, using: &dice)
         var candidate = live.db, name: String?
         do { name = try change(kind, &candidate, removed: &removed) } catch { refused += 1; continue }
         guard let name else { continue }
@@ -213,7 +218,7 @@ let shops = ["Bread House", "Coffee Point", "Metro Taxi", "Book Shop"], categori
         before = Dictionary(uniqueKeysWithValues: shown)
     }
     let total = done.values.reduce(0, +)
-    check(done.count == 28, "all 28 kinds of changes were made (\(done.count); \(refused) refused): \(done.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))")
+    check(done.count == 29, "all 29 kinds of changes were made (\(done.count); \(refused) refused): \(done.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))")
     check(total > 200, "\(total) changes: every screen shows the same as after a new start")
     check(true, "Home, Reports, limits, calendar, accounts, the forecast and the widget agree after each of them")
     check(before.keys.allSatisfy { changed.contains($0) }, "every one of \(before.count) places really changed at least once: " + before.keys.filter { !changed.contains($0) }.joined(separator: ", "))

@@ -3,6 +3,10 @@
 # cancelled after 83 silent minutes. The function is taken from the workflow itself.
 set -uo pipefail
 cd "$(dirname "$0")/.."
+# CI build 156: sed on macOS refuses `1i text` and `$a text` in one line, which GNU sed accepts, so only the Mac failed.
+one_line="sed .*['\"]([0-9]+|\\$|/[^/]*/)[iac] *[^\\\\ ]"
+if grep -nE "$one_line" Tests/*.sh; then echo "FAIL: this sed works only with GNU sed; print the line with echo"; exit 1; fi
+echo "PASS: no sed command that only GNU sed understands"
 body=$(tr -d '\r' < .github/workflows/simulator.yml | awk '/^          bounded\(\) \{/{on=1} on{sub(/^          /,""); print} on&&/^\}/{exit}')
 [ -n "$body" ] || { echo "FAIL: bounded() is not in simulator.yml"; exit 1; }
 eval "$body"

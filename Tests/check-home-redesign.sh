@@ -181,7 +181,7 @@ assert all('qa.operations.quick.' + name in look_filters for name in ('month', '
 assert 'qa.operations.search.toggle' in operations and 'if !newLook {\n          Section("Тип")' in operations and 'FinamiLookFilterMenu(' in sources['FinamiLookCalendar.swift']
 print('PASS: Ф2 — month, type, account and category in four equal lists; dates, sums, bank and order stay one tap away')
 limits_block = sources['FinamiLookHome.swift'].split('private func limits(')[1].split('// MARK:')[0]
-assert 'finamiLookLimits(s.db.limits, masked: masked)' in limits_block and 'window = .budgets' in limits_block and '"••••"' in limits_block
+assert 'finamiLookLimits(s.monthLimits(today).mapValues(\\.total), masked: masked)' in limits_block and 'window = .budgets' in limits_block and '"••••"' in limits_block
 print('PASS: Л3 — the rings of the limits follow the rules of the core and hide with the sums')
 goals_block = sources['FinamiLookHome.swift'].split('private func goals(')[1].split('// MARK:')[0]
 assert 's.paymentMasked(o.id)' in goals_block and 'window = .goals' in goals_block and 'Залишилося' in goals_block and 'finamiGoalMonthly(' in goals_block

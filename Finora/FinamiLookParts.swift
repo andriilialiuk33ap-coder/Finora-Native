@@ -497,9 +497,12 @@ struct FinamiLookShareRing: View {
     let text: String
     let color: Color
     var side: CGFloat = 58
+    /// The end of the ring in a second colour: what came from the month before.
+    var extra: Double = 0
     var body: some View {
         ZStack {
             Circle().stroke(look.track, lineWidth: 6)
+            if extra > 0 { Circle().trim(from: 1 - min(1, extra), to: 1).stroke(look.incomeBar, style: .init(lineWidth: 6, lineCap: .butt)).rotationEffect(.degrees(-90)) }
             Circle().trim(from: 0, to: min(1, max(0, share))).stroke(color, style: .init(lineWidth: 6, lineCap: .round)).rotationEffect(.degrees(-90))
             Text(text).font(.footnote.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6).padding(.horizontal, 8)
         }.padding(3).frame(width: side, height: side).accessibilityHidden(true)

@@ -76,6 +76,7 @@ struct FinamiLookBudgets: View {
     /// nil: closed; "" is the limit of the whole month.
     @State private var editing: String?
     @State private var amount = ""
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var masked: Bool { s.aggregatesMasked }
     private func money(_ value: Int64) -> String { masked ? "••••" : finamiShortMoney(value) }
@@ -115,6 +116,66 @@ struct FinamiLookBudgets: View {
             Button(limit > 0 ? "Змінити ліміт" : "Задати ліміт") { start(category) }.buttonStyle(FinamiLookButtonStyle(role: .main(.blue))).accessibilityIdentifier("qa.look.budget.limit")
         }
     }
+    // MARK: Limits with rings (ПЛ2а)
+
+    private var previousMonth: String { finamiLookMonthGenitive(Calendar.current.date(byAdding: .month, value: -1, to: today) ?? today) }
+    private func carry(_ category: String) -> Binding<Bool> {
+        Binding(get: { s.db.limitCarry?.contains(category) == true }, set: { value in s.change { $0.carryLimit(category, value) } })
+    }
+    /// Hidden sums: only whether the switch is on, not whether anything was left.
+    private func carryText(_ limit: FinamiMonthLimit, on: Bool) -> String {
+        if !on { return "залишок не переноситься" }
+        if masked { return "залишок переноситься" }
+        return limit.carried > 0 ? "+ " + finamiShortMoney(limit.carried) + " з " + previousMonth : "з " + previousMonth + " нічого не перейшло"
+    }
+    private func limitFace(_ category: String, usage: FinamiBudgetUsage, limit: FinamiMonthLimit) -> some View {
+        let row = FinamiLookLimit(category: category, spent: masked ? 0 : usage.actual, limit: limit.total), over = row.level == .over && !masked, on = carry(category).wrappedValue
+        return HStack(spacing: 12) {
+            FinamiLookShareRing(share: row.share, text: masked ? "••" : "\(row.percent)%", color: over ? look.dangerBar : look.expenseBar,
+                                extra: masked || over ? 0 : finamiShare(limit.carried, of: limit.total))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(category).font(.headline).foregroundStyle(look.ink)
+                Text(masked ? "лишилось •••• з ••••" : over ? "перевищено на " + finamiShortMoney(row.left == .min ? .max : -row.left) : "лишилось " + finamiShortMoney(row.left) + " з " + finamiShortMoney(limit.total))
+                    .foregroundStyle(over ? look.danger : look.muted)
+                Text(carryText(limit, on: on)).foregroundStyle(on && !masked && limit.carried > 0 ? look.positive : look.muted)
+            }.font(.footnote).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+    /// The switch is beside the button, not inside it: a tap on the row opens its details.
+    private func limitCard(_ category: String, _ month: [Operation], _ limit: FinamiMonthLimit) -> some View {
+        let usage = FinamiBudgetUsage.calculate(month, now: today, category: category), isOpen = opened == category
+        return FinamiLookCard {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Button { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { opened = isOpen ? nil : category } } label: {
+                        limitFace(category, usage: usage, limit: limit).frame(maxWidth: .infinity, minHeight: 52, alignment: .leading).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityElement(children: .combine).accessibilityValue(isOpen ? "Розгорнуто" : "Згорнуто").accessibilityIdentifier("qa.look.row." + category)
+                    Toggle("Переносити залишок: " + category, isOn: carry(category)).labelsHidden().tint(look.accent).frame(minWidth: 52, minHeight: 44)
+                        .accessibilityIdentifier("qa.look.budget.carry." + category)
+                }
+                if isOpen { details(category, usage: usage, limit: limit.total, count: operations(category, month)) }
+            }
+        }
+    }
+    /// What came from the month before and what is left in all limits together. An exceeded limit does not lower the others.
+    @ViewBuilder private func carriedSummary(_ month: [Operation], _ limits: [String: FinamiMonthLimit]) -> some View {
+        let left = finamiSafeSum(limits.map { max(0, FinamiLookLimit(category: $0.key, spent: FinamiBudgetUsage.calculate(month, now: today, category: $0.key).actual, limit: $0.value.total).left) })
+        if let carried = finamiSafeSum(limits.values.map(\.carried)), let left {
+            FinamiLookCard {
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Перейшло з " + previousMonth).font(.footnote).foregroundStyle(look.muted)
+                        Text(masked ? "••••" : carried > 0 ? "+ " + finamiShortMoney(carried) : finamiShortMoney(0)).font(.headline).monospacedDigit().foregroundStyle(carried > 0 && !masked ? look.positive : look.ink)
+                    }.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text("Лишилось разом").font(.footnote).foregroundStyle(look.muted)
+                        Text(money(left)).font(.headline).monospacedDigit().foregroundStyle(look.ink)
+                    }.accessibilityElement(children: .combine)
+                }.fixedSize(horizontal: false, vertical: true)
+            }.accessibilityIdentifier("qa.look.budget.carried")
+        }
+        FinamiLookPair("Переносити", color: look.muted) { Text("Ліміти категорій") }.font(.footnote).foregroundStyle(look.muted).accessibilityHidden(true)
+    }
     private func row(_ category: String, _ month: [Operation]) -> some View {
         let usage = FinamiBudgetUsage.calculate(month, now: today, category: category), limit = limit(category)
         return FinamiLookExpandable(category, opened: $opened) { face(category, usage: usage, limit: limit) } details: {
@@ -143,20 +204,21 @@ struct FinamiLookBudgets: View {
         } else { FinamiLookEmpty(text: "Бюджет місяця не задано. Натисни «＋», щоб задати.", icon: "chart.pie") }
     }
     var body: some View {
-        let month = s.month(today), limits = s.db.limits
+        let month = s.month(today), limits = s.monthLimits(today)
         // Limits for a category that was renamed or removed stay reachable too.
-        let limited = limits.filter { $0.value > 0 }.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-        let others = s.db.expenseCategories.filter { (limits[$0] ?? 0) <= 0 }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        let limited = limits.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        let others = s.db.expenseCategories.filter { limits[$0] == nil }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         FinamiLookWindow("Бюджети й ліміти", mark: .blue, addLabel: "Задати бюджет місяця", add: { start("") }) {
             summary(month)
             if limited.isEmpty { FinamiLookEmpty(text: "Лімітів для категорій ще немає.", icon: "tag") }
-            ForEach(limited, id: \.self) { row($0, month) }
+            else { carriedSummary(month, limits) }
+            ForEach(limited, id: \.self) { category in if let limit = limits[category] { limitCard(category, month, limit) } }
             if !others.isEmpty {
                 Button { showOthers.toggle() } label: { FinamiLookField(label: "Категорії без ліміту", value: "\(others.count) " + (showOthers ? "⌃" : "⌄"), last: true, chevron: false) }
                     .buttonStyle(.plain).accessibilityValue(showOthers ? "Розгорнуто" : "Згорнуто").accessibilityIdentifier("qa.look.budget.others")
                 if showOthers { ForEach(others, id: \.self) { row($0, month) } }
             }
-            FinamiLookNote(text: "Враховано чисті витрати до кінця сьогоднішнього дня.")
+            FinamiLookNote(text: "Враховано чисті витрати до кінця сьогоднішнього дня. Переноситься лише залишок минулого місяця: перевитрата новий ліміт не зменшує.")
         }
         .finamiDay($today)
         .alert(editing?.isEmpty == false ? "Ліміт: " + (editing ?? "") : "Бюджет місяця", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } }), presenting: editing) { category in

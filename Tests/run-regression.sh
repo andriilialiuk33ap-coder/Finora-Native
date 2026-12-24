@@ -99,6 +99,7 @@ bash Tests/check-import-repeats.sh
 bash Tests/check-import-tables.sh
 bash Tests/check-forecast-fixes.sh
 bash Tests/check-month-outlook.sh
+bash Tests/check-limit-carry.sh
 bash Tests/check-planned-reports.sh
 bash Tests/check-other-currency-payment.sh
 bash Tests/check-reading-fixes.sh

@@ -47,6 +47,7 @@ enum FinamiCategoryCore {
                 if let hidden = db.hiddenIncomeCategories { db.hiddenIncomeCategories = merge ? hidden.filter { $0 != old } : remap(hidden) }
             } else {
                 if let hidden = db.hiddenExpenseCategories { db.hiddenExpenseCategories = merge ? hidden.filter { $0 != old } : remap(hidden) }
+                if db.limitCarry?.contains(old) == true { db.carryLimit(old, false); db.carryLimit(name, true) }
                 if let mergedLimit { db.limits.removeValue(forKey: old); db.limits[name] = mergedLimit }
                 if var parents = db.categoryParents {
                     let previous = parents.removeValue(forKey: old)

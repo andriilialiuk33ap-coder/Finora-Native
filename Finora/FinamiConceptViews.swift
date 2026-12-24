@@ -258,7 +258,7 @@ struct FinamiConceptDashboard: View {
                         Text(parts.name).font(.subheadline.weight(.medium)); Spacer(minLength:4)
                         Text(value(entry.value,item)).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).fixedSize()
                     }
-                    if pro && !masked(item), let limit = s.db.limits[entry.key], limit > 0 {
+                    if pro && !masked(item), let limit = s.monthLimits(Date())[entry.key]?.total {
                         HStack { Text("Ліміт " + s.visibleMoney(limit)); Spacer(); Text((Double(entry.value)/Double(limit)).formatted(.percent.precision(.fractionLength(0)))) }.font(.caption2).foregroundStyle(.secondary)
                         if s.db.preferences?.noCharts == false { ProgressView(value:min(1,max(0,Double(entry.value)/Double(limit)))).tint(entry.value > limit ? .red : accent) }
                     }

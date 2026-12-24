@@ -236,7 +236,7 @@ struct FinamiLookHome: View {
     /// Л3: three rings. The small size leaves out what is left; every limit is in the window behind the card.
     private func limits(_ compact: Bool) -> some View {
         let masked = s.aggregatesMasked, month = s.month(today)
-        let all = finamiLookLimits(s.db.limits, masked: masked) { FinamiBudgetUsage.calculate(month, now: today, category: $0).actual }
+        let all = finamiLookLimits(s.monthLimits(today).mapValues(\.total), masked: masked) { FinamiBudgetUsage.calculate(month, now: today, category: $0).actual }
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 14)) : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
         return Button { window = .budgets } label: {
             FinamiLookCard {
@@ -367,7 +367,7 @@ struct FinamiLookHome: View {
         // A warning about a limit reveals the sum behind it, so hidden totals leave no warning.
         if !hidden && !s.aggregatesMasked {
             let month = s.month(today)
-            for (category, limit) in s.db.limits.sorted(by: { $0.key < $1.key }) where limit > 0 {
+            for (category, limit) in s.monthLimits(today).mapValues(\.total).sorted(by: { $0.key < $1.key }) {
                 let spent = FinamiBudgetUsage.calculate(month, now: today, category: category).actual
                 guard spent > limit, let percent = finamiPercent(spent, of: limit) else { continue }
                 rows.append(.init(id: "limit-" + category, title: category + ": ліміт перевищено", detail: "\(finamiShortMoney(spent)) з \(finamiShortMoney(limit))",

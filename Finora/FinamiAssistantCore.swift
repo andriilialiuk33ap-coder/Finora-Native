@@ -55,6 +55,27 @@ struct FinamiBudgetUsage: Equatable {
     }
 }
 
+/// №7, ПЛ2а: the limit of one month with what was left of the month before. Only the last month counts, so it never piles up,
+/// and an exceeded limit takes nothing away. The remainder is measured with the limit as it is now.
+struct FinamiMonthLimit: Equatable {
+    let base: Int64
+    let carried: Int64
+    var total: Int64 {
+        let (sum, overflow) = base.addingReportingOverflow(carried)
+        return overflow ? .max : sum
+    }
+    func covers(_ spent: Int64) -> Bool { spent <= total }
+    /// operations: at least all of the month before `month`.
+    static func calculate(_ category: String, limit: Int64, carry: [String]?, operations: [Operation], month: Date, now: Date, calendar: Calendar = .current) -> Self {
+        let base = max(0, limit), plain = Self(base: base, carried: 0)
+        // A month that is not over can still be spent. A month without any record says nothing about what was left.
+        guard base > 0, carry?.contains(category) == true, let start = calendar.dateInterval(of: .month, for: month)?.start, start <= now,
+              let before = calendar.date(byAdding: .month, value: -1, to: start), operations.contains(where: { $0.date >= before && $0.date < start }) else { return plain }
+        let (left, overflow) = base.subtractingReportingOverflow(FinamiBudgetUsage.calculate(operations, now: now, month: before, category: category, calendar: calendar).actual)
+        return .init(base: base, carried: overflow ? base : min(base, max(0, left)))
+    }
+}
+
 /// «лишилось 3 000 ₴ · ще 500 ₴ записано на майбутні дати»: what is written down ahead is not spent yet, but it is not free.
 func finamiBudgetText(_ usage: FinamiBudgetUsage, budget: Int64, money: (Int64) -> String) -> String {
     let left = usage.actual > budget ? "перевищено на " + money(usage.actual - budget) : "лишилось " + money(budget - usage.actual)

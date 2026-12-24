@@ -9,10 +9,10 @@ struct FinamiEnvelopesView: View {
         FinamiList {
             Section { MonthControl(date: Binding(get: { month }, set: { focusMonth = FinamiFocusMonth.stored($0) })); Text("Конверти — це наявні ліміти категорій, а не окремі гроші. Вони не створюють переказів і не зменшують баланс.").font(.caption) }
             Section("Ліміти категорій") {
-                let ops = s.month(month)
-                ForEach(s.db.expenseCategories.filter{ (s.db.limits[$0] ?? 0) > 0 },id:\.self) { category in
+                let ops = s.month(month), limits = s.monthLimits(month)
+                ForEach(s.db.expenseCategories.filter{ limits[$0] != nil },id:\.self) { category in
                     let usage = FinamiBudgetUsage.calculate(ops, now: Date(), month: month, category: category), spent = usage.actual
-                    if let envelope = finamiEnvelope(limit:s.db.limits[category] ?? 0,spent:spent) {
+                    if let envelope = finamiEnvelope(limit:limits[category]?.total ?? 0,spent:spent) {
                         VStack(alignment:.leading,spacing:6) {
                             Text(category).font(.headline)
                             LabeledContent("Використано",value:s.aggregateMoney(envelope.spent))

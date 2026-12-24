@@ -74,6 +74,13 @@ import UserNotifications
     let operations = db.operations
     return cachedForecast.value(for: [operationsRevision, now.finamiDayStamp()]) { FinamiAssistant.forecast(operations, now: now) }
   }
+  /// №7: every limit of a month with the part carried over. The only place where screens take a limit from.
+  func monthLimits(_ date: Date, now: Date = Date()) -> [String: FinamiMonthLimit] {
+    let before = Calendar.current.date(byAdding: .month, value: -1, to: date).map { month($0) } ?? []
+    return db.limits.filter { $0.value > 0 }.reduce(into: [:]) { result, row in
+      result[row.key] = .calculate(row.key, limit: row.value, carry: db.limitCarry, operations: before, month: date, now: now)
+    }
+  }
   /// ПМ2: the end of this month in «Звіти».
   struct MonthOutlook {
     let value: FinamiMonthOutlook
