@@ -41,6 +41,16 @@ var gone = ledger; gone.accounts = [credit]
 check(FinamiDraftFile.load(file, ledger: gone) == nil, "a draft for a removed account is not offered")
 try Data("{".utf8).write(to: file)
 check(FinamiDraftFile.load(file, ledger: ledger) == nil && !FileManager.default.fileExists(atPath: file.path), "a damaged file is dropped")
+// Review 25.12, No. 19: the resets of the editor know by the values, not by time, that they were caused by the draft itself.
+let back = draft.fields
+var shown = back
+check(shown.stays(back), "the values of the draft themselves reset nothing")
+for (name, edit) in [("account", { $0.account = "credit" }), ("other account", { $0.destination = "credit" }), ("kind", { $0.kind = .income }), ("currency", { $0.currency = "UAH" }),
+                     ("payment", { $0.payment = "" }), ("note", { $0.note = "Dinner" })] as [(String, (inout FinamiOperationDraft.Fields) -> Void)] {
+    shown = back; edit(&shown)
+    check(!shown.stays(back), "a change by hand works as before: " + name)
+}
+check(!back.stays(nil), "without a restored draft every change works as before")
 check(FinamiOperationDraft.kept(typed), "an operation typed by hand is kept")
 typed.scanImageID = "photo"
 check(!FinamiOperationDraft.kept(typed), "a scanned one is not: its photo is not stored yet")
@@ -55,4 +65,7 @@ need Finora/FinamiOperations.swift '.modifier(FinamiDraftKeeper(' "the editor ke
 need Finora/FinamiOperations.swift 's.dropDraft(o.id)' "a saved or cancelled operation leaves its draft"
 need Finora/FinamiQAFixtures.swift 'FinamiOperationDraft.json' "a draft of one UI test opens in the next one"
 for name in 'struct Home:' 'struct FinamiApprovedDesignStudio:'; do if grep -rnF "$name" Finora; then echo "FAIL: a screen that nothing opens"; exit 1; fi; done
+need Finora/FinamiOperations.swift 'if keepsRestored() { return }' "a restored draft is reset by its own values"
+if sed -n '/func restoreDraft/,/^  }/p' Finora/FinamiOperations.swift | grep -n 'sleep'; then echo "FAIL: a draft comes back by a timer"; exit 1; fi
+[ "$(grep -c 'if keepsRestored() { return }' Finora/FinamiOperations.swift)" = 5 ] || { echo "FAIL: a reset does not know a restored draft"; exit 1; }
 echo "PASS: every home shows the minus, the editor keeps its draft, unused screens are gone"

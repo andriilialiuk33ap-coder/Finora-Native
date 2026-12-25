@@ -732,6 +732,7 @@ struct OpEditor: View {
   @State private var exactReceived = ""
   @State private var entryFee = ""
   @State private var linkedPaymentID = ""
+  @State private var restored: FinamiOperationDraft.Fields?
   // The similar records that the person has called different payments.
   @State private var acceptedSimilar: Set<FinamiSimilarRecord> = []
   @State private var tagsText = ""
@@ -1496,17 +1497,25 @@ struct OpEditor: View {
   private var keptEditor: some View {
     configuredEditor.modifier(FinamiDraftKeeper(fields: draft, ready: initialConfigured, enabled: conflicts.opened == nil && FinamiOperationDraft.kept(o),
       make: { FinamiOperationDraft(operation: o, amount: amount, currency: entryCurrency, rate: rate, received: exactReceived, tags: tagsText, payment: linkedPaymentID, saved: Date(), fee: entryFee) },
-      restore: { kept in Task { await restoreDraft(kept) } }))
+      restore: restoreDraft))
   }
-  /// A change of the account resets the currency, and a change of the currency resets the received amount. So the fields come
-  /// back in the same order, each step after the resets of the previous one.
-  private func restoreDraft(_ kept: FinamiOperationDraft) async {
+  /// All fields come back at once. A change of the account resets the currency and a change of the currency resets the
+  /// received amount, so those resets are skipped while the editor shows exactly the restored values.
+  private func restoreDraft(_ kept: FinamiOperationDraft) {
+    var fields = kept.fields
+    let code = s.db.accounts.first { $0.id == kept.operation.account }?.code ?? "UAH"
+    // The payment may have been confirmed or removed since then.
+    if !s.upcomingPayments.contains(where: { $0.id == kept.payment && $0.currency == code && $0.amount > 0 }) { fields.payment = "" }
+    restored = fields
     o = kept.operation; tagsText = kept.tags
-    try? await Task.sleep(nanoseconds: 100_000_000)
     entryCurrency = kept.currency; amount = kept.amount; rate = kept.rate
-    try? await Task.sleep(nanoseconds: 100_000_000)
-    exactReceived = kept.received; entryFee = kept.fee ?? ""
-    if paymentChoices.contains(where: { $0.id == kept.payment }) { linkedPaymentID = kept.payment }
+    exactReceived = kept.received; entryFee = kept.fee ?? ""; linkedPaymentID = fields.payment
+  }
+  /// The first change by hand ends it, also when the same value is chosen again later.
+  private func keepsRestored() -> Bool {
+    if FinamiOperationDraft.Fields(account: o.account, destination: o.destination, kind: o.kind, currency: entryCurrency, payment: linkedPaymentID, note: o.note).stays(restored) { return true }
+    restored = nil
+    return false
   }
   private var configuredEditor: some View {
     titledEditor.onAppear {
@@ -1549,15 +1558,16 @@ struct OpEditor: View {
     NavigationStack {
       keptEditor
       .finamiEditor(draft, ready: initialConfigured, saving: savingOperation) { s.dropDraft(o.id); dismiss() }
-      .onChange(of:o.account) { _ in accountChanged() }
-      .onChange(of: o.destination) { _ in exactReceived = ""; acceptedSimilar = []; markedAnswer = nil }
-      .onChange(of: entryCurrency) { _ in exactReceived = ""; acceptedSimilar = []; markedAnswer = nil }
+      .onChange(of:o.account) { _ in if keepsRestored() { return }; accountChanged() }
+      .onChange(of: o.destination) { _ in if keepsRestored() { return }; exactReceived = ""; acceptedSimilar = []; markedAnswer = nil }
+      .onChange(of: entryCurrency) { _ in if keepsRestored() { return }; exactReceived = ""; acceptedSimilar = []; markedAnswer = nil }
       .onChange(of:linkedPaymentID) { _ in acceptedSimilar=[];unlinkedAnswer=nil;markedAnswer=nil }
       .onChange(of:amount) { _ in acceptedSimilar=[];markedAnswer=nil }
       .onChange(of:exactReceived) { _ in acceptedSimilar=[];markedAnswer=nil }
       .onChange(of:rate) { _ in acceptedSimilar=[];markedAnswer=nil }
       .onChange(of:o.date) { _ in acceptedSimilar=[];markedAnswer=nil }
       .onChange(of:o.note) { newNote in
+        if keepsRestored() { return }
         selectedLearningCategory = nil
         if o.kind.isReportCategory && o.category == "Без категорії" && !savedOperation {
           let suggestion = s.smartCategory(newNote, kind: o.kind)
@@ -1565,6 +1575,7 @@ struct OpEditor: View {
         }
       }
       .onChange(of: o.kind) { _ in
+        if keepsRestored() { return }
         exactReceived = ""
         selectedLearningCategory = nil
         if !finamiPaymentDebitKind(o.kind) { linkedPaymentID="" }; acceptedSimilar=[]; markedAnswer=nil

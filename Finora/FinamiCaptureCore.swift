@@ -282,20 +282,27 @@ struct FinamiCaptureAnswer {
 
     /// d: a copy of the newest database. After an error it must be dropped.
     func apply(to d: inout Database) throws {
+        var index: FinamiCaptureIdentityIndex?
+        try apply(to: &d, index: &index)
+    }
+    /// index: of the operations in d. Several answers in a row share it, so the journal is not indexed again for each one.
+    /// Everything is checked before the first change: after an error both are as they were.
+    func apply(to d: inout Database, index: inout FinamiCaptureIdentityIndex?) throws {
         guard !(d.captureHandled ?? []).contains(event.id), !d.operations.contains(where: { $0.id == event.id }) else {
             throw FinamiEditConflict.related("Цю подію вже записано або відхилено. Перевір журнал операцій.")
         }
         if let matched {
             guard operation == nil, Self.canMatch(event, to: matched),
                   d.accounts.contains(where: { $0.id == matched.account && $0.code == event.currency }),
-                  let index = d.operations.firstIndex(where: { $0.id == matched.id }),
-                  d.operations[index] == matched,
+                  let place = d.operations.firstIndex(where: { $0.id == matched.id }),
+                  d.operations[place] == matched,
                   FinamiCaptureBatch.index(d).candidates(event).contains(matched) else {
                 throw FinamiEditConflict.related("Збіг змінився. Відкрий подію й обери списання ще раз.")
             }
             var sources = matched.matchedCaptureSources ?? [:]
             sources[event.id] = event.source
-            d.operations[index].matchedCaptureSources = sources
+            d.operations[place].matchedCaptureSources = sources
+            index = nil
             FinamiCaptureBatch.record(event, operation: nil, learn: false, in: &d)
             FinamiCaptureBatch.recordBalance(event, for: matched.account, in: &d)
             // Linking to a purchase already in the journal keeps the person's choice about the card too.
@@ -312,7 +319,9 @@ struct FinamiCaptureAnswer {
         guard repeated || !captureRepeatedMessage(event, handled: d.captureMessageFingerprints ?? []) else {
             throw FinamiEditConflict.related("Таке саме повідомлення вже оброблено. Підтвердь, що це окрема покупка.")
         }
-        guard FinamiCaptureBatch.index(d).candidates(event).allSatisfy({ separate.contains(FinamiSimilarRecord($0)) }) else {
+        let journal = index ?? FinamiCaptureBatch.index(d)
+        index = journal
+        guard journal.candidates(event).allSatisfy({ separate.contains(FinamiSimilarRecord($0)) }) else {
             throw FinamiEditConflict.related("Можливий дублікат. Перевір схожі операції та підтвердь, що це окрема покупка.")
         }
         if let suggestion {
@@ -324,5 +333,6 @@ struct FinamiCaptureAnswer {
             }
         }
         FinamiCaptureBatch.record(event, operation: operation, learn: learn, answer: remember, bindCard: bindCard, in: &d)
+        index?.insert(operation)
     }
 }

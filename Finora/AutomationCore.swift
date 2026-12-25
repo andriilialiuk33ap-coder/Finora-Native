@@ -192,15 +192,6 @@ func finamiCaptureReadable(_ text: String) -> String {
         .replacingOccurrences(of: #"(?<=[а-яєіїґА-ЯЄІЇҐ])i|i(?=[а-яєіїґ])"#, with: "і", options: .regularExpression)
         .replacingOccurrences(of: #"(?<=[А-ЯЄІЇҐ])I|I(?=[А-ЯЄІЇҐ])"#, with: "І", options: .regularExpression)
 }
-// "1.234" can mean thousands or a fraction, so it is not read at all.
-func finamiAmountMinor(_ token: String) -> Int64? {
-    let compact = token.filter { !$0.isWhitespace && $0 != "'" && $0 != "’" }
-    if captureHas(#"^\d+(?:[.,](?:\d{1,2}|\d{4,}))?$"#, in: compact) { return bankMinor(compact) }
-    if captureHas(#"^\d{1,3}(?:,\d{3})+\.\d{1,2}$"#, in: compact) { return bankMinor(compact.replacingOccurrences(of: ",", with: "")) }
-    if captureHas(#"^\d{1,3}(?:\.\d{3})+,\d{1,2}$"#, in: compact) { return bankMinor(compact.replacingOccurrences(of: ".", with: "")) }
-    if captureHas(#"^\d{1,3}(?:(?:,\d{3}){2,}|(?:\.\d{3}){2,})$"#, in: compact) { return bankMinor(compact.filter { $0.isNumber }) }
-    return nil
-}
 // An unknown sign stays unknown instead of silently becoming hryvnias.
 func finamiCurrencyCode(_ raw: String) -> String? {
     let token = raw.uppercased().filter { !$0.isWhitespace && !".()".contains($0) }

@@ -64,7 +64,10 @@ func recognizeScan(_ data: Data, knownDigest: String? = nil, installment: Bool =
                 groups[groups.count - 1].append(observation)
             } else { groups.append([observation]) }
         }
-        return groups.map { $0.sorted { $0.0.minX < $1.0.minX }.map { $0.1 }.joined(separator: " ") }
+        return groups.map { group in
+            let pieces = group.sorted { $0.0.minX < $1.0.minX }.map { $0.1 }
+            return installment ? pieces.joined(separator: " ") : FinamiScanParser.joined(pieces)
+        }
     }
     func regionsFor(_ request: VNRecognizeTextRequest) -> [ScanTextRegion] {
         (request.results ?? []).flatMap { observation -> [ScanTextRegion] in

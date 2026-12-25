@@ -331,6 +331,12 @@ import UserNotifications
     let operations = db.operations, accounts = db.accounts
     return ledgerIndex.value(for: [operationsRevision, accountLedgerRevision]) { FinamiLedgerIndex(operations: operations, accounts: accounts) }
   }
+  private var scanJournalCache = FinamiStamped<FinamiScanJournal>()
+  /// For the review of a screenshot, which asks about every record on every redraw.
+  var scanJournal: FinamiScanJournal {
+    let operations = db.operations
+    return scanJournalCache.value(for: [operationsRevision]) { FinamiScanJournal(operations) }
+  }
   /// For calculations outside the main thread. It shares its storage with the index of Store.
   var ledgerCopy: FinamiLedgerIndex { indexedLedger }
   func historyForAccount(_ id: String) -> [Operation] { indexedLedger.history(id) }
@@ -360,7 +366,7 @@ import UserNotifications
   func reportInsights(_ snapshot: FinamiReportSnapshot, account: String?, elapsed: Bool) -> FinamiReportInsights {
     guard snapshot.hasValidPeriod else { return FinamiReportInsights() }
     let day = Calendar.current.startOfDay(for: Date())
-    let key = [snapshot.interval.start.timeIntervalSinceReferenceDate, snapshot.interval.end.timeIntervalSinceReferenceDate, day.timeIntervalSinceReferenceDate].map { String($0) }.joined(separator: "|") + "|" + (account ?? "all") + "|" + String(elapsed) + "|" + String(snapshot.totals.expense) + "|r" + String(operationsRevision) + "|p" + String(db.paidRecords?.count ?? 0) + "|h" + (db.preferences?.designHiddenSubscriptions ?? []).sorted().joined(separator: ",") + String(privateAmounts)
+    let key = [snapshot.interval.start.timeIntervalSinceReferenceDate, snapshot.interval.end.timeIntervalSinceReferenceDate, day.timeIntervalSinceReferenceDate].map { String($0) }.joined(separator: "|") + "|" + (account ?? "all") + "|" + String(elapsed) + "|" + String(snapshot.totals.expense) + "|r" + String(operationsRevision) + "|p" + String(paymentRevision) + "|h" + (db.preferences?.designHiddenSubscriptions ?? []).sorted().joined(separator: ",") + String(privateAmounts)
     if let insightsCache, insightsCache.key == key { return insightsCache.value }
     let value = FinamiReportInsights(operations: db.operations, current: snapshot.interval, previous: snapshot.previousInterval, account: account, expense: snapshot.totals.expense, elapsed: elapsed)
       .explained(db.operations, account: account, newSubscriptions: finamiNewSubscriptions(
@@ -577,7 +583,7 @@ import UserNotifications
   }
   /// For buttons. false: nothing has started, and error says why. true: completion is called exactly once, after the data
   /// is on the disk or was rejected. Until then the screen keeps its data and does not allow editing it.
-  func startSaving(forceSnapshot: Bool = false, _ update: (inout Database) -> Void, completion: @escaping @MainActor (Bool) -> Void) -> Bool {
+  @discardableResult func startSaving(forceSnapshot: Bool = false, _ update: (inout Database) -> Void, completion: @escaping @MainActor (Bool) -> Void = { _ in }) -> Bool {
     guard let save = reserveSave(update) else { return false }
     Task { @MainActor in _ = await finishSave(save, forceSnapshot: forceSnapshot, completion: completion) }
     return true
@@ -686,21 +692,22 @@ import UserNotifications
   // Heavy statement imports encode a snapshot off the UI thread. The live
   // version must be unchanged before committing, so no edit can be overwritten.
   var databaseVersion: UInt64 { mutationVersion }
-  func replaceOperationsForImport(_ operations: [Operation], expectedVersion: UInt64, recordUndo:Bool = false) async -> Bool {
-    guard !backgroundCommitInProgress else { error = writeBusyMessage; return false }
-    guard expectedVersion == mutationVersion else { error = "Дані змінилися. Повтори перевірку виписки."; return false }
-    guard ready else { error = "Запис заблоковано."; return false }
+  /// One write for the operations and everything chosen for them. nil: nothing was saved, and error says why.
+  func saveStatement(_ operations: [Operation], choices: FinamiStatementChoices, expectedVersion: UInt64, recordUndo: Bool = false) async -> [String]? {
+    guard !backgroundCommitInProgress else { error = writeBusyMessage; return nil }
+    guard expectedVersion == mutationVersion else { error = "Дані змінилися. Повтори перевірку виписки."; return nil }
+    guard ready else { error = "Запис заблоковано."; return nil }
     let version = mutationVersion
     let previous = db
     let time = FinamiSaveTime()
     defer { time.end() }
     do {
       let prepared = try await Task.detached(priority: .userInitiated) {
-        try FinamiImportPreparation.prepare(before: previous, operations: operations, recordUndo: recordUndo)
+        try FinamiImportPreparation.prepare(before: previous, operations: operations, recordUndo: recordUndo, choices: choices)
       }.value
-      guard version == mutationVersion, ready, !Task.isCancelled else { error = "Дані змінилися під час імпорту. Повтори перевірку виписки."; return false }
-      return await commitInBackground(prepared.database, data: prepared.bytes, expectedVersion: version)
-    } catch { self.error = "Не вдалося підготувати імпорт: " + error.localizedDescription; return false }
+      guard version == mutationVersion, ready, !Task.isCancelled else { error = "Дані змінилися під час імпорту. Повтори перевірку виписки."; return nil }
+      return await commitInBackground(prepared.database, data: prepared.bytes, expectedVersion: version) ? prepared.notes : nil
+    } catch { self.error = "Не вдалося підготувати імпорт: " + error.localizedDescription; return nil }
   }
   private func commitInBackground(_ candidate: Database, data: Data, expectedVersion: UInt64, forceSnapshot: Bool = true) async -> Bool {
     guard !backgroundCommitInProgress else { error = writeBusyMessage; return false }
@@ -712,16 +719,16 @@ import UserNotifications
     return await commitReserved(candidate, data: data, forceSnapshot: forceSnapshot)
   }
   // The caller holds the reservation before this call and releases it afterwards, so db cannot change in between.
-  private func commitReserved(_ candidate: Database, data: Data, forceSnapshot: Bool) async -> Bool {
-    let previous = db
+  private func commitReserved(_ candidate: Database, data: Data, forceSnapshot: Bool, restored: Bool = false) async -> Bool {
+    let previous = db, healthy = ready
     let file = url, appearance = appearanceURL
-    holdReminders(for: candidate, restored: false)
+    holdReminders(for: candidate, restored: restored)
     do {
       // Once disk replacement begins, closing the initiating view must not stop it.
       // Publishing the matching state is part of that transaction.
       try await Task.detached(priority: .userInitiated) {
         try FinamiLocalSnapshots.persist(before: previous, candidate: candidate, bytes: data,
-                                         file: file, appearance: appearance, healthy: true, forceSnapshot: forceSnapshot)
+                                         file: file, appearance: appearance, healthy: healthy, forceSnapshot: forceSnapshot)
       }.value
       db = candidate
       ready = true
@@ -854,7 +861,6 @@ import UserNotifications
   func applyRecovery(_ data: Data, expectedOriginal: Data) {
     do {
       guard try recoveryOriginal() == expectedOriginal else { throw CocoaError(.fileWriteUnknown) }
-      try validateRecovery(data)
       // Preserve local attachment references and use the existing quarantining commit.
       restoreDatabase(data, localSnapshot: true, recovery: true)
     } catch { self.error = "Відновлення не виконано: " + error.localizedDescription }
@@ -866,58 +872,78 @@ import UserNotifications
       restoreDatabase(try Data(contentsOf: snapshot), localSnapshot: true)
     } catch { self.error = "Не вдалося відкрити локальну копію: " + error.localizedDescription }
   }
+  /// A copy is read, checked and written outside the main thread. The database is reserved from the tap to the end, so
+  /// nothing can change it in between, and the old data stays on the screen until the new one is on the disk.
   private func restoreDatabase(_ data: Data, localSnapshot: Bool, recovery: Bool = false) {
     guard !backgroundCommitInProgress, waitingCommands.isEmpty else { error = writeBusyMessage; return }
     guard !loading else { error = "Дочекайся завантаження бази."; return }
-    do {
-      var decoded = try JSONDecoder().decode(Database.self, from: data)
-      try FinamiDatabaseSafety.validate(decoded)
-      let accountCodes = Dictionary(uniqueKeysWithValues: decoded.accounts.map { ($0.id, $0.code) })
-      guard !decoded.accounts.isEmpty,
-        Set(decoded.accounts.map(\.id)).count == decoded.accounts.count,
-        decoded.accounts.allSatisfy({ ["UAH","USD"].contains($0.code) && $0.opening >= -1_000_000_000_000 && $0.opening <= 1_000_000_000_000 && ($0.creditLimit ?? 0) >= 0 && ($0.creditLimit ?? 0) <= 1_000_000_000_000 && ($0.reconciliationNet.map{$0 >= -1_000_000_000_000 && $0 <= 1_000_000_000_000} ?? true) && (($0.reconciliationDate == nil) == ($0.reconciliationNet == nil)) }),
-        (!decoded.accounts.contains(where:{$0.code=="USD"}) || fxRate(decoded.currencyPreferences?.usdRate ?? "") != nil),
-        Set(decoded.operations.map(\.id)).count == decoded.operations.count,
-        finamiExchangeBalance(decoded.exchangeDiary ?? []) != nil,
-        finamiValidPartnerGroups(decoded.partnerGroups ?? []),
-        Set((decoded.removedInstallments ?? []).map(\.id)).count == (decoded.removedInstallments ?? []).count,
-        (decoded.removedInstallments ?? []).allSatisfy({ $0.kind == .installment && $0.target >= 0 && $0.paid >= 0 && $0.paid <= $0.target && $0.monthly >= 0 && $0.target <= 1_000_000_000_000 }),
-        Set(decoded.obligations.map(\.id)).isDisjoint(with: (decoded.removedInstallments ?? []).map(\.id)),
-        decoded.obligations.allSatisfy({ o in (o.importedSchedule ?? []).allSatisfy { $0.amount >= 0 && $0.amount <= 1_000_000_000_000 } && (o.currentDuePaid.map { $0 >= 0 && $0 < o.monthly && $0 <= o.paid } ?? true) }),
-        (decoded.balanceObservations ?? [:]).values.allSatisfy({ $0.available >= 0 && $0.available <= 1_000_000_000_000 && ["UAH","USD"].contains($0.currency) }),
-        decoded.operations.allSatisfy({ o in
-          o.amount > 0 && o.amount <= 1_000_000_000_000
-            && finamiValidGroupedBankParts(o)
-            && (o.sourceMinor.map { $0 > 0 && $0 <= 1_000_000_000_000 } ?? true)
-            && (o.destinationMinor.map { $0 > 0 && $0 <= 1_000_000_000_000 } ?? true)
-            && (accountCodes[o.account] != "USD" || (o.sourceMinor != nil && fxRate(o.exchangeRate ?? "") != nil))
-            && (o.kind != .transfer || accountCodes[o.destination] != "USD" || o.destinationMinor != nil)
-            && accountCodes[o.account] != nil
-            && (o.kind != .transfer
-              || (o.account != o.destination
-                && accountCodes[o.destination] != nil))
-        })
-      else { throw CocoaError(.fileReadCorruptFile) }
-      guard finamiSynchronizeRefundLinks(&decoded.operations) else {error="Копія містить некоректні зв’язки повернень.";return}
-      if localSnapshot {
-        // Verify all referenced bytes before replacing the ledger.
-        _ = try FinamiScanStorage.portable(decoded, file: url)
-      } else if !(decoded.scanFileHashes ?? [:]).isEmpty {
-        error = "Це локальна копія з окремими файлами. Для перенесення використай повний JSON або зашифровану копію."
-        return
-      }
-      if recovery, decoded.appearanceRevision != nil, FileManager.default.fileExists(atPath: appearanceURL.path) {
-        do { decoded.preferences = try FinamiAppearanceSidecar<AppearancePreferences>.resolve(base: decoded.preferences, revision: decoded.appearanceRevision, data: Data(contentsOf: appearanceURL)) }
-        catch { var safe = decoded.preferences ?? .init(); safe.hideAmounts = true; decoded.preferences = safe }
-      }
-      decoded = FinamiScanStorage.externalized(decoded, file: url)
-      if write(decoded, forceSnapshot: true, restored: true) {
-        error = nil
-        // 8 (2026-12-09, owner-approved): a restored copy never sets its notifications by itself; ask once, right away.
-        let now = Date()
-        if !recovery, (decoded.reminders ?? []).contains(where: { finamiReminderNotifies($0, now: now) }) { offerReminderActivation = true }
-      }
-    } catch { self.error = "Не вдалося відновити JSON: \(error.localizedDescription)" }
+    let file = url, appearance = appearanceURL, revision = UUID().uuidString, time = FinamiSaveTime()
+    mark(revision)
+    backgroundCommitInProgress = true
+    Task { @MainActor in
+      do {
+        let prepared = try await Task.detached(priority: .userInitiated) { () throws -> (Database, Data) in
+          var decoded = try Self.restorable(data, localSnapshot: localSnapshot, recovery: recovery, file: file, appearance: appearance)
+          decoded.appearanceRevision = revision
+          return (decoded, try JSONEncoder().encode(decoded))
+        }.value
+        if await commitReserved(prepared.0, data: prepared.1, forceSnapshot: true, restored: true) {
+          error = nil
+          // 8 (2026-12-09, owner-approved): a restored copy never sets its notifications by itself; ask once, right away.
+          let now = Date()
+          if !recovery, (prepared.0.reminders ?? []).contains(where: { finamiReminderNotifies($0, now: now) }) { offerReminderActivation = true }
+        }
+      } catch let failure as FinamiRestoreFailure { self.error = failure.rawValue }
+      catch { self.error = "Не вдалося відновити JSON: \(error.localizedDescription)" }
+      unmark(revision)
+      backgroundCommitInProgress = false
+      startNextCommand()
+      time.end()
+    }
+  }
+  /// The copy ready to be written, or the reason why it cannot replace the database.
+  nonisolated private static func restorable(_ data: Data, localSnapshot: Bool, recovery: Bool, file: URL, appearance: URL) throws -> Database {
+    var decoded = try JSONDecoder().decode(Database.self, from: data)
+    try FinamiDatabaseSafety.validate(decoded)
+    let accountCodes = Dictionary(uniqueKeysWithValues: decoded.accounts.map { ($0.id, $0.code) })
+    guard !decoded.accounts.isEmpty,
+      Set(decoded.accounts.map(\.id)).count == decoded.accounts.count,
+      decoded.accounts.allSatisfy({ ["UAH","USD"].contains($0.code) && $0.opening >= -1_000_000_000_000 && $0.opening <= 1_000_000_000_000 && ($0.creditLimit ?? 0) >= 0 && ($0.creditLimit ?? 0) <= 1_000_000_000_000 && ($0.reconciliationNet.map{$0 >= -1_000_000_000_000 && $0 <= 1_000_000_000_000} ?? true) && (($0.reconciliationDate == nil) == ($0.reconciliationNet == nil)) }),
+      (!decoded.accounts.contains(where:{$0.code=="USD"}) || fxRate(decoded.currencyPreferences?.usdRate ?? "") != nil),
+      Set(decoded.operations.map(\.id)).count == decoded.operations.count,
+      finamiExchangeBalance(decoded.exchangeDiary ?? []) != nil,
+      finamiValidPartnerGroups(decoded.partnerGroups ?? []),
+      Set((decoded.removedInstallments ?? []).map(\.id)).count == (decoded.removedInstallments ?? []).count,
+      (decoded.removedInstallments ?? []).allSatisfy({ $0.kind == .installment && $0.target >= 0 && $0.paid >= 0 && $0.paid <= $0.target && $0.monthly >= 0 && $0.target <= 1_000_000_000_000 }),
+      Set(decoded.obligations.map(\.id)).isDisjoint(with: (decoded.removedInstallments ?? []).map(\.id)),
+      decoded.obligations.allSatisfy({ o in (o.importedSchedule ?? []).allSatisfy { $0.amount >= 0 && $0.amount <= 1_000_000_000_000 } && (o.currentDuePaid.map { $0 >= 0 && $0 < o.monthly && $0 <= o.paid } ?? true) }),
+      (decoded.balanceObservations ?? [:]).values.allSatisfy({ $0.available >= 0 && $0.available <= 1_000_000_000_000 && ["UAH","USD"].contains($0.currency) }),
+      decoded.operations.allSatisfy({ o in
+        o.amount > 0 && o.amount <= 1_000_000_000_000
+          && finamiValidGroupedBankParts(o)
+          && (o.sourceMinor.map { $0 > 0 && $0 <= 1_000_000_000_000 } ?? true)
+          && (o.destinationMinor.map { $0 > 0 && $0 <= 1_000_000_000_000 } ?? true)
+          && (accountCodes[o.account] != "USD" || (o.sourceMinor != nil && fxRate(o.exchangeRate ?? "") != nil))
+          && (o.kind != .transfer || accountCodes[o.destination] != "USD" || o.destinationMinor != nil)
+          && accountCodes[o.account] != nil
+          && (o.kind != .transfer
+            || (o.account != o.destination
+              && accountCodes[o.destination] != nil))
+      })
+    else { throw CocoaError(.fileReadCorruptFile) }
+    guard finamiSynchronizeRefundLinks(&decoded.operations) else { throw FinamiRestoreFailure.refunds }
+    if localSnapshot {
+      // Verify all referenced bytes before replacing the ledger.
+      _ = try FinamiScanStorage.portable(decoded, file: file)
+    } else if !(decoded.scanFileHashes ?? [:]).isEmpty {
+      throw FinamiRestoreFailure.localFiles
+    }
+    if recovery, decoded.appearanceRevision != nil, FileManager.default.fileExists(atPath: appearance.path) {
+      do { decoded.preferences = try FinamiAppearanceSidecar<AppearancePreferences>.resolve(base: decoded.preferences, revision: decoded.appearanceRevision, data: Data(contentsOf: appearance)) }
+      catch { var safe = decoded.preferences ?? .init(); safe.hideAmounts = true; decoded.preferences = safe }
+    }
+    decoded = FinamiScanStorage.externalized(decoded, file: file)
+    return decoded
   }
   func importLegacy(_ data: Data) {
     do {
@@ -935,7 +961,7 @@ import UserNotifications
         }
       }
       var count = 0
-      if change(forceSnapshot: true, { d in
+      startSaving(forceSnapshot: true, { d in
         for o in finamiLegacyNew(incoming, existing: d.operations) {
           d.operations.append(o)
           count += 1
@@ -948,10 +974,9 @@ import UserNotifications
         if d.budget == 0, let b = old.budget, let minor = finamiLegacyMinor(b) {
           d.budget = minor
         }
-      }) {
-        error =
-          "Імпортовано операцій: \(count). Дублікати пропущено. Борги, цілі та розстрочки перенеси вручну."
-      }
+      }, completion: { saved in
+        if saved { self.error = "Імпортовано операцій: \(count). Дублікати пропущено. Борги, цілі та розстрочки перенеси вручну." }
+      })
     } catch { self.error = "Не вдалося прочитати стару базу: \(error.localizedDescription)" }
   }
   /// For checks that only read. Store is still the only writer of this file.
@@ -998,6 +1023,12 @@ import UserNotifications
         ("\u{FEFF}" + q(finamiExportDateTitle(calendar)) + ";Тип;Сума UAH;Категорія;Рахунок;Куди;Примітка;Валюта введення;Оригінальна валюта;Оригінальна сума;Курс;Комісія UAH;Банк\n" + rows.joined(separator: "\n"))
           .utf8))
   }
+}
+
+/// Why a copy cannot replace the database.
+private enum FinamiRestoreFailure: String, Error {
+  case refunds = "Копія містить некоректні зв’язки повернень."
+  case localFiles = "Це локальна копія з окремими файлами. Для перенесення використай повний JSON або зашифровану копію."
 }
 
 // Small MainActor-owned LRU. Clearing still invalidates all dependent financial data.

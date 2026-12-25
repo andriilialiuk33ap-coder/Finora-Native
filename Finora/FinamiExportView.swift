@@ -20,7 +20,8 @@ private func finamiZipWorkbook(_ sheets: [FinamiExportSheet]) throws -> Data {
     for name in parts.keys.sorted() { try archive.addEntry(with:name,relativeTo:folder,compressionMethod:.deflate) }
     return try Data(contentsOf:zip)
 }
-@MainActor private func finamiPDF(_ sheets: [FinamiExportSheet]) -> Data {
+/// Drawing text into a PDF context is allowed outside the main thread, and a year of operations takes seconds.
+private func finamiPDF(_ sheets: [FinamiExportSheet]) -> Data {
     let bounds = CGRect(x:0,y:0,width:595,height:842)
     return UIGraphicsPDFRenderer(bounds:bounds).pdfData { context in
         var y: CGFloat = 0
@@ -94,18 +95,13 @@ struct FinamiExportView: View {
         if account == "all" && category == "all" {
             sheets.append(contentsOf: currentSheets(accountNames: names))
         }
-        if chosen == .pdf {
-            document = DataFile(data: finamiPDF(sheets))
-            exporting = true
-            return
-        }
         busy = true
         let prepared = sheets
         Task { @MainActor in
             defer { busy = false }
             do {
                 let data = try await Task.detached(priority: .userInitiated) {
-                    try finamiZipWorkbook(prepared)
+                    try chosen == .pdf ? finamiPDF(prepared) : finamiZipWorkbook(prepared)
                 }.value
                 document = DataFile(data: data)
                 exporting = true

@@ -26,6 +26,7 @@ struct Categories: View {
   @State private var parent = ""
   @State private var deleting: String? = nil
   @State private var replacement = "Інше"
+  @State private var saving = false
   init(income: Bool = false) { _income = State(initialValue: income) }
   private var draft: FinamiEditorDraft<String?> { FinamiEditorDraft(value: editing, fields: [name, parent]) }
   var cats: [String] { income ? s.db.incomeCategories : s.db.expenseCategories }
@@ -64,8 +65,8 @@ struct Categories: View {
           }
         }
       }
-    }.accessibilityIdentifier("qa.categories.scroll").modifier(FinamiOriginalListSurface()).finamiPage().navigationTitle("Категорії").toolbar { EditButton(); Button { editing=nil;name="";parent="";adding=true } label:{Image(systemName:"plus.circle.fill")}.accessibilityLabel("Додати категорію").accessibilityIdentifier("qa.category.add") }
-      .sheet(isPresented:$adding) { NavigationStack { FinamiForm { TextField("Іконка та назва",text:$name); NavigationLink { FinamiCategoryIconPicker(name:$name) } label: { Label("Обрати іконку",systemImage:"face.smiling") }.accessibilityIdentifier("qa.category.icons"); if !income { TextField("Батьківська категорія (необов’язково)",text:$parent) }; Button("Зберегти") { save() }.disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || (cats.contains(name.trimmingCharacters(in:.whitespacesAndNewlines)) && editing != name.trimmingCharacters(in:.whitespacesAndNewlines))) }.finamiPage().navigationTitle(editing == nil ? "Нова категорія" : "Редагування").finamiEditor(draft) { adding = false } } }
+    }.accessibilityIdentifier("qa.categories.scroll").modifier(FinamiOriginalListSurface()).finamiSaving(saving && !adding).finamiPage().navigationTitle("Категорії").toolbar { EditButton(); Button { editing=nil;name="";parent="";adding=true } label:{Image(systemName:"plus.circle.fill")}.accessibilityLabel("Додати категорію").accessibilityIdentifier("qa.category.add") }
+      .sheet(isPresented:$adding) { NavigationStack { FinamiForm { TextField("Іконка та назва",text:$name); NavigationLink { FinamiCategoryIconPicker(name:$name) } label: { Label("Обрати іконку",systemImage:"face.smiling") }.accessibilityIdentifier("qa.category.icons"); if !income { TextField("Батьківська категорія (необов’язково)",text:$parent) }; Button("Зберегти") { save() }.disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || (cats.contains(name.trimmingCharacters(in:.whitespacesAndNewlines)) && editing != name.trimmingCharacters(in:.whitespacesAndNewlines))) }.finamiPage().navigationTitle(editing == nil ? "Нова категорія" : "Редагування").finamiEditor(draft, saving: saving) { adding = false } } }
       .confirmationDialog("Перенести операції перед видаленням",isPresented:Binding(get:{deleting != nil},set:{if !$0 {deleting=nil}}),titleVisibility:.visible) { ForEach(cats.filter{$0 != deleting},id:\.self) { c in Button("Перенести в «"+c+"»") { if let old=deleting { replace(old,with:c,remove:true) };deleting=nil } }; Button("Скасувати",role:.cancel){deleting=nil} } message:{Text("Операції не видаляються. Бюджет і правила категорії буде перенесено.")}
   }
   private func categoryRow(_ c: String) -> some View {
@@ -84,12 +85,15 @@ struct Categories: View {
     let c = name.trimmingCharacters(in: .whitespacesAndNewlines)
     var candidate = s.db
     guard FinamiCategoryCore.edit(&candidate, income: income, old: editing, new: c, parent: income ? nil : parent) else { s.error = "Перевір назву категорії та бюджет."; return }
-    if s.change({ $0 = candidate }) { adding = false }
+    saving = s.startSaving({ $0 = candidate }) { saved in
+      saving = false
+      if saved { adding = false }
+    }
   }
   func replace(_ old: String, with new: String, remove: Bool) {
     var candidate = s.db
     guard FinamiCategoryCore.edit(&candidate, income: income, old: old, new: new, merge: remove) else { s.error = "Не вдалося перенести категорію. Перевір назву та бюджет."; return }
-    s.change { $0 = candidate }
+    saving = s.startSaving({ $0 = candidate }) { _ in saving = false }
   }
 }
 struct Insights: View {

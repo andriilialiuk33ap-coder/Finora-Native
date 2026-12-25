@@ -83,6 +83,19 @@ try check(JSONDecoder().decode(Database.self, from: JSONEncoder().encode(apart))
 try check(after(.separatePairs(alikePairs, different: false), apart).separatePairs == nil, "and can be returned")
 var gone = alike; gone.operations.removeLast()
 check(fails(.separatePairs(alikePairs, different: true), gone), "a deleted record needs no answer")
+// Review 25.12, No. 3: many events do not index the whole journal again for each of them, and the result is the same.
+var long = d
+long.operations = (0..<12_000).map { Operation(id: "old\($0)", kind: .expense, amount: Int64(100 + $0), date: day.addingTimeInterval(Double(-$0) * 7_200), category: "Кафе", note: "Кав’ярня", account: "card") }
+let many = (0..<60).map { event(100 + $0, Int64(2_000_000 + $0 / 2), merchant: "Крамниця \($0 / 2)", hours: Double($0) * 0.01) }
+func seconds(_ work: () throws -> Void) rethrows -> Double { let start = Date(); try work(); return Date().timeIntervalSince(start) }
+let index = (0..<3).map { _ in seconds { _ = FinamiCaptureBatch.index(long) } }.min()!
+var bulk: FinamiInboxPlan!, group = long, single = long
+let planning = seconds { bulk = FinamiInboxPlan(cafe, events: many, saved: [], in: long, rate: nil) }
+let applying = try seconds { try bulk.command!.apply(to: &group) }
+for answer in bulk.answers { try answer.apply(to: &single) }
+check(group.operations == single.operations && group.captureHandled == single.captureHandled && group.merchantRules == single.merchantRules, "a group writes the same as one answer after another")
+check(bulk.skipped > 0 && bulk.answers.count + bulk.skipped == many.count, "repeats inside the choice are still held back (\(bulk.skipped))")
+check(planning < index * 25 && applying < index * 25, "60 events cost less than 25 indexes of the journal: \(Int(planning / index)) and \(Int(applying / index))")
 print("INBOX BULK: OK")
 SWIFT
 swiftc -wmo -Onone -swift-version 5 "$tmp/Models.swift" Finora/AutomationCore.swift Finora/BankCore.swift Finora/FinamiBalanceCore.swift Finora/FinamiCaptureCore.swift Finora/FinamiCaptureLearning.swift Finora/FinamiCategoryRule.swift Finora/FinamiCommands.swift Finora/FinamiDatabaseSafety.swift Finora/FinamiEditConflict.swift Finora/FinamiInboxBulk.swift Finora/FinamiIncomingChoice.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiNextCore.swift Finora/FinamiPaymentCore.swift Finora/FinamiPaymentPlan.swift Finora/FinamiRecurrence.swift Finora/FinamiScanCore.swift Finora/FinamiSimilarRecord.swift Finora/MoneyCore.swift "$tmp/main.swift" -o "$tmp/test"

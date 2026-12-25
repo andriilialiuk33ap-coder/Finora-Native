@@ -109,22 +109,13 @@ func finamiSubscriptionFromCharge(name: String, amount: Int64, currency: String,
     return r
 }
 
-/// A payment that is linked after the import. Its result is known only when the store has written or refused it.
+/// A payment that is linked to a row of the import, and what the person reads about it.
 struct FinamiStatementLink<Request> {
     let request: Request
     let success: String
     let failure: String
 }
-/// Runs the links one after another and returns one honest line for each. perform: false means that it was refused at once
-/// and never calls back, true means that it calls back exactly once. The imported expenses are saved already, so a refused
-/// link never repeats the import.
-@MainActor func finamiStatementLinkNotes<Request>(_ links: [FinamiStatementLink<Request>], perform: (Request, @escaping @MainActor (Bool) -> Void) -> Bool) async -> [String] {
-    var notes: [String] = []
-    for link in links {
-        let saved = await withCheckedContinuation { (result: CheckedContinuation<Bool, Never>) in
-            if !perform(link.request, { result.resume(returning: $0) }) { result.resume(returning: false) }
-        }
-        notes.append(saved ? link.success : link.failure)
-    }
-    return notes
+/// Runs the links one after another and returns one honest line for each. perform: false means that the link was refused.
+func finamiStatementLinkNotes<Request>(_ links: [FinamiStatementLink<Request>], perform: (Request) -> Bool) -> [String] {
+    links.map { perform($0.request) ? $0.success : $0.failure }
 }

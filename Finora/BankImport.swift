@@ -119,6 +119,8 @@ private func readXLSX(_ url: URL) throws -> BankBatch {
     // sheet2 comes before sheet10.
     let sheets = archive.map(\.path).filter { $0.hasPrefix("xl/worksheets/sheet") && $0.hasSuffix(".xml") }.sorted { ($0.count, $0) < ($1.count, $1) }
     guard !sheets.isEmpty else { throw BankFailure.format }
+    // A small archive can hold much more than its own size, so the whole workbook has a limit too, before anything is unpacked.
+    guard sheets.prefix(20).reduce(UInt64(0), { $0 + UInt64(archive[$1]?.uncompressedSize ?? 0) }) <= 60_000_000 else { throw BankFailure.tooLarge("60 МБ для всієї книги") }
     let workbook = String(data: try entry("xl/workbook.xml", required: false), encoding: .utf8) ?? ""
     let date1904 = workbook.range(of: #"date1904\s*=\s*"(1|true)""#, options: .regularExpression) != nil
     let tables = try sheets.prefix(20).map { path -> [[String]] in
@@ -150,11 +152,13 @@ private struct MonoOffline: LocalizedError {
     var errorDescription: String? { "Немає зв’язку з monobank. Перевір інтернет і спробуй ще раз." }
 }
 private enum MonoAPI {
+    /// One session for all requests: a session that is never closed keeps its memory.
+    private static let session = URLSession(configuration: .ephemeral)
     static func get<T:Decodable>(_ path:String,token:String,as type:T.Type) async throws -> T {
         guard !token.isEmpty, let url = URL(string:"https://api.monobank.ua"+path) else { throw BankFailure.invalidToken }
         var request = URLRequest(url:url); request.setValue(token,forHTTPHeaderField:"X-Token"); request.timeoutInterval = 30; request.cachePolicy = .reloadIgnoringLocalCacheData
         let data: Data, response: URLResponse
-        do { (data,response) = try await URLSession(configuration:.ephemeral).data(for:request) }
+        do { (data,response) = try await session.data(for:request) }
         catch let error as URLError where error.code != .cancelled { throw MonoOffline() }
         guard let http = response as? HTTPURLResponse else { throw BankFailure.format }
         if http.statusCode == 429 { throw BankFailure.rate }; guard http.statusCode == 200 else { throw BankFailure.network(http.statusCode) }
@@ -311,13 +315,13 @@ struct BankCenter: View {
                !finamiStatementConflict(batch, account: a, accounts: supportedLocalAccounts),
                (batch.statementIBAN != nil && a.statementIBAN != batch.statementIBAN) || !masks.isSubset(of: finamiAccountMasks(a)) {
                 Button("Запам’ятати реквізити вибраного рахунку") {
-                    s.change { d in
+                    busy = s.startSaving({ d in
                         guard let i = d.accounts.firstIndex(where: { $0.id == account }),
                               !finamiStatementConflict(batch, account: d.accounts[i], accounts: d.accounts) else { return }
                         if let iban = batch.statementIBAN { d.accounts[i].statementIBAN = iban }
                         if let bank = batch.rows.first?.source, bankNamesItself(bank) { d.accounts[i].bankName = bank }
                         d.accounts[i].additionalCardMasks = Array(finamiAccountMasks(d.accounts[i]).union(masks)).sorted()
-                    }
+                    }) { _ in busy = false }
                 }.disabled(busy)
             }
             if let a=supportedLocalAccounts.first(where:{$0.id==account}), let last=batch.statementLastFour, let own=a.lastFour, !finamiAccountMasks(a).contains(last), !own.isEmpty { Text("Номер картки не збігається. Обери правильний рахунок.").foregroundStyle(Color.finamiWarning).font(.caption) }
@@ -405,7 +409,7 @@ struct BankCenter: View {
     }
     func loadAccounts() {
         let value=token.trimmingCharacters(in:.whitespacesAndNewlines);busy=true
-        Task { defer { busy=false }; do { try MonoKeychain.save(value); let response=try await MonoAPI.get("/personal/client-info",token:value,as:MonoClient.self);mono=response.accounts;monoID=mono.first(where:{$0.currencyCode == 980})?.id ?? ""; if monoID.isEmpty {s.error="Немає підтримуваного гривневого рахунку"} } catch {s.error=error.localizedDescription} }
+        Task { defer { busy=false }; do { let response=try await MonoAPI.get("/personal/client-info",token:value,as:MonoClient.self);try MonoKeychain.save(value);mono=response.accounts;monoID=mono.first(where:{$0.currencyCode == 980})?.id ?? ""; if monoID.isEmpty {s.error="Немає підтримуваного гривневого рахунку"} } catch {s.error=error.localizedDescription} }
     }
     func fetchMono() {
         guard statements.count < 10 else {s.error="Очисти список виписок перед завантаженням.";return}; guard Date().timeIntervalSince(lastFetch) >= 60 else {s.error=BankFailure.rate.localizedDescription;return}; guard let a=mono.first(where:{$0.id == monoID && $0.currencyCode == 980}), !a.id.isEmpty, a.id.range(of:#"^[A-Za-z0-9_=-]+$"#,options:.regularExpression) != nil else {return}
@@ -480,30 +484,33 @@ struct BankReview: View {
     @State private var notTransfers: Set<String> = []
     /// Step B: an installment payment linked after the import is saved (row → contract).
     @State private var installmentLinks: [String: FinamiInstallmentChoice] = [:]
-    @State private var newInstallments: [String: InstallmentDraft] = [:]
+    @State private var newInstallments: [String: FinamiNewInstallment] = [:]
     @State private var installmentSheet: BankRow?
-    struct InstallmentDraft: Equatable { var name: String; var total: Int; var paidCount: Int }
     /// Step V: subscriptions. Hints are worked out once per database version, not in the body.
     enum SubscriptionHint: Equatable { case match(SubscriptionRecord, unlinked: [SubscriptionPayment]), repriced(SubscriptionRecord, amount: Int64, unlinked: [SubscriptionPayment], canSet: Bool), proposal(FinamiSubscriptionProposal) }
-    struct SubscriptionDraft: Equatable { var name: String; var period: SubscriptionPeriod }
     @State private var subscriptionHints: [String: SubscriptionHint] = [:]
     @State private var subscriptionLinks: [String: String] = [:]
     // Rows whose debit has another amount than the price of the subscription.
     @State private var priceAnswers: [String: FinamiPriceAnswer] = [:]
     // The answer for a subscription whose payment was already written by hand.
     @State private var unlinkedAnswers: [String: FinamiUnlinkedAnswer] = [:]
-    @State private var newSubscriptions: [String: SubscriptionDraft] = [:]
+    @State private var newSubscriptions: [String: FinamiNewSubscription] = [:]
     @State private var subscriptionSheet: BankRow?
     @State private var confirm = false
     @State private var saving = false
     @State private var repairAccounts = false
     @State private var confirmedVersion:UInt64? = nil
-    private var protectedIDs:Set<String> {Set((s.db.paidRecords ?? []).compactMap(\.operationID))}
-    private var reassignments:[String:String] {
-        guard let target=s.db.accounts.first(where:{$0.id==account}) else{return [:]}
-        return finamiStatementReassignments(batch,operations:s.db.operations,target:target,accounts:s.db.accounts,protected:protectedIDs)
+    private struct FactsKey: Equatable { let version: UInt64; let account: String; let rows: [BankRow] }
+    /// With the answers of the person: the kinds of the rows depend on them, the journal does not.
+    private struct HintsKey: Equatable { let facts: FactsKey; let answers: [String: FinamiIncomingChoice]; let remembered: [String: FinamiAnswerMemory.Answer]; let linked: [String: String] }
+    @State private var factsMemo = FinamiMemo<FactsKey, FinamiStatementFacts>()
+    @State private var transfersMemo = FinamiMemo<HintsKey, [String: FinamiTransferSuggestion]>()
+    @State private var installmentsMemo = FinamiMemo<HintsKey, [String: [Obligation]]>()
+    private var factsKey: FactsKey { FactsKey(version: s.databaseVersion, account: account, rows: batch.rows) }
+    private var hintsKey: HintsKey { HintsKey(facts: factsKey, answers: chosenAnswers, remembered: remembered, linked: linked) }
+    private var facts: FinamiStatementFacts {
+        factsMemo.value(for: factsKey) { FinamiStatementFacts(batch, account: account, history: s.historyForAccount(account), in: s.db) }
     }
-    private var otherAccountKeys:FinamiOtherAccountKeys { FinamiOtherAccountKeys(operations: s.db.operations, account: account) }
     private func isSelected(_ row: BankRow, matches: [Operation], otherKeys:FinamiOtherAccountKeys, removed: Set<String>) -> Bool {
         let other = otherKeys.check(row)
         return other != .recorded && linked[row.id] == nil && transferPairs[row.id] == nil && !excluded.contains(row.id) && ((matches.isEmpty && other == .none && !rowNeedsReview(row) && !removed.contains(row.id)) || includedMatches.contains(row.id))
@@ -873,23 +880,20 @@ struct BankReview: View {
         }
     }
     var body: some View {
-        let index = FinamiStatementMatchIndex(operations:s.historyForAccount(account),account:account)
-        let rows = index.newRows(batch.rows)
-        let removed = finamiRemovedRows(rows, keys: s.db.removedBankKeys?[account] ?? [])
-        let matches = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, index.candidates($0)) })
-        let earlierIndex = FinamiEarlierImportIndex(operations: s.historyForAccount(account), account: account, batch: batch)
-        let earlier = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, earlierIndex.matches($0) + index.otherRate($0)) })
-        let otherKeys=otherAccountKeys
-        let moves=reassignments
+        let facts = self.facts, rows = facts.rows, removed = facts.removed, matches = facts.matches, earlier = facts.earlier
+        let otherKeys = facts.otherKeys, moves = facts.moves
         // A moved operation already is its row, so the row is not counted again.
         let moving = repairAccounts ? moves : [:]
         let selected = rows.filter { moving[$0.id] == nil && isSelected($0,matches:(matches[$0.id] ?? []) + (earlier[$0.id] ?? []),otherKeys:otherKeys,removed:removed) }
-        let transfers = transferSuggestions(rows.filter { !removed.contains($0.id) }, matches: matches, earlier: earlier, otherKeys: otherKeys)
-        let records = s.db.paidRecords ?? []
-        let installments = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, finamiInstallmentCandidates(row: $0, kind: kind($0), obligations: s.db.obligations, records: records)) })
+        let hintsKey = self.hintsKey
+        let transfers = transfersMemo.value(for: hintsKey) { transferSuggestions(rows.filter { !removed.contains($0.id) }, matches: matches, earlier: earlier, otherKeys: otherKeys) }
+        let installments = installmentsMemo.value(for: hintsKey) {
+            let records = s.db.paidRecords ?? []
+            return Dictionary(rows.map { ($0.id, finamiInstallmentCandidates(row: $0, kind: kind($0), obligations: s.db.obligations, records: records)) }, uniquingKeysWith: { first, _ in first })
+        }
         let pairCount = rows.filter { moving[$0.id] == nil && transferPairs[$0.id] != nil }.count
         let linkedCount = rows.filter { moving[$0.id] == nil && linked[$0.id] != nil }.count
-        let enrichCount=finamiEnrichStatementMetadata(batch,operations:s.db.operations,account:account).count
+        let enrichCount = facts.enriched.count
         let moveCount=moving.count
         let needsReview = rows.filter { !removed.contains($0.id) && (!(matches[$0.id] ?? []).isEmpty || !(earlier[$0.id] ?? []).isEmpty || otherKeys.check($0) != .none || rowNeedsReview($0)) && linked[$0.id] == nil && transferPairs[$0.id] == nil && !isSelected($0,matches:(matches[$0.id] ?? []) + (earlier[$0.id] ?? []),otherKeys:otherKeys,removed:removed) }.count
         let removedCount = rows.filter { removed.contains($0.id) && !includedMatches.contains($0.id) && linked[$0.id] == nil && transferPairs[$0.id] == nil }.count
@@ -1067,18 +1071,15 @@ struct BankReview: View {
     private func prepareImport() -> ImportProposal? {
         guard let selectedAccount = s.db.accounts.first(where: { $0.id == account && $0.code == "UAH" }),
               !finamiStatementConflict(batch, account: selectedAccount, accounts: s.db.accounts) else { return nil }
-        // Recompute against the live ledger immediately before committing.
-        let index = FinamiStatementMatchIndex(operations:s.historyForAccount(account),account:account)
-        let rows = index.newRows(batch.rows)
-        let removed = finamiRemovedRows(rows, keys: s.db.removedBankKeys?[account] ?? [])
-        let moves=repairAccounts ? reassignments:[:]
+        // The facts belong to the live version of the database, also immediately before committing.
+        let facts = self.facts, rows = facts.rows, removed = facts.removed
+        let moves=repairAccounts ? facts.moves:[:]
         let moveIDs=Set(moves.values)
-        let moved=s.db.operations.map { o -> Operation in var copy=o;if moveIDs.contains(o.id){copy.account=account};return copy }
-        let enriched=finamiEnrichStatementMetadata(batch,operations:moved,account:account)
+        let enriched = moveIDs.isEmpty ? facts.enriched
+            : finamiEnrichStatementMetadata(batch, operations: s.db.operations.map { o in var copy = o; if moveIDs.contains(o.id) { copy.account = account }; return copy }, account: account)
         var operations = enriched.operations
         let positions = Dictionary(operations.enumerated().map { ($0.element.id,$0.offset) },uniquingKeysWith:{first,_ in first})
-        let otherKeys=otherAccountKeys
-        let earlierIndex = FinamiEarlierImportIndex(operations: s.historyForAccount(account), account: account, batch: batch)
+        let otherKeys = facts.otherKeys
         let batchID = UUID().uuidString
         var added = 0, matched = 0, paired = 0, heldBack = 0
         var usedLegs = Set<String>()
@@ -1096,7 +1097,7 @@ struct BankReview: View {
             } else if let id = linked[row.id] {
                 guard let i = positions[id], finamiAttachStatement(row,to:&operations[i],account:account,batch:batchID) else { return nil }
                 matched += 1
-            } else if isSelected(row,matches:index.candidates(row) + earlierIndex.matches(row) + index.otherRate(row),otherKeys:otherKeys,removed:removed) {
+            } else if isSelected(row,matches:facts.similar(row),otherKeys:otherKeys,removed:removed) {
                 guard row.signed != 0, row.signed >= -FinamiLedgerBounds.amountLimit, row.signed <= FinamiLedgerBounds.amountLimit else { return nil }
                 var o = importedOperation(row, batchID: batchID, answered: pendingTransfers[row.id] == nil)
                 if let other = pendingTransfers[row.id] {
@@ -1116,138 +1117,25 @@ struct BankReview: View {
         guard confirmedVersion == version else { s.error = "Дані змінилися після перегляду. Підтвердь імпорт повторно."; return }
         guard let proposal = prepareImport() else { s.error = "Операції або рахунок змінилися. Перевір звірку ще раз."; return }
         guard proposal.added + proposal.matched + proposal.paired + proposal.updated + proposal.moved > 0 else { s.error = "Немає нових або вибраних рядків."; return }
-        let installmentRows = batch.rows.filter { installmentLinks[$0.id] != nil || newInstallments[$0.id] != nil }
-        let links = installmentLinks, drafts = newInstallments
-        let subscriptionRows = batch.rows.filter { subscriptionLinks[$0.id] != nil || newSubscriptions[$0.id] != nil }
-        let subLinks = subscriptionLinks, subDrafts = newSubscriptions, answers = unlinkedAnswers, prices = priceAnswers
         let code = s.db.accounts.first(where: { $0.id == account })?.code ?? "UAH"
         let waiting = batch.rows.compactMap { row -> (key: String, name: String)? in
-            guard subLinks[row.id] == nil, case .match(let r, let unlinked)? = subscriptionHints[row.id], !unlinked.isEmpty,
-                  finamiSubscriptionLinkable(r, accountCode: code, row: row), !subLinks.values.contains(r.id) else { return nil }
+            guard subscriptionLinks[row.id] == nil, case .match(let r, let unlinked)? = subscriptionHints[row.id], !unlinked.isEmpty,
+                  finamiSubscriptionLinkable(r, accountCode: code, row: row), !subscriptionLinks.values.contains(r.id) else { return nil }
             return (row.key, r.name)
         }
+        let choices = FinamiStatementChoices(account: account, rows: batch.rows, installments: installmentLinks, newInstallments: newInstallments, subscriptions: subscriptionLinks,
+                                             newSubscriptions: newSubscriptions, unlinked: unlinkedAnswers, prices: priceAnswers, categories: chosenAnswers, waiting: waiting)
         saving = true
         Task { @MainActor in
             defer { saving = false }
-            if await s.replaceOperationsForImport(proposal.operations, expectedVersion: version, recordUndo: proposal.moved > 0) {
-                // I4: after the import is saved, the owner's choices become merchant rules (a separate, small write).
-                let learned = batch.rows.compactMap { row -> (String, Kind, String)? in
-                    guard let chosen = chosenAnswers[row.id], chosen.kind.isReportCategory,
-                          proposal.operations.contains(where: { $0.bankKey == row.key && $0.kind == chosen.kind && $0.category == chosen.category }) else { return nil }
-                    return (row.note, chosen.kind, chosen.category)
-                }
-                if !learned.isEmpty {
-                    s.change { d in
-                        var rules = d.merchantRules ?? [:]
-                        for (note, k, chosen) in learned { finamiRememberMerchant(note, kind: k, category: chosen, rules: &rules) }
-                        d.merchantRules = rules
-                    }
-                }
-                var summary = "Додано: \(proposal.added). Звірено без зміни балансу: \(proposal.matched). Перенесено: \(proposal.moved). Оновлено реквізитів: \(proposal.updated)."
-                if proposal.paired > 0 { summary += " Об’єднано в перекази: \(proposal.paired)." }
-                // A confirmation waits in the store's queue, and while it is saving a direct change is refused.
-                // So every direct change (new contracts, history, new subscriptions) is written first, the queue only after.
-                var queue: [FinamiStatementLink<FinamiPaymentRequest>] = []
-                summary += linkInstallments(installmentRows, links: links, drafts: drafts, queue: &queue)
-                summary += linkSubscriptions(subscriptionRows, links: subLinks, drafts: subDrafts, answers: answers, prices: prices, queue: &queue)
-                for item in waiting where s.db.operations.contains(where: { $0.account == account && $0.bankKey == item.key && $0.importBatch != nil }) {
-                    summary += " Оплата «\(item.name)» чекає на твоє рішення: витрату записано, підписку не змінено. Відкрий її деталі й прив’яжи списання."
-                }
-                // Each line is written after its own save, so a refused link is never shown as done.
-                for note in await finamiStatementLinkNotes(queue, perform: { request, done in s.perform(.confirmPayment(request), completion: done) }) {
-                    summary += " " + note
-                }
-                s.error = summary
-                onSaved?(summary)
-                dismiss()
-            }
+            guard let notes = await s.saveStatement(proposal.operations, choices: choices, expectedVersion: version, recordUndo: proposal.moved > 0) else { return }
+            var summary = "Додано: \(proposal.added). Звірено без зміни балансу: \(proposal.matched). Перенесено: \(proposal.moved). Оновлено реквізитів: \(proposal.updated)."
+            if proposal.paired > 0 { summary += " Об’єднано в перекази: \(proposal.paired)." }
+            summary = ([summary] + notes).joined(separator: " ")
+            s.error = summary
+            onSaved?(summary)
+            dismiss()
         }
-    }
-    /// Step B: after the import is saved, each chosen payment is linked by the same rules as a payment confirmed by hand.
-    /// A payment that cannot be linked stays an ordinary credit repayment; the summary says so.
-    private func linkInstallments(_ rows: [BankRow], links: [String: FinamiInstallmentChoice], drafts: [String: InstallmentDraft], queue: inout [FinamiStatementLink<FinamiPaymentRequest>]) -> String {
-        var notes: [String] = []
-        // What each contract will be after the payments that already wait in the queue. A later debit is prepared for that
-        // state, so it is refused, not applied to another month, when the earlier one could not be saved.
-        var expected: [String: Obligation] = [:]
-        for row in rows.sorted(by: { $0.date < $1.date }) {
-            guard let op = s.db.operations.first(where: { $0.account == account && $0.bankKey == row.key && $0.kind == .creditRepayment }) else { continue }
-            if let draft = drafts[row.id] {
-                guard let contract = finamiInstallmentFromPayment(name: draft.name, amount: op.amount, date: op.date, total: draft.total, paidCount: draft.paidCount, row: row),
-                      let record = finamiHistoricalPaymentRecord(obligation: contract, operation: op, accounts: s.db.accounts, records: s.db.paidRecords ?? []),
-                      s.change({ d in d.obligations.append(contract); d.paidRecords = (d.paidRecords ?? []) + [record] }) else {
-                    notes.append("Розстрочку «\(draft.name)» не створено. Створи її вручну в розділі розстрочок."); continue
-                }
-                notes.append("Створено розстрочку «\(contract.name)».")
-            } else if let choice = links[row.id], let contract = s.db.obligations.first(where: { $0.id == choice.contract }) {
-                let id = contract.id
-                let tracked = (s.db.paidRecords ?? []).filter { $0.paymentID == id }.reduce(Int64(0)) { $0 + $1.amount }
-                // Checked again with what the earlier rows have just written. The answer itself is never replaced by another one.
-                let marks = finamiInstallmentMarks(contract, amount: op.amount, date: op.date, records: s.db.paidRecords ?? [])
-                guard choice.answers(marks) else {
-                    notes.append("Платіж не прив’язано до «\(contract.name)»: тим часом його позначено сплаченим. Операцію записано, відкрий розстрочку й вибери, чи це та сама оплата."); continue
-                }
-                let state = expected[id] ?? contract
-                let possible = marks.map { FinamiInstallmentMode.marked($0.id) } + finamiInstallmentModes(state, amount: op.amount, date: op.date, tracked: tracked + state.paid - contract.paid)
-                switch possible.first(where: { $0 == choice.mode }) {
-                case .marked(let id)?:
-                    var linked = s.db
-                    guard let record = marks.first(where: { $0.id == id }), (try? finamiAttachMarkedPayment(FinamiSimilarRecord(record), to: op, in: &linked)) != nil,
-                          s.change({ d in d.paidRecords = linked.paidRecords }) else { notes.append("Платіж не прив’язано до «\(contract.name)»."); continue }
-                    notes.append("Списання додано до позначеної оплати «\(contract.name)», борг не змінився.")
-                case .historical?:
-                    guard var record = finamiHistoricalPaymentRecord(obligation: contract, operation: op, accounts: s.db.accounts, records: s.db.paidRecords ?? []) else { notes.append("Платіж не прив’язано до «\(contract.name)»."); continue }
-                    record.differentFrom = marks.isEmpty ? nil : marks.map(\.id)
-                    let historical = record
-                    guard s.change({ d in d.paidRecords = (d.paidRecords ?? []) + [historical] }) else { notes.append("Платіж не прив’язано до «\(contract.name)»."); continue }
-                    notes.append("Платіж прив’язано до «\(contract.name)» як уже врахований.")
-                case .current?, .early?:
-                    var planned = s.db, next = state
-                    if let i = planned.obligations.firstIndex(where: { $0.id == id }) { planned.obligations[i] = state }
-                    guard finamiApplyInstallment(&next, scheduled: state.due, amount: op.amount), let payment = finamiUpcomingPayments(planned).first(where: { $0.id == id && !$0.subscription }) else { notes.append("Платіж не прив’язано до «\(contract.name)»."); continue }
-                    let request = FinamiPaymentRequest(payment: payment, mode: .existing, paidDate: op.date, accountID: account, existing: op, kind: .creditRepayment, amount: op.amount,
-                                                       separate: [FinamiSimilarRecord(op)], marked: .different(choice.seen))
-                    expected[id] = next
-                    queue.append(.init(request: request, success: "Платіж зараховано до «\(contract.name)».",
-                                       failure: "Платіж не зараховано до «\(contract.name)». Операцію записано, прив’яжи її в розстрочці вручну."))
-                case nil:
-                    notes.append("Платіж не прив’язано до «\(contract.name)»: сума або дата не відповідають графіку.")
-                }
-            }
-        }
-        return notes.isEmpty ? "" : " " + notes.joined(separator: " ")
-    }
-    /// Step V: the same after-save order as for installments. A failed link leaves an ordinary expense.
-    private func linkSubscriptions(_ rows: [BankRow], links: [String: String], drafts: [String: SubscriptionDraft], answers: [String: FinamiUnlinkedAnswer], prices: [String: FinamiPriceAnswer], queue: inout [FinamiStatementLink<FinamiPaymentRequest>]) -> String {
-        var notes: [String] = []
-        let code = s.db.accounts.first(where: { $0.id == account })?.code ?? "UAH"
-        for row in rows {
-            guard let op = s.db.operations.first(where: { $0.account == account && $0.bankKey == row.key && $0.kind == .expense }) else { continue }
-            if let draft = drafts[row.id] {
-                guard let charge = finamiSubscriptionCharge(row),
-                      let record = finamiSubscriptionFromCharge(name: draft.name, amount: charge.amount, currency: charge.currency, period: draft.period, date: op.date) else {
-                    notes.append("Підписку «\(draft.name)» не створено. Створи її вручну."); continue
-                }
-                // The charge is the first payment. In another currency it is linked when the bank has named the amount.
-                let taken = op.sourceMinor ?? op.amount, foreign = FinamiForeignAmount(op, account: code)
-                let exact = record.currency == code ? taken == record.amount : foreign?.currency == record.currency && foreign?.amount == record.amount
-                let paid = exact && !(s.db.paidRecords ?? []).contains(where: { $0.operationID == op.id })
-                    ? FinamiPaidRecord(paymentID: record.id, scheduledDate: op.date, paidDate: op.date, amount: record.amount, currency: record.currency, accountID: account, operationID: op.id,
-                                       chargedAmount: record.currency == code ? nil : taken, chargedCurrency: record.currency == code ? nil : code) : nil
-                guard s.change({ d in d.subscriptions = (d.subscriptions ?? []) + [record]; if let paid { d.paidRecords = (d.paidRecords ?? []) + [paid] } }) else {
-                    notes.append("Підписку «\(draft.name)» не створено. Створи її вручну."); continue
-                }
-                notes.append("Створено підписку «\(record.name)».")
-            } else if let id = links[row.id], let r = s.db.subscriptions?.first(where: { $0.id == id }), finamiSubscriptionLinkable(r, accountCode: code, row: row) {
-                guard let payment = finamiUpcomingPayments(s.db).first(where: { $0.id == id && $0.subscription }) else { notes.append("Оплату не прив’язано до «\(r.name)»."); continue }
-                let request = FinamiPaymentRequest(payment: payment, mode: .existing, paidDate: op.date, accountID: account, existing: op, kind: .expense,
-                                                   amount: prices[row.id] == nil ? nil : finamiSubscriptionCharge(row)?.amount, unlinked: answers[row.id], price: prices[row.id])
-                var done = "Оплату зараховано до «\(r.name)»."
-                if case .same? = answers[row.id] { done = "Списання прив’язано до записаної оплати «\(r.name)», наступна дата не змінилася." }
-                queue.append(.init(request: request, success: done, failure: "Оплату не зараховано до «\(r.name)». Витрату записано, прив’яжи її в деталях підписки."))
-            }
-        }
-        return notes.isEmpty ? "" : " " + notes.joined(separator: " ")
     }
 }
 
@@ -1255,10 +1143,10 @@ struct BankReview: View {
 private struct SubscriptionDraftForm: View {
     @Environment(\.dismiss) private var dismiss
     let amount: String
-    let done: (BankReview.SubscriptionDraft) -> Void
+    let done: (FinamiNewSubscription) -> Void
     @State private var name: String
     @State private var period = SubscriptionPeriod.month
-    init(name: String, amount: String, done: @escaping (BankReview.SubscriptionDraft) -> Void) {
+    init(name: String, amount: String, done: @escaping (FinamiNewSubscription) -> Void) {
         self.amount = amount; self.done = done
         _name = State(initialValue: name)
     }
@@ -1284,11 +1172,11 @@ private struct InstallmentDraftForm: View {
     @Environment(\.dismiss) private var dismiss
     let row: BankRow
     let amount: String
-    let done: (BankReview.InstallmentDraft) -> Void
+    let done: (FinamiNewInstallment) -> Void
     @State private var name: String
     @State private var total = 12
     @State private var paidCount = 1
-    init(row: BankRow, amount: String, done: @escaping (BankReview.InstallmentDraft) -> Void) {
+    init(row: BankRow, amount: String, done: @escaping (FinamiNewInstallment) -> Void) {
         self.row = row; self.amount = amount; self.done = done
         let note = row.note.components(separatedBy: "·").first.map(bankClean) ?? ""
         _name = State(initialValue: note.isEmpty ? "Розстрочка" : String(note.prefix(60)))
@@ -1344,11 +1232,11 @@ struct BankImportHistory: View {
     /// I5: only the list entry goes; the operations, their bank keys and the batch id stay, so nothing is imported twice.
     private func setClosed(_ id:String, _ closed:Bool) {
         guard !saving else {return}
-        s.change { d in
+        saving = s.startSaving({ d in
             var list = d.closedImportBatches ?? []
             if closed { if !list.contains(id) { list.append(id) } } else { list.removeAll { $0 == id } }
             d.closedImportBatches = list.isEmpty ? nil : list
-        }
+        }) { _ in saving = false }
     }
     struct BatchGroup:Identifiable {let id:String;let operations:[Operation]}
     private var allBatches:[BatchGroup] { Dictionary(grouping:s.db.operations.filter{$0.importBatch != nil},by:{$0.importBatch ?? ""}).map{BatchGroup(id:$0.key,operations:$0.value)}.sorted{($0.operations.map(\.date).max() ?? .distantPast)>($1.operations.map(\.date).max() ?? .distantPast)} }

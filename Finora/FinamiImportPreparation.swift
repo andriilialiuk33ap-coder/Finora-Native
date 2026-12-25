@@ -32,6 +32,10 @@ enum FinamiImportPreparation {
         }
     }
     static func prepare(before: Database, operations: [Operation], recordUndo: Bool) throws -> (database: Database, bytes: Data) {
+        let copy = try prepared(before: before, operations: operations, recordUndo: recordUndo)
+        return (copy, try JSONEncoder().encode(copy))
+    }
+    static func prepared(before: Database, operations: [Operation], recordUndo: Bool) throws -> Database {
         var copy = before
         copy.operations = operations
         copy.forgetRemoved(before: before.operations)
@@ -45,7 +49,7 @@ enum FinamiImportPreparation {
             // An explicitly requested undo must be encoded successfully before publication.
             copy.reconciliationUndo = recordUndo ? try JSONEncoder().encode(FinamiBalanceUndo(before: before.operations, after: copy.operations)) : nil
         }
-        return (copy, try JSONEncoder().encode(copy))
+        return copy
     }
 }
 

@@ -23,6 +23,7 @@ struct FinamiRecoveryView: View {
     @State private var copies: [URL: CopyState] = [:]
     @State private var password = ""
     @State private var openingEncrypted = false
+    @State private var opening = false
     private func copyText(_ url: URL) -> String {
         switch copies[url] {
         case nil: return "Читаю копію…"
@@ -94,7 +95,8 @@ struct FinamiRecoveryView: View {
                     }
                     if store.snapshotURLs().isEmpty { Text("Локальних копій немає.").foregroundStyle(.secondary) }
                 }
-            }.finamiPage().navigationTitle("Відновлення бази")
+            }.disabled(opening).overlay { if opening { ProgressView("Зачекай…").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)) } }
+                .finamiPage().navigationTitle("Відновлення бази")
                 .task { await readCopies() }
                 .task {
                     do {
@@ -114,15 +116,23 @@ struct FinamiRecoveryView: View {
                     if case .failure(let error) = result { status = error.localizedDescription }
                 }
                 .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
-                    do {
-                        let url = try result.get()
-                        let access = url.startAccessingSecurityScopedResource()
-                        defer { if access { url.stopAccessingSecurityScopedResource() } }
-                        let file = try Data(contentsOf: url)
-                        let bytes = openingEncrypted ? try FinamiBackupCrypto.open(file, password: password) : file
-                        guard let text = String(data: bytes, encoding: .utf8) else { throw CocoaError(.fileReadInapplicableStringEncoding) }
-                        draft = text; validated = nil; password = ""; status = "Файл відкрито. Перевір його перед застосуванням."
-                    } catch { status = error.localizedDescription }
+                    let secret = openingEncrypted ? password : nil
+                    opening = true
+                    Task { @MainActor in
+                        defer { opening = false }
+                        do {
+                            let url = try result.get()
+                            let text = try await Task.detached(priority: .userInitiated) { () throws -> String in
+                                let access = url.startAccessingSecurityScopedResource()
+                                defer { if access { url.stopAccessingSecurityScopedResource() } }
+                                let file = try Data(contentsOf: url)
+                                let bytes = try secret.map { try FinamiBackupCrypto.open(file, password: $0) } ?? file
+                                guard let text = String(data: bytes, encoding: .utf8) else { throw CocoaError(.fileReadInapplicableStringEncoding) }
+                                return text
+                            }.value
+                            draft = text; validated = nil; password = ""; status = "Файл відкрито. Перевір його перед застосуванням."
+                        } catch { status = error.localizedDescription }
+                    }
                 }
                 .confirmationDialog("Замінити базу виправленим JSON?", isPresented: $confirming, titleVisibility: .visible) {
                     Button("Створити карантин і відновити") {

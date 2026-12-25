@@ -14,7 +14,17 @@ extension Store {
     }
     /// text: what the person sees when something was left out.
     func answerInbox(_ choice: FinamiIncomingChoice, events: [CapturedPayment], saved rows: [Operation], completion: @escaping @MainActor (_ saved: Bool, _ text: String) -> Void) {
-        let plan = FinamiInboxPlan(choice, events: events, saved: rows, in: db, rate: currentRate)
+        let waiting = Set(events.map(\.id)), database = db, rate = currentRate
+        guard captureAnswering.isDisjoint(with: waiting) else { return completion(false, "Нічого не змінено.") }
+        // A long journal is searched outside the main thread. The command is checked again with the newest data when it is saved.
+        captureAnswering.formUnion(waiting)
+        Task { @MainActor in
+            let plan = await Task.detached(priority: .userInitiated) { FinamiInboxPlan(choice, events: events, saved: rows, in: database, rate: rate) }.value
+            self.captureAnswering.subtract(waiting)
+            self.saveInbox(plan, completion: completion)
+        }
+    }
+    private func saveInbox(_ plan: FinamiInboxPlan, completion: @escaping @MainActor (_ saved: Bool, _ text: String) -> Void) {
         let left = plan.skipped == 0 ? "" : "Пропущено: \(plan.skipped). Відкрий їх окремо: бракує суми чи рахунку, це можливий дублікат або інший напрям."
         let ids = Set(plan.answers.map(\.event.id))
         guard let command = plan.command, captureAnswering.isDisjoint(with: ids) else { return completion(false, left.isEmpty ? "Нічого не змінено." : left) }

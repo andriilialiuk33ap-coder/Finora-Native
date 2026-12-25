@@ -83,6 +83,7 @@ let shops = ["Bread House", "Coffee Point", "Metro Taxi", "Book Shop"], categori
     add("Звіти: рік", year.totals, sorted(year.categories))
     let compared = s.reportInsights(report, account: nil, elapsed: true)
     add("Звіти: порівняння", compared.averagePerDay ?? -1, sorted(compared.previousCategories))
+    add("Звіти: чому місяць дорожчий", compared.reasons, compared.otherChange)
     let events: [String] = calendar.events.map { ($0.id.hasPrefix("paid-") ? "paid" : $0.id) + $0.name + String($0.amount) + String($0.paid) }
     add("Календар", calendar.complete, events)
     let advice: [String] = s.assistantInsights(now).map { $0.id + $0.title + $0.detail }
@@ -223,7 +224,22 @@ let shops = ["Bread House", "Coffee Point", "Metro Taxi", "Book Shop"], categori
     check(true, "Home, Reports, limits, calendar, accounts, the forecast and the widget agree after each of them")
     check(before.keys.allSatisfy { changed.contains($0) }, "every one of \(before.count) places really changed at least once: " + before.keys.filter { !changed.contains($0) }.joined(separator: ", "))
 }
+/// The reason names a new subscription. Another name, or another payment instead of the old one, leaves the operations and the
+/// number of payments as they were, and the report must still not repeat the old answer.
+@MainActor func reasonsFollowPayments() {
+    let s = Store(); var d = start()
+    d.operations.append(Operation(id: "first", kind: .expense, amount: 9_000_000, date: cal.dateInterval(of: .month, for: now)!.start, category: "Кафе", note: "First", account: "card"))
+    d.paidRecords = [FinamiPaidRecord(paymentID: "music", scheduledDate: now, paidDate: now, amount: 9_000_000, currency: "UAH", accountID: "card", operationID: "first")]
+    s.db = d
+    func reason() -> String { "\(s.reportInsights(s.reportSnapshot(date: now, annual: false, account: nil), account: nil, elapsed: true).reasons)" }
+    check(reason().contains("Music"), "the report names the new subscription")
+    d.subscriptions![0].name = "Radio"; s.db = d
+    check(reason().contains("Radio") && !reason().contains("Music"), "a renamed subscription is renamed in the reasons of the report")
+    d.paidRecords![0].operationID = "start1"; s.db = d
+    check(!reason().contains("Radio"), "a payment moved to another operation is no longer the reason")
+}
 await run()
+await reasonsFollowPayments()
 SWIFT
-swiftc -wmo -Onone -swift-version 5 "$tmp/Models.swift" "$tmp/Parts.swift" "$tmp/Store.swift" Finora/FinamiStamped.swift WidgetShared/FinamiWidgetData.swift Finora/FinamiReportCore.swift Finora/FinamiQualityCore.swift Finora/FinamiDebtTotals.swift Finora/FinamiCashFlowCore.swift Finora/FinamiCashPlan.swift Finora/FinamiCashBase.swift Finora/FinamiPlanningCore.swift Finora/FinamiPriceRise.swift Finora/AutomationCore.swift Finora/BankCore.swift Finora/FinamiAssistantCore.swift Finora/FinamiAuditCore.swift Finora/FinamiBalanceCore.swift Finora/FinamiCaptureCore.swift Finora/FinamiCaptureLearning.swift Finora/FinamiCategoryRule.swift Finora/FinamiCommands.swift Finora/FinamiContractIdentity.swift Finora/FinamiCore.swift Finora/FinamiDatabaseSafety.swift Finora/FinamiDateText.swift Finora/FinamiEditConflict.swift Finora/FinamiHistoryQuery.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiLookOperationsCore.swift Finora/FinamiNextCore.swift Finora/FinamiPaymentCore.swift Finora/FinamiPaymentPlan.swift Finora/FinamiRecurrence.swift Finora/FinamiScanCore.swift Finora/FinamiSimilarRecord.swift Finora/FinamiStatementLinks.swift Finora/FinamiStatementMatch.swift Finora/MoneyCore.swift "$tmp/main.swift" -o "$tmp/test" 2>"$tmp/errors" || { grep 'error:' "$tmp/errors" >&2; exit 1; }
+swiftc -wmo -Onone -swift-version 5 "$tmp/Models.swift" "$tmp/Parts.swift" "$tmp/Store.swift" Finora/FinamiStamped.swift Finora/FinamiScanJournal.swift Finora/FinamiIncomingChoice.swift WidgetShared/FinamiWidgetData.swift Finora/FinamiReportCore.swift Finora/FinamiQualityCore.swift Finora/FinamiDebtTotals.swift Finora/FinamiCashFlowCore.swift Finora/FinamiCashPlan.swift Finora/FinamiCashBase.swift Finora/FinamiPlanningCore.swift Finora/FinamiPriceRise.swift Finora/AutomationCore.swift Finora/BankCore.swift Finora/FinamiAssistantCore.swift Finora/FinamiAuditCore.swift Finora/FinamiBalanceCore.swift Finora/FinamiCaptureCore.swift Finora/FinamiCaptureLearning.swift Finora/FinamiCategoryRule.swift Finora/FinamiCommands.swift Finora/FinamiContractIdentity.swift Finora/FinamiCore.swift Finora/FinamiDatabaseSafety.swift Finora/FinamiDateText.swift Finora/FinamiEditConflict.swift Finora/FinamiHistoryQuery.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiLookOperationsCore.swift Finora/FinamiNextCore.swift Finora/FinamiPaymentCore.swift Finora/FinamiPaymentPlan.swift Finora/FinamiRecurrence.swift Finora/FinamiScanCore.swift Finora/FinamiSimilarRecord.swift Finora/FinamiStatementLinks.swift Finora/FinamiStatementMatch.swift Finora/MoneyCore.swift "$tmp/main.swift" -o "$tmp/test" 2>"$tmp/errors" || { grep 'error:' "$tmp/errors" >&2; exit 1; }
 "$tmp/test"

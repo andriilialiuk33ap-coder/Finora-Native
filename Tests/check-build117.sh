@@ -24,7 +24,9 @@ struct Database: Codable, Equatable {
     var scanFileHashes: [String: String]? = nil
     var appearanceRevision: String? = nil
     var preferences = "base"
+    var reminders: [Bool]? = nil
 }
+func finamiReminderNotifies(_ on: Bool, now: Date) -> Bool { on }
 struct Rejected: LocalizedError { var errorDescription: String? { "rejected" } }
 /// The real commands are tested in check-build118.sh. Here only their turn matters.
 struct FinamiCommand {
@@ -112,6 +114,12 @@ enum FinamiMutationPreparation {
     func releaseReminders(saved: Bool) { reminderSteps.append(saved ? "saved" : "refused") }
     func launch() { checkUnfinishedSaves() }
     var waitingSaves = 0
+    var loading = false, offerReminderActivation = false
+    func restore(_ data: Data) { restoreDatabase(data, localSnapshot: false) }
+    nonisolated static func restorable(_ data: Data, localSnapshot: Bool, recovery: Bool, file: URL, appearance: URL) throws -> Database {
+        try Checks.shared.run()
+        return try JSONDecoder().decode(Database.self, from: data)
+    }
     let url: URL
     var appearanceURL: URL { url.deletingLastPathComponent().appendingPathComponent("FinamiAppearance.json") }
     init(_ url: URL) { self.url = url }
@@ -121,8 +129,10 @@ SWIFT
   sed -n '/^  \/\/ BEGIN_BACKGROUND_SAVING/,/^  \/\/ END_BACKGROUND_SAVING/p' Finora/FinamiStore.swift
   sed -n '/^  private func prepareChange(/,/^  }/p' Finora/FinamiStore.swift
   sed -n '/^  private func commitInBackground(/,/^  private func write(/p' Finora/FinamiStore.swift | sed '$d'
+  sed -n '/^  private func restoreDatabase(/,/^  }/p' Finora/FinamiStore.swift
   sed -n '/^  private func write(_ copy: Database/,/^  func totals(/p' Finora/FinamiStore.swift | sed '$d'
   echo '}'
+  sed -n '/^private enum FinamiRestoreFailure/,/^}/p' Finora/FinamiStore.swift
 } >> "$tmp/Store.swift"
 cat > "$tmp/Harness.swift" <<'SWIFT'
 import Foundation
@@ -408,6 +418,33 @@ func holdFile(_ url: URL) -> () -> Void {
         let pairs = stride(from: 0, to: steps.count, by: 2).allSatisfy { steps[$0] == "hold" && $0 + 1 < steps.count && ["saved", "refused"].contains(steps[$0 + 1]) }
         check(pairs && steps.contains("saved") && steps.contains("refused"), "every write holds the reminders first and then releases them")
         check(store.db.operations == disk() && !store.backgroundCommitInProgress && FinamiSaveTime.open == 0, "everything is free again, and all the time from iOS is returned")
+
+        do {
+            // A copy replaces the database outside the main thread (review 25.12, No. 4).
+            let old = store.db.operations
+            let copy = try JSONEncoder().encode(Database(operations: [70, 71], reminders: [true]))
+            let open = Checks.shared.holdNext()
+            store.reminderSteps = []
+            store.restore(copy)
+            await wait { Checks.shared.isHeld }
+            check(Checks.shared.isHeld && store.db.operations == old && disk() == old, "the old data stays until the copy is checked and written")
+            check(!store.change { $0.operations = [] } && store.error == "busy", "nothing can be changed while a copy is being restored")
+            store.restore(try JSONEncoder().encode(Database(operations: [72])))
+            open()
+            await wait { !store.backgroundCommitInProgress }
+            check(store.db.operations == [70, 71] && disk() == [70, 71] && store.error == nil, "the first copy is restored, a second tap changes nothing")
+            check(store.reminderSteps == ["hold restored", "saved"] && store.offerReminderActivation, "its notifications wait for an answer")
+            Checks.shared.set(rejects: true)
+            store.restore(copy)
+            await wait { !store.backgroundCommitInProgress }
+            Checks.shared.set()
+            check(store.db.operations == [70, 71] && disk() == [70, 71] && store.error?.contains("rejected") == true, "a refused copy changes nothing and says why")
+            store.ready = false
+            store.restore(try JSONEncoder().encode(Database(operations: [73])))
+            await wait { !store.backgroundCommitInProgress }
+            check(store.ready && store.db.operations == [73] && disk() == [73], "a copy also brings back a blocked database")
+            check(marks.items.isEmpty && FinamiSaveTime.open == 0 && store.change { $0.operations.append(74) } && disk() == [73, 74], "after that everything works as before")
+        }
     }
 }
 SWIFT

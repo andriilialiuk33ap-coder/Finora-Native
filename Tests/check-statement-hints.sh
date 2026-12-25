@@ -124,7 +124,9 @@ swiftc -swift-version 5 "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCo
 need() { grep -qF "$2" "Finora/$1" || { echo "FAIL: $1 does not use: $2"; exit 1; }; }
 need BankImport.swift 'finamiInstallmentNear('
 need BankImport.swift 'finamiInstallmentAfter('
-need BankImport.swift 'otherRate('
+need FinamiStatementFacts.swift 'index.otherRate('
+need BankImport.swift 'FinamiStatementFacts(batch'
+need BankImport.swift 'matches:facts.similar(row)'
 need FinamiRefundReview.swift 'anyName: showAll'
 need FinamiStore.swift 'finamiLegacyNew('
 need FinamiBalanceView.swift 'finamiExchangeShortfall('

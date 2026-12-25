@@ -11,6 +11,13 @@ struct FinamiOperationDraft: Codable, Equatable {
     let payment: String
     let saved: Date
     var fee: String? = nil
+    /// The fields whose change resets other fields of the editor.
+    struct Fields: Equatable {
+        var account: String, destination: String, kind: Kind, currency: String, payment: String, note: String
+        /// The editor shows exactly what came back from the draft, so nothing was changed by hand.
+        func stays(_ restored: Fields?) -> Bool { self == restored }
+    }
+    var fields: Fields { Fields(account: operation.account, destination: operation.destination, kind: operation.kind, currency: currency, payment: payment, note: operation.note) }
     /// Only what was typed by hand. A scan or a bank row has its own source, which this file does not keep.
     static func kept(_ o: Operation) -> Bool {
         o.sourceBank == nil && o.bankKey == nil && o.captureSource == nil && o.scanImageID == nil && o.scanFingerprint == nil

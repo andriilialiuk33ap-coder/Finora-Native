@@ -97,5 +97,5 @@ swiftc -swift-version 5 "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCo
 "$tmp/test"
 need() { grep -qF -- "$2" "$1" || { echo "FAIL: $3"; exit 1; }; }
 need Finora/BankImport.swift '&& !removed.contains(row.id)) || includedMatches.contains(row.id)' "the import selects a deleted row by itself"
-[ "$(grep -c 'finamiRemovedRows(rows, keys:' Finora/BankImport.swift)" = 2 ] || { echo "FAIL: the screen and the import do not use the same rows"; exit 1; }
+[ "$(grep -c 'let facts = self.facts, rows = facts.rows, removed = facts.removed' Finora/BankImport.swift)" = 2 ] && grep -q 'finamiRemovedRows(rows, keys:' Finora/FinamiStatementFacts.swift || { echo "FAIL: the screen and the import do not use the same rows"; exit 1; }
 echo "PASS: the import screen holds deleted rows back"

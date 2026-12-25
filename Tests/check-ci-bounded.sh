@@ -46,6 +46,18 @@ unset -f top; rm -f "$looks"
 [ "$(tr -d '\r' < .github/workflows/simulator.yml | grep -cE '^ +settle [0-9]+$')" -eq 2 ] || fail "both the first run and the retry wait for a free simulator"
 echo "PASS: tests start on a simulator that has finished its own start"
 
+# CI build 161: what kept the machines busy was Spotlight, the photo analysis and the system log, none of which the tests need.
+body=$(tr -d '\r' < .github/workflows/simulator.yml | awk '/^          quiet_machine\(\) \{/{on=1} on{sub(/^          /,""); print} on&&/^\}/{exit}')
+[ -n "$body" ] || fail "quiet_machine() is not in simulator.yml"
+calls=$(mktemp)
+( eval "$body"; bounded() { shift; echo "$*" >> "$calls"; return 1; }; SIM_DEVICE=device; quiet_machine > /dev/null ) || fail "a refused command must not stop the tests"
+for want in "sudo -n mdutil -a -i off" "sudo -n launchctl unload -w /System/Library/LaunchDaemons/com.apple.diagnosticd.plist" "simctl spawn device killall diagnosticd" "simctl spawn device launchctl disable system/com.apple.mediaanalysisd"; do
+  grep -qF -- "$want" "$calls" || fail "quiet_machine: missing $want"
+done
+rm -f "$calls"
+[ "$(tr -d '\r' < .github/workflows/simulator.yml | grep -A1 -E '^ +quiet_machine$' | grep -cE '^ +settle [0-9]+$')" -eq 2 ] || fail "the machine is quieted before each wait for a free simulator"
+echo "PASS: system programs the tests do not need are switched off before the tests and before the retry"
+
 # CI build 160: a test gave the search field 5 s to disappear, while one look at the screen took up to 14 s, and failed twice.
 short=$(tr -d '\r' < UITests/FinamiUITests.swift | grep -nE 'waitFor(Expectations|Existence|NonExistence)\(timeout: ([0-9]|1[0-4])(\.[0-9]+)?\)|(for|evaluatedWith): .*timeout: ([0-9]|1[0-4])(\.[0-9]+)?\)' | grep -v 'XCTAssertFalse')
 [ -z "$short" ] || { echo "$short"; fail "a UI test waits less than 15 s, which is one look at the screen on a busy machine"; }

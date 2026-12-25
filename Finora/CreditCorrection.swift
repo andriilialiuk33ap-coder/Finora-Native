@@ -5,6 +5,7 @@ struct CreditImportCorrection: View {
     @EnvironmentObject var s: Store
     @State private var account = ""
     @State private var confirm = false
+    @State private var saving = false
     @State private var correctionVersion: UInt64?
     @State private var correctionAccount = ""
     @State private var edited: Operation?
@@ -53,7 +54,7 @@ struct CreditImportCorrection: View {
                 ForEach(pending) { o in Button {edited=o} label: {OperationRow(o:o)}.buttonStyle(.plain) }
                 if pending.isEmpty {Text("Немає операцій")}
             }
-        }.finamiPage().navigationTitle("Виправлення обліку")
+        }.finamiSaving(saving).finamiPage().navigationTitle("Виправлення обліку")
         .sheet(item:$edited) {OpEditor(.saved($0))}
         .confirmationDialog("Застосувати зміни типів?",isPresented:$confirm) {
             Button("Застосувати") {
@@ -63,14 +64,14 @@ struct CreditImportCorrection: View {
                     return
                 }
                 let types = Dictionary(uniqueKeysWithValues: changes.map {($0.id, proposed($0))})
-                s.change { d in
+                saving = s.startSaving({ d in
                     for i in d.operations.indices {
                         guard d.operations[i].account == correctionAccount, let k = types[d.operations[i].id] else {continue}
                         d.operations[i].kind=k
                         if !k.isReportCategory {d.operations[i].category="Без категорії"}
                         d.operations[i].classificationReviewed=true
                     }
-                }
+                }) { _ in saving = false }
             }
             Button("Скасувати",role:.cancel) {}
         }

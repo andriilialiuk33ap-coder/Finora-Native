@@ -20,6 +20,7 @@ struct Settings: View {
   @State private var confirm = false
   @State private var pending: Data?
   @State private var restoreSummary = ""
+  @State private var busy = false
   var body: some View {
     FinamiList {
         FinamiScreenIntro(title: "Захист і копії", detail: "Керуй доступом та резервними копіями.", icon: "lock.shield")
@@ -40,8 +41,12 @@ struct Settings: View {
         Button("Експорт JSON") {
           format = .json
           fileName = "Finami-backup"
-          do { doc = try s.backup(); exporting = true }
-          catch { doc = nil; s.error = "Не вдалося створити копію: " + error.localizedDescription }
+          busy = true
+          Task { @MainActor in
+            defer { busy = false }
+            do { doc = DataFile(data: try await s.backupInBackground()); exporting = true }
+            catch { doc = nil; s.error = "Не вдалося створити копію: " + error.localizedDescription }
+          }
         }
         Button("Експорт CSV для Excel") {
           format = .commaSeparatedText
@@ -61,7 +66,8 @@ struct Settings: View {
           "Старий імпорт переносить доходи, витрати, категорії та загальний бюджет. Рахунки, перекази, борги й цілі зі старих копій не переносяться автоматично."
         ).font(.caption)
       }
-    }.finamiPage().navigationTitle("Налаштування").fileExporter(
+    }.disabled(busy).overlay { if busy { ProgressView("Зачекай…").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)) } }
+    .finamiPage().navigationTitle("Налаштування").fileExporter(
       isPresented: $exporting, document: doc, contentType: format, defaultFilename: fileName
     ) { result in
       switch result {
@@ -74,17 +80,22 @@ struct Settings: View {
     ) { result in
       do {
         let u = try result.get()
-        let allowed = u.startAccessingSecurityScopedResource()
-        defer { if allowed { u.stopAccessingSecurityScopedResource() } }
-        let data = try Data(contentsOf: u)
-        if legacy {
-          s.importLegacy(data)
-        } else {
-          let preview = try JSONDecoder().decode(Database.self,from:data)
-          guard !preview.accounts.isEmpty, finamiExchangeBalance(preview.exchangeDiary ?? []) != nil else { throw CocoaError(.fileReadCorruptFile) }
-          restoreSummary = "Рахунків: \(preview.accounts.count), операцій: \(preview.operations.count), договорів: \(preview.obligations.count). Поточні дані буде замінено; остаточна перевірка перед записом."
-          pending = data
-          confirm = true
+        let old = legacy
+        busy = true
+        Task { @MainActor in
+          defer { busy = false }
+          do {
+            let (data, summary) = try await Task.detached(priority: .userInitiated) { () throws -> (Data, String) in
+              let allowed = u.startAccessingSecurityScopedResource()
+              defer { if allowed { u.stopAccessingSecurityScopedResource() } }
+              let data = try Data(contentsOf: u)
+              if old { return (data, "") }
+              let preview = try JSONDecoder().decode(Database.self, from: data)
+              guard !preview.accounts.isEmpty, finamiExchangeBalance(preview.exchangeDiary ?? []) != nil else { throw CocoaError(.fileReadCorruptFile) }
+              return (data, "Рахунків: \(preview.accounts.count), операцій: \(preview.operations.count), договорів: \(preview.obligations.count). Поточні дані буде замінено; остаточна перевірка перед записом.")
+            }.value
+            if old { s.importLegacy(data) } else { restoreSummary = summary; pending = data; confirm = true }
+          } catch { s.error = error.localizedDescription }
         }
       } catch { s.error = error.localizedDescription }
     }.confirmationDialog(

@@ -113,10 +113,13 @@ bash Tests/check-planned-reports.sh
 bash Tests/check-other-currency-payment.sh
 bash Tests/check-reading-fixes.sh
 bash Tests/check-scan-review.sh
+bash Tests/check-scan-amounts.sh
 bash Tests/check-installment-scan.sh
 bash Tests/check-inbox-bulk.sh
 bash Tests/check-answer-memory.sh
 bash Tests/check-statement-answers.sh
+bash Tests/check-statement-save.sh
+bash Tests/check-background-work.sh
 bash Tests/check-statement-hints.sh
 bash Tests/check-private-fields.sh
 bash Tests/check-lock-state.sh

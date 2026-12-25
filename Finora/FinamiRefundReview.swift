@@ -3,6 +3,7 @@ struct FinamiRefundReview:View {
     @EnvironmentObject private var s:Store
     @State private var refundID=""
     @State private var purchaseID=""
+    @State private var saving=false
     @State private var part=""
     @State private var confirm=false
     @State private var showAll=false
@@ -12,7 +13,7 @@ struct FinamiRefundReview:View {
     var body:some View {FinamiList {
         Section("Повернення") {Picker("Операція",selection:$refundID){Text("Обрати").tag("");ForEach(refunds){r in Text(r.date.formatted(FinamiDateText.day)+" · "+(s.operationAmountsMasked(r) ? "••••" : s.visibleMoney(r.amount))+" · "+finamiMerchantDisplay(r.note)).tag(r.id)}};Text("Зв’язок змінює категорію та звіт, але не додає кошти повторно. Перевір покупку за випискою.").font(.caption)}
         if let r=refund {Section("Покупка") {
-            if let id=r.refundOriginalID {Text("Пов’язано: "+(s.db.operations.first{$0.id==id}?.note ?? "Покупка"));Button("Відв’язати"){s.change{d in _ = finamiUnlinkRefund(r.id,in:&d.operations)}}}
+            if let id=r.refundOriginalID {Text("Пов’язано: "+(s.db.operations.first{$0.id==id}?.note ?? "Покупка"));Button("Відв’язати"){saving=s.startSaving({d in _ = finamiUnlinkRefund(r.id,in:&d.operations)}){_ in saving=false}}}
             else {
                 Toggle("Показати всі покупки",isOn:$showAll).accessibilityIdentifier("qa.refund.all")
                 Text(showAll ? "Усі покупки цього рахунку до дня повернення, не менші за суму повернення." : purchases.isEmpty ? "Покупок із такою самою назвою не знайдено." : "Покупки з такою самою назвою.").font(.caption).foregroundStyle(.secondary)
@@ -21,6 +22,6 @@ struct FinamiRefundReview:View {
                 }
                 Button("Підтвердити повернення"){confirm=true}.disabled(purchaseID.isEmpty || !purchases.contains{$0.id==purchaseID});if purchases.isEmpty {Text("Не знайдено достатньо схожих покупок. Перевір рахунок та продавця.").font(.caption)}}
         }}
-    }.finamiPage().navigationTitle("Повернення покупок").onChange(of:refundID){_ in purchaseID="";showAll=false}.onChange(of:showAll){_ in purchaseID=""}.onChange(of:purchaseID){id in part=purchases.first{$0.id==id}.map{finamiRefundPart($0,amount:refund?.amount ?? 0)} ?? ""}.confirmationDialog("Пов’язати повернення з покупкою?",isPresented:$confirm){Button("Пов’язати"){link()}}}
-    private func link(){guard let r=refund,let p=purchases.first(where:{$0.id==purchaseID}) else{return};if s.change({d in _ = finamiLinkRefund(r.id,to:p.id,category:part.isEmpty ? nil:part,in:&d.operations)}){purchaseID=""}}
+    }.finamiSaving(saving).finamiPage().navigationTitle("Повернення покупок").onChange(of:refundID){_ in purchaseID="";showAll=false}.onChange(of:showAll){_ in purchaseID=""}.onChange(of:purchaseID){id in part=purchases.first{$0.id==id}.map{finamiRefundPart($0,amount:refund?.amount ?? 0)} ?? ""}.confirmationDialog("Пов’язати повернення з покупкою?",isPresented:$confirm){Button("Пов’язати"){link()}}}
+    private func link(){guard let r=refund,let p=purchases.first(where:{$0.id==purchaseID}) else{return};saving=s.startSaving({d in _ = finamiLinkRefund(r.id,to:p.id,category:part.isEmpty ? nil:part,in:&d.operations)}){saved in saving=false;if saved {purchaseID=""}}}
 }

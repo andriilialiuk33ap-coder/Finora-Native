@@ -103,6 +103,16 @@ func bankMinor(_ value: String) -> Int64? {
     var v = x * 100; var rounded = Decimal(); NSDecimalRound(&rounded, &v, 0, .plain)
     return NSDecimalNumber(decimal: rounded).int64Value
 }
+/// A written sum with any separators of thousands. "1.234" can mean thousands or a fraction, so it is not read at all.
+func finamiAmountMinor(_ token: String) -> Int64? {
+    let compact = token.filter { !$0.isWhitespace && $0 != "'" && $0 != "’" }
+    func fits(_ pattern: String) -> Bool { compact.range(of: pattern, options: .regularExpression) != nil }
+    if fits(#"^\d+(?:[.,](?:\d{1,2}|\d{4,}))?$"#) { return bankMinor(compact) }
+    if fits(#"^\d{1,3}(?:,\d{3})+\.\d{1,2}$"#) { return bankMinor(compact.replacingOccurrences(of: ",", with: "")) }
+    if fits(#"^\d{1,3}(?:\.\d{3})+,\d{1,2}$"#) { return bankMinor(compact.replacingOccurrences(of: ".", with: "")) }
+    if fits(#"^\d{1,3}(?:(?:,\d{3}){2,}|(?:\.\d{3}){2,})$"#) { return bankMinor(compact.filter { $0.isNumber }) }
+    return nil
+}
 /// Statement parsers call bankDate for every row, so the formatters are made once. Imports also run off the main
 /// thread; the lock keeps one formatter from being used by two threads at the same time.
 private enum BankDateFormatters {

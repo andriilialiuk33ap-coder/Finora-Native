@@ -158,6 +158,16 @@ struct FinamiSecureBackupView: View {
     @State private var document: DataFile?
     @State private var pending: Data?
     @State private var status = ""
+    @State private var busy = false
+    /// The key of the password is slow on purpose and photos make a copy large, so the screen only waits for the result.
+    private func work(_ step: @escaping @MainActor () async throws -> Void) {
+        guard !busy else { return }
+        busy = true; status = ""
+        Task { @MainActor in
+            defer { busy = false }
+            do { try await step() } catch { status = error.localizedDescription }
+        }
+    }
     var body: some View {
         FinamiForm {
             Section("Пароль копії") {
@@ -167,13 +177,19 @@ struct FinamiSecureBackupView: View {
             }
             Section("Експорт та відновлення") {
                 Button("Створити зашифровану копію") {
-                    do { let raw = try s.backupData(); document = DataFile(data: try FinamiBackupCrypto.seal(raw, password: password)); exporting = true; status = "" } catch { status = error.localizedDescription }
+                    let secret = password
+                    work {
+                        let raw = try await s.backupInBackground()
+                        document = DataFile(data: try await Task.detached(priority: .userInitiated) { try FinamiBackupCrypto.seal(raw, password: secret) }.value)
+                        exporting = true
+                    }
                 }.disabled(password.count < 12 || password != confirmation || !s.storageHealthy)
                 Button("Відкрити зашифровану копію") { importing = true }.disabled(password.isEmpty)
                 if !status.isEmpty { Text(status).foregroundStyle(Color.finamiWarning) }
                 Text("AES-GCM та PBKDF2-SHA256. Звичайний JSON-експорт і локальні попередні копії залишаються незашифрованими цим паролем. Вхідна черга та системні налаштування не входять до копії бази.").font(.caption)
             }
-        }.finamiPage().navigationTitle("Зашифровані копії")
+        }.disabled(busy).overlay { if busy { ProgressView("Зачекай…").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)) } }
+        .finamiPage().navigationTitle("Зашифровані копії")
         .fileExporter(isPresented: $exporting, document: document, contentType: .json, defaultFilename: "Finami-encrypted") { result in
             switch result {
             case .success: lastExport = Date().timeIntervalSince1970
@@ -182,7 +198,18 @@ struct FinamiSecureBackupView: View {
             document = nil
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
-            do { let url = try result.get(); let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }; let plain = try FinamiBackupCrypto.open(Data(contentsOf: url), password: password); _ = try JSONDecoder().decode(Database.self, from: plain); pending = plain; confirmRestore = true } catch { status = error.localizedDescription }
+            let secret = password
+            work {
+                let url = try result.get()
+                pending = try await Task.detached(priority: .userInitiated) { () throws -> Data in
+                    let access = url.startAccessingSecurityScopedResource()
+                    defer { if access { url.stopAccessingSecurityScopedResource() } }
+                    let plain = try FinamiBackupCrypto.open(Data(contentsOf: url), password: secret)
+                    _ = try JSONDecoder().decode(Database.self, from: plain)
+                    return plain
+                }.value
+                confirmRestore = true
+            }
         }.confirmationDialog("Замінити поточну базу?", isPresented: $confirmRestore, titleVisibility: .visible) {
             Button("Відновити", role: .destructive) { if let data = pending { s.restore(data) }; pending = nil; password = ""; confirmation = "" }
             Button("Скасувати", role: .cancel) { pending = nil }

@@ -204,7 +204,11 @@ enum FinamiCommand {
             d.separatePairs = all.isEmpty ? nil : all
         case .group(let steps):
             guard !steps.isEmpty else { throw FinamiEditConflict.changed }
-            for step in steps { try step.apply(to: &d) }
+            // Answers about events only add operations, so one index of the journal serves all of them.
+            var index: FinamiCaptureIdentityIndex?
+            for step in steps {
+                if case .answerCapture(let answer) = step { try answer.apply(to: &d, index: &index) } else { index = nil; try step.apply(to: &d) }
+            }
         case .restoreInstallment(let contract):
             try FinamiEditConflictGuard(saved: contract).place(of: contract.id, in: d.removedInstallments ?? [])
             guard finamiRestoreInstallment(contract.id, into: &d) else { throw FinamiEditConflict.changed }

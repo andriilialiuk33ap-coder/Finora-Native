@@ -229,16 +229,20 @@ struct FinamiBalanceView: View {
     }
     private func apply(){
         if mode == "anchor" { saveAnchor(); return }
+        guard !saving else {return}
         guard confirmedVersion==s.databaseVersion else {s.error="Дані змінилися. Перевір та підтвердь звірку повторно.";return}
         guard let p=proposal, FinamiLedgerBounds.supports(operations: p, accounts: s.db.accounts),let data=try? JSONEncoder().encode(FinamiBalanceUndo(before:s.db.operations,after:p)) else{return}
-        if s.change({$0.operations=p;$0.reconciliationUndo=data}) {selected=[];transferID=""}
+        saving = s.startSaving({ $0.operations = p; $0.reconciliationUndo = data }) { saved in
+            saving = false
+            if saved { selected = []; transferID = "" }
+        }
     }
     private func undoLast() {
         guard let undo = undoCache.active(data: s.db.reconciliationUndo, current: s.db.operations) else {
             s.error = "Історія або запис звірки змінилися. Скасування недоступне."
             return
         }
-        s.change { $0.operations = undo.before; $0.reconciliationUndo = nil }
+        saving = s.startSaving({ $0.operations = undo.before; $0.reconciliationUndo = nil }) { _ in saving = false }
     }
 }
 

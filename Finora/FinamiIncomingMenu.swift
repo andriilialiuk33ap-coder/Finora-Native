@@ -62,7 +62,8 @@ struct FinamiIncomingMenu: View {
         if !s.db.incomeCategories.contains(title) {
             var candidate = s.db
             guard FinamiCategoryCore.edit(&candidate, income: true, old: nil, new: title) else { s.error = "Перевір назву."; return }
-            guard s.change({ $0 = candidate }) else { return }
+            s.startSaving({ $0 = candidate }) { saved in if saved { choose(FinamiIncomingChoice(kind: .income, category: title)) } }
+            return
         }
         choose(FinamiIncomingChoice(kind: .income, category: title))
     }

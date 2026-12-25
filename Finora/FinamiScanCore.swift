@@ -17,6 +17,8 @@ struct ScanLineDraft: Identifiable {
     /// Money received, though the screen shows no plus.
     var incoming = false
     var order: ScanOrderDraft? = nil
+    /// Digits after a word without a sign or a label: «АТБ 5 250,00» can be 5 250,00 or 250,00 in shop 5. The person is asked.
+    var doubtful = false
 }
 /// An exchange order: how much was sold, the fee and the price. The hryvnias are the money of the line itself.
 struct ScanOrderDraft: Equatable {
@@ -57,8 +59,12 @@ struct ScanInstallmentDraft {
     var monthlyBankFee: Int64?
 }
 enum FinamiScanParser {
-    static let number = #"[+−-]?\s*(?:\d{1,3}(?:[ \u00A0\u202F]\d{3})+|\d+)(?:[,.]\d{1,2})?"#
+    /// Thousands can be apart by a space, an apostrophe, a comma or a point. finamiAmountMinor reads what is found.
+    static let number = #"[+−-]?\s*(?:\d{1,3}(?:,\d{3})+\.\d{1,2}|\d{1,3}(?:\.\d{3})+,\d{1,2}|\d{1,3}(?:,\d{3}){2,}|\d{1,3}(?:\.\d{3}){2,}|(?:\d{1,3}(?:[ \u00A0\u202F'’]\d{3})+|\d+)(?:[,.]\d{1,2})?)"#
     static let currency = #"(?:₴|грн\.?|UAH|USD(?!\p{L})|\$)"#
+    /// One sum with its currency. A letter among the digits («1O0,50») means that the amount was not read.
+    static let markedAmount = "(?<![\\d.,]|\\d\\p{L}|\\d['’])(?:" + number + "\\s*" + currency + "|(?:[+−-]\\s*)?" + currency + "\\s*" + number + ")(?!\\d|[.,'’]\\d)"
+    static let timePattern = #"(?<![\d:])(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?![\d:])"#
     static let datePattern = #"(?<!\d)(?:\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2})(?:(?:,\s*|[ T])\d{2}:\d{2}(?::\d{2})?)?(?!\d)"#
     static func matches(_ pattern: String, in text: String) -> [String] {
         guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return [] }
@@ -75,9 +81,8 @@ enum FinamiScanParser {
     static func money(_ text: String, allowBare: Bool = false) -> ScanMoney? {
         guard !hasUnsupportedCurrency(text) else { return nil }
         let line = text.replacingOccurrences(of: datePattern, with: " ", options: .regularExpression)
-        // A letter among the digits («1O0,50») means that the amount was not read.
-        let pattern = "(?<![\\d.,]|\\d\\p{L})(?:" + number + "\\s*" + currency + "|" + currency + "\\s*" + number + ")(?!\\d)"
-        let marked = matches(pattern, in: line)
+        // The digits of a time are not a part of the sum beside it.
+        let marked = matches(markedAmount, in: line.replacingOccurrences(of: timePattern, with: " | ", options: .regularExpression))
         let raw: String
         let code: String?
         if marked.count == 1 {
@@ -90,8 +95,28 @@ enum FinamiScanParser {
             raw = nums[0]; code = nil
         } else { return nil }
         let clean = raw.filter { !$0.isWhitespace }.replacingOccurrences(of: "−", with: "-")
-        guard let minor = bankMinor(clean) else { return nil }
-        return ScanMoney(minor: minor, currency: code, signed: clean.hasPrefix("+") || clean.hasPrefix("-"))
+        let signed = clean.hasPrefix("+") || clean.hasPrefix("-")
+        guard let minor = finamiAmountMinor(signed ? String(clean.dropFirst()) : clean) else { return nil }
+        return ScanMoney(minor: clean.hasPrefix("-") ? -minor : minor, currency: code, signed: signed)
+    }
+    /// Pieces of one line from left to right. Two spaces before digits keep them apart from the digits of the piece before:
+    /// a sum has only one space between thousands.
+    static func joined(_ pieces: [String]) -> String {
+        pieces.reduce(into: "") { line, piece in
+            guard !line.isEmpty else { line = piece; return }
+            let digits = piece.first?.isNumber == true && piece.range(of: #"^\d{1,2}:\d{2}"#, options: .regularExpression) == nil
+            line += (digits ? "  " : " ") + piece
+        }
+    }
+    private static func isDoubtful(_ line: String) -> Bool {
+        let label = #"(?<!\p{L})(?:сум\p{L}{1,2}|списан\p{L}{1,2}|зарахован\p{L}|зарахування|оплат\p{L}|оплачено|сплачено|покупк\p{L}|платіж|платежу|переказ\p{L}{0,2}|поповнення|отримано|разом|всього|усього|операції|uah|usd|грн)$"#
+        let text = line.replacingOccurrences(of: datePattern, with: " | ", options: .regularExpression).replacingOccurrences(of: timePattern, with: " | ", options: .regularExpression)
+        guard let found = text.range(of: #"(?<=\p{L}[ \u00A0\u202F])\d{1,3}(?:[ \u00A0\u202F]\d{3})+(?:[,.]\d{1,2})?\s*"# + currency, options: [.regularExpression, .caseInsensitive]) else { return false }
+        return text[..<found.lowerBound].trimmingCharacters(in: .whitespaces).range(of: label, options: [.regularExpression, .caseInsensitive]) == nil
+    }
+    /// The only record of a screenshot has no choice to make. In a list only a clear one is chosen.
+    static func startsChosen(_ draft: ScanLineDraft, alone: Bool) -> Bool {
+        alone || (draft.money != nil && ((draft.date != nil && draft.money?.signed == true) || draft.incoming))
     }
     static func bank(_ text: String) -> String? {
         let t = text.lowercased()
@@ -169,10 +194,11 @@ enum FinamiScanParser {
             guard result.count < 100 else { unread += 1; continue }
             // Unsigned currency values are candidates only; the user selects direction.
             var note = line.replacingOccurrences(of: datePattern, with: "", options: .regularExpression)
-            note = note.replacingOccurrences(of: "(?i)" + number + "\\s*" + currency, with: "", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
+            note = note.replacingOccurrences(of: timePattern, with: " | ", options: .regularExpression).replacingOccurrences(of: "(?i)" + markedAmount, with: "", options: .regularExpression)
+            note = note.replacingOccurrences(of: #"\s*\|\s*"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
             if note.isEmpty || pureAmount || money(note) != nil { note = previous }
             if date(note) != nil || headerDate(note, now: now) != nil || money(note) != nil { note = "" }
-            result.append(ScanLineDraft(id: String(i), note: bankRedact(note), money: m, date: lineDate ?? lastDate))
+            result.append(ScanLineDraft(id: String(i), note: bankRedact(note), money: m, date: lineDate ?? lastDate, doubtful: !m.signed && isDoubtful(line)))
         }
         return (result, unread)
     }
@@ -646,7 +672,7 @@ enum FinamiScanParser {
             guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { return [] }
             return regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { Range($0.range, in: text) }
         }
-        let amountRanges = ranges("(?<![\\d.,])(?:" + number + "\\s*" + currency + "|" + currency + "\\s*" + number + ")(?!\\d)")
+        let amountRanges = ranges(markedAmount)
         var fields: [(Int, Range<String.Index>)] = []
         if !text.lowercased().contains("дата") {
             for k in 0..<3 {

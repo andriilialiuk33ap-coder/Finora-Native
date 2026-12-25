@@ -10,14 +10,14 @@ grep -q 'FinamiEditorPayment(before: before, operation:' Finora/FinamiObligation
 grep -q 'finamiMaybeCounted(selected, for: payment, in: s.db)' Finora/FinamiPayments.swift
 grep -q 'finamiMaybeCounted(saved, for: payment, in: s.db)' Finora/FinamiOperations.swift
 for file in FinamiPayments FinamiOperations; do grep -q 'FinamiMarkedQuestion(found: found' "Finora/$file.swift"; done
-grep -q 'finamiAttachMarkedPayment(FinamiSimilarRecord(record), to: op' Finora/BankImport.swift
+grep -q 'finamiAttachMarkedPayment(FinamiSimilarRecord(record), to: op' Finora/FinamiStatementSave.swift
 if grep -nE 'marked: marked[A-Za-z]*\.isEmpty' Finora/FinamiPayments.swift Finora/FinamiOperations.swift; then
   echo "FAIL: the answer about a marked payment is always sent, also when the mark is gone"; exit 1
 fi
 grep -q 'mode: mode, seen: Set(finamiInstallmentMarks(' Finora/BankImport.swift
-grep -q 'marked: .different(choice.seen)' Finora/BankImport.swift
-grep -q 'guard choice.answers(marks)' Finora/BankImport.swift
-if grep -nE 'finamiInstallmentMode\(' Finora/BankImport.swift; then
+grep -q 'marked: .different(choice.seen)' Finora/FinamiStatementSave.swift
+grep -q 'guard choice.answers(marks)' Finora/FinamiStatementSave.swift
+if grep -nE 'finamiInstallmentMode\(' Finora/BankImport.swift Finora/FinamiStatementSave.swift; then
   echo "FAIL: the import offers every possible answer (finamiInstallmentModes), not one guess"; exit 1
 fi
 echo "PASS: the editor, the payment sheet, the operation and the import use the shared rules"

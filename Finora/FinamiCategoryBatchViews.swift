@@ -5,6 +5,7 @@ struct FinamiReceiptCategoriesView: View {
     @State private var name = ""
     @State private var editing: String?
     @State private var merging: String?
+    @State private var saving = false
     var body: some View {
         FinamiList {
             Section("Зарахування коштів") {
@@ -24,7 +25,7 @@ struct FinamiReceiptCategoriesView: View {
                 if editing != nil { Button("Скасувати") { editing = nil; name = "" } }
             }
             Text("Перейменування переносить категорію у транзакціях та правилах навчання. Спосіб обліку наявних зарахувань не змінюється.").font(.caption)
-        }.finamiPage().navigationTitle("Категорії зарахувань")
+        }.finamiSaving(saving).finamiPage().navigationTitle("Категорії зарахувань")
             .confirmationDialog("Перенести всі операції та правила", isPresented: Binding(get: { merging != nil }, set: { if !$0 { merging = nil } }), titleVisibility: .visible) {
                 ForEach(s.db.availableReceiptCategories.filter { $0 != merging }, id: \.self) { category in
                     Button(category) { if let old = merging { save(old: old, new: category, merge: true) }; merging = nil }
@@ -35,7 +36,10 @@ struct FinamiReceiptCategoriesView: View {
     private func save(old: String?, new: String, merge: Bool) {
         var candidate = s.db
         guard FinamiCategoryCore.editReceipt(&candidate, old: old, new: new, merge: merge) else { s.error = "Перевір назву категорії."; return }
-        if s.change({ $0 = candidate }) { editing = nil; name = "" }
+        saving = s.startSaving({ $0 = candidate }) { saved in
+            saving = false
+            if saved { editing = nil; name = "" }
+        }
     }
 }
 

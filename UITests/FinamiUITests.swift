@@ -1126,6 +1126,22 @@ final class FinamiUITests: XCTestCase {
         visible(app.buttons["qa.scan.save"])
         capture("scan-order-one-card")
     }
+    /// Review 25.12, No. 14: the only record of a screenshot is chosen, so its window asks about the money, not «Вибери записи».
+    func testScanOnlyRecordIsChosen() {
+        openLookScan()
+        let fixture = app.buttons["qa.scan.fixture.one"]
+        for _ in 0..<8 { if fixture.exists && fixture.isHittable { break }; app.swipeUp() }
+        visible(fixture); fixture.tap()
+        let review = app.buttons["qa.scan.open.single"]
+        visible(review); review.tap()
+        visible(app.navigationBars["Перевірка"])
+        let sum = app.textFields["Сума, UAH"]
+        visible(sum); XCTAssertEqual(sum.value as? String, "250.00")
+        visible(app.buttons["qa.scan.save"])
+        let summary = app.descendants(matching: .any)["qa.save.summary"].firstMatch
+        visible(summary); XCTAssertFalse(summary.label.contains("Вибери записи"), summary.label)
+        capture("scan-only-record")
+    }
     /// РО4: a new screenshot of a known installment opens its update and says what was paid.
     func testScanUpdatesKnownInstallment() {
         openLookScan()

@@ -56,6 +56,9 @@ struct FinamiScanView: View {
                     Button("QA: ордер USDT") {
                         mode = .transactions; photos = [ScanPhoto(id: "qa-order", lines: ["Тип ордера Продаж USDT", "Сума фіату ₴10 250,41", "Ціна USDT ₴41,00", "Загальна кількість 250,08 USDT", "Сума переказу 250,01 USDT", "Комісія 0,07 USDT"], image: nil)]
                     }.disabled(busy).accessibilityIdentifier("qa.scan.fixture.order")
+                    Button("QA: один запис без знака") {
+                        mode = .transactions; photos = [ScanPhoto(id: "qa-one", lines: ["Test Shop", "250,00 ₴"], image: nil)]
+                    }.disabled(busy).accessibilityIdentifier("qa.scan.fixture.one")
                     if let o = s.db.obligations.first(where: { $0.kind == .installment && $0.monthly > 0 && $0.remaining > $0.monthly }) {
                         Button("QA: оновлення розстрочки") {
                             var draft = ScanInstallmentDraft(); draft.total = o.target; draft.monthly = o.monthly; draft.remaining = o.remaining - o.monthly
@@ -270,6 +273,8 @@ private struct ScanTransactionEdit: Identifiable {
     var otherMoney = false
     var dateKnown = false
     let order: ScanOrderDraft?
+    /// Digits of the name may have joined the sum. The person confirms it or types another one.
+    var doubtful: Bool
     /// Counting from dollars: the sum before the fee, the fee and the rate. Empty when the money came in hryvnias.
     var gross = ""
     var fee = ""
@@ -278,7 +283,8 @@ private struct ScanTransactionEdit: Identifiable {
         currency = d.money?.currency ?? ""
         direction = d.money?.signed == true ? (d.money!.minor < 0 ? Kind.expense.rawValue : Kind.unclassifiedCredit.rawValue) : ""
         date = d.date ?? Date()
-        chosen = d.money != nil && ((d.date != nil && d.money?.signed == true) || d.incoming)
+        chosen = FinamiScanParser.startsChosen(d, alone: false)
+        doubtful = d.doubtful
         order = d.order; dateKnown = d.date != nil
         if d.incoming { direction = Kind.unclassifiedCredit.rawValue }
         if let order = d.order {
@@ -338,15 +344,11 @@ private struct ScanTransactionsReview: View {
         _rows = State(initialValue: (parsed.isEmpty ? [ScanLineDraft(id: "manual-0", note: "", money: nil, date: nil)] : parsed).map(ScanTransactionEdit.init))
     }
     private func fingerprint(_ row: ScanTransactionEdit) -> String { photo.id + ":" + row.id }
-    private func exact(_ row: ScanTransactionEdit) -> Bool { s.db.operations.contains { $0.scanFingerprint == fingerprint(row) } }
+    private func exact(_ row: ScanTransactionEdit) -> Bool { s.scanJournal.saved(fingerprint(row)) }
     private func similar(_ row: ScanTransactionEdit) -> Bool {
         guard let m = row.minor, let k = row.kind else { return false }
         let signed = k.incoming ? m : -m
-        return s.db.operations.contains { o in
-            let native = o.account == row.account ? o.signedNative : (o.kind == .transfer && o.destination == row.account ? o.destinationMinor ?? o.amount : 0)
-            let account = o.account == row.account || (o.kind == .transfer && o.destination == row.account) ? row.account : o.account
-            return FinamiScanParser.samePayment(account: row.account, signed: signed, date: row.date, otherAccount: account, otherSigned: native, otherDate: o.date)
-        } || rows.contains { other in
+        return s.scanJournal.hasSame(account: row.account, signed: signed, date: row.date) || rows.contains { other in
             other.id != row.id && other.chosen && other.account == row.account && other.minor == m && other.kind?.incoming == k.incoming &&
                 FinamiScanParser.samePayment(account: row.account, signed: signed, date: row.date, otherAccount: other.account, otherSigned: signed, otherDate: other.date)
         }
@@ -377,7 +379,7 @@ private struct ScanTransactionsReview: View {
     private func parts(_ row: ScanTransactionEdit) -> [Operation] {
         // The same sum has its own question, so it is not asked about twice.
         guard row.order != nil, row.kind?.incoming == true, !similar(row), let minor = row.minor else { return [] }
-        return finamiOrderParts(of: minor, account: row.account, date: row.date, in: s.db.operations)
+        return s.scanJournal.parts(of: minor, account: row.account, date: row.date)
     }
     /// What «Зберегти» still waits for in this record. The window itself is the check, so there is no separate tick for the date.
     private func missing(_ row: ScanTransactionEdit) -> String? {
@@ -385,6 +387,7 @@ private struct ScanTransactionsReview: View {
         return finamiFirstMissing([
             (row.order?.unsettled != true || row.arrived, "Гроші ще не надійшли"),
             (row.minor != nil, "Введи суму"),
+            (!row.doubtful, "Перевір суму"),
             (!row.currency.isEmpty, "Вибери валюту"),
             (!row.counted || row.kind?.incoming != true || row.countedGross != nil, "Перевір комісію й курс"),
             (row.kind != nil && (row.kind != .unclassifiedCredit || row.answered), "Вибери, що це за гроші"),
@@ -473,7 +476,7 @@ private struct ScanTransactionsReview: View {
                 }
             }
             Section {
-                Button { let row = ScanTransactionEdit(.init(id: UUID().uuidString, note: "", money: nil, date: nil)); rows.append(row); opened.insert(row.id) } label: { Label("Додати ще запис", systemImage: "plus.circle") }.disabled(rows.count >= 100)
+                Button { var row = ScanTransactionEdit(.init(id: UUID().uuidString, note: "", money: nil, date: nil)); row.chosen = true; rows.append(row); opened.insert(row.id) } label: { Label("Додати ще запис", systemImage: "plus.circle") }.disabled(rows.count >= 100)
                 DisclosureGroup("Скриншот і текст") {
                     if let data = photo.image, let image = UIImage(data: data) { Image(uiImage: image).resizable().scaledToFit() }
                     Text(photo.lines.joined(separator: "\n")).font(.caption).textSelection(.enabled)
@@ -495,8 +498,13 @@ private struct ScanTransactionsReview: View {
                 guard typed != row.wrappedValue.amount else { return }
                 row.wrappedValue.amount = typed
                 if row.wrappedValue.currency.isEmpty { row.wrappedValue.currency = "UAH" }
+                row.wrappedValue.doubtful = false
                 row.wrappedValue.duplicateOverride = false; row.wrappedValue.recountRate()
             }), keyboard: .decimalPad, hidden: masked)
+            if value.doubtful {
+                Label("Цифра з назви могла приєднатися до суми. Звір зі скриншотом.", systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(look.warning)
+                Button("Сума правильна") { row.wrappedValue.doubtful = false }.accessibilityIdentifier("qa.scan.sum.confirm")
+            }
             if value.order?.unsettled == true {
                 Label("На скриншоті гроші ще не надійшли або ордер скасовано.", systemImage: "clock").font(.footnote).foregroundStyle(look.warning)
                 Toggle("Гроші вже на рахунку", isOn: row.arrived)
@@ -638,6 +646,8 @@ private struct ScanTransactionsReview: View {
             (id: a.id, name: a.name, bankName: a.bankName ?? "", currency: a.code, masks: finamiAccountMasks(a))
         }
         let memory = FinamiAnswerMemory(s.db.operations)
+        // One record has no tick to put, and it stays chosen after another one is added.
+        if s.usesNewLook, rows.count == 1 { rows[0].chosen = true }
         for i in rows.indices {
             if rows[i].rate.isEmpty { rows[i].rate = s.db.currencyPreferences?.usdRate ?? "" }
             if let kind = rows[i].kind, kind.isReportCategory { rows[i].category = s.smartCategory(rows[i].note, kind: kind) }

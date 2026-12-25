@@ -202,7 +202,7 @@ swiftc -swift-version 5 -warnings-as-errors Finora/FinamiScanFiles.swift Finora/
 "$tmp/storage"
 # Verify production wiring for OCR, secure backup, and CI entry points.
 test "$(grep -c 'hashes\[photo.id\] = attachmentHash' Finora/FinamiScan.swift)" = 2
-grep -Fq 'let raw = try s.backupData()' Finora/FinamiSmart.swift
+grep -Fq 'let raw = try await s.backupInBackground()' Finora/FinamiSmart.swift
 grep -Fq 's.restoreSnapshot(selected)' Finora/IzanamiFeatures.swift
 grep -Fq 'uses: ./.github/workflows/simulator.yml' .github/workflows/build.yml
 grep -Fq 'workflow_call:' .github/workflows/simulator.yml

@@ -143,7 +143,7 @@ extension Store {
     func savePaymentPhoto(_ item: PhotosPickerItem, for id: String) async {
         guard let data = try? await item.loadTransferable(type: Data.self),
               let jpeg = await Task.detached(priority: .userInitiated, operation: { finamiThumbnailJPEG(data, maxPixels: 800) }).value else { error = "Не вдалося обробити фото."; return }
-        change { d in var all = d.paymentPhotos ?? [:]; all[id] = jpeg; d.paymentPhotos = all }
+        await changeInBackground(forceSnapshot: false) { d in var all = d.paymentPhotos ?? [:]; all[id] = jpeg; d.paymentPhotos = all }
     }
 }
 private struct FinamiClassicPaymentDetails:View {

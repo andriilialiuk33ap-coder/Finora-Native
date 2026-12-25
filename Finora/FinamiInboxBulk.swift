@@ -18,12 +18,11 @@ struct FinamiInboxPlan {
     /// choice: a category of spending, or an answer to «Що це за гроші?».
     init(_ choice: FinamiIncomingChoice, events: [CapturedPayment], saved rows: [Operation], in database: Database, rate: Decimal?) {
         // Each answer is tried on a copy with the earlier ones, so the same purchase chosen twice is written once.
-        var copy = database, fits: [FinamiCaptureAnswer] = []
+        var copy = database, fits: [FinamiCaptureAnswer] = [], index: FinamiCaptureIdentityIndex?
         for event in events {
             guard let answer = Self.answer(choice, event, in: copy, rate: rate) else { continue }
-            var next = copy
-            do { try answer.apply(to: &next) } catch { continue }
-            copy = next; fits.append(answer)
+            do { try answer.apply(to: &copy, index: &index) } catch { continue }
+            fits.append(answer)
         }
         answers = fits
         saved = .answered(choice.kind, category: choice.category, rows, in: database)
