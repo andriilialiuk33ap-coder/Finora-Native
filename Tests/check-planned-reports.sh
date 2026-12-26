@@ -6,9 +6,9 @@ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 fail() { echo "FAIL: $1"; exit 1; }
 if grep -n 'net: s\.nativeBalance(a)\|amount: s\.nativeBalance(a)' Finora/FinamiBalanceView.swift; then fail "the balance to compare with the bank contains later operations"; fi
 grep -q 'finamiCurrencyTotals(' Finora/IzanamiFeatures.swift || fail "the page of currencies has its own calculation"
-grep -q 'FinamiBudgetUsage.calculate(' Finora/FinamiPlanningView.swift || fail "the limits of categories count later operations"
+grep -q 'FinamiBudgetUsage.calculate(' Finora/FinamiLookMoney.swift || fail "the limits of categories count later operations"
 grep -q 'finamiExportDate(' Finora/FinamiStore.swift || fail "Store.csv writes dates of Greenwich"
-for view in FinamiReports FinamiLookReports; do grep -q 'FinamiPlannedNote(' "Finora/$view.swift" || fail "$view does not name planned operations"; done
+for view in FinamiLookReports; do grep -q 'FinamiPlannedNote(' "Finora/$view.swift" || fail "$view does not name planned operations"; done
 { echo 'import Foundation'; cat Finora/Domain/Ledger/LedgerModels.swift Finora/Domain/Ledger/LedgerIndex.swift; } > "$tmp/Models.swift"
 cat > "$tmp/main.swift" <<'SWIFT'
 import Foundation

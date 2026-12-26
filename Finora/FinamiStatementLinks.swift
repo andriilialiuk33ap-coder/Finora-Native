@@ -126,6 +126,7 @@ func finamiStatementTransfer(base: Operation, row: BankRow, account: String, oth
     var tags = counterpart?.tags ?? []
     for tag in base.tags ?? [] where !tags.contains(tag) { tags.append(tag) }
     transfer.tags = tags.isEmpty ? nil : tags
+    transfer.receiptID = counterpart?.receiptID ?? base.receiptID
     return transfer
 }
 

@@ -4,17 +4,13 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/home" "$tmp/commands"
 # Rules for the source itself. Hidden amounts must not choose a title, an order or a colour.
-# The Flow and Module homes that read the budget, month parts and payment schedule were removed with the retired designs.
-if grep -n 'metrics\.categories\.filter' Finora/FinamiConceptViews.swift Finora/FinamiCustomDashboardViews.swift | grep -vE '(hidden|masked) \? \[\]'; then
+if grep -n 'metrics\.categories\.filter' Finora/*.swift | grep -vE '(hidden|masked) \? \[\]'; then
   echo "FAIL: the order of categories reveals something about hidden amounts"; exit 1
 fi
-# SwiftUI updates a view only for the state that its body has read. A closure that another view runs later is too late.
-loader=$(sed -n '/^struct FinamiTimelineLoader</,/^}/p' Finora/FinamiHomeParts.swift)
-if ! grep -q 'let history = current.active && shown?.request == current ? shown?.history : nil' <<< "$loader" \
-   || sed -n '/private func timeline(/,/^    }/p' <<< "$loader" | grep 'shown'; then
-  echo "FAIL: FinamiTimelineLoader has to read its history in body"; exit 1
-fi
-echo "PASS: hidden titles and orders, all payment dates, and the history is read in body"
+# The block «Категорії» of Home names no category while its sums are hidden, and «Звіти» keep the order of the list.
+grep -qF 'if hidden || s.aggregatesMasked { Text(finamiHiddenCategoriesText)' Finora/FinamiLookHome.swift || { echo "FAIL: Home orders categories by hidden sums"; exit 1; }
+grep -qF 'masked ? group.categories.sorted' Finora/FinamiLookReports.swift || { echo "FAIL: Reports order categories by hidden sums"; exit 1; }
+echo "PASS: hidden titles and orders"
 
 source Tests/model-safety-fixture.sh
 finami_safety_models > "$tmp/HomeModels.swift"

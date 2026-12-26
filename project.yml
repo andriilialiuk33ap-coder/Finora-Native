@@ -40,6 +40,7 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Finami
         INFOPLIST_KEY_NSFaceIDUsageDescription: 'Захист особистих фінансів'
+        INFOPLIST_KEY_NSCameraUsageDescription: "Фото чека до операції"
         INFOPLIST_KEY_NSMicrophoneUsageDescription: "Запис голосової чернетки витрати"
         INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "Розпізнавання голосової чернетки операції"
         INFOPLIST_KEY_UILaunchScreen_Generation: YES

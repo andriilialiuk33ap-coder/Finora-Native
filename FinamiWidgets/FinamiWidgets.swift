@@ -24,7 +24,7 @@ private struct FinamiWidgetView: View {
     @Environment(\.colorScheme) private var scheme
     private var studio: FinamiStudioTokens? {
         guard let name = entry.summary?.appearance else { return nil }
-        return FinamiStudioTokens.resolve(name, dark: scheme == .dark)
+        return FinamiStudioTokens.shown(name, dark: scheme == .dark)
     }
     private func tokenColor(_ hex: UInt32) -> Color {
         Color(red: Double((hex >> 16) & 255)/255, green: Double((hex >> 8) & 255)/255, blue: Double(hex & 255)/255)
@@ -44,34 +44,7 @@ private struct FinamiWidgetView: View {
         case "red": return Color(red: 0.90, green: 0.24, blue: 0.24)
         case "cyan": return Color(red: 0.12, green: 0.74, blue: 0.76)
         default:
-            if let studio { return tokenColor(studio.accent) }
-            switch entry.summary?.appearance {
-            case "Original Neo Classic": return Color(red: 0.65, green: 0.48, blue: 0.21)
-            case "Original Graphite Pro": return Color(red: 0.83, green: 0.69, blue: 0.45)
-            case "Original Soft Glass": return Color(red: 0.73, green: 0.33, blue: 0.44)
-            case "Original Sapphire Blue": return Color(red: 0.26, green: 0.52, blue: 0.85)
-            case "Original Obsidian Black": return Color.secondary
-            case "Daily Limit": return Color(red: 0.18, green: 0.56, blue: 0.39)
-            case "Wallet Stack": return Color(red: 0.60, green: 0.36, blue: 0.62)
-            case "Grid Precision": return Color(red: 0.15, green: 0.39, blue: 0.92)
-            case "Ledger Compact": return Color(red: 0.06, green: 0.46, blue: 0.43)
-            case "Titanium Mono", "Studio Crisp": return Color.secondary
-            case "Crimson Pulse": return Color(red: 0.88, green: 0.11, blue: 0.28)
-            case "Aurora Surface": return Color(red: 0.01, green: 0.52, blue: 0.78)
-            case "Bento Analytics": return Color(red: 0.02, green: 0.47, blue: 0.34)
-            case "Bank Classic": return Color(red: 0.12, green: 0.23, blue: 0.54)
-            case "Test Main": return Color(red: 0.15, green: 0.39, blue: 0.92)
-            case "Horizon": return Color(red: 0.24, green: 0.48, blue: 0.88)
-            case "Month Route", "Now and Later": return Color(red: 0.50, green: 0.40, blue: 0.84)
-            case "Month Stack", "Levels": return Color(red: 0.12, green: 0.58, blue: 0.54)
-            case "Account Bars": return Color(red: 0.84, green: 0.38, blue: 0.16)
-            case "Mosaic": return Color(red: 0.16, green: 0.54, blue: 0.74)
-            case "Heat Map": return Color(red: 0.80, green: 0.36, blue: 0.52)
-            case "Finami Crimson": return Color(red: 0.88, green: 0.07, blue: 0.29)
-            case "Aurora Glass": return Color(red: 0.30, green: 0.30, blue: 0.83)
-            case "Bento Focus": return Color(red: 0.12, green: 0.66, blue: 0.46)
-            default: return .teal
-            }
+            return studio.map { tokenColor($0.accent) } ?? .teal
         }
     }
     var body: some View {

@@ -67,7 +67,7 @@ struct Settings: View {
         ).font(.caption)
       }
     }.disabled(busy).overlay { if busy { ProgressView("Зачекай…").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)) } }
-    .finamiPage().navigationTitle("Налаштування").fileExporter(
+    .finamiPage().navigationTitle("Захист і копії").fileExporter(
       isPresented: $exporting, document: doc, contentType: format, defaultFilename: fileName
     ) { result in
       switch result {

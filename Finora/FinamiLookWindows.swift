@@ -235,14 +235,13 @@ struct FinamiLookInstallments: View {
     @State private var edit: Obligation?
     @State private var reminder: FinamiEdit<PersonalReminder>?
     @State private var archive: Obligation?
-    @State private var purge: Obligation?
-    @State private var showArchive = false
 
-    private var rows: [Obligation] { s.db.obligations.filter { $0.kind == .installment }.sorted(by: finamiLookOpenFirst) }
+    /// Contracts paid in full are in the archive.
+    private var rows: [Obligation] { s.db.obligations.filter { $0.kind == .installment && !$0.isClosedInstallment }.sorted(by: finamiLookOpenFirst) }
     private func money(_ value: Int64, _ o: Obligation) -> String { s.paymentMasked(o.id) ? "••••" : finamiShortMoney(value) }
     private func until(_ o: Obligation) -> String? {
         s.lookPayment(o.id, subscription: false)?.lastDate.map {
-            "до " + $0.formatted(.finamiDate.day().month(.abbreviated).year().locale(Locale(identifier: "uk_UA")))
+            $0.formatted(.finamiDate.day().month(.abbreviated).year().locale(Locale(identifier: "uk_UA")))
         }
     }
     @ViewBuilder private func icon(_ o: Obligation, side: CGFloat) -> some View {
@@ -251,10 +250,32 @@ struct FinamiLookInstallments: View {
         else { FinamiBrandTile(name: o.name, icon: "creditcard.fill", tint: look.accent, side: min(side, 40), paymentStyle: true).frame(width: side) }
     }
     private func open(_ o: Obligation) { if let payment = s.lookPayment(o.id, subscription: false) { details = payment } else { edit = o } }
-    /// «сплачено 7 350 ₴ з 14 700 ₴ · до 24 бер. 2027 р.»
-    private func progress(_ o: Obligation) -> some View {
-        let parts = ["сплачено \(money(o.paid, o)) з \(money(o.target, o))", o.remaining > 0 ? until(o) : nil].compactMap { $0 }
-        return Text(parts.joined(separator: " · ")).font(.footnote).foregroundStyle(look.muted).fixedSize(horizontal: false, vertical: true)
+    /// Paid, left and the last date in one line, or one under another when the sums are long.
+    private func figures(_ o: Obligation) -> some View {
+        let values = [("сплачено", money(o.paid, o)), ("лишилось", money(o.remaining, o))] + (until(o).map { [("до", $0)] } ?? [])
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 10) {
+                ForEach(values, id: \.0) { label, value in
+                    if label != values[0].0 { Spacer(minLength: 0) }
+                    VStack(alignment: .leading, spacing: 2) { Text(label).font(.footnote).foregroundStyle(look.muted); Text(value).font(.subheadline).monospacedDigit() }
+                        .lineLimit(1).fixedSize().accessibilityElement(children: .combine)
+                }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(values, id: \.0) { label, value in FinamiLookPair(value) { Text(label).foregroundStyle(look.muted) }.font(.subheadline) }
+            }
+        }
+    }
+    /// The opened contract: the next payment is the largest figure of the card.
+    private func face(_ o: Obligation, late: Bool) -> some View {
+        HStack(spacing: 14) {
+            icon(o, side: 64)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(o.name).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                Text((late ? "прострочено " : "наступний ") + finamiLookDay(o.due)).font(.footnote).foregroundStyle(late ? look.warning : look.muted)
+                Text(money(o.nextCharge, o)).font(.title3.weight(.bold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+            }.multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
     private func more(_ o: Obligation) -> some View {
         Menu {
@@ -282,30 +303,13 @@ struct FinamiLookInstallments: View {
     }
     private func row(_ o: Obligation) -> some View {
         let late = o.remaining > 0 && o.due < Calendar.current.startOfDay(for: Date())
-        let detail = o.remaining == 0 ? "сплачено повністю" : (late ? "прострочено · " : "") + finamiLookDay(o.due) + " · " + money(o.nextCharge, o)
-        return FinamiLookExpandable(o.id, opened: $opened) {
-            FinamiLookLine(o.name, detail: detail, value: money(o.remaining, o), detailColor: late ? look.warning : nil) { icon(o, side: 56) }
-        } details: {
-            VStack(alignment: .leading, spacing: 10) { progress(o); actions(o) }
-        }
-    }
-    @ViewBuilder private var archived: some View {
-        let old = s.db.removedInstallments ?? []
-        if !old.isEmpty {
-            Button { showArchive.toggle() } label: { FinamiLookField(label: "Архів розстрочок", value: "\(old.count) " + (showArchive ? "⌃" : "⌄"), chevron: false) }
-                .buttonStyle(.plain).accessibilityValue(showArchive ? "Розгорнуто" : "Згорнуто")
-            if showArchive {
-                ForEach(old) { o in
-                    VStack(alignment: .leading, spacing: 8) {
-                        FinamiLookLine(o.name, detail: "Операції та історія оплат збережені", value: money(o.remaining, o)) { FinamiLookIcon(symbol: "archivebox", mark: .blue) }
-                        FinamiLookButtons {
-                            Button("Відновити") { s.perform(.restoreInstallment(o)) }.buttonStyle(FinamiLookButtonStyle())
-                            Button("Видалити назавжди") { purge = o }.buttonStyle(FinamiLookButtonStyle(role: .danger))
-                        }
-                    }.padding(.vertical, 6)
-                }
-                FinamiLookNote(text: "Відновлення повертає графік. Нагадування та прив’язку до партнерської групи налаштуй повторно.")
+        return FinamiLookExpandable(o.id, opened: $opened, card: true) {
+            if opened == o.id { face(o, late: late) }
+            else {
+                FinamiLookLine(o.name, detail: (late ? "прострочено · " : "") + finamiLookDay(o.due) + " · " + money(o.nextCharge, o), value: money(o.remaining, o), detailColor: late ? look.warning : nil) { icon(o, side: 48) }
             }
+        } details: {
+            VStack(alignment: .leading, spacing: 14) { figures(o); actions(o) }.padding(.top, 4)
         }
     }
     @ViewBuilder private func summary(_ open: [Obligation]) -> some View {
@@ -317,13 +321,20 @@ struct FinamiLookInstallments: View {
         }
     }
     private var list: some View {
-        let all = rows
-        return FinamiLookWindow("Розстрочки", addLabel: "Додати розстрочку", add: { adding = .installment }) {
+        let all = rows, archived = s.installmentArchive.count
+        return FinamiLookWindow("Розстрочки", cards: true, addLabel: "Додати розстрочку", add: { adding = .installment }) {
             summary(all.filter { $0.remaining > 0 })
-            if all.isEmpty { FinamiLookEmpty(text: "Розстрочок немає. Натисни «＋» або додай зі скриншота.", icon: "creditcard") }
+            if all.isEmpty { FinamiLookEmpty(text: (archived > 0 ? "Відкритих розстрочок" : "Розстрочок") + " немає. Натисни «＋» або додай зі скриншота.", icon: "creditcard") }
             ForEach(all) { row($0) }
-            FinamiLookLink(title: "Додати зі скриншота", symbol: "doc.viewfinder") { FinamiScanView(initialMode: .installment) }
-            archived
+            FinamiLookCard(padding: 0) {
+                VStack(spacing: 0) {
+                    if archived > 0 {
+                        FinamiLookLink(title: "Архів · \(archived)", symbol: "archivebox") { FinamiLookInstallmentArchive() }.accessibilityIdentifier("qa.look.installment.archive")
+                        Divider().overlay(look.line)
+                    }
+                    FinamiLookLink(title: "Додати зі скриншота", symbol: "doc.viewfinder") { FinamiScanView(initialMode: .installment) }
+                }.padding(.horizontal, 12).padding(.vertical, 4)
+            }
             FinamiLookNote(text: "«Сплачено» знаходить списання або записує нове. «Достроково» підставляє весь залишок — звір його з банком.")
         }
     }
@@ -342,10 +353,6 @@ struct FinamiLookInstallments: View {
                 Button("Видалити в архів", role: .destructive) { s.perform(.removeObligation(o.id, FinamiEditConflictGuard(saved: o))); archive = nil }
                 Button("Скасувати", role: .cancel) { archive = nil }
             } message: { _ in Text("Банківські операції та історія сплати залишаться. Майбутні платежі й нагадування буде прибрано. Розстрочку можна відновити з архіву.") }
-            .alert("Видалити запис з архіву назавжди?", isPresented: Binding(get: { purge != nil }, set: { if !$0 { purge = nil } }), presenting: purge) { o in
-                Button("Видалити назавжди", role: .destructive) { s.perform(.purgeInstallment(o), forceSnapshot: true); purge = nil }
-                Button("Скасувати", role: .cancel) { purge = nil }
-            } message: { _ in Text("Буде видалено архівний договір і можливість його відновлення. Проведені операції, історія оплат та баланси не змінюються.") }
     }
 }
 extension Obligation {

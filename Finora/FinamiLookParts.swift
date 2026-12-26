@@ -75,14 +75,16 @@ struct FinamiLook {
     let filled: (fill: Color, ink: Color)
     /// The accent as a bar. No text on it.
     let bar: Color
+    /// A paid day or payment: green in every skin, as the legend of the calendar says.
+    var paid: (fill: Color, ink: Color) { skin.flat ? (incomeBar.opacity(dark ? 0.20 : 0.16), positive) : mark(.green) }
+    /// The top of the page, under the clock.
+    var pageTop: Color { isGradient ? shade(0x152F70, 0xDBE5F6) : background == nil && skin == .gptPremium ? shade(0x233C5D, 0xE1E9F1) : solid }
 
     init(design: FinamiDesign, preferences: AppearancePreferences, scheme: ColorScheme) {
         skin = FinamiLookSkin(design)
         dark = scheme == .dark
         background = preferences.lookBackground.flatMap(FinamiLookBackground.init(rawValue:))
-        let own = FinamiHomePalette.of(design, scheme) ?? FinamiHomePalette.of(.finamiAccent, scheme)
-        // Both names always have colours; the last value only keeps the initializer total.
-        palette = own ?? FinamiHomePalette.of(.ivoryLedger, scheme)!
+        palette = FinamiHomePalette.of(design, scheme)
         accent = finamiResolvedAccent(preferences)
         onAccent = finamiOnAccent(preferences, scheme: scheme)
         let gold = skin == .premium && !dark && finamiDesignAccent(preferences.designAccent) == nil && preferences.theme == "Preset"
@@ -204,11 +206,10 @@ struct FinamiLook {
 }
 
 extension EnvironmentValues {
-    /// The current look. Outside the new look it answers with «Акцент», so a shared part never fails.
+    /// The current look. Without a theme it answers with «Акцент», so a shared part never fails.
     var finamiLook: FinamiLook {
         let theme = finamiTheme
-        let design = theme.flatMap { $0.design.isLook ? $0.design : nil } ?? .finamiAccent
-        return FinamiLook(design: design, preferences: theme?.preferences ?? .init(), scheme: colorScheme)
+        return FinamiLook(design: theme?.design ?? .finamiAccent, preferences: theme?.preferences ?? .init(), scheme: colorScheme)
     }
 }
 
@@ -282,8 +283,9 @@ struct FinamiLookIcon: View {
     var mark: FinamiLook.Mark = .blue
     var side: CGFloat = 34
     var rounded = false
+    var paid = false
     var body: some View {
-        let paint = look.mark(mark)
+        let paint = paid ? look.paid : look.mark(mark)
         Image(systemName: symbol).font(.system(size: side * 0.46, weight: .semibold)).foregroundStyle(paint.ink)
             .frame(width: side, height: side)
             .background(paint.fill, in: RoundedRectangle(cornerRadius: rounded ? side * 0.3 : side / 2, style: .continuous))
@@ -418,9 +420,8 @@ struct FinamiSaveBar: View {
             .overlay(alignment: .top) { Rectangle().fill(look.line).frame(height: 1) }
     }
 }
-/// The one place of «Зберегти» for a window: at the bottom in the new look, at the top in the earlier ones.
+/// The one place of «Зберегти» for a window: at the bottom.
 private struct FinamiSavePlace: ViewModifier {
-    @EnvironmentObject private var s: Store
     let sum: String
     let detail: String
     let ready: Bool
@@ -430,13 +431,8 @@ private struct FinamiSavePlace: ViewModifier {
     let action: () -> Void
     func body(content: Content) -> some View {
         content
-            .toolbar {
-                if !s.usesNewLook {
-                    ToolbarItem(placement: .confirmationAction) { Button("Зберегти", action: action).disabled(!ready || saving).accessibilityIdentifier(identifier) }
-                }
-            }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if s.usesNewLook { FinamiSaveBar(sum: sum, detail: detail, ready: ready, missing: missing, saving: saving, identifier: identifier, action: action) }
+                FinamiSaveBar(sum: sum, detail: detail, ready: ready, missing: missing, saving: saving, identifier: identifier, action: action)
             }
     }
 }
@@ -532,7 +528,7 @@ struct FinamiLookRing: View {
             .overlay {
                 // A contract paid off early may have fewer real payments than planned, so it says «Погашено», not a count.
                 if total > 0 && paid >= total { Image(systemName: "checkmark").font(.system(size: side * 0.26, weight: .bold)).foregroundStyle(look.ink) }
-                else { Text("\(paid)/\(total)").font(.system(size: side * 0.22, weight: .bold)).monospacedDigit().foregroundStyle(look.ink).minimumScaleFactor(0.6).lineLimit(1) }
+                else { Text("\(paid)/\(total)").font(.system(size: side * (side >= 60 ? 0.22 : 0.25), weight: .bold)).monospacedDigit().foregroundStyle(look.ink).minimumScaleFactor(0.6).lineLimit(1) }
             }
             .accessibilityElement(children: .ignore).accessibilityLabel(total > 0 && paid >= total ? "Погашено" : "Сплачено \(paid) з \(total)")
     }
@@ -702,6 +698,17 @@ struct FinamiLookFigure: View {
     }
 }
 
+/// A page without a bar: its content no longer runs under the clock.
+extension View {
+    func finamiUnderClock() -> some View { modifier(FinamiLookTopEdge()) }
+}
+private struct FinamiLookTopEdge: ViewModifier {
+    @Environment(\.finamiLook) private var look
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .top) { look.pageTop.ignoresSafeArea(edges: .top).frame(height: 0).allowsHitTesting(false).accessibilityHidden(true) }
+    }
+}
+
 // MARK: - Window
 
 /// The frame of every window of «Ще»: a title, «＋», «✕» and one scrolling column. The window never saves anything itself.
@@ -712,10 +719,13 @@ struct FinamiLookWindow<Content: View>: View {
     private let mark: FinamiLook.Mark
     private let addLabel: String?
     private let add: () -> Void
+    private let cards: Bool
     private let content: Content
-    init(_ title: String, mark: FinamiLook.Mark = .violet, addLabel: String? = nil, add: @escaping () -> Void = {}, @ViewBuilder content: () -> Content) {
-        self.title = title; self.mark = mark; self.addLabel = addLabel; self.add = add; self.content = content()
+    /// `cards`: the content is cards, so the window takes the colour of a page and the cards are seen on it.
+    init(_ title: String, cards: Bool = false, mark: FinamiLook.Mark = .violet, addLabel: String? = nil, add: @escaping () -> Void = {}, @ViewBuilder content: () -> Content) {
+        self.title = title; self.mark = mark; self.addLabel = addLabel; self.add = add; self.cards = cards; self.content = content()
     }
+    private var paint: Color { cards ? look.solid : look.sheet }
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -730,9 +740,9 @@ struct FinamiLookWindow<Content: View>: View {
                         Button(action: add) { FinamiLookRound(symbol: "plus", side: 36, mark: mark) }.accessibilityLabel(addLabel).accessibilityIdentifier("qa.look.window.add")
                     }
                     Button { dismiss() } label: { FinamiLookRound(symbol: "xmark", side: 36) }.accessibilityLabel("Закрити").accessibilityIdentifier("qa.look.window.close")
-                }.buttonStyle(.plain).padding(.leading, 16).padding(.trailing, 12).padding(.top, 16).padding(.bottom, 6).background(look.sheet)
+                }.buttonStyle(.plain).padding(.leading, 16).padding(.trailing, 12).padding(.top, 16).padding(.bottom, 6).background(paint)
             }
-            .background(look.sheet.ignoresSafeArea())
+            .background(paint.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
         }.finamiSheetStyle(large: true)
     }
@@ -742,11 +752,13 @@ struct FinamiLookExpandable<Header: View, Details: View>: View {
     @Environment(\.finamiLook) private var look
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let id: String
+    private let card: Bool
     @Binding private var opened: String?
     private let header: Header
     private let details: Details
-    init(_ id: String, opened: Binding<String?>, @ViewBuilder header: () -> Header, @ViewBuilder details: () -> Details) {
-        self.id = id; _opened = opened; self.header = header(); self.details = details()
+    /// `card`: a card also while closed. Otherwise a closed row ends with a line.
+    init(_ id: String, opened: Binding<String?>, card: Bool = false, @ViewBuilder header: () -> Header, @ViewBuilder details: () -> Details) {
+        self.id = id; self.card = card; _opened = opened; self.header = header(); self.details = details()
     }
     private var isOpen: Bool { opened == id }
     var body: some View {
@@ -758,10 +770,11 @@ struct FinamiLookExpandable<Header: View, Details: View>: View {
                 .buttonStyle(.plain).accessibilityValue(isOpen ? "Розгорнуто" : "Згорнуто").accessibilityIdentifier("qa.look.row." + id)
             if isOpen { details }
         }
-        .padding(isOpen ? 12 : 0)
-        .background { if isOpen { shape.fill(paint.fill) } }
-        .overlay { if isOpen, let border = paint.border { shape.strokeBorder(border, lineWidth: 1).allowsHitTesting(false) } }
-        .overlay(alignment: .bottom) { if !isOpen { Rectangle().fill(look.line).frame(height: 1).allowsHitTesting(false) } }
+        // The same insets open and closed: the icon stays in its column and never touches the line below.
+        .padding(.horizontal, 12).padding(.vertical, isOpen || card ? 12 : 4)
+        .background { if isOpen || card { shape.fill(paint.fill) } }
+        .overlay { if isOpen || card { shape.strokeBorder(paint.border ?? (card ? .clear : look.line), lineWidth: 1).allowsHitTesting(false) } }
+        .overlay(alignment: .bottom) { if !isOpen && !card { Rectangle().fill(look.line).frame(height: 1).allowsHitTesting(false) } }
     }
 }
 /// Icon, name and a short line on the left, the sum on the right: the closed state of every row.

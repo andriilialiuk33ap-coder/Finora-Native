@@ -14,6 +14,7 @@ struct FinamiGlobalSearch: View {
     @State private var operation: Operation?
     @State private var account: Account?
     @State private var payment: FinamiPayment?
+    @State private var window: FinamiLookPlace?
     private var term: String { query.trimmingCharacters(in:.whitespacesAndNewlines) }
     private func matches(_ text:String)->Bool { FinamiSearchPolicy.matches(term, text: text) }
     var body: some View {
@@ -29,18 +30,18 @@ struct FinamiGlobalSearch: View {
                 if matches("категорії категорія витрати доходи іконки categories category") { NavigationLink("Категорії витрат та доходів"){Categories()}.accessibilityIdentifier("qa.search.categories") }
                 if matches("звірка звірити баланс залишок кредит використано reconcile balance") { NavigationLink("Звірити баланс рахунку"){FinamiBalanceView(initialMode:"anchor")}.accessibilityIdentifier("qa.search.reconcile") }
                 if matches("вхідні операції транзакції inbox банківські події") { NavigationLink("Вхідні операції") { FinamiReportReviewList(ids: [], account: nil, maskAmounts: s.privateAmounts, inboxOnly: true) } }
-                if matches("автоматизація apple pay sms банківські повідомлення") { NavigationLink("Автоматизація"){AutomationCenter()} }
-                if matches("головна огляд блоки dashboard") { NavigationLink("Блоки головної"){DashboardSettings()} }
+                if matches("автоматизація apple pay sms банківські повідомлення") { NavigationLink("Apple Pay і SMS"){AutomationCenter()} }
+                if matches("головна огляд блоки dashboard") { Button("Блоки головної") { window = .homeBlocks } }
                 if matches("підсумки аналітика місяць") { NavigationLink("Фінансові підсумки"){FinamiNextInsightsView()} }
                 if matches("дублікат перевірка ціна підписки") { NavigationLink("Центр перевірки операцій"){FinamiNextReviewView()} }
                 if matches("cash flow планування прогноз залишок бюджет зарплата аванс") { NavigationLink("Грошовий потік"){FinamiPlanningView()} }
-                if matches("кредит борг розстрочки ліміт") { NavigationLink("Кредити"){FinamiCreditCenter()} }
+                if matches("кредит борг розстрочки ліміт") { Button("Рахунки й кредитні картки") { window = .accounts } }
                 if matches("календар платежі нагадування") { NavigationLink("Календар платежів"){CalendarView()} }
-                if matches("конверти бюджет категорії ліміти") { NavigationLink("Ліміти категорій"){FinamiEnvelopesView()} }
+                if matches("конверти бюджет категорії ліміти") { Button("Бюджети й ліміти") { window = .budgets } }
                 if matches("імпорт експорт виписка банк аудит звірка") { NavigationLink("Імпорт, експорт та перевірка"){FinamiImportHub()} }
-                if matches("підписки регулярні платежі") { NavigationLink("Підписки"){SubscriptionsView()} }
+                if matches("підписки регулярні платежі") { Button("Підписки") { window = .subscriptions } }
                 if matches("дизайн стилі тема іконки") { NavigationLink("Дизайн"){FinamiLookGallery()} }
-                if matches("захист резервна копія face id налаштування") { NavigationLink("Захист та резервні копії"){Settings()} }
+                if matches("захист резервна копія face id налаштування") { NavigationLink("Захист і копії"){Settings()} }
                 if matches("health check стан перевірка помилки графіки копії") { NavigationLink("Перевірка стану"){FinamiHealthView()} }
                 if matches("діагностика версія збірка") { NavigationLink("Діагностика Finami"){FinamiDiagnostics()} }
             }
@@ -66,7 +67,7 @@ struct FinamiGlobalSearch: View {
                     }
                 }
             } else { Text("Шукай назви рахунків, продавців, платежів та функцій. Суми можна шукати, якщо вони не приховані.").font(.caption).foregroundStyle(.secondary) }
-        }.finamiPage().navigationTitle("Пошук Finami")
+        }.finamiPage().navigationTitle("Пошук Finami").finamiLookWindow($window)
          .task(id: request) {
              let key = request
              completed = nil

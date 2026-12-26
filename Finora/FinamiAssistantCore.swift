@@ -31,7 +31,6 @@ struct FinamiDailyLimit: Equatable {
     /// Negative after today's limit has been exceeded.
     var left: Int64 { limit - max(0, spentToday) }
     var spentFraction: Double { min(1, max(0, Double(spent) / Double(budget))) }
-    var elapsedFraction: Double { min(1, max(0, Double(day) / Double(days))) }
 }
 
 /// Current month budget: signed net expenses already incurred, and separately recorded future expenses.

@@ -44,7 +44,8 @@ check(broken.chartKeys(.day, calendar: calendar).isEmpty, "an impossible period 
 SWIFT
 swiftc -swift-version 5 -warnings-as-errors "$tmp/Models.swift" Finora/FinamiReportCore.swift "$tmp/main.swift" -o "$tmp/test"
 "$tmp/test"
-# Both charts of the screen take their steps from the checked function.
-[ "$(grep -c 'let keys = x.chartKeys(barUnit)' Finora/FinamiReports.swift)" = 2 ] || { echo "FAIL: a chart of FinamiReports does not use chartKeys"; exit 1; }
-if grep -n 'keys.count < 62' Finora/FinamiReports.swift; then echo "FAIL: a chart of FinamiReports counts its own steps"; exit 1; fi
-echo "PASS: both spending charts use the same steps"
+# The chart of the screen takes its steps from the checked function, and no other screen draws the periods in its own way.
+[ "$(grep -c 'let keys = x.chartKeys(bucket)' Finora/FinamiLookReports.swift)" = 1 ] || { echo "FAIL: the chart of FinamiLookReports does not use chartKeys"; exit 1; }
+[ "$(grep -rl '\.periods\[' Finora)" = "Finora/FinamiLookReports.swift" ] || { echo "FAIL: another screen draws the periods"; exit 1; }
+if grep -n 'keys.count < 62' Finora/FinamiLookReports.swift Finora/FinamiReports.swift; then echo "FAIL: a chart counts its own steps"; exit 1; fi
+echo "PASS: the spending chart uses the checked steps"

@@ -101,7 +101,6 @@ struct CaptureReview: View {
     private func captureMoney(_ minor: Int64, _ currency: String = "UAH") -> String { captureMasked ? "••••" : s.visibleMoney(minor, currency) }
     private var categories: [String] { kind == .receipt ? s.db.availableReceiptCategories : kind == .income ? s.db.incomeCategories : s.db.expenseCategories }
     @State private var receiptTreatment: FinamiReceiptTreatment = .pending
-    @State private var confirm=false
     @State private var discard=false
     // What the person has called a different purchase. Anything else that is similar needs a new answer.
     @State private var accepted: Set<FinamiSimilarRecord> = []
@@ -162,7 +161,7 @@ struct CaptureReview: View {
             }
         }
     }
-    // The parts of the window. The new look and the earlier ones show the same facts with the same rules.
+    // The parts of the window.
     @ViewBuilder private var availableRow: some View {
         if let available = event.reportedAvailable { LabeledContent("Доступно за даними банку", value: captureMoney(available, event.currency)); Text(event.balanceAccount == accountID ? "Це довідкова сума, а не витрата." : "Це довідкова сума іншого або невизначеного рахунку. Для вибраного рахунку її не буде збережено.").font(.caption).foregroundStyle(event.balanceAccount == accountID ? Color.primary : Color.finamiWarning) }
     }
@@ -268,46 +267,6 @@ struct CaptureReview: View {
             }
         }
     }
-    private func plainForm(_ reviewCandidates: [Operation], similar: Set<FinamiSimilarRecord>, repeated: Bool, duplicate: Bool, separate: Bool) -> some View {
-        FinamiForm {
-            suggestionRow
-            LabeledContent("Джерело",value:event.source)
-            FinamiOperationAccountPicker(title: "Рахунок", identifier: "qa.capture.account", accounts: accountChoices, selection: $accountID, allowEmpty: true, showsBalances: false)
-            if accountID.isEmpty { Text("Рахунок не визначено однозначно. Вибери його вручну.").foregroundStyle(Color.finamiWarning) }
-            amountRow
-            directionRow
-            LabeledContent("Дата",value:event.date.formatted(FinamiDateText.dayTime))
-            availableRow
-            if !event.merchant.isEmpty {LabeledContent("Продавець",value:event.merchant)}
-            incomeNote
-            typePicker
-            if duplicate {
-                Text(repeatText(repeated)).font(.caption).foregroundStyle(Color.finamiWarning)
-                if !captureMasked {
-                    ForEach(reviewCandidates) { candidate in matchRow(candidate) }
-                } else if !reviewCandidates.isEmpty {
-                    hiddenNote
-                }
-                Toggle("Це інша, окрема покупка", isOn: Binding(get: { separate }, set: { value in
-                    accepted = value ? similar : []
-                    acceptedRepeat = value && repeated
-                }))
-            }
-            if let o=s.capturedOperation(selectedEvent,kind:kind) {
-                if kind.isReportCategory {
-                    categorySelection(automatic: o.category)
-                    if category.isEmpty, let reason = s.categoryReason(event.merchant, kind: kind) { Text(reason).font(.caption).foregroundStyle(.secondary) }
-                    if !event.merchant.isEmpty { Toggle("Запам’ятати категорію продавця", isOn: $remember) }
-                }
-                receiptPicker
-                rateRows(o)
-            }
-            else { missingNote }
-            learningRows
-            Button("Зберегти операцію"){confirm=true}.disabled(!complete || s.capturedOperation(selectedEvent,kind:kind)==nil || (duplicate && !separate))
-            Button("Відхилити подію",role:.destructive){discard=true}
-        }.accessibilityIdentifier("qa.capture.scroll")
-    }
     var body: some View {
         let reviewCandidates = s.captureReviewCandidates(selectedEvent)
         let similar = Set(reviewCandidates.map { FinamiSimilarRecord($0) })
@@ -315,10 +274,7 @@ struct CaptureReview: View {
         let duplicate = repeated || !similar.isEmpty
         let separate = duplicate && similar.isSubset(of: accepted) && (!repeated || acceptedRepeat)
         NavigationStack {
-            Group {
-                if s.usesNewLook { lookForm(reviewCandidates, similar: similar, repeated: repeated, duplicate: duplicate, separate: separate) }
-                else { plainForm(reviewCandidates, similar: similar, repeated: repeated, duplicate: duplicate, separate: separate) }
-            }.finamiSaving(saving).finamiPage().navigationTitle("Перевірка платежу").navigationBarTitleDisplayMode(.inline)
+            lookForm(reviewCandidates, similar: similar, repeated: repeated, duplicate: duplicate, separate: separate).finamiSaving(saving).finamiPage().navigationTitle("Перевірка платежу").navigationBarTitleDisplayMode(.inline)
                 .toolbar{ToolbarItem(placement:.cancellationAction){Button("Закрити"){dismiss()}.disabled(saving)}}
                 .interactiveDismissDisabled(saving)
                 .onAppear(perform: prepare).onChange(of: kind) { value in
@@ -340,7 +296,6 @@ struct CaptureReview: View {
                 } message: { saved in
                     Text(saved.date.formatted(FinamiDateText.dayTime) + " · " + saved.sourceLabel + ". Подія зникне з Вхідних. Баланс залишиться тим самим.")
                 }
-                .confirmationDialog("Зберегти платіж?",isPresented:$confirm){Button("Зберегти", action: save)}
                 .confirmationDialog("Відхилити без запису?",isPresented:$discard){Button("Відхилити",role:.destructive){finish(FinamiCaptureAnswer(event:event,operation:nil))}}
         }
     }

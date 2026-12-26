@@ -45,8 +45,8 @@ for brand in ids:
     data=(folder/meta['images'][0]['filename']).read_bytes()
     assert data[:8]==b'\x89PNG\r\n\x1a\n' and struct.unpack('>II',data[16:24])==(192,192),brand
 print('PASS: all 52 original local graphic assets available')
-more=Path('Finora/FinamiMoreView.swift').read_text(); ob=Path('Finora/FinamiObligationViews.swift').read_text()
-assert 'Obligations(kind: .recurring)' in more and '$0 != .recurring' in more and 'qa.recurring.suggestions' in ob
+more=Path('Finora/FinamiLookMenu.swift').read_text(); regular=Path('Finora/FinamiLookPayments.swift').read_text(); ob=Path('Finora/FinamiObligationViews.swift').read_text()
+assert 'case .recurring: FinamiLookPaymentsHub(regular: true)' in more and 'Obligations(kind: .recurring)' in regular and 'qa.recurring.suggestions' in ob
 print('PASS: unified recurring navigation and preserved discovery')
 assert not any('Кредитний центр' in p.read_text() for p in Path('Finora').rglob('*.swift'))
 print('PASS: consistent credit title')

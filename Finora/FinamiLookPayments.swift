@@ -7,6 +7,19 @@ import PhotosUI
 
 // MARK: - All payments
 
+/// М2 (owner, 2026-12-26): the calendar and the regular payments are one page with a switch at the top.
+struct FinamiLookPaymentsHub: View {
+    @State private var regular: Bool
+    init(regular: Bool = false) { _regular = State(initialValue: regular) }
+    var body: some View {
+        if regular { FinamiLookAllPayments(regular: true, switcher: $regular) } else { FinamiLookCalendar(switcher: $regular) }
+    }
+}
+struct FinamiLookPaymentsSwitch: View {
+    @Binding var regular: Bool
+    var body: some View { FinamiLookSegments(options: [(false, "Календар"), (true, "Регулярні")], selection: $regular, identifier: "qa.look.payments.mode") }
+}
+
 struct FinamiLookAllPayments: View {
     @EnvironmentObject private var s: Store
     @Environment(\.finamiLook) private var look
@@ -14,6 +27,8 @@ struct FinamiLookAllPayments: View {
     var maskAmounts = false
     /// РП2 (owner, 2026-12-23): «Регулярні платежі» — subscriptions, installments and the rest by date, months folded.
     var regular = false
+    /// Shows the calendar instead; only in «Платежі й календар».
+    var switcher: Binding<Bool>? = nil
     @State private var kind = FinamiRegularFilter.all
     /// Months whose state differs from the usual one.
     @State private var toggled: Set<FinamiLookPaymentPeriod> = []
@@ -159,7 +174,7 @@ struct FinamiLookAllPayments: View {
         if regular { regularLinks }
         else if filter == "all" || filter == "installments" {
             FinamiLookCard(padding: 12) {
-                FinamiLookLink(title: "Усі розстрочки, включно зі сплаченими", symbol: "creditcard") { Obligations(kind: .installment).environment(\.finamiMask, maskAmounts) }
+                FinamiLookLink(title: "Архів розстрочок", symbol: "archivebox") { FinamiLookInstallmentArchive().environment(\.finamiMask, maskAmounts) }
             }
         }
     }
@@ -177,6 +192,7 @@ struct FinamiLookAllPayments: View {
     private var page: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                if let switcher { FinamiLookPaymentsSwitch(regular: switcher) }
                 if regular { FinamiLookChips(options: FinamiRegularFilter.allCases.map { ($0, $0.title) }, selection: $kind, mark: .blue, identifier: "qa.regular.filter") }
                 else { FinamiLookSegments(options: [(false, "Список"), (true, "Календар")], selection: $calendarMode, identifier: "qa.upcoming.mode") }
                 // A search looks through the whole list, not through one month.
@@ -381,7 +397,7 @@ private struct FinamiLookPaymentHistory: View {
         let linked = record.operationID.flatMap { id in s.db.operations.first { $0.id == id } }
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 12) {
-                FinamiLookIcon(symbol: "checkmark", mark: .green, side: 38)
+                FinamiLookIcon(symbol: "checkmark", mark: .green, side: 38, paid: true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(record.paidDate.formatted(FinamiDateText.day)).font(.subheadline)
                     Text(record.accountID.map { s.accountName($0) } ?? "Без списання").font(.footnote).foregroundStyle(look.muted)

@@ -114,7 +114,7 @@ python3 - <<'PY'
 from pathlib import Path
 s = Path('Finora/FinamiScan.swift').read_text(encoding='utf-8')
 view = s.split('private struct ScanInstallmentReview')[1]
-look = view.split('private func debitTitle(')[1].split('private var plainForm: some View')[0]
+look = view.split('private func debitTitle(')[1].split('\n}\n')[0]
 for part in ('FinamiSaveBar(', 'Схоже, оплачено', 'Нової оплати не видно', 'Додати нову витрату', 'Лише оновити залишок', 'savedHidden', 'схоже на комісію', 'за курсом'): assert part in look, part
 assert 'finamiInstallmentMatch(' in view and 'finamiRecordScanned(' in view
 print('PASS: the window finds the contract, says what was paid and asks about the expense (source checks)')

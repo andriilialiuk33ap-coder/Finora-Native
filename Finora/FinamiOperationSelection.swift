@@ -296,27 +296,6 @@ struct FinamiOperationAccountPicker: View {
     }
 }
 
-extension FinamiOperationChoice {
-    var selectionIcon: String {
-        switch self {
-        case .expense, .reviewDebit: return "arrow.up.right"
-        case .income, .receipt, .reviewCredit: return "arrow.down.left"
-        case .transfer: return "arrow.left.arrow.right"
-        case .withdrawal: return "banknote"
-        case .repayment: return "creditcard"
-        case .refund: return "arrow.uturn.backward"
-        case .legacy: return "archivebox"
-        }
-    }
-    var selectionTint: Color {
-        switch self {
-        case .expense: return .red
-        case .income, .receipt: return .green
-        default: return .accentColor
-        }
-    }
-}
-
 // Convenience for simple stored keys. No new persistence or financial logic.
 struct FinamiStringSelection: View {
     let title: String

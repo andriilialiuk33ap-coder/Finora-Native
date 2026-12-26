@@ -34,6 +34,7 @@ struct FinamiPlanningView: View {
     @State private var income: FinamiExpectedIncome?
     @State private var confirmClear = false
     @State private var showAll = false
+    @State private var window: FinamiLookPlace?
     // "А якщо?" is never saved.
     @State private var purchase = ""
     @State private var purchaseDate = Date()
@@ -148,7 +149,7 @@ struct FinamiPlanningView: View {
             linksSection
         }
         .accessibilityIdentifier("qa.cash.scroll")
-        .finamiPage().navigationTitle("Грошовий потік")
+        .finamiPage().navigationTitle("Грошовий потік").finamiLookWindow($window)
         // The number pad has no key of its own to close it.
         .scrollDismissesKeyboard(.immediately)
         .onAppear(perform: load)
@@ -429,8 +430,8 @@ struct FinamiPlanningView: View {
         Section {
             NavigationLink("Майбутні платежі") { FinamiCommitmentsView() }
             NavigationLink("Календар платежів") { CalendarView() }
-            NavigationLink("Ліміти категорій") { FinamiEnvelopesView() }
-            NavigationLink("Кредити") { FinamiCreditCenter() }
+            Button("Бюджети й ліміти") { window = .budgets }
+            Button("Рахунки й кредитні картки") { window = .accounts }
             NavigationLink("Фінансові цілі") { Obligations(kind: .goal) }
         }
     }

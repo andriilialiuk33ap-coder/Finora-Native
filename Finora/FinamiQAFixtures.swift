@@ -40,30 +40,28 @@ enum FinamiQAFixtures {
         let manager = FileManager.default
         if ProcessInfo.processInfo.arguments.contains("--finami-qa"), !manager.fileExists(atPath:file.path) {
           if let index = ProcessInfo.processInfo.arguments.firstIndex(of: "--finami-qa-concept"), ProcessInfo.processInfo.arguments.indices.contains(index + 1) {
-            let variants = ["original": "Dark Classic", "crimson": "Finami Crimson", "aurora": "Aurora Glass", "bento": "Bento Focus", "neoClassic": "Original Neo Classic", "graphitePro": "Original Graphite Pro", "softGlass": "Original Soft Glass", "sapphireBlue": "Original Sapphire Blue", "obsidianBlack": "Original Obsidian Black", "dailyLimit": "Daily Limit", "wallet": "Wallet Stack", "testMain": "Test Main", "gridPrecision": "Grid Precision", "ledgerCompact": "Ledger Compact", "titaniumMono": "Titanium Mono", "studioCrisp": "Studio Crisp",
-                            "crimsonPulse": "Crimson Pulse", "auroraSurface": "Aurora Surface", "bentoAnalytics": "Bento Analytics", "bankClassic": "Bank Classic",
-                            "ivoryLedger": "Ivory Ledger", "nordicSlate": "Nordic Slate", "metroGlass": "Metro Glass", "inkBalance": "Ink Balance",
-                            "studioOrbit": "Studio Orbit", "studioPulse": "Studio Pulse", "studioAtlas": "Studio Atlas", "studioPrism": "Studio Prism",
-                            "horizon": "Horizon", "route": "Month Route", "stack": "Month Stack", "bars": "Account Bars",
-                            "mosaic": "Mosaic", "heat": "Heat Map", "levels": "Levels", "split": "Now and Later",
-                            "finamiAccent": "Finami Accent"]
+            // «finamiAccent» is the look of the tests; the others are names of removed designs, which open «Акцент».
+            let variants = ["finamiAccent": "Finami Accent", "horizon": "Horizon", "bento": "Bento Focus", "ivoryLedger": "Ivory Ledger", "wallet": "Wallet Stack"]
             let args = ProcessInfo.processInfo.arguments
             if let name = variants[args[index + 1]] {
-                var p = AppearancePreferences(); p.applyFinamiDesign(name); p.simpleHome = false
-                if FinamiDesignPolicy.activeDesigns.contains(name) { p.applyStudioBlueprint(name) }
+                var p = AppearancePreferences()
+                p.selectStudioLayout("Finami Accent")
+                p.mode = "preset"; p.font = "preset"; p.designReportCharts = nil
+                p.modernCompactSpacing = false
+                p.setDesignStyle("minimal", for: "editor")
+                p.setDesignStyle("paymentTimeline", for: "upcoming")
+                p.design = name
                 p.designDashboard = args.contains("--finami-qa-pro") ? "analytics" : "premium"
                 p.showIncome = true; p.showExpenses = true; p.hideAmounts = false; p.noCharts = false
                 p.accountsMode = "all"; p.qualityQuickActions = args.contains("--finami-qa-action-center")
                 // 9: a hidden subscription hides operation totals, but no longer the sums of account balances.
                 if args.contains("--finami-qa-hidden-concept-subscription") { p.designHiddenSubscriptions = ["qa-concept-sub"] }
                 loaded.preferences = p
-                if FinamiDesign(rawValue: name)?.isStudio == true {
-                    loaded.dashboard = DashboardItem.defaults.map { item in
-                        var value = item
-                        value.enabled = [.ownFunds, .accounts, .cashflow, .budget, .forecast, .categories, .obligations, .subscriptions, .recent].contains(item.kind)
-                            || (item.kind == .attention && p.qualityQuickActions == true)
-                        return value
-                    }
+                loaded.dashboard = DashboardItem.defaults.map { item in
+                    var value = item
+                    value.enabled = [.ownFunds, .accounts, .cashflow, .budget, .forecast, .categories, .obligations, .subscriptions, .recent].contains(item.kind)
+                        || (item.kind == .attention && p.qualityQuickActions == true)
+                    return value
                 }
                 loaded.accounts = [Account(id: "qa-concept-card", name: "Демо картка", opening: 8000000, accountType: "debit", lastFour: "1234"), Account(id: "qa-concept-cash", name: "Готівка", opening: 465000, accountType: "cash")]
                 if args.contains("--finami-qa-credit-account") { loaded.accounts.append(Account(id: "qa-concept-credit", name: "Демо кредитка", opening: -230000, accountType: "credit", creditLimit: 2000000)) }

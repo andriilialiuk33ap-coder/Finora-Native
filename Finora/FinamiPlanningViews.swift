@@ -6,16 +6,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 import UserNotifications
 
+/// The payments calendar for links from other pages and the widget.
 struct CalendarView: View {
-  @EnvironmentObject var s: Store
-  @Environment(\.finamiMask) private var maskAmounts
-  var body: some View {
-    ScrollView { VStack(alignment: .leading, spacing: 16) {
-        FinamiScreenIntro(title: "Календар", detail: "Переглянь заплановані платежі за днями.", icon: "calendar")
-        FinamiCalendarGrid(masked: maskAmounts).padding(14).modifier(FinamiCardStyle(tint: .teal))
-        FinamiMonthPayments()
-    }.padding() }.background(finamiScreenBackground(s.db.preferences)).finamiPage().navigationTitle("Календар платежів")
-  }
+  var body: some View { FinamiLookCalendar() }
 }
 struct Categories: View {
   @EnvironmentObject var s: Store
@@ -221,7 +214,7 @@ struct Insights: View {
       ForEach(Array(increases.prefix(3))) { candidate in
         HStack { Text(candidate.merchant).lineLimit(2); Spacer(); Text(s.visibleMoney(candidate.amount, candidate.currency)).font(.subheadline.bold()) }
       }
-      if !increases.isEmpty { NavigationLink("Перевірити тарифи підписок") { SubscriptionsView() } }
+      if !increases.isEmpty { NavigationLink("Перевірити тарифи підписок") { FinamiLookAllPayments(filter: "subscriptions", maskAmounts: s.privateAmounts) } }
       Text("Потребують уточнення: \(s.reviewOperationIDs.count + s.capturePending.count)").font(.subheadline)
       NavigationLink("Виявлення регулярних платежів") { FinamiRecurringSuggestionsView() }
       NavigationLink("Звірити залишки") { FinamiReconciliation() }

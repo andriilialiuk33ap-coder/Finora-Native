@@ -530,7 +530,7 @@ struct FinamiLookReports: View {
             }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 24)
         }
         .accessibilityIdentifier("qa.reports.overview")
-        .toolbar(.hidden, for: .navigationBar)
+        .finamiUnderClock().toolbar(.hidden, for: .navigationBar)
         .finamiPage().navigationTitle("Звіти")
         .onChange(of: kind) { _ in openGroups = [] }
         .onChange(of: s.focusAccount) { _ in openGroups = [] }

@@ -60,7 +60,7 @@ swiftc -swift-version 5 "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCo
 "$tmp/test"
 need() { grep -qF -- "$2" "$1" || { echo "FAIL: $3"; exit 1; }; }
 if grep -rn 'totalAccountDebt' Finora; then echo "FAIL: a minus is still called a credit debt"; exit 1; fi
-for f in FinamiLookHome FinamiLookMoney FinamiCustomDashboardViews FinamiNavigation FinamiStudioHomes FinamiConceptViews; do need Finora/$f.swift 'otherMinusText(' "$f does not show the minus"; done
+for f in FinamiLookHome FinamiLookMoney FinamiCustomDashboardViews FinamiLookAccountPages; do need Finora/$f.swift 'otherMinusText(' "$f does not show the minus"; done
 need Finora/FinamiOperations.swift '.modifier(FinamiDraftKeeper(' "the editor keeps no draft"
 need Finora/FinamiOperations.swift 's.dropDraft(o.id)' "a saved or cancelled operation leaves its draft"
 need Finora/FinamiQAFixtures.swift 'FinamiOperationDraft.json' "a draft of one UI test opens in the next one"

@@ -241,7 +241,7 @@ struct FinamiLookCategoryOperations: View {
         let account = s.db.accounts.first { $0.id == operation.account }
         return Button { edit = operation } label: {
             FinamiLookLine(operation.note.isEmpty ? operation.category : operation.note, detail: finamiLookDay(operation.date) + " · " + (account?.name ?? "рахунок видалено"),
-                           value: s.operationAmountsMasked(operation) ? "••••" : finamiShortMoney(operation.share(of: category))) { FinamiLookAccountIcon(account: account, width: 30) }
+                           value: s.operationAmountsMasked(operation) ? "••••" : finamiShortMoney(operation.share(of: category))) { FinamiLookAccountIcon(account: account, width: 30) }.frame(minHeight: 56).contentShape(Rectangle())
         }.buttonStyle(.plain)
     }
     var body: some View {
@@ -249,7 +249,10 @@ struct FinamiLookCategoryOperations: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if rows.isEmpty { FinamiLookEmpty(text: "Операцій цього місяця немає.", icon: "tray") }
-                ForEach(rows) { row($0) }
+                ForEach(rows) { operation in
+                    if operation.id != rows.first?.id { Divider().overlay(look.line) }
+                    row(operation)
+                }
             }.padding(16)
         }.background(look.sheet.ignoresSafeArea()).finamiPage().navigationTitle(category).navigationBarTitleDisplayMode(.inline)
             .sheet(item: $edit) { OpEditor(.saved($0)).environmentObject(s) }
@@ -299,6 +302,7 @@ struct FinamiLookAccounts: View {
         let month = finamiMonthName(today).lowercased()
         return VStack(alignment: .leading, spacing: 10) {
             VStack(spacing: 0) {
+                if a.isCredit { FinamiLookField(label: "Кредитний ліміт", value: s.accountMasked(a.id) ? "••••" : finamiShortMoney(a.limit, a.code), chevron: false) }
                 Button { operations(a) } label: { FinamiLookField(label: "Витрати · " + month, value: flow(a, .expense)) }
                 Button { operations(a) } label: { FinamiLookField(label: "Доходи · " + month, value: flow(a, .income)) }
                 Toggle("Враховувати в балансі", isOn: include(a)).font(.subheadline).frame(minHeight: 44).disabled(saving).accessibilityIdentifier("qa.look.account.include")
@@ -332,9 +336,15 @@ struct FinamiLookAccounts: View {
         FinamiLookWindow("Рахунки", mark: .blue, addLabel: "Додати рахунок", add: { adding = .account }) {
             summary
             if accounts.isEmpty { FinamiLookEmpty(text: hidden > 0 ? "Усі рахунки сховано." : "Рахунків ще немає.", icon: "wallet.pass") }
-            ForEach(accounts) { row($0) }
+            let own = accounts.filter { !$0.isCredit }, credit = accounts.filter(\.isCredit)
+            ForEach(own) { row($0) }
+            if !credit.isEmpty {
+                FinamiLookHeading(title: "Кредитні картки").padding(.top, 8)
+                ForEach(credit) { row($0) }
+            }
             FinamiLookLink(title: hidden > 0 ? "Видимість рахунків · сховано \(hidden)" : "Видимість рахунків", symbol: "eye") { FinamiAccountVisibilityView() }
             FinamiLookLink(title: "Картки рахунків і порядок", symbol: "creditcard") { Accounts() }
+            FinamiLookLink(title: "Налаштування рахунків", symbol: "slider.horizontal.3") { FinamiAccountSettings() }
         }
         .finamiDay($today)
         .finamiLookAdd($adding)

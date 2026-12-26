@@ -163,25 +163,6 @@ import UserNotifications
     cachedPlanned.update(for: stamp, fresh: { [:] }) { $0[key] = value }
     return value
   }
-  /// The same for «Власні кошти»: the included accounts; change is what the planned operations will do to own funds
-  /// (each account counted as max(0, balance), as ownFundsToday does), in hryvnias. nil change when a USD account with
-  /// planned operations has no rate, or a sum does not fit.
-  func plannedOwnTotal(now: Date = Date()) -> FinamiPlanned {
-    var count = 0
-    var change: Int64? = 0
-    var operations: [Operation] = []
-    for a in includedAccounts {
-      let planned = plannedAfterToday(a, now: now)
-      guard planned.count > 0 else { continue }
-      count += planned.count
-      operations += planned.operations
-      guard let known = change, a.code != "USD" || currentRate != nil else { change = nil; continue }
-      let (own, overflow) = uah(max(0, nativeBalance(a)), account: a).subtractingReportingOverflow(uah(max(0, todayBalance(a, now: now)), account: a))
-      let (sum, overflowSum) = known.addingReportingOverflow(own)
-      change = overflow || overflowSum ? nil : sum
-    }
-    return FinamiPlanned(count: count, change: change, operations: operations)
-  }
   /// «Заплановано: 2 · −1 200,00 ₴», or nil when nothing is dated after today. The count is not an amount; the sum follows
   /// `masked` and the privacy of every planned operation.
   func plannedText(_ planned: FinamiPlanned, masked: Bool, code: String = "UAH") -> String? {
@@ -469,27 +450,6 @@ import UserNotifications
     let saved = write(copy, forceSnapshot: forceSnapshot)
     if saved && newlyCaptured > 0 { FinamiSavedNotification.post(count: newlyCaptured) }
     return saved
-  }
-  /// Explicit action of a block's long-press menu on Home (size, «Прибрати з головної»); rendering never writes.
-  func updateDashboardBlock(_ kind: DashboardKind, _ update: (inout DashboardItem) -> Void) {
-      change { d in
-          var blocks = DashboardItem.merged(d.dashboard)
-          if let index = blocks.firstIndex(where: { $0.kind == kind }) { update(&blocks[index]) }
-          d.dashboard = blocks
-      }
-  }
-  /// Explicit dashboard configuration action; rendering never writes the database.
-  func enableStudioIndicators() {
-      let kinds: Set<DashboardKind> = [.ownFunds, .cashflow, .budget, .forecast, .accounts, .obligations, .recent, .reminders]
-      change { d in
-          var blocks = DashboardItem.merged(d.dashboard)
-          for index in blocks.indices where kinds.contains(blocks[index].kind) { blocks[index].enabled = true }
-          d.dashboard = blocks
-          var preferences = d.preferences ?? .init()
-          let ids = Set(blocks.filter { kinds.contains($0.kind) }.map(\.id))
-          preferences.collapsedDashboard = (preferences.collapsedDashboard ?? []).filter { !ids.contains($0) }
-          d.preferences = preferences
-      }
   }
   // BEGIN_BACKGROUND_SAVING
   // Saving outside the main thread. Data is never shown as saved before it is on the disk. The end of the process can stop

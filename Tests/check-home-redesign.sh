@@ -51,84 +51,73 @@ swiftc -warnings-as-errors "$tmp/Helpers.swift" "$tmp/main.swift" -o "$tmp/test"
 
 python3 - <<'PY'
 from pathlib import Path
-home = Path('Finora/FinamiStudioHomes.swift').read_text().split('struct FinamiStudioThumbnail')[0]
-lay = home.split('private func layout(')[1].split('private func backdrop(')[0]
-for key in ('ivoryLedger', 'nordicSlate', 'metroGlass', 'inkBalance'):
-    line = lay.split(f'case .{key}:')[1].split('case .')[0]
-    assert 'subscriptionsBlock(p)' in line and 'categoriesBlock(p)' in line, key
-neo = home.split('@ViewBuilder private func neoHome(')[1].split('}')[0]
-assert 'subscriptionsBlock(p)' in neo and 'categoriesBlock(p)' in neo
-print('PASS: all eight homes draw subscriptions and categories in the Studio style')
-assert '.subscriptions, .categories]' in home.split('private var customKinds')[1].split('\n')[0]
-print('PASS: subscriptions and categories are no longer handed to the old concept view')
-subs = home.split('@ViewBuilder private func subscriptionsBlock(')[1].split('@ViewBuilder private func categoriesBlock(')[0]
-assert 's.paymentMasked(row.id)' in subs and 'hidden(.subscriptions)' in subs and 'monthlyUAH(' in subs and 'FinamiSubscriptionTile(' in subs
-cats = home.split('@ViewBuilder private func categoriesBlock(')[1].split('private func queueLabel(')[0]
-assert 'blockHidden ? []' in cats and 'finamiHiddenCategoriesText' in cats and 'total > 0' in cats and 'max(Int64(1)' in cats
-print('PASS: subscriptions and categories keep their privacy and guard division')
-hero = home.split('private var heroValue: String {')[1].split('private func heroContents(')[0]
-assert 'flow.masked ? "••••"' in hero and 'hidden(.budget)' in hero and 'hidden(.forecast)' in hero
-assert 'block(.ownFunds, when: heroFigure != .hidden)' in home and 'Picker("Головне число"' in home
-print('PASS: every main figure follows its own privacy; the figure can be left out')
-assert 'qa.studio.budget.set' in home and 'reminderIcon(reminder)' in home and 'NavigationLink("Усі нагадування")' not in home
-print('PASS: budget invitation and reminders title row')
-row = Path('Finora/FinamiConceptViews.swift').read_text()
-assert 'var studio = false' in row and 'emoji: categoryEmoji' in row and 'legacyMerchant' in row
-assert home.count('pro: false, studio: true') == 2
-print('PASS: Studio journal rows use category icons; legacy rows unchanged')
+home = Path('Finora/FinamiLookHome.swift').read_text()
+def body(name, source=home): return source.split('private func ' + name + '(')[1].split('\n    }\n')[0]
+subs = body('subscriptions')
+assert 's.paymentMasked(payment.id)' in subs and 'hidden || s.privateAmounts || records.contains' in subs and 'masked ? nil : SubscriptionRecord.monthlyUAH(records, hidden: hiddenIDs)' in subs and 'FinamiSubscriptionTile(' in subs
+cats = body('categories')
+assert 'if hidden || s.aggregatesMasked { Text(finamiHiddenCategoriesText)' in cats and cats.index('finamiHiddenCategoriesText') < cats.index('finamiShortMoney(')
+print('PASS: subscriptions and categories keep their privacy')
+balance = body('balance')
+assert 'balanceText(figures.value(choice)' in balance and 'masked: masked)' in balance and 'masked ? "••••" : value.map' in home
+assert 'masked ? "••••"' in body('withDebts') and 'if !masked, !compact' in body('withDebts') and 'if !masked && !compact' in body('cashflow')
+print('PASS: every figure of Home follows its own privacy')
+row = Path('Finora/FinamiLookOperations.swift').read_text()
+lines = row.split('struct FinamiLookOperationRow: View {')[1].split('\n}\n')[0]
+assert 'mask || s.operationAmountsMasked(o)' in lines and 'guard !hidden else { return "••••" }' in lines and 'return hidden ? "••••" : s.visibleMoney' in lines and 'FinamiLookOperationIcon(' in lines
+print('PASS: journal rows hide both sums and use the category icon')
 polish = Path('Finora/FinamiPolish.swift').read_text()
 assert 'finamiCategorySymbol(category) ?? "arrow.up.right"' in polish
 print('PASS: one category symbol table')
 brand = Path('Finora/FinamiBrandViews.swift').read_text()
 assert 'struct FinamiSubscriptionTile' in brand and '"finami.subscription.image." + id' in brand and 'finamiThumbnailJPEG(data, maxPixels: 256)' in brand
-assert 'FinamiSubscriptionTile(id: row.id' in home
+assert 'FinamiSubscriptionTile(id: payment.id' in home
 editor = Path('Finora/FinamiSubscriptionViews.swift').read_text()
 assert 'FinamiSubscriptionPhotoRow(id: r.id' in editor and 'removeObject(forKey: finamiSubscriptionPhotoKey(r.id))' in editor
 print('PASS: own subscription photo stays on the device and goes with the subscription')
-assert 'finamiCategoryTint(categoryName)' in row and 'return .gray' in brand
+assert 'finamiCategoryTint(o.category)' in Path('Finora/FinamiOperations.swift').read_text() and 'return .gray' in brand
 print('PASS: category tiles keep one colour per category')
 nav = Path('Finora/FinamiNavigation.swift').read_text()
 assert 'blockRows(visibleBlocks)' in nav and 'DashboardItem.retiredOnStudio.contains($0.kind)' in nav
-print('PASS: «Порядок блоків» does not list retired or hidden Studio blocks')
+print('PASS: «Порядок блоків» does not list retired or hidden blocks')
 ops = Path('Finora/FinamiOperations.swift').read_text()
-assert 'qa.operations.type.clear' in ops and 'studioFilters' in ops and 'qa.operations.filters.apply' in ops and 'if !studio {\n          Button { operationSettings = true }' in ops
-assert '"Вхідні · \\(count)"' in ops and 'incomingShort' in ops and 'finamiExactMoney(abs(net))' in ops and 'guard net != Int64.min' in ops
-assert 'studioRow ? (o.kind == .transfer' in ops and 'emoji: emoji' in ops
-print('PASS: Operations — types inside «Фільтри», one filter sheet, short inbox, one minus sign, category rows')
-rep = Path('Finora/FinamiReports.swift').read_text()
-assert 'if studio { studioControls(snapshot) } else { controls(snapshot) }' in rep and 'explainRates' in rep
-assert 'if studio { dayStrip(x) } else { spendingBars(x, extra) }' in rep and 'top > 0 ? Double(values[i]) / Double(top) : 0' in rep
-assert 'func studioGroups(' in rep and 'group.categories.count == 1' in rep and 'func studioFlow(' in rep and '!added.overflow && added.partialValue > 0' in rep
-assert 'if !studio { Text("Повернення зменшують' in rep
-print('PASS: Reports — period capsules, day strip, groups like categories, income and expense card')
-more = Path('Finora/FinamiMoreView.swift').read_text()
-menu = more.split('private struct FinamiStudioMenu:')[1]
-assert 'FinamiScreenIntro(' not in more and 'bigCards' not in menu and 'daily;' not in menu
-for title in ('section("Планування"', 'section("Гроші й банки"', 'section("Налаштування"', 'section("Допомога і перевірка"'):
-    assert title in menu, title
-for ident in ('qa.commitments.open', 'qa.more.credits', 'qa.studio.inbox', 'qa.statements.open', 'qa.smart.hub', 'qa.assistant.open', 'qa.recurring.open', 'qa.quick.design', 'qa.more.dashboard.settings'):
-    assert menu.count(ident) == 1, ident
-assert 'Toggle("Дрібні іконки"' in menu and '"Конвертер", "arrow.triangle.2.circlepath"' in menu
-print('PASS: «Ще» — search first, four sections, every destination and identifier kept once')
+assert 'qa.operations.clearFilters' in ops and 'qa.operations.filters.apply' in ops and 'qa.operations.inbox' in ops and 'incomingShort' in ops
+sums = ops.split('private func lookSums(')[1].split('\n  }\n')[0]
+assert sums.index('else if hidden { Text("••••")') < sums.index('finamiShortMoney(') and 'Сума завелика' in sums and '"-"' not in sums
+print('PASS: Operations — filters can be cleared, one inbox, hidden and too large sums are named, a real minus')
+rep = Path('Finora/FinamiLookReports.swift').read_text()
+assert 'qa.reports.period' in rep and 'qa.reports.summary' in rep and 'finamiBreakdown(' in rep and 'groups.refunded' in rep
+print('PASS: Reports — period, summary, groups and refunds')
+menu = Path('Finora/FinamiLookMenu.swift').read_text()
+assert 'FinamiScreenIntro(' not in menu
+for ident in ('qa.calendar.open', 'qa.studio.inbox', 'qa.statements.open', 'qa.smart.hub', 'qa.assistant.open', 'qa.recurring.open', 'qa.quick.design', 'qa.more.dashboard.settings', 'qa.reminders.open', 'qa.planning.open', 'qa.next.insights'):
+    assert menu.count('"' + ident + '"') == 1, ident
+main = menu.split('struct FinamiLookMenu: View {')[1].split('\n}\n')[0].split('var body: some View {')[1]
+assert main.index('searchField') < main.index('pins') < main.index('FinamiLookPlaceGroup.menu') and 'hiddenPlaces' in main
+payments = Path('Finora/FinamiLookPayments.swift').read_text()
+assert 'case .calendar: FinamiLookPaymentsHub()' in menu and 'case .recurring: FinamiLookPaymentsHub(regular: true)' in menu
+assert payments.count('if let switcher { FinamiLookPaymentsSwitch(regular: switcher) }') == 1 and Path('Finora/FinamiLookCalendar.swift').read_text().count('if let switcher { FinamiLookPaymentsSwitch(regular: switcher) }') == 1
+sources = ''.join(f.read_text() for f in Path('Finora').rglob('*.swift'))
+for double in ('FinamiCreditCenter', 'FinamiEnvelopesView', 'struct Budgets: View', 'struct SubscriptionsView'): assert double not in sources, double
+assert 'NavigationLink("Курси й показ валют") { CurrencySettings() }' in sources and 'FinamiAccountSettings() }' in Path('Finora/FinamiLookMoney.swift').read_text()
+print('PASS: М2 — one page for one thing, the doubles are gone')
+print('PASS: «Ще» — search first, every destination and identifier kept once, hidden rows can be found')
 # ChatGPT's editor (taken in the 2026-12-21 merge): the number pad starts empty when the amount is hidden, a removal shows
 # no sum at all (owner, 2026-12-23).
-assert 'padDraft = (editorMasked || s.operationAmountsMasked(o)) ? "" : amount' in ops and 'disabled(!padValid)' in ops
+assert 'padDraft = hidden ? "" : amount' in ops and 'disabled(!padValid)' in ops
 # 2026-12-22: the editor and the window of an operation say the same lines, so the text lives in one place.
 removal = Path('Finora/FinamiLookOperations.swift').read_text()
 for name, text in (('window', removal), ('editor', ops)):
     question = text.split('confirmationDialog("Видалити запис?"')[1][:420]
     assert 'message:' not in question and 'Залишки' not in text and 'removalLines' not in text, name
 print('PASS: the number pad keeps hidden amounts hidden, the question about a removal names no account and no sum')
-# 2026-12-23 (owner): hiding the sums keeps the page of Reports. Only the older layout still shows the notice, and the rule
-# lives in one place, so no door to Reports can bring the notice back.
+# 2026-12-23 (owner): hiding the sums keeps the page of Reports. Nothing replaces the page with a notice.
 sources = {p.name: p.read_text() for p in Path('Finora').glob('*.swift')}
-reports_body = sources['FinamiReports.swift'].split('// The new look has its own Reports page')[1][:420]
-assert reports_body.index('FinamiLookReports()') < reports_body.index('FinamiPrivacyNotice()')
-assert [n for n, t in sources.items() if 'FinamiPrivacyNotice()' in t] == ['FinamiReports.swift']
+assert 'var body: some View { FinamiLookReports() }' in sources['FinamiReports.swift'] and not [n for n, t in sources.items() if 'FinamiPrivacyNotice' in t]
 print('PASS: hidden sums keep the page of Reports open')
 gallery_text = sources['FinamiLookGallery.swift']
 assert '"Claude"' not in gallery_text and '"ChatGPT"' not in gallery_text and 'FinamiBrandSettings()' not in gallery_text and 'FinamiBrandSettings()' in sources['FinamiLookMenu.swift']
-titles = sources['FinamiUI.swift'].split('var title: String {')[1].split('var isOriginalNext')[0]
+titles = sources['FinamiUI.swift'].split('var title: String {')[1].split('var id: String')[0]
 assert 'ChatGPT' not in titles and 'Claude' not in titles
 print('PASS: the styles are one list without the names of their authors')
 calendar_filters = sources['FinamiLookCalendar.swift'].split('private var filters')[1].split('private func overdueRow')[0]
@@ -144,7 +133,7 @@ assert 'lookAttention(now).total' in Path('Finora/FinamiLookMenu.swift').read_te
 assert 'finamiReviewEntries(s.db.operations, ids: Set(ids), inbox: showsInbox, uncategorized: uncategorized, account: account)' in Path('Finora/FinamiReports.swift').read_text()
 concept = Path('Finora/FinamiConceptViews.swift').read_text()
 # Since 2026-12-22 (owner) the new home draws no block of the older homes at all.
-assert 'FinamiConceptDashboard(' not in look and 'var collapsible = true' in concept and '(s.db.preferences?.collapsedDashboard ?? []).contains' not in concept and 'if collapsible { Button { toggle(item) }' in concept
+assert 'FinamiConceptDashboard(' not in look and 'DashboardTile(' not in look and 'collapsedDashboard' not in concept
 assert 'preset.appliedScheme(mode: p.mode)' in Path('Finora/IzanamiFeatures.swift').read_text()
 gallery = Path('Finora/FinamiLookGallery.swift').read_text()
 assert 'target.appliedScheme(mode: prefs.mode) ?? scheme' in gallery and 'design.appliedScheme(mode: prefs.mode) ?? scheme' in gallery and 'target.scheme ??' not in gallery
@@ -152,7 +141,6 @@ assert 'повернення перевищили витрати' in Path('Finor
 print('PASS: «Без категорії», the small attention block, folding, the preview theme and the refunds text use the fixed rules')
 # ChatGPT's second review: the ten kinds the borrowed dashboard hands to DashboardTile fold nothing either.
 tile = Path('Finora/FinamiCustomDashboardViews.swift').read_text().split('struct DashboardTile: View {')[1].split('\nstruct ')[0]
-assert 'DashboardTile(item:item,date:date,collapsible:collapsible)' in concept
 assert 'var collapsible = true' in tile and 'var collapsed: Bool { collapsible && (s.db.preferences?.collapsedDashboard' in tile
 assert '} else if collapsible {\n            Button { toggleCollapsed() }' in tile and '.contextMenu' not in tile
 assert 'FinamiFoldMenu(enabled: collapsible, collapsed: collapsed, toggle: toggleCollapsed)' in tile
@@ -162,11 +150,9 @@ print('PASS: a borrowed tile (Цілі, Борги, кредит, календа
 dock = Path('Finora/FinamiFusionCrystal.swift').read_text()
 assert 'if index > 0 { Divider().padding(.leading, 46) }' in dock and 'side: 32)' in dock
 print('PASS: «Швидка дія» — one grouped card with lower rows')
-edit = home.split('private func block<Content: View>(')[1].split('private func compactRow(')[0]
-assert 'if editing {' in edit and '.allowsHitTesting(false)' in edit and 'hideButton(kind)' in edit
-assert "storedHeroFigure == .hidden" in edit and 'DashboardItem.retiredOnStudio.contains(item.kind)' in edit
-assert 'FinamiSignatureMenu(editHome: { editing = true })' in home and '.onDisappear { editing = false }' in home
-print('PASS: «Змінити головну» — a minus on every block, hidden ones come back with a plus, the mode ends with the page')
+edit = home.split('struct FinamiLookHomeEditor: View {')[1].split('\n}\n')[0]
+assert '$0.hide(block)' in edit and '$0.show(block)' in edit and 'ForEach(hidden) { tiles($0) }' in edit and '$0.reset()' in edit and 'confirmReset = true' in edit
+print('PASS: «Блоки головної» — a minus on every block, hidden ones come back with a plus, the reset asks first')
 # Owner's notes 2026-12-23, evening: Т1, Р3, the month of «Операції» and what «Звіти» leave out.
 look_reports, look_editor = Path('Finora/FinamiLookReports.swift').read_text(), Path('Finora/FinamiLookEditor.swift').read_text()
 assert 'uncounted(x)' in look_reports and 'FinamiReportReviewList(ids: x.reviewIDs' in look_reports and 'barName(' in look_reports
@@ -178,7 +164,7 @@ print('PASS: any recent month can be chosen in «Операції» itself')
 # Ф2 (owner, 2026-12-23, night): four equal lists, nothing to scroll, the search behind its icon.
 assert 'ScrollView(' not in look_filters and look_filters.count('FinamiLookFilterMenu(') == 4 and 'lookChips' not in operations
 assert all('qa.operations.quick.' + name in look_filters for name in ('month', 'type', 'account', 'category'))
-assert 'qa.operations.search.toggle' in operations and 'if !newLook {\n          Section("Тип")' in operations and 'FinamiLookFilterMenu(' in sources['FinamiLookCalendar.swift']
+assert 'qa.operations.search.toggle' in operations and 'FinamiLookFilterMenu(' in sources['FinamiLookCalendar.swift']
 print('PASS: Ф2 — month, type, account and category in four equal lists; dates, sums, bank and order stay one tap away')
 limits_block = sources['FinamiLookHome.swift'].split('private func limits(')[1].split('// MARK:')[0]
 assert 'finamiLookLimits(s.monthLimits(today).mapValues(\\.total), masked: masked)' in limits_block and 'window = .budgets' in limits_block and '"••••"' in limits_block
@@ -187,36 +173,36 @@ goals_block = sources['FinamiLookHome.swift'].split('private func goals(')[1].sp
 assert 's.paymentMasked(o.id)' in goals_block and 'window = .goals' in goals_block and 'Залишилося' in goals_block and 'finamiGoalMonthly(' in goals_block
 print('PASS: Ц1б — goals with what is left and the monthly sum, a hidden goal shows neither its sums nor its share')
 subscription = sources['FinamiSubscriptionViews.swift']
-form = subscription.split('private var lookForm: some View {')[1].split('private var plainForm')[0]
-assert 'if s.usesNewLook { lookForm } else { plainForm }' in subscription
+form = subscription.split('private var lookForm: some View {')[1].split('\n    }\n')[0]
 assert all(part in form for part in ('periodMenu', 'priceField', 'historyFields', 'appearanceFields', 'currencyField', 'reminderMove', 'overdueNote', '$r.active', '$r.automatic', '$r.notes', 'confirm = true'))
 assert form.index('priceField') < form.index('nextBinding') < form.index('historyFields') and subscription.count('FinamiField("Тариф"') == 1
 print('PASS: П2 — the price and the date first, the rare things folded, every earlier field still there')
 account = sources['FinamiAccountViews.swift']
-assert 'if s.usesNewLook { lookForm } else { plainForm }' in account
-form = account.split('private var lookForm: some View {')[1].split('private var plainForm')[0]
+form = account.split('private var lookForm: some View {')[1].split('\n    }\n')[0]
 assert all(part in form for part in ('typeTiles', '$a.name', 'bankField', 'digitsField', 'limitField', 'balanceFields', 'ibanField', 'masksField', 'currencyField', 'visibilityFields', 'rateWarning'))
 assert form.index('typeTiles') < form.index('$a.name') < form.index('balanceFields') < form.index('ibanField') < form.index('visibilityFields')
 print('PASS: Р1 — the type first, then only the fields it needs, the rare ones folded')
 insights = sources['FinamiNextViews.swift']
-table = insights.split('private func lookTable(')[1].split('private var plainPeriod')[0]
+table = insights.split('private func lookTable(')[1].split('\n}\n')[0]
 assert 's.privateAmounts ? "••••" : finamiTableNumber(' in table and 's.privateAmounts ? look.muted' in table and 'finamiInsightTotal(' in table
 assert all(name in table for name in ('r.refunds', 'r.unclassifiedIn', 'r.unclassifiedOut', 'r.review', 'r.uncategorized', 'FinamiPositionHistoryView()', 'selection:$end'))
 print('PASS: С3 — a table of months with its total; hidden sums give away neither the number nor its sign')
 regular = sources['FinamiLookPayments.swift'].split('struct FinamiLookAllPayments')[1].split('// MARK: - Details of a payment')[0]
 assert all(name in regular for name in ('FinamiRegularFilter', 'finamiOpensByItself(', 'FinamiCommitmentsView()', 'FinamiRecurringSuggestionsView()', 'Obligations(kind: .recurring)', '.paymentChoice', 's.paymentMasked(payment.id) ? "••••"'))
-assert 'case .recurring: FinamiLookAllPayments(regular: true)' in sources['FinamiLookMenu.swift']
-assert 'if !(kind == .recurring && s.usesNewLook) {' in sources['FinamiObligationViews.swift']
+assert 'case .recurring: FinamiLookPaymentsHub(regular: true)' in sources['FinamiLookMenu.swift']
+assert 'Загальний залишок' not in regular
 print('PASS: РП2 — regular payments by date on one page, without «Загальний залишок»; the plan by months and the finished ones stay')
 capture = sources['CaptureReview.swift']
-form = capture.split('private func lookForm(')[1].split('private func plainForm(')[0]
-assert all(part in form for part in ('amountRow', 'directionRow', 'categorySelection(', 'matchRow(', 'learningRows', 'suggestionRow', 'availableRow', 'incomeNote', 'rateRows(', 'missingNote', 'receiptPicker', 'discard = true', 'if !captureMasked', 'accepted = similar', 'acceptedRepeat = repeated', 'FinamiSaveBar('))
+form = capture.split('private func lookForm(')[1].split('\n    }\n')[0]
+assert all(part in form for part in ('amountRow', 'directionRow', 'categorySelection(', 'learningRows', 'suggestionRow', 'availableRow', 'incomeNote', 'rateRows(', 'missingNote', 'receiptPicker', 'discard = true', 'if !captureMasked', 'FinamiSaveBar('))
+asked = capture.split('private func question(')[1].split('\n    }\n')[0]
+assert all(part in asked for part in ('matchRow(', 'if !captureMasked', 'accepted = similar', 'acceptedRepeat = repeated', 'qa.capture.separate'))
 assert form.index('question(') < form.index('qa.capture.account') < form.index('DisclosureGroup')
 assert 'struct FinamiSaveBar' in sources['FinamiLookParts.swift']
 print('PASS: ПП3 — the question about a similar purchase first, what is ready with a mark, «Зберегти» at the bottom')
 # З3: every window with «Зберегти» at the top has it at the bottom in the new look, with a summary.
 place = sources['FinamiLookParts.swift'].split('struct FinamiSavePlace')[1].split('\n}\n')[0]
-assert all(part in place for part in ('if !s.usesNewLook', 'placement: .confirmationAction', 'safeAreaInset(edge: .bottom', 'FinamiSaveBar('))
+assert all(part in place for part in ('safeAreaInset(edge: .bottom', 'FinamiSaveBar(')) and 'confirmationAction' not in place
 for name in ('FinamiOperations.swift', 'FinamiAccountViews.swift', 'FinamiObligationViews.swift', 'FinamiSubscriptionViews.swift', 'FinamiCashFlowView.swift', 'FinamiLookOperations.swift'):
     assert sources[name].count('.finamiSave(') == 1, name
     text = sources[name]
@@ -236,18 +222,18 @@ assert 'FinamiLookTypePicker(' not in look_form and 'FinamiLookTypePicker(' in o
 assert 'qa.look.type"' in look_editor
 print('PASS: Т1 — the type is beside the sum, all types in one list')
 installments = Path('Finora/FinamiLookWindows.swift').read_text().split('struct FinamiLookInstallments: View {')[1].split('extension Obligation {')[0]
-assert 'side: 56' in installments and 'qa.look.installment.more' in installments and 'FinamiLookFigure(' not in installments
+# Owner's choice Б (2026-12-26): cards; the opened one has the large ring, the next payment and three figures.
+assert 'side: 64' in installments and 'card: true' in installments and all(f'"{x}"' in installments for x in ['сплачено', 'лишилось', 'до']) and 'FinamiLookInstallmentArchive()' in installments and 'qa.look.installment.more' in installments and 'FinamiLookFigure(' not in installments
 assert all(name in installments for name in ['"Змінити"', '"Нагадати"', '"Деталі й історія оплат"', '"В архів"'])
-print('PASS: Р3 — rings, one line of totals, the rest under «⋯»')
+print('PASS: Р3 and Б — rings, cards, one line of totals, the rest under «⋯»')
 # Owner's decisions 2026-12-23, night.
 whole = ''.join(f.read_text() for f in Path('Finora').rglob('*.swift'))
 assert 'Журнал USDT' not in whole and 'FinamiExchangeDiaryView' not in whole and 'saveExchange' not in whole and 'var exchangeDiary: [FinamiExchangeRecord]?' in whole
 assert 'Button("Визначити категорію")' not in whole and 'Запам’ятати категорію для цього продавця' in whole
 assert 'FinamiInboxDiagnostics()' not in Path('Finora/FinamiReports.swift').read_text() and 'FinamiInboxDiagnostics()' in Path('Finora/FinamiSmart.swift').read_text()
 print('PASS: no USDT journal, no second way to find a category, «Журнали та звірка» in «Перевірка даних»')
-assert 'ivoryLinks' not in home
-assert 'active(.review) && !active(.attention)' in home
-print('PASS: no links card on «Класичний», one attention card')
+assert home.count('case .attention: attention(compact)') == 1
+print('PASS: one attention card')
 PY
 python3 - <<'PY'
 import re
@@ -257,6 +243,7 @@ menu = core.split('static let menu: [Self] = [')[1].split('static let settings')
 ui = Path('UITests/FinamiUITests.swift').read_text(encoding='utf-8')
 # CI build 157: a UI test looked in «Ще» for a group that is behind the gear.
 wanted = set(re.findall(r'let group = app\.buttons\.matching\(NSPredicate\(format: "label BEGINSWITH %@", "([^"]+)"\)', ui))
+wanted |= set(re.findall(r'openMenuRow\("[^"]+", group: "([^"]+)"\)', ui))
 lost = wanted - set(re.findall(r'\.init\(title: "([^"]+)"', menu))
 assert wanted and not lost, 'UI tests look in «Ще» for groups that are not there: ' + ', '.join(sorted(lost))
 print('PASS: UI tests open only the groups that «Ще» has')
@@ -276,9 +263,5 @@ titles |= {t for line in kinds if 'return "' in line for t in re.findall(text, l
 wanted = {t for t in re.findall(r'navigationBars\["([^"\\]+)"\]', ui) if not re.fullmatch(r'Вибрано \d+', t)}
 lost = wanted - titles
 assert wanted and not lost, 'UI tests wait for pages with titles that no page has: ' + ', '.join(sorted(lost))
-# The same build: windows of the new look were awaited in the earlier design, where they do not exist.
-for name in ('testScanOrderIsOneCard', 'testScanUpdatesKnownInstallment', 'testInboxChoosesSeveral'):
-    body = ui.split('func ' + name + '()', 1)[1].split('\n    }\n', 1)[0]
-    assert 'openLookScan()' in body or 'launchConcept("finamiAccent"' in body, name + ' needs the new look'
-print('PASS: UI tests wait for titles that exist, and for windows of the new look in the new look')
+print('PASS: UI tests wait for titles that exist')
 PY

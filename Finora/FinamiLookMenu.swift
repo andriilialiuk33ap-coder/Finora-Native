@@ -13,7 +13,6 @@ extension FinamiLookPlace {
         case .reminders: return "qa.reminders.open"
         case .recurring: return "qa.recurring.open"
         case .forecast: return "qa.planning.open"
-        case .credits: return "qa.more.credits"
         case .inbox: return "qa.studio.inbox"
         case .statements: return "qa.statements.open"
         case .importHub: return "qa.smart.hub"
@@ -39,7 +38,7 @@ struct FinamiLookPlacePage: View {
     let place: FinamiLookPlace
     var body: some View {
         switch place {
-        case .calendar, .reminders, .recurring, .currency, .credits, .forecast, .envelopes: money
+        case .calendar, .reminders, .recurring, .currency, .forecast: money
         case .inbox, .statements, .importHub, .reconcile, .applePay, .checks, .health, .quality, .review, .insights, .assistant, .diagnostics: data
         case .design, .homeBlocks, .categories, .brands, .widgets, .accountSettings, .currencySettings, .settings, .help: settings
         case .subscriptions, .installments, .debts, .goals, .budgets, .accounts: FinamiLookWindowContent(place: place)
@@ -47,13 +46,11 @@ struct FinamiLookPlacePage: View {
     }
     @ViewBuilder private var money: some View {
         switch place {
-        case .calendar: FinamiLookCalendar()
+        case .calendar: FinamiLookPaymentsHub()
         case .reminders: ReminderList()
-        case .recurring: FinamiLookAllPayments(regular: true)
+        case .recurring: FinamiLookPaymentsHub(regular: true)
         case .currency: CurrencyCalculator()
-        case .credits: FinamiCreditCenter()
-        case .forecast: FinamiPlanningView()
-        default: FinamiEnvelopesView()
+        default: FinamiPlanningView()
         }
     }
     @ViewBuilder private var data: some View {
@@ -357,7 +354,10 @@ struct FinamiLookMenu: View {
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 2) { Text(place.title); if let value { Text(value).font(.footnote).foregroundStyle(look.muted) } }.frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                Text(place.title).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(place.title)
+                    if let inside = place.inside { Text(inside).font(.caption).foregroundStyle(look.positive) }
+                }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
                 if let value { Text(value).font(.footnote).monospacedDigit().foregroundStyle(look.muted).lineLimit(1).layoutPriority(1) }
             }
         }.font(.subheadline).foregroundStyle(look.ink).padding(.leading, 8).frame(minHeight: compactIcons ? 44 : 48).contentShape(Rectangle())
@@ -439,7 +439,7 @@ struct FinamiLookMenu: View {
         .scrollDismissesKeyboard(.immediately)
         .accessibilityIdentifier("qa.more.scroll")
         .finamiSimilarCount(s)
-        .toolbar(.hidden, for: .navigationBar)
+        .finamiUnderClock().toolbar(.hidden, for: .navigationBar)
         .finamiPage().navigationTitle("Ще")
         .finamiLookWindow($window).finamiLookAdd($adding)
     }

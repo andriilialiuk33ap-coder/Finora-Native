@@ -79,14 +79,3 @@ struct FinamiDesignCategoryChart: View {
         }
     }
 }
-struct FinamiDesignWaterfall: View {
-    var totals: FinamiReportTotals
-    private struct Step: Identifiable { let id: String; let start: Double; let end: Double; let color: Color }
-    var body: some View {
-        let income = Double(totals.income)/100, net = Double(totals.net)/100
-        let steps = [Step(id: "Доходи",start:0,end:income,color:.teal), Step(id: "Витрати",start:income,end:net,color:.orange), Step(id: "Різниця",start:0,end:net,color:.purple)]
-        Chart(steps) { row in
-            BarMark(x: .value("Показник",row.id), yStart: .value("Початок",min(row.start,row.end)), yEnd: .value("Кінець",max(row.start,row.end))).foregroundStyle(row.color)
-        }.frame(height: 150)
-    }
-}

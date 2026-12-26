@@ -121,11 +121,10 @@ private struct FinamiBrandImage: View {
 struct FinamiBrandSettings: View {
     @AppStorage("finami.brand.enabled") private var enabled = true
     @State private var query = ""
-    @Environment(\.finamiTheme) private var theme
     @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
         Group {
-            if theme?.design.isStudio == true && !typeSize.isAccessibilitySize { studioGrid }
+            if !typeSize.isAccessibilitySize { studioGrid }
             else { list }
         }.finamiPage().navigationTitle("Значки банків і сервісів").searchable(text: $query, prompt: "Банк або сервіс")
     }

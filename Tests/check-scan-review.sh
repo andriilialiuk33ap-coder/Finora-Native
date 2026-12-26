@@ -60,9 +60,9 @@ python3 - <<'PY'
 from pathlib import Path
 r = lambda n: Path('Finora/' + n + '.swift').read_text(encoding='utf-8')
 scan, capture, ops = r('FinamiScan'), r('CaptureReview'), r('FinamiOperations')
-look = scan.split('private var lookForm: some View')[1].split('private var plainForm: some View')[0]
+look = scan.split('private var lookForm: some View')[1].split('\n}\n')[0]
 assert 'FinamiIncomingMenu(' in look and 'FinamiSaveBar(' in look and 'Дата перевірена' not in look and 'privacyPolicy.masksAggregates' in scan
-assert 'FinamiIncomingMenu(' in capture.split('func lookForm(')[1].split('func plainForm(')[0]
+assert 'FinamiIncomingMenu(' in capture.split('func lookForm(')[1].split('\n    }\n')[0]
 menu = r('FinamiIncomingMenu')
 assert 'Додати свій варіант' in menu and 'Categories(income: true)' in menu and 'FinamiReceiptCategoriesView()' in menu
 assert 'o.entryFee=' in ops and 'entryFee' in r('FinamiDatabaseSafety') and 'entryFee' in r('FinamiLookOperations')

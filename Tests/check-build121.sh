@@ -4,19 +4,14 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 
 # Rules for the source itself.
-# The Flow and Module homes were removed; their shared parts remain in FinamiHomeParts.
+# The homes of the earlier designs were removed; the colours and the list of accounts remain in FinamiHomeParts.
 if grep -nE 'visibleMoney|displayed\(|currencyMoney|aggregateMoney' Finora/FinamiHomeParts.swift; then
   echo "FAIL: shared home parts never show a total that ignores hidden amounts"; exit 1
 fi
 if grep -nE '(let|var) tab: Int$' Finora/FinamiTabStacks.swift | grep -v '^[0-9]*:    let tab: Int$'; then
   echo "FAIL: UIViewController already has a property with the name tab"; exit 1
 fi
-for design in "Horizon" "Month Route" "Month Stack" "Account Bars" "Mosaic" "Heat Map" "Levels" "Now and Later"; do
-  for file in Finora/FinamiUI.swift Finora/FinamiDesignPolicy.swift Finora/FinamiQAFixtures.swift FinamiWidgets/FinamiWidgets.swift; do
-    grep -q "\"$design\"" "$file" || { echo "FAIL: $design is missing in $file"; exit 1; }
-  done
-done
-echo "PASS: hidden totals, names and all eight designs"
+echo "PASS: hidden totals and names"
 
 source Tests/model-safety-fixture.sh
 finami_safety_models > "$tmp/HomeModels.swift"

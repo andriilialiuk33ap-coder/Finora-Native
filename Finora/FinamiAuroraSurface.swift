@@ -12,7 +12,7 @@ struct FinamiAuroraSurface: ViewModifier {
         let radius = CGFloat(p.designRadius.map { FinamiDesignPolicy.radius($0) } ?? 23)
         let shape = RoundedRectangle(cornerRadius: radius)
         content.background {
-            shape.fill(finamiDesignSurface(FinamiDesign(rawValue: p.design ?? "Signature") ?? .signature, scheme: scheme))
+            shape.fill(finamiDesignSurface(.shown(p.design), scheme: scheme))
                 .overlay {
                     if p.designLowEffects != true && !reduceTransparency {
                         ZStack(alignment: .topTrailing) {

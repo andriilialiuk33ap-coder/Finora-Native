@@ -39,7 +39,7 @@ struct FinamiImportHub: View {
                 NavigationLink("Звірка залишків") { FinamiReconciliation() }
                 NavigationLink("Фото чека") { ReceiptScanView() }
                 Button("Голосовий запис") { voice = true }
-                NavigationLink("Автоматизація") { AutomationCenter() }
+                NavigationLink("Apple Pay і SMS") { AutomationCenter() }
             }
             Section("Експорт і резервні копії") { NavigationLink("PDF, Excel, CSV, календар") { FinamiExportView() }.accessibilityIdentifier("qa.smart.export"); NavigationLink("JSON та відновлення") { Settings() } }
             Section("Якість обліку") { NavigationLink("Аудит фінансової бази") { FinamiAuditView() }; NavigationLink("Правила категоризації") { FinamiRulesView() }.accessibilityIdentifier("qa.smart.rules") }

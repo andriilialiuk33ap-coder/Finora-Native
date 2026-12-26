@@ -219,7 +219,7 @@ check(finamiGoalMonthly(remaining: 100, until: day(2026, 12, 1), now: day(2026, 
 check(finamiMonthlyPrice(120_000, perYear: 1) == 10_000 && finamiMonthlyPrice(1_000, perYear: 52) == 4_333 && finamiMonthlyPrice(.max, perYear: 52) == nil, "monthly price")
 
 // «Ще»
-let inMenu = FinamiLookPlaceGroup.menu.flatMap(\.places) + FinamiLookPlaceGroup.settings.flatMap(\.places) + FinamiLookPlace.checkPages
+let inMenu = FinamiLookPlaceGroup.menu.flatMap(\.places) + FinamiLookPlaceGroup.settings.flatMap(\.places) + FinamiLookPlace.checkPages + FinamiLookPlace.innerPages
 check(FinamiLookPlace.checkPages == [.reconcile, .review, .quality, .health, .diagnostics] && FinamiLookPlaceGroup.menu.flatMap(\.places).filter { $0 == .checks }.count == 1, "«Перевірка даних» is one list of five checks")
 check(FinamiLookPlace.quality.menuPlace == .checks && FinamiLookPlace.reconcile.menuPlace == .checks && finamiLookSearch("звірка") == [.reconcile] && FinamiLookPlace.goals.menuPlace == .goals && finamiLookSearch("якість") == [.quality] && finamiLookSearch("перевірка даних") == [.checks], "a tab is still found and pinned by its own name")
 check(FinamiLookPlace(rawValue: "exchange") == nil && FinamiLookMenuLayout(pins: ["exchange", "debts"], hidden: ["exchange"], toggled: nil).pins == [.debts], "the removed USDT journal: a stored pin is skipped, the others stay")
@@ -235,6 +235,16 @@ menu.toggleHidden(.reminders); check(!menu.visible(payments).contains(.reminders
 check(FinamiLookMenuLayout(pins: menu.storedPins, hidden: menu.storedHidden, toggled: menu.storedToggled) == menu, "«Ще» survives saving")
 check(FinamiLookMenuLayout(pins: ["later", "goals", "goals"], hidden: ["later"], toggled: nil).pins == [.goals], "unknown and repeated names are left out")
 check(finamiLookSearch("  ").isEmpty && finamiLookSearch("зобов'язання") == [.recurring] && finamiLookSearch("тема") == [.design], "search")
+
+// М2 (owner, 2026-12-26): one thing has one row
+check(FinamiLookPlaceGroup.menu.map(\.title) == ["Платежі", "Гроші", "План", "Дані"] && FinamiLookPlaceGroup.menu.flatMap(\.places).count == 15, "four groups, fifteen rows")
+check(FinamiLookPlace.recurring.menuPlace == .calendar && FinamiLookPlace.statements.menuPlace == .importHub && FinamiLookPlace.applePay.menuPlace == .importHub && FinamiLookPlace.accountSettings.menuPlace == .accounts && FinamiLookPlace.currencySettings.menuPlace == .currency, "every joined page knows its row")
+check(FinamiLookPlace.innerPages.allSatisfy { place in finamiLookSearch(place.title).contains(place) }, "a joined page is still found by its name")
+check(FinamiLookPlace.accounts.inside == nil && FinamiLookPlace.allCases.filter { $0.inside != nil } == [.calendar, .currency, .budgets, .importHub], "no note under «Рахунки»")
+check(finamiLookSearch("кредитні картки") == [.accounts] && finamiLookSearch("ліміти категорій") == [.budgets], "removed doubles are found by their old names")
+let joined = FinamiLookMenuLayout(pins: ["credits", "envelopes", "commitments", "statements", "accounts"], hidden: ["credits", "envelopes", "statements", "goals"], toggled: ["Інше"])
+check(joined.pins == [.accounts, .budgets, .recurring, .statements], "stored pins open the page that took the place, without repeats")
+check(joined.hidden == [.goals], "a hidden double does not hide the row it moved into")
 
 // Reports
 check(finamiSpendingSentence(current: 88, previous: 100, period: "1–17 листопада") == "Витрати на 12% менші, ніж за 1–17 листопада.", "less")
@@ -279,17 +289,15 @@ for name in ["Finami Premium", "Finami Hybrid"] { check(chosen.chooseLook(name) 
 check(chosen.font == "rounded" && chosen.mode == "dark" && chosen.hideAmounts == true, "settings stay after Premium and Hybrid too")
 
 // ChatGPT's four skins (mock-up v9) live on keys of their own; the eight earlier styles stay as they were
-check(FinamiLookPlace.currency.title == "Конвертер валют" && FinamiLookPlace.currency.short == "Конвертер" && finamiLookSearch("валюта").contains(.currency), "the converter is named as what it does and is still found by «валюта»")
+check(FinamiLookPlace.currency.title == "Валюта" && finamiLookSearch("валюта") == [.currency] && finamiLookSearch("конвертер") == [.currency], "«Валюта» holds the converter and the rates, and is found by both words")
 check(finamiConverterRate(app: "41.5", own: "39") == "41.5" && finamiConverterRate(app: nil, own: "39") == "39" && finamiConverterRate(app: " ", own: "39") == "39", "the converter starts with the rate of the app, else with the last typed one")
 check(finamiConverterRate(app: "0", own: "39") == "39" && finamiConverterRate(app: "abc", own: "") == "", "a rate that cannot be used is not offered")
 check(FinamiDesignPolicy.gptLooks.count == 4 && FinamiDesignPolicy.gptLooks.allSatisfy { FinamiDesignPolicy.readyLooks.contains($0) && FinamiDesignPolicy.looks.contains($0) }, "ChatGPT's four skins can be chosen")
-check(Set(FinamiDesignPolicy.gptLooks).isDisjoint(with: FinamiDesignPolicy.studioDesigns) && Set(FinamiDesignPolicy.gptLooks).isDisjoint(with: FinamiDesignPolicy.claudeLooks), "ChatGPT's keys are new, not the earlier eight or Claude's")
-check(FinamiDesignPolicy.studioDesigns.count == 8 && FinamiDesignPolicy.studioDesigns.allSatisfy { FinamiDesignPolicy.currentDesign($0) == "Finami Accent" }, "the eight earlier styles are removed and open Accent")
+let removedStyles = ["Ivory Ledger", "Nordic Slate", "Metro Glass", "Ink Balance", "Studio Orbit", "Studio Pulse", "Studio Atlas", "Studio Prism"]
+check(Set(FinamiDesignPolicy.gptLooks).isDisjoint(with: removedStyles) && Set(FinamiDesignPolicy.gptLooks).isDisjoint(with: FinamiDesignPolicy.claudeLooks), "ChatGPT's keys are new, not the earlier eight or Claude's")
+check(removedStyles.allSatisfy { FinamiDesignPolicy.currentDesign($0) == "Finami Accent" && FinamiStudioTokens.resolve($0, dark: true) == nil && FinamiStudioTokens.shown($0, dark: true) == FinamiStudioTokens.resolve("Finami Accent", dark: true) }, "the eight earlier styles are removed and open Accent with its colours")
 check(FinamiDesignPolicy.looks == FinamiDesignPolicy.claudeLooks + FinamiDesignPolicy.gptLooks, "Claude's four first, then ChatGPT's")
-for (gpt, earlier) in [("Finami GPT Night", "Studio Orbit"), ("Finami GPT Accent", "Ivory Ledger"), ("Finami GPT Premium", "Nordic Slate"), ("Finami GPT Hybrid", "Metro Glass")] {
-    check(FinamiStudioTokens.resolve(earlier, dark: false) != nil && FinamiStudioTokens.resolve(gpt, dark: true) != nil, "colours of " + gpt + " and of " + earlier)
-}
-check(FinamiStudioTokens.resolve("Studio Orbit", dark: true) == FinamiStudioTokens.resolve("Finami GPT Night", dark: true), "ChatGPT's night keeps the colours of Orbit, as in its mock-up")
+check(FinamiStudioTokens.resolve("Finami GPT Night", dark: true)!.background == 0x0B0C10 && FinamiStudioTokens.resolve("Finami GPT Night", dark: true)!.accent == 0x2EE6C5, "ChatGPT's night keeps the colours of its mock-up")
 check(FinamiStudioTokens.resolve("Finami GPT Accent", dark: false)!.accent == 0x155CAA && FinamiStudioTokens.resolve("Finami GPT Premium", dark: true)!.background == 0x08142B && FinamiStudioTokens.resolve("Finami GPT Hybrid", dark: false)!.accent == 0x534797, "colours taken from the mock-up")
 var gptChoice = AppearancePreferences()
 gptChoice.selectStudioLayout("Finami Night")
@@ -297,7 +305,6 @@ gptChoice.font = "rounded"; gptChoice.mode = "light"; gptChoice.hideAmounts = tr
 check(gptChoice.chooseLook("Finami GPT Hybrid") && gptChoice.design == "Finami GPT Hybrid" && gptChoice.font == "rounded" && gptChoice.mode == "light" && gptChoice.hideAmounts == true && gptChoice.simpleHome == true, "a ChatGPT skin is chosen like Claude's, settings stay")
 let gptStored = try! JSONDecoder().decode(AppearancePreferences.self, from: JSONEncoder().encode(gptChoice))
 check(gptStored.design == "Finami GPT Hybrid" && FinamiDesignPolicy.currentDesign(gptStored.design) == "Finami GPT Hybrid", "a ChatGPT skin survives saving")
-check(FinamiDesignPolicy.paradigm(for: "Finami GPT Night") == .studioProTelemetry && FinamiDesignPolicy.paradigm(for: "Finami GPT Accent") == .clarityBento, "ChatGPT's night behaves like the night skins")
 
 // Skins
 check(FinamiDesignPolicy.readyLooks == FinamiDesignPolicy.looks && FinamiDesignPolicy.readyLooks.allSatisfy { FinamiDesignPolicy.currentDesign($0) == $0 }, "all eight skins can be chosen")
@@ -328,7 +335,7 @@ from pathlib import Path
 def text(name): return Path('Finora/' + name).read_text(encoding='utf-8')
 calendar, payments, reports, parts, windows = text('FinamiLookCalendar.swift'), text('FinamiPayments.swift'), text('FinamiLookReports.swift'), text('FinamiLookParts.swift'), text('FinamiLookWindows.swift')
 checks = {
-    "the gold button of the light Premium is wired": '(finamiPaletteColor(0xE3C078), finamiPaletteColor(0x271B04)) : (accent, onAccent)' in parts and 'finamiPaletteColor(0xF0EFEC)' in parts and 'look.filled.fill : accent' in text('FinamiFusionCrystal.swift'),
+    "the gold button of the light Premium is wired": '(finamiPaletteColor(0xE3C078), finamiPaletteColor(0x271B04)) : (accent, onAccent)' in parts and 'finamiPaletteColor(0xF0EFEC)' in parts and 'Circle().fill(look.filled.fill)' in text('FinamiFusionCrystal.swift'),
     "the light colours checked above are the ones in use": all(c in parts for c in ('shade(0x28272C, 0xF7F7F6)', 'shade(0x2B323F, 0xE9EEF6)', 'shade(0x8FF0C4, 0x0A6C46)', 'shade(0xFFD2A6, 0x9C4F0A)', 'shade(0xFFB0B4, 0xB3262E)')),
     "a calendar row never opens another payment date": 'upcomingPayments.first(where: { $0.id == event.paymentID })' not in calendar and 'if let target = event.payment {' in calendar,
     "a paid calendar date opens its operation": 'event.operationID' in calendar and '.sheet(item: $operation) { OpEditor(.saved($0))' in calendar and 'operationID: r.operationID' in text('FinamiIntelligence.swift'),
@@ -340,7 +347,7 @@ checks = {
     "a paid-off ring says so": '"Погашено"' in parts,
     "the last installment date is the calendar's": '?.lastDate' in windows,
     "a later missed or planned date opens nothing": 'if item.isFirstUnpaid { Button { payment = item.payment }' in calendar and 'Button { payment = item.payment } label: {\n' not in calendar and text('FinamiLookHome.swift').count('if row.isFirstUnpaid {') == 3,
-    "the classic editor never shows a hidden sum in its field": 'if editorMasked || s.operationAmountsMasked(o) {\n        // Hidden amounts' in text('FinamiOperations.swift') and '!(editorMasked || s.operationAmountsMasked(o)) && s.db.preferences?.designEditorKeyboard' in text('FinamiOperations.swift'),
+    "the editor never shows a hidden sum in its field, its pad or its bar": 'let hidden = editorMasked || s.operationAmountsMasked(o)\n    return FinamiLookAmount(text: amount, hidden: hidden,' in text('FinamiOperations.swift') and 'openPad: { padDraft = hidden ? "" : amount; numberPad = true }' in text('FinamiOperations.swift') and 'if editorMasked || s.operationAmountsMasked(o) { return "••••" }' in text('FinamiOperations.swift'),
 }
 home, money = text('FinamiLookHome.swift'), text('FinamiLookMoney.swift')
 checks.update({
@@ -348,7 +355,7 @@ checks.update({
     "accounts on Home have the same line as in their window": 'case .accounts: accounts(' in home and 's.lookAccountLine(' in home and 's.lookAccountLine(' in money,
     "a hidden account or block hides its line on Home": 'masked: hidden || s.accountMasked(account.id)' in home,
     "the category ring follows its eye, the private mode and the switch of charts": 'case .categories: categories(compact, hidden: isHidden([.categories], stored))' in home and 'if hidden || s.aggregatesMasked { Text(finamiHiddenCategoriesText)' in home and 'if charts { FinamiLookCategoryRing(' in home,
-    "one icon for one category on the old home too": 'finamiCategoryParts(entry.key)' in text('FinamiConceptViews.swift') and 'Text(entry.key).font(.subheadline.weight(.medium)); Spacer' not in text('FinamiConceptViews.swift'),
+    "one icon for one category on Home": 'finamiCategoryParts(' in home,
     "the calendar on Home is the calendar of the screen and follows the eye of its block": 'FinamiLookCalendar(home: true, compact: compact).environment(\\.finamiMask, hidden)' in home and 'blockMask || s.privateAmounts || s.paymentMasked(event.paymentID)' in calendar,
 })
 for name, ok in checks.items():

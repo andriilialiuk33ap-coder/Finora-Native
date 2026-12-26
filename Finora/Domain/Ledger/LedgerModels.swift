@@ -217,6 +217,8 @@ struct Operation: Codable, Identifiable, Equatable {
   var receiptExpenseCategory: String? = nil
   // Only sums by category read this. The operation stays one ledger record with one sum. Read it through `splitParts`.
   var split: [FinamiSplitPart]? = nil
+  /// Ф3 (2026-12-26): the photo of the receipt, a name in `scanFileHashes`. `scanImageID` is another thing: the record itself came from a screenshot.
+  var receiptID: String? = nil
   var isReimbursement: Bool { kind == .receipt && receiptTreatment == .reimbursement && refundOriginalID != nil && receiptExpenseCategory != nil }
   var countsAsIncome: Bool { kind == .income || (kind == .receipt && receiptTreatment == .income) }
   var incomeValue: Int64 { countsAsIncome ? amount : 0 }

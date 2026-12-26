@@ -21,7 +21,7 @@ check(p.designOrderedReportBlocks.first=="flow" && Set(p.designOrderedReportBloc
 p.setDesignReportStyle("financePro",block:"categories");p.setDesignReportStyle("invalid",block:"categories")
 check(p.designReportStyle("categories")=="financePro" && p.designReportStyle("flow")==p.designStyle(for:"reports"),"report style override independent")
 p.setDesignSize("L",for:"report.categories");p.designHiddenSubscriptions=["s1"];p.designCalendarListCollapsed=true;p.designEditorKeyboard=true;p.designEditorConfirm=true
-p.applyFinamiDesign("Black Titanium")
+p.adoptLook("Finami Night")
 let q = try JSONDecoder().decode(AppearancePreferences.self,from:JSONEncoder().encode(p))
 check(q.hideAmounts==true && !q.designShowsUpcoming("amount") && q.designHiddenSubscriptions==["s1"] && q.designEditorConfirm==true && q.designCalendarListCollapsed==true && q.designSize(for:"report.categories")=="L" && q.designReportStyle("categories")=="financePro","new preferences persist and survive theme change")
 check(FinamiDesignPolicy.fraction(40,100,masked:false)==0.4 && FinamiDesignPolicy.fraction(40,100,masked:true)==nil && FinamiDesignPolicy.fraction(40,0,masked:false)==nil,"progress privacy and zero total")
@@ -67,11 +67,11 @@ for accent in FinamiDesignPolicy.accents {
 }
 audit.selectFinamiAccent("preset"); check(audit.designAccent == nil && audit.theme == "Preset","accent resets to design without legacy conflict")
 
-for name in ["Original Neo Classic", "Original Graphite Pro", "Original Soft Glass", "Original Sapphire Blue", "Original Obsidian Black"] {
+for name in FinamiDesignPolicy.readyLooks {
     var original = AppearancePreferences(); original.hideAmounts = true; original.designHiddenSubscriptions = ["private"]
-    original.applyFinamiDesign(name)
+    original.adoptLook(name)
     let decoded = try JSONDecoder().decode(AppearancePreferences.self, from: JSONEncoder().encode(original))
-    check(decoded.design == name && decoded.finamiLayout == "list" && decoded.theme == "Preset" && decoded.hideAmounts == true && decoded.designHiddenSubscriptions == ["private"], "Original 4.0 profile " + name)
+    check(decoded.design == name && decoded.finamiLayout == "list" && decoded.theme == "Preset" && decoded.hideAmounts == true && decoded.designHiddenSubscriptions == ["private"], "look profile " + name)
 }
 
 SWIFT

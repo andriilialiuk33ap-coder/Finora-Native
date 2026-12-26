@@ -17,9 +17,8 @@ check(FinamiDesignPolicy.primaryField(fields:["own"],credit:true,mode:"credit")=
 check(FinamiDesignPolicy.primaryField(fields:["used"],credit:true,mode:"all")=="used","respects explicit visible fields")
 check(FinamiDesignPolicy.primaryField(fields:[],credit:true,mode:"all")==nil,"hidden fields are not reintroduced")
 check(FinamiDesignPolicy.primaryField(fields:["available"],credit:false,mode:"all")==nil,"debit never displays credit")
-let names=["Black Titanium","Digital Bank","Compact Pro","Liquid Glass","Emerald Analytics","White Studio"]
-for name in names { var prefs=old;prefs.applyFinamiDesign(name);check(prefs.design==name && prefs.hideAmounts==true && prefs.mode=="preset" && FinamiDesignPolicy.layouts.contains(prefs.finamiLayout),"profile \(name) valid and preserves privacy") }
-var prefs=old;prefs.applyFinamiDesign("Compact Pro");prefs.designAccent="gold";prefs.designRadius=17;prefs.collapsedDashboard=["accounts"];prefs.reportsAccount="private";prefs.designPresets=["Mine":prefs.finamiStyleSnapshot]
+for name in FinamiDesignPolicy.readyLooks { var prefs=old;prefs.adoptLook(name);check(prefs.design==name && prefs.hideAmounts==true && prefs.mode=="dark" && prefs.finamiLayout=="list" && FinamiDesignPolicy.layouts.contains(prefs.finamiLayout),"profile \(name) valid and preserves privacy") }
+var prefs=old;prefs.adoptLook("Finami Hybrid");prefs.designAccent="gold";prefs.designRadius=17;prefs.collapsedDashboard=["accounts"];prefs.reportsAccount="private";prefs.designPresets=["Mine":prefs.finamiStyleSnapshot]
 let restored=try JSONDecoder().decode(AppearancePreferences.self,from:JSONEncoder().encode(prefs))
 check(restored.designPresets?["Mine"]?["accent"]=="gold" && restored.designRadius==17 && restored.finamiLayout=="list","custom style roundtrip")
 var fresh=AppearancePreferences();fresh.hideAmounts=false;fresh.reportsAccount="other";fresh.collapsedDashboard=["budget"];fresh.restoreFinamiStyle(restored.designPresets!["Mine"]!)
@@ -27,7 +26,7 @@ check(fresh.designRadius==17 && fresh.finamiLayout=="list" && fresh.hideAmounts=
 fresh.restoreFinamiStyle(["radius":"999","layout":"bogus","accent":"bogus"])
 check(fresh.designRadius==30 && fresh.finamiLayout=="list" && fresh.designAccent==nil,"malformed custom preset safely bounded")
 check(FinamiDesignPolicy.radius(-12)==0 && FinamiDesignPolicy.radius(12)==12,"radius bounded")
-var bank=AppearancePreferences();bank.applyFinamiDesign("Digital Bank");bank.restoreFinamiStyle(old.finamiStyleSnapshot);check(bank.homeAccountLayout==nil && bank.homeAccountRight==nil,"restoring original style clears later card layout overrides")
+var bank=AppearancePreferences();bank.adoptLook("Finami Night");bank.selectHomeAccountTemplate("physical");bank.restoreFinamiStyle(old.finamiStyleSnapshot);check(bank.homeAccountLayout==nil && bank.homeAccountRight==nil,"restoring original style clears later card layout overrides")
 SWIFT
 swiftc -swift-version 5 -warnings-as-errors Finora/FinamiDesignPolicy.swift "$tmp/Models.swift" "$tmp/main.swift" -o "$tmp/test"
 "$tmp/test"

@@ -6,8 +6,6 @@ import SwiftUI
 enum FinamiCardFace: String, CaseIterable, Identifiable {
     case auto, aurora, paper, row, classic, bank, minimal, pattern, metal
     var id: String { rawValue }
-    /// The faces drawn as card M1: numbers in a grid, a ring of the used limit for credit cards.
-    var isGrid: Bool { self == .auto || self == .aurora || self == .paper }
     /// «Авто» becomes «Папір» in a light theme and «Сяйво» in a dark one; every other face stays as it is.
     func resolved(_ scheme: ColorScheme) -> FinamiCardFace {
         self == .auto ? (scheme == .dark ? .aurora : .paper) : self
@@ -96,74 +94,6 @@ func finamiBankCardColor(_ account: Account) -> Color? {
     if name.contains("райф") || name.contains("raif") { return Color(red: 0.25, green: 0.24, blue: 0.10) }
     if account.id == cash || account.accountType == "cash" { return Color(red: 0.13, green: 0.36, blue: 0.22) }
     return nil
-}
-
-/// A whole card in the chosen face. Amounts follow the same figure and masking as the row.
-struct FinamiAccountFaceCard: View {
-    @EnvironmentObject private var s: Store
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.dynamicTypeSize) private var typeSize
-    let account: Account
-    let figure: FinamiAccountFigure?
-    let subtitle: String
-    let face: FinamiCardFace
-    /// The block or list hides amounts; credit numbers and the ring follow it as well.
-    var masked = false
-    private var icon: String { account.accountType == "cash" || account.id == cash ? "banknote" : account.isCredit ? "creditcard" : "wave.3.right" }
-    var body: some View {
-        if face.isGrid { FinamiGridCardFace(account: account, figure: figure, face: face, masked: masked) }
-        else { legacyFace }
-    }
-    /// The faces approved before the redesign; the corner now follows the chosen style.
-    private var legacyFace: some View {
-        let paint = FinamiCardPaint.make(face, account: account, preferences: s.db.preferences ?? .init(), scheme: scheme)
-        let corner = finamiCardCorner(s.db.preferences)
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(account.name).font(.subheadline.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? nil : 1)
-                Spacer(minLength: 4)
-                Image(systemName: icon).font(.subheadline).accessibilityHidden(true)
-            }
-            Spacer(minLength: 12)
-            if let figure {
-                Text(figure.title).font(.caption).opacity(0.8)
-                Text(figure.hidden ? "••••" : finamiShortMoney(figure.amount, account.code))
-                    .font(.title2.weight(.semibold)).monospacedDigit()
-                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.7)
-            }
-            Spacer(minLength: 12)
-            HStack(spacing: 8) {
-                if !subtitle.isEmpty { Text(subtitle).font(.caption).opacity(0.8) }
-                Spacer(minLength: 4)
-                Text(account.code).font(.caption.weight(.semibold)).opacity(0.8)
-            }
-        }
-        .padding(.vertical, 14).padding(.leading, paint.stripe == nil ? 16 : 20).padding(.trailing, 16)
-        .frame(maxWidth: .infinity, minHeight: typeSize.isAccessibilitySize ? nil : 150, alignment: .leading)
-        .foregroundStyle(paint.ink)
-        .background { background(paint) }
-        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-        .overlay { if face == .minimal { RoundedRectangle(cornerRadius: corner, style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 1) } }
-        .contentShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("qa.account.face." + account.id)
-    }
-    @ViewBuilder private func background(_ paint: FinamiCardPaint) -> some View {
-        ZStack(alignment: .leading) {
-            paint.fill
-            switch face {
-            case .pattern:
-                GeometryReader { box in
-                    Circle().fill(Color.white.opacity(0.14)).frame(width: box.size.height * 1.1, height: box.size.height * 1.1).offset(x: box.size.width * 0.62, y: -box.size.height * 0.35)
-                    Circle().fill(Color.white.opacity(0.10)).frame(width: box.size.height * 0.7, height: box.size.height * 0.7).offset(x: box.size.width * 0.80, y: box.size.height * 0.55)
-                }.accessibilityHidden(true)
-            case .metal:
-                LinearGradient(colors: [Color.white.opacity(0.45), .clear, Color.white.opacity(0.25)], startPoint: .topLeading, endPoint: .bottomTrailing).accessibilityHidden(true)
-            default: EmptyView()
-            }
-            if let stripe = paint.stripe { stripe.frame(width: 5).accessibilityHidden(true) }
-        }
-    }
 }
 
 /// Picker rows with a small sample of each face; used in the general and the per-account settings.

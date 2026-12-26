@@ -88,52 +88,6 @@ struct FinamiUpcomingDesign: View {
         }
     }
 }
-struct FinamiSubscriptionDesign: View {
-    @EnvironmentObject private var s: Store
-    @Environment(\.finamiMask) private var environmentMasked
-    var record: SubscriptionRecord
-    var collapsed: Bool
-    private var p: AppearancePreferences { s.db.preferences ?? .init() }
-    private var masked: Bool { environmentMasked || s.paymentMasked(record.id) }
-    private func money(_ v: Int64) -> String { masked ? "••••" : s.visibleMoney(v,record.currency) }
-    private func estimate(annual: Bool) -> String {
-        guard !masked else { return "••••" }
-        guard let value = FinamiDesignPolicy.subscriptionEstimate([(record.amount, record.period.rawValue)], annual: annual) else { return "Недоступно" }
-        return money(value)
-    }
-    private var brand: (String, Color) {
-        let n = record.name.lowercased()
-        if n.contains("netflix") { return ("N", .red) }; if n.contains("youtube") { return ("▶", .red) }; if n.contains("spotify") { return ("≋", .green) }; if n.contains("icloud") { return ("☁", .blue) }; return ("", .purple)
-    }
-    var body: some View {
-        let style = p.designStyle(for: "subscriptions") ?? "original"
-        let compact = style == "compactList" || p.designSize(for: "subscriptions") == "S"
-        let tint = finamiDesignAccent(p.designSubscriptionColors?[record.id]) ?? brand.1
-        let custom = p.designSubscriptionIcons?[record.id] ?? "auto"
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                if let data = s.db.paymentPhotos?[record.id], let image = FinamiImageCache.shared.image(data) { Image(uiImage: image).resizable().scaledToFill().frame(width: 34,height: 34).clipShape(RoundedRectangle(cornerRadius: 8)) }
-                else if custom != "auto" { FinamiIconTile(icon: custom, tint: tint, side: compact ? 30 : 40) }
-                else { FinamiBrandTile(name: record.name, icon: "repeat", tint: tint, side: compact ? 30 : 40) }
-                VStack(alignment: .leading) { Text(record.name).font(.subheadline.bold()); if !collapsed { Text(record.active ? record.next.formatted(FinamiDateText.day) : "Призупинено").font(.caption) } }
-                Spacer(minLength: 4)
-                Text(money(record.amount)).font(.subheadline.bold()).monospacedDigit()
-            }
-            if !collapsed && !compact {
-                Text(record.period.rawValue + (record.automatic ? " · Автосписання" : "")).font(.caption).foregroundStyle(.secondary)
-                if style == "premiumCards" || style == "subscriptionPro" {
-                    LabeledContent("Місячна оцінка", value: estimate(annual: false)).font(.caption)
-                    LabeledContent("Річна оцінка", value: estimate(annual: true)).font(.caption)
-                }
-                if style == "billingCycle" && record.active, let start = FinamiRecurrence.date(from: record.next, adding: record.period.component, value: -record.period.step, day: record.billingDay), record.next > start {
-                    ProgressView(value: max(0,min(1,Date().timeIntervalSince(start)/record.next.timeIntervalSince(start)))).tint(tint)
-                    Text("Днів до оплати: " + String(max(0,Calendar.current.dateComponents([.day],from: Calendar.current.startOfDay(for: Date()),to: Calendar.current.startOfDay(for: record.next)).day ?? 0))).font(.caption)
-                }
-                if p.designSize(for: "subscriptions") == "L" || style == "subscriptionPro" { Text("Записів історії: \(record.payments.count)").font(.caption) }
-            }
-        }.padding(style == "premiumCards" ? 10 : 2).background(style == "premiumCards" ? tint.opacity(0.08) : Color.clear, in: RoundedRectangle(cornerRadius: 12))
-    }
-}
 
 struct FinamiDesignKeyboard: View {
     @Binding var amount: String

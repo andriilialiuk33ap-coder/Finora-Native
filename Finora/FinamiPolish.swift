@@ -20,7 +20,7 @@ struct FinamiAccountSurface: View {
     var tint: Color
     var radius: CGFloat
     var body: some View {
-        let design=FinamiDesign(rawValue:s.db.preferences?.design ?? "Dark Classic") ?? .darkClassic
+        let design=FinamiDesign.shown(s.db.preferences?.design)
         let r=s.db.preferences?.designRadius.map { CGFloat(FinamiDesignPolicy.radius($0)) } ?? radius
         RoundedRectangle(cornerRadius:r).fill(finamiDesignSurface(design,scheme:scheme))
             .overlay { if s.db.preferences?.designLowEffects != true { RoundedRectangle(cornerRadius:r).fill(LinearGradient(colors:[tint.opacity(scheme == .dark ? 0.13 : 0.08),tint.opacity(0.015)],startPoint:.topLeading,endPoint:.bottomTrailing)) } }
@@ -73,21 +73,6 @@ struct FinamiCollapsedDashboardCard: View {
         .contentShape(Rectangle())
     }
 }
-struct FinamiSectionTitle: View {
-    var title: String
-    var subtitle: String
-    var icon: String
-    var tint: Color
-    var body: some View {
-        HStack(spacing: 12) {
-            FinamiIconTile(icon: icon, tint: tint)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.headline).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
-                if !subtitle.isEmpty { Text(subtitle).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
-            }.frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-}
 struct FinamiEmptyCard: View {
     var title: String
     var detail: String
@@ -98,68 +83,6 @@ struct FinamiEmptyCard: View {
             Text(title).font(.headline)
             Text(detail).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }.padding(24).frame(maxWidth: .infinity).modifier(FinamiCardStyle(tint: .teal))
-    }
-}
-struct FinamiReportPanel<Content: View>: View {
-    @EnvironmentObject private var s: Store
-    var title: String
-    var icon: String
-    var tint: Color
-    @Binding var hidden: Bool
-    /// 2026-12-10: the icon drawn on a Studio page. `icon` stays the identity of the block (its settings and «Згорнути»).
-    var displayIcon: String? = nil
-    var displayTint: Color? = nil
-    @ViewBuilder var content: () -> Content
-    @State private var reasons = false
-    // Hidden for the whole app or by one account or subscription. The switch of this section cannot change that.
-    private var locked: Bool { s.privateAmounts || (block != "review" && s.privacyPolicy.masksAggregates) }
-    private var block: String { ["wallet.pass.fill":"flow", "arrow.left.arrow.right":"comparison", "chart.bar.xaxis":"chart", "tag.fill":"categories", "creditcard.fill":"accounts", "calendar":"months", "checkmark.shield":"review"][icon] ?? icon }
-    private var prefs: AppearancePreferences { s.db.preferences ?? .init() }
-    private var studio: Bool { FinamiDesignPolicy.activeDesigns.contains(prefs.design ?? "") }
-    private var style: String { prefs.designReportStyle(block) }
-    private var size: String { prefs.componentSizes?["report." + block] ?? prefs.designSize(for: "reports") }
-    private var collapsed: Bool { (s.db.preferences?.collapsedReports ?? []).contains(icon) }
-    private func toggleCollapsed() { s.changeAppearance { p in var ids=Set(p.collapsedReports ?? []);if ids.contains(icon) { ids.remove(icon) } else { ids.insert(icon) };p.collapsedReports=ids.sorted() } }
-    var body: some View {
-        VStack(alignment: .leading, spacing: studio || style == "minimalReports" ? 6 : 14) {
-            HStack { if style != "minimalReports" { FinamiIconTile(icon: studio ? displayIcon ?? icon : icon, tint: studio ? displayTint ?? tint : tint, side: studio ? 30 : style == "bankingPremium" ? 44 : 36) }; Button { toggleCollapsed() } label: { Text(title).font(.headline).foregroundStyle(.primary).frame(minHeight:44,alignment:.leading) }.buttonStyle(.plain).accessibilityLabel((collapsed ? "Розгорнути " : "Згорнути ") + title); Spacer(minLength: 4)
-                Button { if locked { reasons = true } else { hidden.toggle() } } label: { Image(systemName: hidden ? "eye.slash" : "eye").frame(minWidth: 44, minHeight: 44) }.buttonStyle(.plain).accessibilityLabel(hidden ? "Показати суми" : "Приховати суми")
-            }
-            if collapsed { Button("Розгорнути") { toggleCollapsed() }.font(.caption) }
-            else if hidden { Text("••••").font(.title.bold()).accessibilityLabel("Суми приховано") } else { content() }
-        }.finamiHiddenAmounts($reasons).modifier(FinamiAdaptiveConceptPanel(tint: style == "minimalReports" ? .gray : tint, padding: size == "S" ? 8 : size == "L" ? 20 : studio ? 10 : prefs.modernCompactSpacing == true ? 12 : 16))
-    }
-}
-struct FinamiMenuGroup<Content: View>: View {
-    @EnvironmentObject private var s: Store
-    var title: String
-    @ViewBuilder var content: () -> Content
-    init(_ title: String, @ViewBuilder content: @escaping () -> Content) { self.title = title; self.content = content }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Button {
-                s.changeAppearance { p in var groups=Set(p.collapsedMenu ?? []);if groups.contains(title) { groups.remove(title) } else { groups.insert(title) };p.collapsedMenu=groups.sorted() }
-            } label: {
-                HStack { Text(title.uppercased()).font(.caption.weight(.semibold)).tracking(0.7);Spacer();Image(systemName:(s.db.preferences?.collapsedMenu ?? []).contains(title) ? "chevron.down" : "chevron.up") }.foregroundStyle(.secondary).frame(minHeight:44).padding(.horizontal,4).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel("Згорнути або розгорнути " + title)
-            if !(s.db.preferences?.collapsedMenu ?? []).contains(title) {
-                VStack(alignment:.leading,spacing:s.db.preferences?.menuCompact == true ? 2 : 6) { content() }
-                    .padding(10).modifier(FinamiCardStyle(tint:.teal))
-            }
-        }.frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-struct FinamiMenuLabel: View {
-    var title: String
-    var icon: String
-    var color: Color
-    var body: some View {
-        HStack(spacing: 10) {
-            IzanamiLabel(title: title, icon: icon, color: color)
-            Spacer(minLength: 2)
-            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-        }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
     }
 }
 
@@ -176,26 +99,3 @@ func finamiCategoryDisplayIcon(_ category: String, kind: Kind) -> String {
     return finamiCategorySymbol(category) ?? "arrow.up.right"
 }
 
-/// Compact, equal-height quick actions with an accessible vertical fallback.
-struct FinamiDashboardQuickActions: View {
-    @Environment(\.dynamicTypeSize) private var typeSize
-    var open: (Kind) -> Void
-    private func tile(_ kind: Kind, _ title: String, _ icon: String, _ tint: Color) -> some View {
-        Button { open(kind) } label: {
-            VStack(spacing: 6) {
-                FinamiIconTile(icon: icon, tint: tint, side: 34)
-                Text(title).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
-            }.frame(maxWidth: .infinity, minHeight: 72).padding(8)
-                .modifier(FinamiCardStyle(tint: tint)).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityIdentifier("qa.home.quick." + kind.rawValue)
-    }
-    @ViewBuilder private var tiles: some View {
-        tile(.expense, "Витрата", "minus", .orange)
-        tile(.income, "Дохід", "plus", .green)
-        tile(.transfer, "Переказ", "arrow.left.arrow.right", .blue)
-    }
-    var body: some View {
-        if typeSize.isAccessibilitySize { VStack(spacing: 8) { tiles } }
-        else { HStack(spacing: 8) { tiles } }
-    }
-}

@@ -24,6 +24,8 @@ struct FinamiLookCalendar: View {
     var embedded = false
     /// Only these kinds; nil shows all of them.
     var kinds: Set<String>? = nil
+    /// Shows the regular payments instead; only in «Платежі й календар».
+    var switcher: Binding<Bool>? = nil
     @State private var today = Calendar.current.startOfDay(for: Date())
     @State private var month = Date()
     @State private var selected = Calendar.current.startOfDay(for: Date())
@@ -122,9 +124,9 @@ struct FinamiLookCalendar: View {
     }
     private func cell(_ date: Date, events: [FinamiCalendarEvent]) -> some View {
         let chosen = cal.isDate(date, inSameDayAs: selected), isToday = cal.isDate(date, inSameDayAs: today), state = state(events)
-        let fill: Color = chosen ? look.filled.fill : state == .overdue ? look.mark(.red).fill : state == .paid ? look.mark(.green).fill : state == .planned ? look.row : .clear
+        let fill: Color = chosen ? look.filled.fill : state == .overdue ? look.mark(.red).fill : state == .paid ? look.paid.fill : state == .planned ? look.row : .clear
         // Numbers on a red or a green day take the ink of that fill: red on red could not be read.
-        let ink: Color = chosen ? look.filled.ink : state == .overdue ? look.mark(.red).ink : state == .paid ? look.mark(.green).ink : look.ink
+        let ink: Color = chosen ? look.filled.ink : state == .overdue ? look.mark(.red).ink : state == .paid ? look.paid.ink : look.ink
         let note: Color = chosen ? look.filled.ink : state == .overdue || state == .paid ? ink : look.muted
         let mark: String = state == .overdue ? "прострочено" : state == .paid ? "сплачено" : "до сплати"
         let spoken: String = events.isEmpty ? "" : ", платежів: \(events.count), " + mark
@@ -207,8 +209,8 @@ struct FinamiLookCalendar: View {
         let hidden = masked(event)
         let detail = [event.kind, event.statusTitle.lowercased(), event.accountID.flatMap { id in s.db.accounts.first { $0.id == id }?.name }].compactMap { $0 }.joined(separator: " · ")
         let face = FinamiLookLine(event.name, detail: detail, value: hidden ? "••••" : finamiShortMoney(event.amount, event.currency), valueColor: event.paid ? look.positive : nil) {
-            FinamiLookIcon(symbol: event.paid ? "checkmark" : event.kind == "Підписка" ? "repeat" : "calendar", mark: event.paid ? .green : event.kind == "Підписка" ? .violet : .blue)
-        }
+            FinamiLookIcon(symbol: event.paid ? "checkmark" : event.kind == "Підписка" ? "repeat" : "calendar", mark: event.paid ? .green : event.kind == "Підписка" ? .violet : .blue, side: 36, paid: event.paid)
+        }.frame(minHeight: 56).contentShape(Rectangle())
         // Like the old calendar: only the earliest unpaid date opens the payment, because its details and payment are about
         // that date. A paid date opens the operation that paid it; a forecast opens nothing.
         return Group {
@@ -231,7 +233,7 @@ struct FinamiLookCalendar: View {
                         if !rows.isEmpty { Image(systemName: dayOpen ? "chevron.up" : "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(look.muted).accessibilityHidden(true) }
                     }.padding(.horizontal, 8).frame(minHeight: 52).contentShape(Rectangle())
                 }.buttonStyle(.plain).disabled(rows.isEmpty).accessibilityValue(rows.isEmpty ? "" : dayOpen ? "Розгорнуто" : "Згорнуто").accessibilityIdentifier("qa.look.calendar.day")
-                if dayOpen { ForEach(rows) { eventRow($0).padding(.horizontal, 8) } }
+                if dayOpen { ForEach(rows) { event in Divider().overlay(look.line).padding(.horizontal, 8); eventRow(event).padding(.horizontal, 8) } }
             }
         }
     }
@@ -267,7 +269,7 @@ struct FinamiLookCalendar: View {
                         FinamiLookLine(reminder.hideDetails || s.privateAmounts ? "Нагадування" : reminder.title, detail: finamiDaysUntilText(date, now: today) + " · " + finamiLookDay(date),
                                        value: linked.map { s.privateAmounts || s.paymentMasked($0.id) ? "••••" : finamiShortMoney($0.amount, $0.currency) } ?? "") {
                             FinamiLookIcon(symbol: linked?.subscription == true ? "repeat" : linked == nil ? "bell" : "calendar", mark: linked?.subscription == true ? .violet : .blue)
-                        }
+                        }.frame(minHeight: 48).contentShape(Rectangle())
                     }.buttonStyle(.plain)
                 }
             }
@@ -292,6 +294,7 @@ struct FinamiLookCalendar: View {
         } else {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                if let switcher { FinamiLookPaymentsSwitch(regular: switcher) }
                 filters
                 if account != "all" { Text("Рахунок майбутнього платежу стає відомим лише після оплати.").font(.footnote).foregroundStyle(look.muted) }
                 overdue

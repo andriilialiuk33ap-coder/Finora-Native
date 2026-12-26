@@ -37,6 +37,10 @@ struct FinamiReturnedInbox {
     }
 }
 
+/// A photo whose file is already on the disk. The ledger keeps only its name and the digest of the file.
+struct FinamiReceiptPhoto: Equatable {
+    let id: String, hash: String
+}
 /// A change that can safely wait for another save. It has the new values of its records and what its editor was given,
 /// never a copy of the database. The same command can never be applied twice: after the first time, its record is different.
 enum FinamiCommand {
@@ -72,6 +76,8 @@ enum FinamiCommand {
     case returnInbox(FinamiReturnedInbox)
     /// «Це різні операції». different: false takes the answer back.
     case separatePairs([FinamiReviewPair], different: Bool)
+    /// The photo of the receipt of one operation; nil takes it away. Nothing else in the record changes.
+    case saveReceipt(FinamiReceiptPhoto?, FinamiEditConflictGuard<Operation>)
     /// Several steps of one action: all of them or none.
     indirect case group([FinamiCommand])
     /// From the archive, exactly as it was shown there.
@@ -202,6 +208,17 @@ enum FinamiCommand {
             guard !pairs.isEmpty, pairs.allSatisfy({ known.contains($0.first) && known.contains($0.second) }) else { throw FinamiEditConflict.changed }
             let rest = (d.separatePairs ?? []).filter { !keys.contains($0) }, all = different ? rest + keys.sorted() : rest
             d.separatePairs = all.isEmpty ? nil : all
+        case .saveReceipt(let photo, let conflicts):
+            guard let opened = conflicts.opened, let index = try conflicts.place(of: opened.id, in: d.operations) else { throw FinamiEditConflict.removed }
+            d.operations[index].receiptID = photo?.id
+            var hashes = d.scanFileHashes ?? [:]
+            if let old = opened.receiptID, !d.operations.contains(where: { $0.receiptID == old }) {
+                hashes[old] = nil
+                d.scanImages?[old] = nil
+                if d.scanImages?.isEmpty == true { d.scanImages = nil }
+            }
+            if let photo { hashes[photo.id] = photo.hash }
+            d.scanFileHashes = hashes.isEmpty ? nil : hashes
         case .group(let steps):
             guard !steps.isEmpty else { throw FinamiEditConflict.changed }
             // Answers about events only add operations, so one index of the journal serves all of them.

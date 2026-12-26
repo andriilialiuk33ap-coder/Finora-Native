@@ -1,49 +1,6 @@
 import SwiftUI
 import UserNotifications
 
-struct SubscriptionsView: View {
-    @EnvironmentObject var s: Store; @State private var edit: FinamiEdit<SubscriptionRecord>?
-    @State private var subscriptionFilter = "all"
-    var list: [SubscriptionRecord] { (s.db.subscriptions ?? []).sorted{$0.next < $1.next} }
-    private func estimate(_ records: [SubscriptionRecord], currency: String, annual: Bool) -> String {
-        guard !s.privateAmounts, (s.db.preferences?.designHiddenSubscriptions ?? []).isEmpty else { return "••••" }
-        guard let value = FinamiDesignPolicy.subscriptionEstimate(records.map { ($0.amount, $0.period.rawValue) }, annual: annual) else { return "Недоступно" }
-        return s.visibleMoney(value, currency)
-    }
-    var body: some View {
-        FinamiList {
-            FinamiScreenIntro(title: "Підписки", detail: "Активних: \(list.filter { $0.active }.count). Перевір регулярні витрати й дати наступних списань.", icon: "repeat")
-            Section { NavigationLink("Виявити підписки за операціями") { FinamiRecurringSuggestionsView() } }
-            Section("Активні") {
-                ForEach(["UAH", "USD"], id: \.self) { currency in
-                    let active = list.filter { $0.active && $0.currency == currency }
-                    if !active.isEmpty { LabeledContent("Місячна оцінка \(currency)", value: estimate(active, currency: currency, annual: false)) }
-                }
-            }
-            if s.db.preferences?.designStyle(for: "subscriptions") == "subscriptionPro" {
-                Section("Річна оцінка") {
-                    ForEach(["UAH", "USD"], id: \.self) { code in
-                        let active = list.filter { $0.active && $0.currency == code }
-                        if !active.isEmpty { LabeledContent(code, value: estimate(active, currency: code, annual: true)) }
-                    }
-                }
-            }
-            Picker("Стан", selection: $subscriptionFilter) { Text("Усі").tag("all"); Text("Активні").tag("active"); Text("На паузі").tag("paused") }.pickerStyle(.segmented)
-            ForEach(list.filter { subscriptionFilter == "all" || (subscriptionFilter == "active" ? $0.active : !$0.active) }) { r in
-                let collapsed = s.db.preferences?.isDesignCardCollapsed(r.id, subscription: true) ?? false
-                HStack(spacing: 4) {
-                    Button { edit = .saved(r) } label: {
-                        FinamiSubscriptionDesign(record: r, collapsed: collapsed)
-                    }.buttonStyle(.plain)
-                    Button { s.changeAppearance { p in var ids = Set(p.designHiddenSubscriptions ?? []); if ids.contains(r.id) { ids.remove(r.id) } else { ids.insert(r.id) }; p.designHiddenSubscriptions = ids.sorted() } } label: { Image(systemName: (s.db.preferences?.designHiddenSubscriptions ?? []).contains(r.id) ? "eye.slash" : "eye").frame(minWidth:44,minHeight:44) }.buttonStyle(.borderless).accessibilityLabel("Видимість суми підписки") // finami-privacy-allow: edits the hidden set
-                    Button { s.changeAppearance { $0.toggleDesignCard(r.id, subscription: true) } } label: {
-                        Image(systemName:collapsed ? "chevron.down" : "chevron.up").frame(minWidth:44,minHeight:44)
-                    }.buttonStyle(.borderless).accessibilityLabel(collapsed ? "Розгорнути підписку" : "Згорнути підписку").accessibilityIdentifier("qa.subscription.collapse." + r.id)
-                }
-            }
-        }.modifier(FinamiOriginalListSurface()).finamiPage().navigationTitle("Підписки").toolbar { Button { edit = .new(SubscriptionRecord()) } label: { Image(systemName:"plus.circle.fill").font(.title2) } }.sheet(item:$edit){ SubscriptionEditor($0) }
-    }
-}
 struct SubscriptionEditor: View {
     @Environment(\.finamiMask) private var masked
     @Environment(\.finamiLook) private var look
@@ -108,7 +65,7 @@ struct SubscriptionEditor: View {
         r.next = end
         payment = ""
     }
-    // The parts of the window. The new look and the earlier ones show the same fields with the same rules.
+    // The parts of the window.
     private var priceField: some View {
         FinamiField("Тариф", text: $amount, keyboard: .decimalPad, hidden: (masked || s.paymentMasked(r.id)) && conflicts.opened != nil)
     }
@@ -194,35 +151,9 @@ struct SubscriptionEditor: View {
                 .background(look.control, in: RoundedRectangle(cornerRadius: 12, style: .continuous)).fixedSize()
         }.accessibilityLabel("Період").accessibilityValue(r.period.every).accessibilityIdentifier("qa.subscription.period")
     }
-    private var plainForm: some View {
-        FinamiForm {
-            TextField("Назва сервісу",text:$r.name)
-            FinamiSubscriptionPhotoRow(id: r.id, name: r.name)
-            priceField
-            currencyField
-            FinamiOperationSelection(title: "Період", identifier: "qa.subscription.period", groups: [FinamiSelectionGroup(id: "periods", title: "", options: SubscriptionPeriod.allCases.map { FinamiSelectionOption(id: $0, title: $0.rawValue, icon: "calendar") })], selection: $r.period)
-            DatePicker("Наступна оплата",selection:nextBinding,displayedComponents:.date)
-            reminderMove
-            Toggle("Активна",isOn:$r.active); Toggle("Автосписання в сервісі",isOn:$r.automatic)
-            TextField("Примітка",text:$r.notes)
-            Section("Оформлення") {
-                appearanceFields
-            }
-            Section("Історія оплат") {
-                historyFields
-                overdueNote
-                historyNote
-            }
-            if stored {
-                NavigationLink("Додати нагадування") { ReminderEditor(.new(.init(title:r.name,date:r.next,linkedID:r.id))) }
-                Button("Видалити підписку",role:.destructive){confirm=true}
-            }
-        }
-    }
-    @ViewBuilder private var form: some View { if s.usesNewLook { lookForm } else { plainForm } }
     var body: some View {
         NavigationStack {
-            form.accessibilityIdentifier("qa.subscription.scroll").modifier(FinamiOriginalListSurface()).finamiSaving(saving).finamiPage().navigationTitle("Підписка")
+            lookForm.accessibilityIdentifier("qa.subscription.scroll").modifier(FinamiOriginalListSurface()).finamiSaving(saving).finamiPage().navigationTitle("Підписка")
                 .finamiSave((masked || s.paymentMasked(r.id)) && conflicts.opened != nil ? "••••" : cents(amount).map { s.visibleMoney($0, r.currency) } ?? "—", r.name, ready: valid, missing: finamiFirstMissing([
                     (!r.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Впиши назву"), ((cents(amount) ?? 0) > 0, "Введи суму"),
                 ]), saving: saving, action: save)

@@ -139,7 +139,8 @@ struct FinamiLookOperationWindow: View {
     @State private var confirm = false
     @State private var removing = false
     @State private var splitting: Operation?
-    /// The record after «Розділити» in this window; without it a removal would call the user's own change a foreign one.
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// The record after «Розділити» or a photo of the receipt in this window; without it a removal would call the user's own change a foreign one.
     @State private var divided: Operation?
 
     private func live(_ operation: Operation) -> Operation? { s.db.operations.first { $0.id == operation.id } }
@@ -165,13 +166,21 @@ struct FinamiLookOperationWindow: View {
     private func head(_ o: Operation) -> some View {
         let moved = line.other != nil || o.kind == .transfer
         let title = line.other.map { finamiOwnMoveTitle(from: o.account, to: $0.account, accounts: s.db.accounts) } ?? finamiOperationTitle(o, accounts: s.db.accounts)
+        let large = typeSize.isAccessibilitySize
         return VStack(spacing: 6) {
             FinamiLookOperationIcon(operation: o, moved: moved, side: 52)
             Text(hidden(o) ? "••••" : (moved ? "" : o.kind.incoming ? "+" : "−") + finamiShortMoney(o.amount))
                 .font(.largeTitle.weight(.bold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5).foregroundStyle(look.ink)
             Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(look.ink)
             Text(o.date.formatted(FinamiDateText.dayTime)).font(.footnote).foregroundStyle(look.muted)
-        }.multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.bottom, 6).accessibilityElement(children: .combine)
+        }.multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.horizontal, line.other == nil && !large ? 58 : 0).padding(.bottom, 6).accessibilityElement(children: .combine)
+            // Large type needs the whole width, so the receipt goes under the sum.
+            .overlay(alignment: .topTrailing) { if line.other == nil && !large { receipt(o) } }
+            .padding(.bottom, line.other == nil && large ? 96 : 0)
+            .overlay(alignment: .bottom) { if line.other == nil && large { receipt(o) } }
+    }
+    private func receipt(_ o: Operation) -> some View {
+        FinamiLookReceiptTile(operation: o, hidden: hidden(o)) { divided = $0 }
     }
     private func field(_ label: String, _ value: String, _ o: Operation, _ id: String, last: Bool = false) -> some View {
         Button { edit(.saved(o)) } label: { FinamiLookField(label: label, value: value, last: last) }

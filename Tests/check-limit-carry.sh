@@ -51,7 +51,7 @@ from pathlib import Path
 # Every screen has to show the limit with the carried part. Only the pages that edit it read the plain one.
 for path in Path('Finora').rglob('*.swift'):
     text = path.read_text(encoding='utf-8')
-    if path.name in {'FinamiBudgetViews.swift', 'FinamiLookMoney.swift'}: continue
+    if path.name == 'FinamiLookMoney.swift': continue
     assert 's.db.limits[' not in text and 'in s.db.limits.sorted' not in text, 'a limit without the carried part in ' + path.name
 money = Path('Finora/FinamiLookMoney.swift').read_text(encoding='utf-8')
 assert 'qa.look.budget.carry.' in money and 'carryLimit(' in money, 'the switch is missing'

@@ -104,7 +104,7 @@ struct Root: View {
   }
   private var tabs: some View {
     TabView(selection: $tab) {
-      NavigationStack { CustomDashboard().finamiTabStack(0) }.toolbar(.hidden, for: .tabBar).tabItem { Label("Головна", systemImage: "house.fill") }.id("tab-0-\(tabResets[0])").tag(0)
+      NavigationStack { FinamiHomeScreen().finamiTabStack(0) }.toolbar(.hidden, for: .tabBar).tabItem { Label("Головна", systemImage: "house.fill") }.id("tab-0-\(tabResets[0])").tag(0)
       NavigationStack { Operations().toolbar { NavigationLink { FinamiGlobalSearch() } label: { Image(systemName:"magnifyingglass") }.accessibilityLabel("Пошук Finami") }.finamiTabStack(1) }.toolbar(.hidden, for: .tabBar).tabItem {
         Label("Операції", systemImage: "arrow.left.arrow.right")
       }.id("tab-1-\(tabResets[1])").tag(1)
@@ -127,12 +127,8 @@ struct Root: View {
   @ViewBuilder private var undoBar: some View {
     if let offer = store.undoOffer { FinamiUndoBar(offer: offer) }
   }
-  @ViewBuilder private var dock: some View {
-    if let design = FinamiDesign(rawValue: store.db.preferences?.design ?? ""), design.usesConceptLayout {
-      FinamiConceptNavigation(selection: $tab, showingActions: $quickActions, homeTitle: "Головна", accent: navigationAccent, onAdd: { widgetAdd = true }, onVoice: { conceptVoice = true }, onScan: { conceptScan = true }, onExtra: { openExtra($0) }, onReselect: { reselect($0) })
-    } else {
-      FinamiFusionCrystal(selection: $tab, homeTitle: "Головна", accent: navigationAccent, lowEffects: store.db.preferences?.designLowEffects == true, onReselect: { reselect($0) })
-    }
+  private var dock: some View {
+    FinamiConceptNavigation(selection: $tab, showingActions: $quickActions, homeTitle: "Головна", accent: navigationAccent, onAdd: { widgetAdd = true }, onVoice: { conceptVoice = true }, onScan: { conceptScan = true }, onExtra: { openExtra($0) }, onReselect: { reselect($0) })
   }
   var body: some View {
     Group {

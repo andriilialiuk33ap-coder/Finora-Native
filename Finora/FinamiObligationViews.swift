@@ -48,12 +48,11 @@ struct Obligations: View {
       if kind == .installment { NavigationLink { FinamiScanView(initialMode: .installment) } label: { Label("Додати зі скриншота", systemImage: "doc.viewfinder") } }
       if kind == .recurring {
         Section {
-          NavigationLink { SubscriptionsView() } label: { Label("Підписки", systemImage: "repeat") }
           NavigationLink { FinamiRecurringSuggestionsView() } label: { Label("Виявлення регулярних платежів", systemImage: "sparkles") }
             .accessibilityIdentifier("qa.recurring.suggestions")
         }
       }
-      if !(kind == .recurring && s.usesNewLook) {
+      if kind != .recurring {
       Section("Загальний залишок") {
         let contracts = s.db.obligations.filter { $0.kind == kind }
         let hideTotal = masked || contracts.contains { s.paymentMasked($0.id) }

@@ -377,9 +377,6 @@ struct FinamiReportInsights: Equatable {
         guard let before = previousCategories[category], before > 0, current >= 0 else { return nil }
         return Double(current - before) / Double(before)
     }
-    var sortedIncomeSources: [(key: String, value: Int64)] {
-        incomeSources.filter { $0.value != 0 }.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
-    }
 }
 // MARK: Why the period is dearer
 
@@ -473,12 +470,6 @@ extension FinamiReportInsights {
         result.otherChange = whole - top.reduce(Int64(0)) { $0 + $1.change }
         return result
     }
-}
-
-/// Change of a total as a fraction; nil when the previous value is zero or negative.
-func finamiChange(current: Int64, previous: Int64) -> Double? {
-    guard previous > 0, current >= 0 else { return nil }
-    return Double(current - previous) / Double(previous)
 }
 
 struct FinamiComparisonCache {

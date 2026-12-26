@@ -137,6 +137,9 @@ bash Tests/check-studio-hidden-blocks.sh
 bash Tests/check-home-redesign.sh
 bash Tests/check-home-blocks-compat.sh
 bash Tests/check-look.sh
+bash Tests/check-one-look.sh
+bash Tests/check-installment-archive.sh
+bash Tests/check-receipt.sh
 bash Tests/check-silent-capture.sh
 bash Tests/check-look-notes.sh
 bash Tests/check-look-operations.sh

@@ -159,47 +159,9 @@ struct FinamiNextInsightsView: View {
         }.font(.footnote).padding(.leading,12)
     }
     private var explanation:String {"Розрахунок за історичною сумою UAH. Перекази, кредити та неуточнені надходження не є доходом. Приховані рахунки, оплати прихованих підписок і виключені рахунки не враховано."}
-    private var plainPeriod:some View {
-            Section("Період") {
-                DatePicker("До дати",selection:$end,in:...Date(),displayedComponents:.date)
-                Picker("Місяців",selection:$months) {Text("3").tag(3);Text("6").tag(6);Text("12").tag(12);Text("24").tag(24)}.pickerStyle(.segmented)
-                NavigationLink("Історія позиції рахунків") { FinamiPositionHistoryView() }
-                Text(explanation).font(.caption)
-            }
-    }
-    private func plainList(_ data:[FinamiMonthInsight],ready:Bool)->some View {
-        FinamiList {
-            plainPeriod
-            if !ready {Section {ProgressView("Розрахунок…")}}
-            if !s.privateAmounts && !data.isEmpty {
-                Section("Доходи та чисті витрати") {
-                    Chart {
-                        ForEach(data) {r in
-                            BarMark(x:.value("Місяць",r.month,unit:.month),y:.value("Сума",Double(r.income)/100)).foregroundStyle(by:.value("Тип","Доходи")).position(by:.value("Тип","Доходи"))
-                            BarMark(x:.value("Місяць",r.month,unit:.month),y:.value("Сума",Double(r.expense)/100)).foregroundStyle(by:.value("Тип","Витрати")).position(by:.value("Тип","Витрати"))
-                        }
-                    }.frame(height:180).accessibilityLabel("Доходи та витрати за місяцями")
-                }
-            }
-            ForEach(Array(data.reversed())) {r in
-                Section(monthName(r.month)) {
-                    LabeledContent("Доходи",value:s.visibleMoney(r.income))
-                    LabeledContent("Чисті витрати",value:s.visibleMoney(r.expense))
-                    LabeledContent("Чистий потік",value:s.visibleMoney(r.net))
-                    LabeledContent("Повернення",value:s.visibleMoney(r.refunds))
-                    LabeledContent("Неуточнені зарахування",value:s.visibleMoney(r.unclassifiedIn))
-                    LabeledContent("Неуточнені списання",value:s.visibleMoney(r.unclassifiedOut))
-                    LabeledContent("Операцій / уточнити",value:"\(r.count) / \(r.review)")
-                    LabeledContent("Витрат без категорії",value:"\(r.uncategorized)")
-                    if r.review+r.uncategorized>0 {Label("Підсумок попередній — перевір класифікацію",systemImage:"exclamationmark.circle").font(.caption).foregroundStyle(Color.finamiWarning)}
-                }
-            }
-        }
-    }
     var body:some View {
         let current=query, ready=applied==current, data=ready ? computed:[]
-        Group {if s.usesNewLook {lookTable(data,ready:ready)} else {plainList(data,ready:ready)}}
-        .finamiPage().navigationTitle("Фінансові підсумки").task(id:current){await refresh(current)}
+        lookTable(data,ready:ready).finamiPage().navigationTitle("Фінансові підсумки").task(id:current){await refresh(current)}
     }
 }
 

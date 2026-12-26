@@ -70,7 +70,7 @@ func finamiTransferFromPair(_ first:Operation,_ second:Operation,accounts:[Accou
           debit.destinationBankKey==nil,credit.destinationBankKey==nil,debit.scanImageID==nil,credit.scanImageID==nil,
           debit.captureSource==nil,credit.captureSource==nil,
           !records.contains(where:{$0.operationID==debit.id || $0.operationID==credit.id}) else{return nil}
-    var transfer=debit;transfer.kind = .transfer;transfer.destination=credit.account;transfer.destinationBankKey=destinationKey;transfer.destinationBankNote=credit.note;transfer.mergedImportBatches=[debit.importBatch,credit.importBatch].compactMap{$0};transfer.sourceMinor=debit.amount;transfer.destinationMinor=credit.amount;transfer.entryCurrency="UAH";transfer.category="Без категорії";transfer.classificationReviewed=true
+    var transfer=debit;transfer.receiptID=debit.receiptID ?? credit.receiptID;transfer.kind = .transfer;transfer.destination=credit.account;transfer.destinationBankKey=destinationKey;transfer.destinationBankNote=credit.note;transfer.mergedImportBatches=[debit.importBatch,credit.importBatch].compactMap{$0};transfer.sourceMinor=debit.amount;transfer.destinationMinor=credit.amount;transfer.entryCurrency="UAH";transfer.category="Без категорії";transfer.classificationReviewed=true
     return transfer
 }
 // Old bank-imported payments may already be reflected in the remaining balance.

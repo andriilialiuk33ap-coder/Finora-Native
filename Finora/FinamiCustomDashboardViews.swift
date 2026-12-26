@@ -1,117 +1,6 @@
 import SwiftUI
 import UserNotifications
 
-private struct FinamiDashboardRow: Identifiable { var items: [DashboardItem]; var id: String { items.first?.id ?? "empty" } }
-struct CustomDashboard: View {
-    @EnvironmentObject var s: Store
-    @State private var date = Date()
-    @State private var add = false
-    @State private var quickDraft: Operation?
-    @State private var configure = false
-    @State private var reorder = false
-    @State private var voice = false
-    @State private var scan = false
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    var items: [DashboardItem] {
-        let enabled = DashboardItem.merged(s.db.dashboard).filter(\.enabled).map { item -> DashboardItem in
-            guard s.db.preferences?.designDashboard == "analytics", [.categories,.cashflow,.forecast,.statistics].contains(item.kind) else { return item }
-            var display=item;display.size = .large;return display
-        }
-        guard s.db.preferences?.hideEmptyDashboard == true else { return enabled }
-        return enabled.filter { item in
-            switch item.kind {
-            case .accounts: return s.db.accounts.contains { $0.hiddenInOverview != true }
-            case .budget: return s.db.budget > 0
-            case .forecast: return s.db.forecast != nil
-            case .goals: return s.db.obligations.contains { $0.kind == .goal && $0.remaining > 0 }
-            case .reminders: return true // The empty state must still let the user add a reminder.
-            default: return true // never hide debts or ambiguous financial data
-            }
-        }
-    }
-    var rows: [[DashboardItem]] {
-        var result: [[DashboardItem]] = []; var pair: [DashboardItem] = []
-        for item in items {
-            if s.db.preferences?.designDashboard != "premium" && !(s.db.preferences?.collapsedDashboard ?? []).contains(item.id) && item.size == .small && ![.balance,.ownFunds,.creditLimit,.creditPortfolio,.obligations,.allAvailable,.monthlyPayments,.accounts,.paymentCalendar].contains(item.kind) && !dynamicTypeSize.isAccessibilitySize { pair.append(item); if pair.count == 2 { result.append(pair); pair = [] } }
-            else { if !pair.isEmpty { result.append(pair); pair = [] }; result.append([item]) }
-        }
-        if !pair.isEmpty { result.append(pair) }; return result
-    }
-    @ViewBuilder private var quickActions: some View {
-        if s.db.preferences?.qualityQuickActions != false {
-            FinamiDashboardQuickActions { kind in
-                quickDraft = Operation(kind: kind, category: "Без категорії", account: s.db.accounts.first?.id ?? cash)
-            }
-        }
-    }
-    private var conceptDesign: FinamiDesign? {
-        guard let design = FinamiDesign(rawValue: s.db.preferences?.design ?? ""), design.usesConceptLayout else { return nil }
-        return design
-    }
-    var body: some View {
-        if let design = conceptDesign, design.hasOwnHome { FinamiSignatureHome(design: design, items: items) }
-        else { standard }
-    }
-    @ViewBuilder private var reportsLink: some View {
-        if conceptDesign?.reportsInMenu == true {
-            NavigationLink { Reports() } label: { Image(systemName: "chart.bar.xaxis") }
-                .accessibilityLabel("Звіти").accessibilityIdentifier("qa.home.reports")
-        }
-    }
-    // Five separate icons do not fit beside the title, so designs with reports here group the block settings.
-    @ViewBuilder private var blockSettings: some View {
-        if conceptDesign?.reportsInMenu == true {
-            Menu {
-                Button { configure = true } label: { Label("Налаштувати блоки", systemImage: "slider.horizontal.3") }
-                Button { reorder = true } label: { Label("Змінити порядок блоків", systemImage: "arrow.up.arrow.down") }
-            } label: { Image(systemName: "slider.horizontal.3") }.accessibilityLabel("Блоки головної")
-        } else {
-            Button { reorder = true } label: { Image(systemName: "arrow.up.arrow.down") }.accessibilityLabel("Змінити порядок блоків")
-            Button { configure = true } label: { Image(systemName: "slider.horizontal.3").font(.title2) }.accessibilityLabel("Налаштувати блоки")
-        }
-    }
-    private var standard: some View {
-        VStack(spacing: 0) {
-        ScrollView {
-            LazyVStack(spacing: (s.db.preferences ?? .init()).finamiInterfaceSpacing) {
-                MonthControl(date: $date, dashboardStyle: true)
-                if !items.contains(where: { $0.kind == .review }) {
-                    NavigationLink { FinamiReportReviewList(ids: [], account: nil, maskAmounts: true, includeInbox: true) } label: {
-                        Label("Потребують уточнення: \(s.attentionCount)", systemImage: "exclamationmark.bubble")
-                    }.accessibilityIdentifier("qa.home.design." + (s.db.preferences?.design ?? "") + "." + (s.db.preferences?.designDashboard ?? ""))
-                }
-                if items.isEmpty { Panel { Text("Немає видимих блоків"); Button("Налаштувати огляд") { configure = true } } }
-                if let design = conceptDesign {
-                    FinamiConceptDashboard(design: design, pro: s.db.preferences?.designDashboard == "analytics", date: date, items: items)
-                    quickActions
-                } else {
-                ForEach(rows.map { FinamiDashboardRow(items: $0) }) { entry in
-                    HStack(alignment: .top, spacing: 12) {
-                        ForEach(entry.items) { item in DashboardTile(item: item, date: date, fillsRow: entry.items.count > 1) }
-                    }.fixedSize(horizontal: false, vertical: entry.items.count > 1)
-                    if entry.items.contains(where: { $0.kind == .ownFunds }) { quickActions }
-                }
-                if !items.contains(where: { $0.kind == .ownFunds }) { quickActions }
-                }
-            }.padding()
-        }.frame(maxWidth: .infinity, maxHeight: .infinity)
-        if conceptDesign == nil {
-            HStack {
-                Button { add = true } label: { Label("Додати операцію", systemImage: "plus.circle.fill").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 5).frame(minHeight:44) }.buttonStyle(.borderedProminent)
-                Button { voice = true } label: { Image(systemName: "mic.fill").frame(minWidth:44,minHeight:44) }.buttonStyle(.bordered).accessibilityLabel("Голосовий запис")
-                Button { scan = true } label: { Image(systemName: "doc.viewfinder").frame(minWidth:44,minHeight:44) }.buttonStyle(.bordered).accessibilityLabel("Імпорт зі скриншота").accessibilityIdentifier("qa.home.scan")
-            }.padding(.horizontal).padding(.vertical,7).background(Color(uiColor:.systemGroupedBackground))
-        }
-        }.background(finamiScreenBackground(s.db.preferences)).finamiPage().navigationTitle("Головна")
-            .toolbar { reportsLink; NavigationLink { FinamiGlobalSearch() } label: { Image(systemName:"magnifyingglass") }.accessibilityLabel("Пошук Finami"); FinamiHideAmountsButton(compact: true); blockSettings }
-            .sheet(isPresented: $add) { OpEditor(.new(Operation(category: "Без категорії", account: s.db.accounts.first?.id ?? cash))) }
-            .sheet(item: $quickDraft) { OpEditor(.new($0)) }
-            .sheet(isPresented:$voice) { FinamiVoice() }
-            .sheet(isPresented:$scan) { FinamiScanView().finamiInSheet("Закрити") { scan = false } }
-            .sheet(isPresented: $reorder) { NavigationStack { FinamiOrderEditor(target: .dashboard) } }
-            .sheet(isPresented: $configure) { DashboardSettings().finamiInSheet { configure = false } }
-    }
-}
 /// «Згорнути блок» on a long press, only where a block can be folded.
 private struct FinamiFoldMenu: ViewModifier {
     let enabled: Bool
@@ -165,8 +54,8 @@ struct DashboardTile: View {
     var color: Color {
         let p = s.db.preferences ?? .init()
         if let name = item.accentName, let custom = IzanamiTheme.all.first(where: {$0.name == name}) { return custom.color }
-        if item.kind == .ownFunds { return finamiDesignAccent(p.designAccent) ?? (FinamiDesign(rawValue:p.design ?? "Signature") ?? .signature).tint }
-        return (p.colorfulDashboard ?? true) ? item.kind.tileColor : (IzanamiTheme.all.first(where:{$0.name==p.theme})?.color ?? (FinamiDesign(rawValue:p.design ?? "Signature") ?? .signature).tint)
+        if item.kind == .ownFunds { return finamiDesignAccent(p.designAccent) ?? FinamiDesign.shown(p.design).tint }
+        return (p.colorfulDashboard ?? true) ? item.kind.tileColor : (IzanamiTheme.all.first(where:{$0.name==p.theme})?.color ?? FinamiDesign.shown(p.design).tint)
     }
     var body: some View {
         VStack(alignment: .leading, spacing: tileSpacing) {

@@ -127,93 +127,20 @@ struct FinamiMonthPayments:View {
     private var privateTotal: Bool { masked || s.aggregatesMasked }
     var body:some View { VStack(alignment:.leading,spacing:dashboardSize == .small ? 4 : dashboardSize == .large ? 12 : 8) {if dashboardSize != .small { Text("Заплановано до кінця місяця").font(.headline) };ForEach(["UAH","USD"],id:\.self) { currency in let total=s.scheduledThisMonth(currency:currency); if total != 0 || currency=="UAH" {Text(privateTotal ? "••••" : total.map{s.visibleMoney($0,currency)} ?? "Перевір графіки").font(dashboardSize == .small ? .title3.bold() : dashboardSize == .large ? .largeTitle.bold() : .title.bold()).monospacedDigit()} };if dashboardSize != .small { Text("Прогноз за графіком; прострочені платежі показано окремо.").font(.caption).foregroundStyle(.secondary) } }.padding(dashboardSize == .small ? 6 : dashboardSize == .large ? 20 : 14).frame(maxWidth:.infinity,alignment:.leading).modifier(FinamiCardStyle(tint:.indigo)) }
 }
-/// Every style opens its own page of a payment; the commands behind both are the same.
 struct FinamiPaymentDetails: View {
-    @EnvironmentObject private var s: Store
     private let payment: FinamiPayment
     init(payment: FinamiPayment) { self.payment = payment }
     var body: some View {
-        if s.usesNewLook { FinamiLookPaymentDetails(payment: payment) } else { FinamiClassicPaymentDetails(payment: payment) }
+        FinamiLookPaymentDetails(payment: payment)
     }
 }
 extension Store {
-    /// The new look (Claude's and ChatGPT's skins) is chosen, not one of the eight earlier styles.
-    var usesNewLook: Bool { FinamiDesign(rawValue: db.preferences?.design ?? "")?.isLook == true }
     /// A small copy of a chosen photo, kept with the payment.
     func savePaymentPhoto(_ item: PhotosPickerItem, for id: String) async {
         guard let data = try? await item.loadTransferable(type: Data.self),
               let jpeg = await Task.detached(priority: .userInitiated, operation: { finamiThumbnailJPEG(data, maxPixels: 800) }).value else { error = "Не вдалося обробити фото."; return }
         await changeInBackground(forceSnapshot: false) { d in var all = d.paymentPhotos ?? [:]; all[id] = jpeg; d.paymentPhotos = all }
     }
-}
-private struct FinamiClassicPaymentDetails:View {
-    @Environment(\.finamiMask) private var maskAmounts
-    @EnvironmentObject var s:Store; @Environment(\.dismiss) var dismiss
-    private let opened: FinamiPayment
-    // Edited on this screen too, so it always shows the saved payment.
-    private var payment: FinamiPayment { s.upcomingPayments.first { $0.id == opened.id && $0.subscription == opened.subscription } ?? opened }
-    init(payment: FinamiPayment) { opened = payment }
-    private var hidePayment: Bool { maskAmounts || s.privateAmounts || !FinamiWidgetPrivacyPolicy.showsPayment(subscription: payment.subscription, id: payment.id, hiddenSubscriptions: s.db.preferences?.designHiddenSubscriptions ?? []) }
-    @State private var photo:PhotosPickerItem?
-    // A copy for the confirmation. It must not change while a person is looking at it.
-    @State private var checkout: FinamiPayment?
-    @State private var paymentSaved=false
-    @State private var archiveInstallment: Obligation?
-    @State private var photoLoading=false
-    @State private var historyOperation: Operation?
-    @State private var editSubscription: SubscriptionRecord?
-    @State private var editObligation: Obligation?
-    var body:some View { NavigationStack { FinamiForm {
-        Section {FinamiPaymentCard(payment:payment).environment(\.finamiMask, hidePayment)}
-        if let facts = s.db.obligations.first(where: { $0.id == payment.id })?.bankContractSnapshot {
-            FinamiBankFactsView(facts: facts, masked: hidePayment)
-        }
-        Section("Керування") {
-            Button {checkout=payment} label: { Label("Сплатив з картки / рахунку", systemImage:"creditcard.fill") }.accessibilityIdentifier("qa.payment.pay")
-            if payment.subscription,let r=s.db.subscriptions?.first(where:{$0.id==payment.id}) {Button("Редагувати підписку") {editSubscription=r}}
-            else if let o=s.db.obligations.first(where:{$0.id==payment.id}) {Button("Редагувати платіж / дату") {editObligation=o}}
-            PhotosPicker(selection:$photo,matching:.images) {Label("Вибрати фотографію",systemImage:"photo")}.disabled(photoLoading)
-            if photoLoading { ProgressView("Обробка фото…") }
-            if s.db.paymentPhotos?[payment.id] != nil {Button("Видалити фотографію",role:.destructive){s.change{$0.paymentPhotos?.removeValue(forKey:payment.id)}}}
-            if !payment.subscription, let contract = s.db.obligations.first(where: { $0.id == payment.id && $0.kind == .installment }) {
-                Button("Видалити розстрочку", role: .destructive) { archiveInstallment = contract }
-                    .accessibilityIdentifier("qa.installment.archive.details")
-            }
-        }
-        if !(s.db.paidRecords ?? []).filter({$0.paymentID == payment.id}).isEmpty {
-            Section("Історія оплат") {
-                ForEach((s.db.paidRecords ?? []).filter{$0.paymentID == payment.id}.sorted{$0.paidDate > $1.paidDate}) { record in
-                    VStack(alignment:.leading, spacing:4) { Text(s.paidRecordAmount(record, masked: hidePayment)).accessibilityIdentifier("qa.payment.history.amount." + record.id).bold(); Text(record.paidDate.formatted(FinamiDateText.day) + " · " + (record.accountID.map{s.accountName($0)} ?? "Без списання")).font(.caption); if let id = record.operationID {
-                        if let op=s.db.operations.first(where:{$0.id == id}) { Button("Відкрити списання") { historyOperation=op } }
-                        else { Text("Пов’язану операцію видалено").font(.caption).foregroundStyle(Color.finamiWarning) }
-                    } }
-                }
-            }
-        }
-        Section("Нагадування") {
-            ForEach((s.db.reminders ?? []).filter{$0.linkedID==payment.id}) {r in NavigationLink {ReminderEditor(.saved(r))} label:{Label(r.date.formatted(FinamiDateText.dayTime),systemImage:r.enabled ? "bell.fill" : "bell.slash")}}
-            .onDelete { offsets in let all=(s.db.reminders ?? []).filter{$0.linkedID==payment.id};s.perform(.removeReminders(offsets.map{all[$0]})) }
-            NavigationLink {ReminderEditor(.new(.init(title:payment.name,date:max(Date().addingTimeInterval(3600),payment.date.addingTimeInterval(-86400)),linkedID:payment.id,hideDetails:true)))} label:{Label("Додати нагадування",systemImage:"bell.badge")}
-            Text("Можна створити кілька нагадувань із власними датою та часом.").font(.caption)
-        }
-    }.finamiPage().navigationTitle("Деталі платежу").toolbar{ToolbarItem(placement:.cancellationAction){Button("Готово"){dismiss()}}}.sheet(item:$checkout,onDismiss:{if paymentSaved {dismiss()}}) { FinamiPaymentCheckout(payment:$0,onComplete:{paymentSaved=true;checkout=nil}).environment(\.finamiMask, hidePayment) }
-        .sheet(item:$historyOperation) { OpEditor(.saved($0)) }
-        .sheet(item:$editSubscription) { SubscriptionEditor(.saved($0)).environment(\.finamiMask, hidePayment) }
-        .sheet(item:$editObligation) { ObligationEditor(.saved($0)).environment(\.finamiMask, hidePayment) }
-        .confirmationDialog("Прибрати розстрочку з активного плану?", isPresented: Binding(get: { archiveInstallment != nil }, set: { if !$0 { archiveInstallment = nil } }), titleVisibility: .visible, presenting: archiveInstallment) { contract in
-            Button("Видалити в архів", role: .destructive) {
-                s.perform(.removeObligation(contract.id, FinamiEditConflictGuard(saved: contract))) { removed in if removed { dismiss() } }
-            }
-            Button("Скасувати", role: .cancel) {}
-        } message: { _ in Text("Банківські операції та історія сплати залишаться. Розстрочку можна відновити з архіву.") }
-        .onChange(of:photo) { item in
-            guard let item, !photoLoading else {return};photoLoading=true
-            Task { @MainActor in
-                defer { photoLoading=false;photo=nil }
-                await s.savePaymentPhoto(item, for: payment.id)
-            }
-        }
-    } }
 }
 
 /// The same words wherever a debit may already be part of the paid amount.

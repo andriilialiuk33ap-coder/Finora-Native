@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The owner's notes of 2026-12-22 (2А, 6В, 7А, 9Б, 10В, 12А): the redrawn screens keep every function and every hidden sum of
-# the screens they replace, and the earlier styles keep theirs. The figures are checked in check-look.sh.
+# the screens they replaced. The figures are checked in check-look.sh.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 python3 - <<'PY'
@@ -14,15 +14,15 @@ def ok(name): print('PASS: ' + name)
 
 payments, upcoming, accounts, visibility = text('FinamiPayments.swift'), text('FinamiUpcomingPaymentsView.swift'), text('FinamiAccountViews.swift'), text('FinamiAccountVisibility.swift')
 new, money = text('FinamiLookPayments.swift'), text('FinamiLookAccountPages.swift')
-for source, start, look, classic in [
-    (payments, 'struct FinamiPaymentDetails: View {', 'FinamiLookPaymentDetails(payment: payment)', 'FinamiClassicPaymentDetails(payment: payment)'),
-    (upcoming, 'struct FinamiAllUpcomingPayments: View {', 'FinamiLookAllPayments(filter: filter, maskAmounts: maskAmounts)', 'FinamiClassicUpcomingPayments(filter: filter, maskAmounts: maskAmounts)'),
-    (accounts, 'struct Accounts: View {', 'FinamiLookAccountsPage()', 'FinamiClassicAccounts()'),
-    (visibility, 'struct FinamiAccountVisibilityView: View {', 'FinamiLookAccountVisibility()', 'FinamiClassicAccountVisibility()'),
+for source, start, look in [
+    (payments, 'struct FinamiPaymentDetails: View {', 'FinamiLookPaymentDetails(payment: payment)'),
+    (upcoming, 'struct FinamiAllUpcomingPayments: View {', 'FinamiLookAllPayments(filter: filter, maskAmounts: maskAmounts)'),
+    (accounts, 'struct Accounts: View {', 'FinamiLookAccountsPage()'),
+    (visibility, 'struct FinamiAccountVisibilityView: View {', 'FinamiLookAccountVisibility()'),
 ]:
     body = part(source, start)
-    assert f'if s.usesNewLook {{ {look} }} else {{ {classic} }}' in body, start
-ok('the new look opens the redrawn screens, every earlier style keeps its own')
+    assert look in body and ' else ' not in body, start
+ok('every door opens the redrawn screen, there is no second one')
 
 details = part(new, 'struct FinamiLookPaymentDetails: View {')
 for needed in ['qa.payment.pay', 'qa.payment.amount', 'qa.installment.archive.details', 'FinamiPaymentCheckout(payment: $0', 'SubscriptionEditor(.saved($0))', 'ObligationEditor(.saved($0))',
@@ -39,7 +39,7 @@ assert 'ReminderEditor(.saved(' in reminders and '.removeReminders([' in reminde
 ok('history opens its operation; several reminders can be added, changed and removed')
 
 listing = part(new, 'struct FinamiLookAllPayments: View {')
-for needed in ['finamiLookPaymentGroups(', 'qa.upcoming.row.', 'qa.upcoming.count', '.searchable(', 'embedded: true', 'row.isFirstUnpaid', 'Obligations(kind: .installment)', 'maskAmounts || s.aggregatesMasked', 'maskAmounts || s.paymentMasked(']:
+for needed in ['finamiLookPaymentGroups(', 'qa.upcoming.row.', 'qa.upcoming.count', '.searchable(', 'embedded: true', 'row.isFirstUnpaid', 'FinamiLookInstallmentArchive()', 'maskAmounts || s.aggregatesMasked', 'maskAmounts || s.paymentMasked(']:
     assert needed in listing, needed
 assert 'group.period == .later ? nil' in listing, 'a list without every date must not show a sum'
 ok('all payments: groups, calendar, search, archive; later months show no partial sum')

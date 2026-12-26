@@ -512,8 +512,8 @@ func finamiMonthlyPrice(_ amount: Int64, perYear: Int64) -> Int64? {
 /// Every destination of «Ще». The raw value is stored in the pinned and hidden lists, so it never changes.
 enum FinamiLookPlace: String, CaseIterable, Identifiable {
     case calendar, subscriptions, installments, reminders, recurring
-    case accounts, debts, currency, credits
-    case budgets, goals, forecast, envelopes
+    case accounts, debts, currency
+    case budgets, goals, forecast
     case inbox, statements, importHub, reconcile, applePay
     case checks, health, quality, review, insights, assistant, diagnostics
     case design, homeBlocks, categories, brands, widgets, accountSettings, currencySettings, settings, help
@@ -527,12 +527,10 @@ enum FinamiLookPlace: String, CaseIterable, Identifiable {
         case .recurring: return "Регулярні платежі"
         case .accounts: return "Рахунки"
         case .debts: return "Борги"
-        case .currency: return "Конвертер валют"
-        case .credits: return "Кредитні картки"
+        case .currency: return "Валюта"
         case .budgets: return "Бюджети й ліміти"
         case .goals: return "Цілі"
         case .forecast: return "Прогноз"
-        case .envelopes: return "Ліміти категорій"
         case .inbox: return "Черга справ"
         case .statements: return "Виписки"
         case .importHub: return "Імпорт і експорт"
@@ -552,12 +550,12 @@ enum FinamiLookPlace: String, CaseIterable, Identifiable {
         case .widgets: return "Віджети iPhone"
         case .accountSettings: return "Налаштування рахунків"
         case .currencySettings: return "Курси валют"
-        case .settings: return "Усі налаштування"
+        case .settings: return "Захист і копії"
         case .help: return "Допомога"
         }
     }
     /// A short name for a pinned tile.
-    var short: String { self == .calendar ? "Календар" : self == .budgets ? "Бюджети" : self == .currency ? "Конвертер" : self == .inbox ? "Справи" : title }
+    var short: String { self == .calendar ? "Календар" : self == .budgets ? "Бюджети" : self == .inbox ? "Справи" : title }
     var icon: String {
         switch self {
         case .calendar: return "calendar"
@@ -569,11 +567,9 @@ enum FinamiLookPlace: String, CaseIterable, Identifiable {
         case .debts: return "person.2"
         case .currency: return "arrow.triangle.2.circlepath"
         case .currencySettings: return "dollarsign.circle"
-        case .credits: return "creditcard.fill"
         case .budgets: return "chart.pie"
         case .goals: return "target"
         case .forecast: return "chart.line.uptrend.xyaxis"
-        case .envelopes: return "tray.2"
         case .inbox: return "checklist"
         case .statements: return "doc.text"
         case .importHub: return "square.and.arrow.down"
@@ -592,14 +588,43 @@ enum FinamiLookPlace: String, CaseIterable, Identifiable {
         case .brands: return "app.badge"
         case .widgets: return "apps.iphone"
         case .accountSettings: return "slider.horizontal.3"
-        case .settings: return "gearshape"
+        case .settings: return "lock.shield"
         case .help: return "questionmark.circle"
         }
     }
     /// The rows of «Перевірка даних» (ПД2, owner, 2026-12-23). Each keeps its own name for the search and for a stored pin.
     static let checkPages: [Self] = [.reconcile, .review, .quality, .health, .diagnostics]
     /// The row of «Ще» that leads to this place.
-    var menuPlace: Self { Self.checkPages.contains(self) ? .checks : self }
+    var menuPlace: Self {
+        switch self {
+        case .recurring: return .calendar
+        case .statements, .applePay: return .importHub
+        case .accountSettings: return .accounts
+        case .currencySettings: return .currency
+        default: return Self.checkPages.contains(self) ? .checks : self
+        }
+    }
+    /// М2 (owner, 2026-12-26): one thing has one row. These pages open from another row, from the search and from a pin.
+    static let innerPages: [Self] = [.recurring, .statements, .applePay, .accountSettings, .currencySettings]
+    /// What else is behind a row of «Ще».
+    var inside: String? {
+        switch self {
+        case .calendar: return "+ регулярні платежі"
+        case .currency: return "+ конвертер і курси"
+        case .budgets: return "+ ліміти категорій"
+        case .importHub: return "+ виписки, Apple Pay і SMS"
+        default: return nil
+        }
+    }
+    /// A stored pin of a page that became a part of another one. nil: the name is unknown.
+    static func pinned(_ name: String) -> Self? {
+        switch name {
+        case "commitments": return .recurring
+        case "credits": return .accounts
+        case "envelopes": return .budgets
+        default: return Self(rawValue: name)
+        }
+    }
     /// More words the search understands.
     var keywords: String {
         switch self {
@@ -607,7 +632,7 @@ enum FinamiLookPlace: String, CaseIterable, Identifiable {
         case .installments: return "кредит частинами договір"
         case .recurring: return "зобов’язання майбутні підписка розстрочка"
         case .debts: return "позичив винен борг"
-        case .currency: return "валюта курс долар калькулятор обмін usd"
+        case .currency: return "конвертер курс долар калькулятор обмін usd"
         case .statements: return "банк pdf excel csv"
         case .importHub: return "скриншот чек імпорт"
         case .reconcile: return "баланс залишок звірити"
@@ -615,7 +640,8 @@ enum FinamiLookPlace: String, CaseIterable, Identifiable {
         case .inbox: return "вхідні нові операції уточнити дублікат прострочені"
         case .design: return "тема колір вигляд темна світла"
         case .settings: return "копія резервна захист face id експорт"
-        case .credits: return "ліміт пільговий"
+        case .accounts: return "кредитні картки кредитка пільговий"
+        case .budgets: return "категорій конверти"
         default: return ""
         }
     }
@@ -631,14 +657,13 @@ struct FinamiLookPlaceGroup: Identifiable {
     static let menu: [Self] = [
         .init(title: "Платежі", places: [.calendar, .subscriptions, .installments, .reminders]),
         .init(title: "Гроші", places: [.accounts, .debts, .currency]),
-        .init(title: "План", places: [.budgets, .goals, .forecast]),
-        .init(title: "Дані", places: [.inbox, .statements, .importHub, .applePay, .checks], closed: true),
-        .init(title: "Інше", places: [.recurring, .credits, .envelopes, .insights, .assistant], closed: true)
+        .init(title: "План", places: [.budgets, .goals, .forecast, .insights, .assistant]),
+        .init(title: "Дані", places: [.inbox, .importHub, .checks], closed: true)
     ]
     /// The page behind the gear.
     static let settings: [Self] = [
         .init(title: "Вигляд", places: [.design, .homeBlocks, .brands, .widgets]),
-        .init(title: "Записи", places: [.categories, .accountSettings, .currencySettings]),
+        .init(title: "Записи", places: [.categories]),
         .init(title: "Додаток", places: [.settings, .help])
     ]
 }
@@ -652,13 +677,13 @@ struct FinamiLookMenuLayout: Equatable {
     /// Groups whose state differs from the usual one.
     private(set) var toggled: Set<String>
     init(pins: [String]?, hidden: [String]?, toggled: [String]?) {
-        func places(_ names: [String]) -> [FinamiLookPlace] {
+        func unique(_ places: [FinamiLookPlace]) -> [FinamiLookPlace] {
             var seen = Set<FinamiLookPlace>()
-            return names.compactMap(FinamiLookPlace.init(rawValue:)).filter { seen.insert($0).inserted }
+            return places.filter { seen.insert($0).inserted }
         }
-        // «Зобов’язання» became a part of «Регулярні платежі» (2026-12-23).
-        self.pins = Array((pins.map { places($0.map { $0 == "commitments" ? "recurring" : $0 }) } ?? Self.standardPins).prefix(Self.mostPins))
-        self.hidden = places(hidden ?? [])
+        self.pins = Array((pins.map { unique($0.compactMap(FinamiLookPlace.pinned)) } ?? Self.standardPins).prefix(Self.mostPins))
+        // Only a row can be hidden. A page that is no longer a row must not hide the row it moved into.
+        self.hidden = unique((hidden ?? []).compactMap(FinamiLookPlace.init(rawValue:)).filter { $0.menuPlace == $0 })
         self.toggled = Set(toggled ?? [])
     }
     var storedPins: [String] { pins.map(\.rawValue) }

@@ -139,7 +139,7 @@ struct IzanamiTheme: Identifiable {
 struct IzanamiShell: View {
     @EnvironmentObject var s: Store
     var p: AppearancePreferences { s.db.preferences ?? .init() }
-    var preset: FinamiDesign { FinamiDesign(rawValue: p.design ?? "Dark Classic") ?? .darkClassic }
+    var preset: FinamiDesign { .shown(p.design) }
     var accent: Color { finamiResolvedAccent(p) }
     var scheme: ColorScheme? { preset.appliedScheme(mode: p.mode) }
     var design: Font.Design { p.font == "rounded" ? .rounded : p.font == "serif" ? .serif : p.font == "monospaced" ? .monospaced : p.font == "preset" ? preset.font : .default }
@@ -307,29 +307,6 @@ extension DashboardItem {
     /// 2026-12-10 (owner's request): blocks the Studio homes neither draw nor offer. The kind and its stored settings
     /// stay readable for migration and the legacy QA fixtures; only the Studio pages leave them out.
     static let retiredOnStudio: Set<DashboardKind> = [.balance]
-    /// From ChatGPT's stage 2 (block order on the earlier homes, 2026-12-21 merge): the blocks a customized Studio home
-    /// draws, in the order the editor saved, each once, never a hidden, collapsed or retired one.
-    static func studioOrder(_ items: [Self], collapsed: Set<String>) -> [Self] {
-        var seen = Set<String>()
-        return items.filter {
-            seen.insert($0.id).inserted && $0.enabled && !collapsed.contains($0.id)
-                && !retiredOnStudio.contains($0.kind)
-        }
-    }
-    /// The neobank combines budget, operation count and forecast in one card.
-    /// Use its first visible component; with neither, retain the monthly summary.
-    static func studioFactsAnchor(_ visible: [Self], focused: Bool) -> DashboardKind? {
-        visible.first { $0.kind == .budget || ($0.kind == .forecast && !focused) }?.kind
-            ?? visible.first { $0.kind == .cashflow }?.kind
-    }
-    /// Pure: the enabled blocks a Studio home hands to the shared block view — those it does not draw itself (or whose
-    /// payment options it does not draw), never a collapsed or retired one. Order is kept.
-    static func studioOthers(_ items: [Self], collapsed: Set<String>, drawnByStudio: Set<DashboardKind>, customized: (Self) -> Bool) -> [Self] {
-        items.filter { item in
-            item.enabled && !collapsed.contains(item.id) && !retiredOnStudio.contains(item.kind)
-                && (!drawnByStudio.contains(item.kind) || customized(item))
-        }
-    }
     /// Pure: puts the shown blocks in `newOrder` within the places they hold in `all`; every other block keeps its place.
     /// A `newOrder` that is not a permutation of `shown` leaves `all` unchanged.
     static func reordering(_ all: [Self], shown: [String], to newOrder: [String]) -> [Self] {
@@ -367,16 +344,14 @@ extension KeyedDecodingContainer {
 }
 struct DashboardSettings: View {
     @EnvironmentObject var s: Store
-    private var studio: Bool { finamiStudioHomeShown(s.db.preferences) }
-    var items: [DashboardItem] { DashboardItem.merged(s.db.dashboard).filter { !studio || !DashboardItem.retiredOnStudio.contains($0.kind) } }
+    var items: [DashboardItem] { DashboardItem.merged(s.db.dashboard).filter { !DashboardItem.retiredOnStudio.contains($0.kind) } }
     func modify(_ id: String, _ action: (inout DashboardItem)->Void) { s.change { d in var all = DashboardItem.merged(d.dashboard); if let i = all.firstIndex(where: { $0.id == id }) { action(&all[i]) }; d.dashboard = all } }
-    /// 2026-12-10: the Studio homes hide a collapsed block, so its switch reads off there; switching it on clears the
-    /// collapsed mark in the same write. The legacy homes still draw a collapsed block as a row and keep the plain switch.
+    /// A collapsed block is hidden, so its switch reads off; switching it on clears the collapsed mark in the same write.
     private func shown(_ id: String) -> Bool {
         guard let item = items.first(where: { $0.id == id }) else { return false }
-        return item.enabled && !(studio && (s.db.preferences?.collapsedDashboard ?? []).contains(id))
+        return item.enabled && !(s.db.preferences?.collapsedDashboard ?? []).contains(id)
     }
-    private func setShown(_ id: String, _ value: Bool) { s.setDashboardBlock(id, shown: value, clearCollapsed: studio && value) }
+    private func setShown(_ id: String, _ value: Bool) { s.setDashboardBlock(id, shown: value, clearCollapsed: value) }
     var body: some View {
         FinamiList {
             // 2026-12-09: the simplified home and the saved home configurations were removed at the owner's request.
@@ -388,8 +363,8 @@ struct DashboardSettings: View {
                         Toggle(isOn: Binding(get: { shown(item.id) }, set: { v in setShown(item.id, v) })) { Label(item.kind.title, systemImage: item.kind.icon) }
                         if item.enabled {
                             NavigationLink("Оформлення та показники") { FinamiBlockSettings(id:item.id) }
-                            Picker("Розмір", selection: Binding(get: { let size = items.first(where: { $0.id == item.id })?.size ?? .medium; return studio && item.kind == .ownFunds && size == .small ? .medium : size }, set: { v in modify(item.id) { $0.size = v } })) { ForEach(DashboardSize.allCases.filter { !(studio && item.kind == .ownFunds && $0 == .small) }, id: \.self) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented).accessibilityIdentifier("qa.dashboard.size." + item.id)
-                            if studio && item.kind == .ownFunds {
+                            Picker("Розмір", selection: Binding(get: { let size = items.first(where: { $0.id == item.id })?.size ?? .medium; return item.kind == .ownFunds && size == .small ? .medium : size }, set: { v in modify(item.id) { $0.size = v } })) { ForEach(DashboardSize.allCases.filter { !(studio && item.kind == .ownFunds && $0 == .small) }, id: \.self) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented).accessibilityIdentifier("qa.dashboard.size." + item.id)
+                            if item.kind == .ownFunds {
                                 Picker("Головне число", selection: Binding(get: { FinamiHeroFigure.stored(s.db.preferences?.homeHeroFigure) }, set: { s.setHomeHeroFigure($0) })) {
                                     ForEach(FinamiHeroFigure.allCases) { Text($0.title).tag($0) }
                                 }.accessibilityIdentifier("qa.dashboard.hero")
@@ -408,10 +383,6 @@ struct DashboardSettings: View {
             Button("Блоки за замовчуванням") { s.change { $0.dashboard = DashboardItem.defaults } }
         }.finamiPage().navigationTitle("Блоки головної").toolbar { EditButton() }
     }
-}
-/// True when the home is one of the Studio homes (a stored retired name opens the nearest Studio home too).
-func finamiStudioHomeShown(_ preferences: AppearancePreferences?) -> Bool {
-    FinamiDesign(rawValue: preferences?.design ?? "")?.hasOwnHome == true
 }
 extension Store {
     /// 2026-12-10: the choice of the main figure; the default is stored as nil, as before the choice existed.
@@ -573,7 +544,8 @@ struct CurrencyCalculator: View {
             FinamiField("Курс: грн за 1 USD", text: $rate, keyboard: .decimalPad)
             if let result { Text(currencyMoney(result, usd ? "UAH" : "USD")).font(.largeTitle.bold()) }
             Text("Курс узято з налаштувань застосунку, його можна змінити тут лише для розрахунку. Операція не створюється, баланс не змінюється.").font(.caption)
-        }.finamiPage().navigationTitle("Конвертер валют")
+            NavigationLink("Курси й показ валют") { CurrencySettings() }.accessibilityIdentifier("qa.currency.settings")
+        }.finamiPage().navigationTitle("Валюта")
             .onAppear {
                 guard !opened else { return }
                 opened = true

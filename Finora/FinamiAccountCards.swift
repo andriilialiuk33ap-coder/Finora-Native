@@ -525,17 +525,7 @@ struct FinamiCompactAccountsGrid: View {
         return (label,isHidden(a,field:key) ? "••••" : s.visibleMoney(amount,a.code))
     }
     private func icon(_ a:Account) -> some View {
-        Group {
-            if ["Finami Crimson", "Aurora Glass", "Bento Focus"].contains(p.design ?? "") {
-                let color = accountTint(a, fallback: .teal)
-                RoundedRectangle(cornerRadius: 5).fill(LinearGradient(colors: [color, color.opacity(0.65)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .overlay(alignment: .topLeading) { Image(systemName: accountArtIcon(a)).font(.system(size: 11, weight: .semibold)).foregroundStyle(.white).padding(5) }
-                    .overlay(alignment: .bottomTrailing) { Text(a.lastFour.map { "•• " + $0 } ?? "").font(.system(size: 8, weight: .medium)).foregroundStyle(.white).padding(4) }
-                    .frame(width: 46, height: 30).accessibilityHidden(true)
-            } else {
-                FinamiBrandTile(name:a.bankName ?? a.name,icon:accountArtIcon(a),tint:accountTint(a,fallback:.teal),side:32,banksOnly:true)
-            }
-        }
+        FinamiBrandTile(name:a.bankName ?? a.name,icon:accountArtIcon(a),tint:accountTint(a,fallback:.teal),side:32,banksOnly:true)
     }
     private func markers(_ a:Account) -> some View {
         HStack(spacing:4) {

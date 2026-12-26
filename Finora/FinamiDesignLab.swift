@@ -35,17 +35,6 @@ func finamiAccentText(_ p: AppearancePreferences) -> Color {
     })
 }
 
-func finamiOriginalBackground(_ design: FinamiDesign, scheme: ColorScheme) -> Color {
-    switch design {
-    case .neoClassic: return finamiPaletteColor(scheme == .dark ? 0x211B17 : 0xFAF6F1)
-    case .graphitePro: return finamiPaletteColor(scheme == .dark ? 0x0B0B0D : 0xF4F2EE)
-    case .softGlass: return finamiPaletteColor(scheme == .dark ? 0x24151F : 0xFFF2F3)
-    case .sapphireBlue: return finamiPaletteColor(scheme == .dark ? 0x081529 : 0xEAF2FF)
-    case .obsidianBlack: return finamiPaletteColor(scheme == .dark ? 0x000000 : 0xF2F3F5)
-    default: return Color(uiColor: .systemGroupedBackground)
-    }
-}
-
 // Stable stored keys: palette changes do not require a database migration.
 private struct FinamiAccentOption: Identifiable {
     let key: String
@@ -72,97 +61,26 @@ func finamiDesignAccent(_ key: String?) -> Color? {
 
 // Shared by the root tint and the appearance sheet. Legacy overrides remain readable.
 func finamiResolvedAccent(_ p: AppearancePreferences) -> Color {
-    let preset = FinamiDesign(rawValue: p.design ?? "Dark Classic") ?? .darkClassic
+    let preset = FinamiDesign.shown(p.design)
     if let custom = finamiDesignAccent(p.designAccent) { return custom }
     if (p.design == nil && p.theme == "Crimson") || p.theme == "Preset" { return preset.tint }
     return IzanamiTheme.all.first(where: { $0.name == p.theme })?.color ?? preset.tint
 }
 
-func finamiDesignSurface(_ design: FinamiDesign, scheme: ColorScheme) -> Color {
-    if let palette = FinamiHomePalette.of(design, scheme) { return palette.surface }
-    if design.isOriginalNext {
-        switch design {
-        case .neoClassic: return finamiPaletteColor(scheme == .dark ? 0x342B25 : 0xFFFDF9)
-        case .graphitePro: return finamiPaletteColor(scheme == .dark ? 0x1A1C20 : 0xFFFFFF)
-        case .softGlass: return finamiPaletteColor(scheme == .dark ? 0x38232F : 0xFFF9F8)
-        case .sapphireBlue: return finamiPaletteColor(scheme == .dark ? 0x142B49 : 0xF8FBFF)
-        case .obsidianBlack: return finamiPaletteColor(scheme == .dark ? 0x151518 : 0xFFFFFF)
-        default: break
-        }
-    }
-    guard scheme == .dark else {
-        switch design {
-        case .dailyLimit: return finamiPaletteColor(0xF6FAF7)
-        case .walletStack: return .white
-        case .finamiCrimson: return .white
-        case .auroraGlass: return Color(red:0.92,green:0.94,blue:0.99)
-        case .bentoFocus: return Color(red:0.92,green:0.97,blue:0.94)
-        case .warmSand: return Color(red:0.99,green:0.96,blue:0.91)
-        case .nordicWhite: return .white
-        default: return Color(uiColor: .secondarySystemGroupedBackground)
-        }
-    }
-    switch design {
-    case .dailyLimit: return finamiPaletteColor(0x1A261F)
-    case .walletStack: return finamiPaletteColor(0x302C39)
-    case .bentoFocus: return Color(red:0.07,green:0.15,blue:0.14)
-    case .auroraGlass: return Color(red:0.13,green:0.17,blue:0.28)
-    case .finamiCrimson: return Color(red:0.17,green:0.12,blue:0.15)
-    case .midnightBlue: return Color(red:0.09,green:0.15,blue:0.25)
-    case .amethyst: return Color(red:0.16,green:0.12,blue:0.21)
-    case .carbonRed: return Color(red:0.125,green:0.12,blue:0.13)
-    case .blackTitanium,.compactPro,.darkClassic,.obsidian,.graphite: return Color(red:0.105,green:0.105,blue:0.115)
-    case .liquidGlass: return Color(red:0.14,green:0.20,blue:0.29)
-    case .digitalBank: return Color(red:0.12,green:0.15,blue:0.21)
-    case .emeraldAnalytics: return Color(red:0.10,green:0.19,blue:0.15)
-    default: return Color(uiColor:.secondarySystemGroupedBackground)
-    }
-}
+func finamiDesignSurface(_ design: FinamiDesign, scheme: ColorScheme) -> Color { FinamiHomePalette.of(design, scheme).surface }
 struct FinamiScreenBackground: View {
     @Environment(\.colorScheme) private var scheme
     var preferences: AppearancePreferences?
     var body: some View {
-        let theme = FinamiDesign(rawValue:preferences?.design ?? "Dark Classic") ?? .darkClassic
-        if let palette = FinamiHomePalette.of(theme, scheme) {
-            palette.background
-        } else if theme.isOriginalNext {
-            finamiOriginalBackground(theme, scheme: scheme)
-        } else if theme == .dailyLimit {
-            FinamiSignaturePalette.dailyLimit(scheme).background
-        } else if theme == .walletStack {
-            FinamiSignaturePalette.wallet(scheme).background
-        } else if scheme == .dark {
-            switch theme {
-            case .bentoFocus: Color(red:0.035,green:0.08,blue:0.075)
-            case .auroraGlass: Color(red:0.06,green:0.09,blue:0.17)
-            case .finamiCrimson: Color(red:0.09,green:0.06,blue:0.08)
-            case .midnightBlue: Color(red:0.035,green:0.055,blue:0.105)
-            case .amethyst: Color(red:0.065,green:0.04,blue:0.10)
-            case .carbonRed,.blackTitanium,.compactPro: Color.black
-            case .liquidGlass,.digitalBank: Color(red:0.055,green:0.08,blue:0.12)
-            case .emeraldAnalytics: Color(red:0.04,green:0.09,blue:0.07)
-            default: Color(uiColor:.systemGroupedBackground)
-            }
-        } else {
-            switch theme {
-            case .auroraGlass: LinearGradient(colors:[Color(red:0.76,green:0.93,blue:0.98),Color(red:0.88,green:0.83,blue:0.98)],startPoint:.topLeading,endPoint:.bottomTrailing)
-            case .finamiCrimson: Color(red:0.98,green:0.95,blue:0.96)
-            case .bentoFocus: Color(red:0.91,green:0.95,blue:0.93)
-            case .warmSand: Color(red:0.92,green:0.89,blue:0.84)
-            case .nordicWhite: Color(red:0.94,green:0.95,blue:0.97)
-            default: Color(uiColor:.systemGroupedBackground)
-            }
-        }
+        FinamiHomePalette.of(.shown(preferences?.design), scheme).background
     }
 }
 func finamiScreenBackground(_ preferences: AppearancePreferences?) -> some View { FinamiScreenBackground(preferences:preferences) }
 
 struct FinamiOriginalListSurface: ViewModifier {
     @EnvironmentObject private var s: Store
-    @ViewBuilder func body(content: Content) -> some View {
-        if let design = FinamiDesign(rawValue: s.db.preferences?.design ?? ""), design.isOriginalNext || design.hasOwnHome {
-            content.scrollContentBackground(.hidden).background(finamiScreenBackground(s.db.preferences))
-        } else { content }
+    func body(content: Content) -> some View {
+        content.scrollContentBackground(.hidden).background(finamiScreenBackground(s.db.preferences))
     }
 }
 

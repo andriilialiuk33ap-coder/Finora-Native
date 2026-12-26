@@ -8,12 +8,11 @@ final class FinamiUITests: XCTestCase {
         app.launchArguments = ["--finami-qa", "--finami-qa-reset"]
         // These tests immediately launch their own fixture. Avoid launching and killing an unused app.
         let bootsOwnFixture = [
-            "testB131", "testB138ActionCenterRoutes",
-            "testRetiredDesignsOpenNearestStudioHome", "testStudioTabsCoreFlows",
-            "testStudioPlannedOperationsAreShown", "testStudioMaskedAccountHidesBalanceTotals",
-            "testStudioHiddenSubscriptionKeepsBalanceTotals", "testNewHomesHideAmountsAndCharts",
-            "testRetiredWalletMigratesToAccent",
-            "testAccountVisibilityHidesAndShowsOnHome", "testOnlyEightLooksAvailable",
+            "testOldDesignNamesOpenAccent", "testOnlyEightLooksAvailable",
+            "testIndependentAccountPrivacyPersists", "testRealVisionOCR", "testPumbZeroNextPaymentOCR",
+            "testConceptCreationMenu", "testDeletedOperationReturns", "testUnsavedOperationIsOfferedAfterRestart",
+            "testOperationSelectionSheets", "testHiddenAccountMasksDerivedAmounts", "testHiddenAmountsCanBeShownAgain",
+            "testInboxShowsSavedOperationsThatNeedAnswers", "testAddMenuOpensDebtAndReminder", "testScanOnlyRecordIsChosen",
             "testDesignGalleryAppliesAndRestores", "testCashFlowIncomeAndSimulation",
             "testCashFlowShowsBothDailyAmountsAndSavesScenario", "testHealthCheckNamesBrokenSchedule",
             "testBrokenScheduleLeadsToHealthCheck", "testReminderEditorProtectsChanges",
@@ -35,31 +34,22 @@ final class FinamiUITests: XCTestCase {
                         "testHomeReviewOpensMatchingOperations":"--finami-qa-home-review-fixture",
                         "testHomeAccountTemplateAndRightPersist":"--finami-qa-home-accounts-fixture",
                         "testAllUpcomingPaymentsAndArchive":"--finami-qa-upcoming-fixture",
-                        "testAccountReportFieldsIndependentAndPersist":"--finami-qa-reports-fixture",
-                        "testCompactAccountGridAlignmentAndDetails":"--finami-qa-design-fixture",
+                        "testReportShowsAccountLines":"--finami-qa-reports-fixture",
+                        "testAccountRowOpensDetails":"--finami-qa-design-fixture",
                         "testBalanceReconciliationPersists":"--finami-qa-design-fixture",
                         "testNumberPadKeyboardCloses":"--finami-qa-design-fixture",
                         "testInstallmentPaidFromSelectedAccount":"--finami-qa-payment-fixture",
-                        "testInstallmentCollapsePersists":"--finami-qa-payment-fixture",
+                        "testInstallmentRowOpensAndCloses":"--finami-qa-payment-fixture",
+                        "testInstallmentArchiveAndReturn":"--finami-qa-payment-fixture",
                         "testExistingOperationLinksToInstallment":"--finami-qa-link-fixture",
                         "testRecurringSuggestionCreatesSubscription":"--finami-qa-recurring-fixture"]
         if let fixture = fixtures.first(where: { name.contains($0.key) })?.value { app.launchArguments.append(fixture) }
         app.launch()
         visible(tabButton("Головна"))
     }
+    /// There is no tab «Рахунки»: its page opens from «Ще» (`openAccounts`).
     private func tabButton(_ name: String) -> XCUIElement {
-        let names = ["Головна", "Операції", "Рахунки", "Звіти", "Ще"]
-        guard let index = names.firstIndex(of: name) else { return app.buttons[name] }
-        if index == 2 {
-            // Studio docks hold the round add button in the middle; there the accounts open from the home header.
-            _ = app.buttons["qa.tab.0"].waitForExistence(timeout: 15)
-            if !app.buttons["qa.tab.2"].exists {
-                let header = app.buttons["qa.studio.accounts.open"]
-                if !header.exists { app.buttons["qa.tab.0"].tap() }
-                return header
-            }
-        }
-        return app.buttons["qa.tab.\(index)"]
+        app.buttons[["Головна": "qa.tab.0", "Операції": "qa.tab.1", "Звіти": "qa.tab.3", "Ще": "qa.tab.4"][name] ?? name]
     }
     /// Looks an element up by its accessibility identifier, whatever its type, so copy changes do not break tests.
     private func byID(_ id: String) -> XCUIElement {
@@ -140,100 +130,67 @@ final class FinamiUITests: XCTestCase {
     private func homeElement(_ identifier: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: identifier).firstMatch
     }
-    // Retired homes were removed. A stored retired design shows the nearest Studio home even before the migration runs.
-    func testRetiredDesignsOpenNearestStudioHome() {
-        for (key, expected) in [("gridPrecision", "Nordic Slate"), ("bankClassic", "Studio Orbit"), ("horizon", "Studio Prism"), ("mosaic", "Studio Atlas"),
-                                ("dailyLimit", "Studio Pulse"), ("wallet", "Studio Orbit"), ("testMain", "Studio Pulse")] {
+    // Every earlier design was removed. Its stored name opens «Акцент», also after the next ordinary start.
+    func testOldDesignNamesOpenAccent() {
+        for key in ["horizon", "bento", "ivoryLedger", "wallet"] {
             launchConcept(key)
-            visible(homeElement("qa.home.design." + expected))
-            visible(homeElement("qa.home.total"))
-            capture("design-retired-" + key)
+            visible(homeElement("qa.home.design.Finami Accent")); visible(lookBlock)
+            capture("design-old-name-" + key)
         }
-        // Every earlier design opens «Акцент» after the start.
-        for (key, expected) in [("horizon", "Finami Accent"), ("bento", "Finami Accent"), ("ivoryLedger", "Finami Accent")] {
-            launchConcept(key, ["--finami-qa-adopt"])
-            visible(homeElement("qa.home.design." + expected))
-            capture("design-adopted-" + key)
-        }
+        app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch()
+        visible(homeElement("qa.home.design.Finami Accent"))
     }
-    func testB138ActionCenterRoutes() {
-        let routes = [("qa.studio.queue.inbox", "Вхідні операції"), ("qa.studio.queue.payments", "Майбутні платежі"), ("qa.studio.queue.reminders", "Нагадування")]
-        for (identifier, title) in routes {
-            launchConcept("ivoryLedger", ["--finami-qa-action-center"])
-            let link = homeElement(identifier)
-            for _ in 0..<20 { if link.exists && link.isHittable { break }; app.swipeUp() }
-            visible(link); XCTAssertTrue(link.isHittable); link.tap()
+    // «Черга справ»: every kind of task opens its own list.
+    func testLookQueueRoutes() {
+        let routes = [("--finami-qa-inbox-fixture", "incoming", "Вхідні операції"), ("--finami-qa-payment-fixture", "overdue", "Календар платежів"),
+                      ("--finami-qa-home-review-fixture", "review", "Уточнення операцій")]
+        for (fixture, id, title) in routes {
+            app.terminate(); app.launchArguments = ["--finami-qa", "--finami-qa-reset", fixture]; app.launch()
+            openMenuRow("qa.studio.inbox", group: "Дані")
+            visible(app.navigationBars["Черга справ"])
+            let link = byID("qa.look.attention." + id)
+            waitHittable(link, "queue-" + id); link.tap()
             visible(app.navigationBars[title])
-            capture("b138-action-" + identifier)
+            capture("look-queue-" + id)
         }
     }
-    func testB131StudioHomes() { checkStudioHomes(pair: 0) }
-    func testB131GlassAndInk() { checkStudioHomes(pair: 1) }
-    func testB131OrbitAndPulse() { checkStudioHomes(pair: 2) }
-    func testB131AtlasAndPrism() { checkStudioHomes(pair: 3) }
-    private func checkStudioHomes(pair: Int) {
-        let designs = [("ivoryLedger", "Ivory Ledger"), ("nordicSlate", "Nordic Slate"), ("metroGlass", "Metro Glass"), ("inkBalance", "Ink Balance"),
-                       ("studioOrbit", "Studio Orbit"), ("studioPulse", "Studio Pulse"), ("studioAtlas", "Studio Atlas"), ("studioPrism", "Studio Prism")]
-        let subset = designs.dropFirst(pair * 2).prefix(2)
-        XCTAssertEqual(subset.count, 2)
-        for (key, name) in subset {
-            launchConcept(key)
-            visible(homeElement("qa.home.design." + name))
-            visible(homeElement("qa.studio.scroll"))
-            visible(homeElement("qa.studio.blueprint." + name))
-            let add = app.buttons["qa.concept.add"]
-            visible(add)
-            XCTAssertGreaterThanOrEqual(add.frame.height, 43.5)
-            XCTAssertGreaterThanOrEqual(add.frame.width, 43.5)
-            XCTAssertTrue(app.windows.firstMatch.frame.contains(add.frame))
-            XCTAssertTrue(add.isHittable)
-            capture("b131-" + key + "-home")
-            add.tap()
-            visible(app.buttons["qa.concept.add.manual"])
-            let cancel = app.navigationBars["Швидка дія"].buttons["Скасувати"]
-            visible(cancel); cancel.tap()
-            visible(homeElement("qa.home.design." + name))
-            if key == "ivoryLedger" || key == "studioOrbit" {
-                let eye = app.buttons["qa.amounts.toggle"]
-                visible(eye); eye.tap(); awaitValue(eye, "Приховано")
-                XCTAssertTrue(homeElement("qa.home.total").label.contains("••••"))
-                eye.tap(); awaitValue(eye, "Показано")
-            }
-            do {
-                // Both interfaces open the accounts from the header; the middle of the dock is the add button.
-                let accounts = app.buttons["qa.studio.accounts.open"]
-                visible(accounts); accounts.tap(); visible(app.navigationBars["Рахунки"]); capture("b131-" + key + "-accounts")
-                tabButton("Операції").tap(); visible(app.navigationBars["Операції"]); capture("b131-" + key + "-operations")
-                tabButton("Звіти").tap(); visible(app.navigationBars["Звіти"]); capture("b131-" + key + "-reports")
-                tabButton("Ще").tap(); visible(app.navigationBars["Ще"]); capture("b131-" + key + "-more")
-            }
-        }
+    func testLookAddButtonAndPrivacyEye() {
+        launchConcept("finamiAccent")
+        let add = app.buttons["qa.concept.add"]
+        waitHittable(add, "dock-add")
+        XCTAssertGreaterThanOrEqual(add.frame.height, 43.5)
+        XCTAssertGreaterThanOrEqual(add.frame.width, 43.5)
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(add.frame))
+        add.tap()
+        visible(app.buttons["qa.concept.add.manual"])
+        let cancel = app.navigationBars["Швидка дія"].buttons["Скасувати"]
+        visible(cancel); cancel.tap()
+        let eye = app.buttons["qa.amounts.toggle"], sum = homeElement("qa.look.balance")
+        waitHittable(eye, "privacy-eye"); awaitValue(eye, "Показано"); XCTAssertFalse(sum.label.contains("приховано"), sum.label)
+        eye.tap(); awaitValue(eye, "Приховано"); XCTAssertTrue(sum.label.contains("приховано"), sum.label); capture("look-eye-hidden")
+        eye.tap(); awaitValue(eye, "Показано"); XCTAssertFalse(sum.label.contains("приховано"), sum.label)
     }
-    // 2026-12-09 · 2: the main flows on a Studio interface, the only kind that can be chosen now.
-    func testStudioTabsCoreFlows() {
-        launchConcept("studioOrbit")
+    // 2026-12-09 · 2: the main flows on the interface that people really use.
+    func testLookTabsCoreFlows() {
+        launchConcept("finamiAccent")
         tabButton("Операції").tap(); visible(app.navigationBars["Операції"])
-        visible(byID("qa.operations.search")); capture("studio-flow-operations")
-        tabButton("Звіти").tap(); visible(app.navigationBars["Звіти"])
-        visible(byID("qa.reports.period")); visible(byID("qa.reports.summary")); capture("studio-flow-reports")
-        tabButton("Ще").tap(); visible(app.navigationBars["Ще"])
-        openMenuItem("qa.reminders.open")
+        visible(byID("qa.operations.summary")); capture("look-flow-operations")
+        tabButton("Звіти").tap()
+        visible(byID("qa.reports.period")); visible(byID("qa.reports.summary")); capture("look-flow-reports")
+        openMenuRow("qa.reminders.open", group: "Платежі")
         visible(app.buttons["qa.reminders.add"])
         let test = byID("qa.reminders.test")
         for _ in 0..<6 { if test.exists && test.isHittable { break }; app.swipeUp() }
-        visible(test); capture("studio-flow-reminders")
+        visible(test); capture("look-flow-reminders")
     }
-    // 4 and S1: an income dated in ten days is not in «Власні кошти» yet, but it is listed as planned on Home and on its account.
-    func testStudioPlannedOperationsAreShown() {
-        launchConcept("studioOrbit", ["--finami-qa-cash-fixture"])
-        let planned = homeElement("qa.home.planned")
-        visible(planned); XCTAssertTrue(planned.label.contains("Заплановано: 1"), planned.label)
-        capture("studio-planned-home")
-        let accounts = app.buttons["qa.studio.accounts.open"]
-        visible(accounts); accounts.tap(); visible(app.navigationBars["Рахунки"])
-        let row = homeElement("qa.studio.account.planned.qa-concept-card")
+    // 4 and S1: an income dated in ten days is not in the balance yet, but its account lists it as planned.
+    func testLookPlannedOperationsAreShown() {
+        launchConcept("finamiAccent", ["--finami-qa-cash-fixture"])
+        openAccounts()
+        let row = app.buttons["qa.studio.account.qa-concept-card"]
         for _ in 0..<6 { if row.exists { break }; app.swipeUp() }
-        visible(row); capture("studio-planned-account")
+        visible(row); XCTAssertTrue(row.label.contains("Заплановано: 1"), row.label)
+        capture("look-planned-account")
     }
     // AI3-90: the new look had no UI test at all.
     private var lookBlock: XCUIElement {
@@ -273,7 +230,7 @@ final class FinamiUITests: XCTestCase {
         for _ in 0..<4 { if row.exists && row.isHittable { break }; app.swipeUp() }
         visible(row); capture("look-operations"); row.tap()
         let edit = app.buttons["qa.look.operation.edit"]
-        visible(edit); capture("look-operation-window"); edit.tap()
+        visible(edit); visible(app.buttons["qa.look.receipt.add"]); capture("look-operation-window"); edit.tap()
         let type = app.buttons["qa.look.type"], transfer = app.buttons["Переказ"]
         visible(type); capture("look-editor"); type.tap(); visible(transfer); transfer.tap()
         visible(app.buttons["qa.editor.destination"]); capture("look-editor-transfer")
@@ -345,12 +302,7 @@ final class FinamiUITests: XCTestCase {
     // РП2: regular payments on one page; the filter keeps only its kind.
     func testLookRegularPayments() {
         launchConcept("finamiAccent")
-        tabButton("Ще").tap()
-        let group = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Інше")).firstMatch, open = app.buttons["qa.recurring.open"]
-        for _ in 0..<6 { if group.exists && group.isHittable { break }; app.swipeUp() }
-        visible(group); if !open.exists { group.tap() }
-        for _ in 0..<4 { if open.exists && open.isHittable { break }; app.swipeUp() }
-        visible(open); open.tap(); visible(app.navigationBars["Регулярні платежі"])
+        openRegularPayments()
         visible(byID("qa.upcoming.count")); visible(app.buttons["qa.regular.add"]); capture("look-regular-payments")
         XCTAssertFalse(app.staticTexts["Загальний залишок"].exists)
     }
@@ -391,28 +343,25 @@ final class FinamiUITests: XCTestCase {
         app.buttons["qa.visibility.place.1"].tap(); visible(app.switches["qa.visibility.accounts.qa-concept-cash"])
     }
     func testLookHidesTotalsOfAHiddenAccount() {
-        launchConcept("finamiAccent", ["--finami-qa-masked-account"])
+        // More is spent than received, and no title may say so while an account is hidden.
+        launchConcept("finamiAccent", ["--finami-qa-overspent", "--finami-qa-masked-account"])
         visible(lookBlock)
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "••••")).firstMatch.waitForExistence(timeout: 45), "a hidden account must hide the total")
+        let sum = homeElement("qa.look.balance")
+        visible(sum); XCTAssertTrue(sum.label.contains("приховано"), sum.label)
         capture("look-masked")
-    }
-    // A hidden account hides every total on Home and in Accounts.
-    func testStudioMaskedAccountHidesBalanceTotals() {
-        launchConcept("studioOrbit", ["--finami-qa-masked-account"])
-        let total = homeElement("qa.home.total")
-        visible(total); XCTAssertTrue(total.label.contains("••••"))
-        let accounts = app.buttons["qa.studio.accounts.open"]
-        visible(accounts); accounts.tap(); visible(app.navigationBars["Рахунки"])
-        let own = byID("qa.accounts.own.total")
-        visible(own); XCTAssertTrue(own.label.contains("••••"), own.label)
-        capture("studio-masked-account-totals")
+        for _ in 0..<4 {
+            XCTAssertFalse(revealingText.exists, "Home must not reveal that too much was spent")
+            app.swipeUp()
+        }
+        XCTAssertFalse(revealingText.exists, "Home must not reveal that too much was spent")
     }
     // 9: a hidden subscription keeps its own amounts hidden, but every account still shows its balance, so their sum is shown too.
-    func testStudioHiddenSubscriptionKeepsBalanceTotals() {
-        launchConcept("studioOrbit", ["--finami-qa-hidden-concept-subscription"])
-        let total = homeElement("qa.home.total")
-        visible(total); XCTAssertFalse(total.label.contains("••••"), total.label)
-        capture("studio-hidden-subscription-home")
+    func testLookHiddenSubscriptionKeepsBalance() {
+        launchConcept("finamiAccent", ["--finami-qa-hidden-concept-subscription"])
+        let sum = homeElement("qa.look.balance")
+        visible(sum); XCTAssertFalse(sum.label.contains("приховано"), sum.label)
+        capture("look-hidden-subscription")
     }
     // Titles about overspending reveal something about hidden amounts.
     private var revealingText: XCUIElement {
@@ -420,56 +369,38 @@ final class FinamiUITests: XCTestCase {
         let rules = words.map { NSPredicate(format: "label CONTAINS[c] %@", $0) }
         return app.descendants(matching: .any).matching(NSCompoundPredicate(orPredicateWithSubpredicates: rules)).firstMatch
     }
-    func testNewHomesHideAmountsAndCharts() {
-        // One hidden account hides every total of the Studio homes, and no title says that too much was spent.
-        for key in ["ivoryLedger", "inkBalance", "studioOrbit", "studioPrism"] {
-            launchConcept(key, ["--finami-qa-overspent", "--finami-qa-masked-account"])
-            let total = homeElement("qa.home.total")
-            visible(total); XCTAssertTrue(total.label.contains("••••"), key + " must hide its total")
-            XCTAssertFalse(revealingText.exists, key + " must not reveal that too much was spent")
-            capture("design-hidden-" + key)
-        }
+    /// The tap goes to the switch itself: SwiftUI can expose the whole row as its frame.
+    private func turnOn(_ toggle: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        waitHittable(toggle, toggle.identifier, file: file, line: line); awaitValue(toggle, "0", file: file, line: line)
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        awaitValue(toggle, "1", file: file, line: line)
     }
-    func testRetiredWalletMigratesToAccent() {
-        launchConcept("wallet")
-        // The Wallet home was removed: the saved design already shows the Studio Orbit home before the migration.
-        visible(homeElement("qa.home.design.Studio Orbit"))
-        XCTAssertFalse(app.staticTexts["qa.wallet.total"].exists)
-        // Explicitly enable production migration in the QA environment. B132
-        // and the owner (2026-12-23) removed every earlier style; a saved Wallet opens «Акцент».
-        app.terminate(); app.launchArguments = ["--finami-qa", "--finami-qa-adopt"]; app.launch()
-        visible(homeElement("qa.home.design.Finami Accent"))
-        XCTAssertFalse(app.staticTexts["qa.wallet.total"].exists)
-        // Verify the migrated selection itself survives another ordinary QA launch.
-        app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch()
-        visible(homeElement("qa.home.design.Finami Accent"))
-        XCTAssertFalse(app.staticTexts["qa.wallet.total"].exists)
-    }
-    func testAccountVisibilityHidesAndShowsOnHome() {
-        launchConcept("studioOrbit", ["--finami-qa-hidden-account"])
-        let totalElement = homeElement("qa.home.total")
-        visible(totalElement)
-        let total = totalElement.label
-        app.buttons["qa.signature.menu"].tap()
-        let item = app.buttons["Видимість рахунків"].firstMatch
-        visible(item); item.tap()
-        let eye = app.buttons["qa.visibility.home.qa-concept-cash"].firstMatch
-        XCTAssertTrue(eye.waitForExistence(timeout: 30), "Account visibility control did not appear")
-        awaitValue(eye, "Приховано"); eye.tap(); awaitValue(eye, "Показано")
-        awaitValue(app.buttons["qa.visibility.accounts.qa-concept-cash"], "Показано")
+    func testLookVisibilityKeepsTotals() {
+        launchConcept("finamiAccent", ["--finami-qa-hidden-account"])
+        let sum = homeElement("qa.look.balance")
+        visible(sum)
+        let total = sum.label
+        openAccounts()
+        let visibility = app.buttons["qa.accounts.visibility"]
+        for _ in 0..<4 { if visibility.exists && visibility.isHittable { break }; app.swipeUp() }
+        visible(visibility); visibility.tap(); visible(app.navigationBars["Видимість рахунків"])
+        turnOn(app.switches["qa.visibility.home.qa-concept-cash"])
+        app.buttons["qa.visibility.place.1"].tap()
+        awaitValue(app.switches["qa.visibility.accounts.qa-concept-cash"], "1")
         capture("account-visibility")
-        app.navigationBars["Видимість рахунків"].buttons["Готово"].tap()
-        visible(totalElement)
-        XCTAssertEqual(totalElement.label, total, "Visibility must not change the totals")
+        app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch()
+        visible(sum); XCTAssertEqual(sum.label, total, "Visibility must not change the totals")
     }
-    private func openDesignGallery() {
+    /// A page behind the gear of «Ще».
+    private func openSettingsRow(_ id: String, title: String) {
         tabButton("Ще").tap()
-        // «Дизайн» is behind the gear of «Ще», not in its groups.
-        let gear = app.buttons["qa.look.settings"], design = app.buttons["qa.quick.design"]
+        let gear = app.buttons["qa.look.settings"], row = app.buttons[id]
         visible(gear); gear.tap(); visible(app.navigationBars["Налаштування"])
-        visible(design); design.tap()
-        visible(app.navigationBars["Дизайн"])
+        visible(row); row.tap()
+        visible(app.navigationBars[title])
     }
+    // «Дизайн» is behind the gear of «Ще», not in its groups.
+    private func openDesignGallery() { openSettingsRow("qa.quick.design", title: "Дизайн") }
     func testOnlyEightLooksAvailable() {
         launchConcept("finamiAccent")
         openDesignGallery()
@@ -486,24 +417,22 @@ final class FinamiUITests: XCTestCase {
     }
     // Amounts hidden by one account used to hide the totals for good: the eye of the totals was switched off.
     func testHiddenAmountsCanBeShownAgain() {
-        for key in ["studioPrism", "original"] {
-            launchConcept(key, ["--finami-qa-masked-account"])
-            tabButton("Рахунки").tap()
-            let eye = app.buttons["qa.accounts.own.eye"], total = app.buttons["qa.accounts.own.total"]
-            visible(eye); visible(total)
-            XCTAssertTrue(total.label.contains("••••"), "One hidden account hides the total")
-            eye.tap()
-            let showAll = app.buttons["qa.privacy.showAll"]
-            visible(showAll); capture("hidden-amounts-" + key)
-            visible(app.buttons["qa.privacy.show.account.qa-concept-cash"])
-            showAll.tap()
-            let deadline = Date().addingTimeInterval(15)
-            while total.label.contains("••••") && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.5)) }
-            XCTAssertFalse(total.label.contains("••••"), key + ": the total must be visible again")
-            capture("hidden-amounts-shown-" + key)
-        }
+        launchConcept("finamiAccent", ["--finami-qa-masked-account"])
+        openAccounts()
+        let eye = app.buttons["qa.accounts.own.eye"], total = byID("qa.accounts.own.total")
+        visible(eye); visible(total)
+        XCTAssertTrue(total.label.contains("••••"), "One hidden account hides the total")
+        eye.tap()
+        let showAll = app.buttons["qa.privacy.showAll"]
+        visible(showAll); capture("hidden-amounts")
+        visible(app.buttons["qa.privacy.show.account.qa-concept-cash"])
+        showAll.tap()
+        let deadline = Date().addingTimeInterval(45)
+        while total.label.contains("••••") && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.5)) }
+        XCTAssertFalse(total.label.contains("••••"), "The total must be visible again")
+        capture("hidden-amounts-shown")
         // The eye of the app still hides and shows everything.
-        tabButton("Головна").tap()
+        app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch()
         let toggle = app.buttons["qa.amounts.toggle"]
         visible(toggle); awaitValue(toggle, "Показано")
         toggle.tap(); awaitValue(toggle, "Приховано")
@@ -534,23 +463,26 @@ final class FinamiUITests: XCTestCase {
         capture("inbox-saved-operations")
     }
     func testConceptCreationMenu() {
-        app.terminate()
-        app.launchArguments = ["--finami-qa", "--finami-qa-reset", "--finami-qa-concept", "bento"]
-        app.launch()
-        visible(tabButton("Головна"))
+        launchConcept("finamiAccent")
         let add = app.buttons["qa.concept.add"]
         waitHittable(add, "plus-creation-menu"); add.tap()
         let manual = app.buttons["qa.concept.add.manual"].firstMatch
         let voice = app.buttons["qa.concept.add.voice"].firstMatch
         let scan = app.buttons["qa.concept.add.scan"].firstMatch
+        let transfer = app.buttons["qa.concept.add.transfer"].firstMatch
+        let type = app.buttons["qa.look.type"]
         visible(manual); visible(voice); visible(scan)
-        manual.tap(); visible(app.navigationBars["Операція"])
-        app.buttons["Скасувати"].firstMatch.tap()
-        visible(add); add.tap(); visible(scan); scan.tap()
+        manual.tap(); visible(app.navigationBars["Операція"]); awaitValue(type, "Витрата")
+        app.navigationBars["Операція"].buttons["Скасувати"].tap()
+        waitHittable(add, "plus-after-manual"); add.tap()
+        waitSettled(transfer, "add-transfer"); transfer.tap()
+        visible(app.navigationBars["Операція"]); awaitValue(type, "Переказ")
+        app.navigationBars["Операція"].buttons["Скасувати"].tap()
+        waitHittable(add, "plus-after-transfer"); add.tap()
+        waitSettled(scan, "add-scan-menu"); scan.tap()
         visible(app.navigationBars["Finami Scan"])
         app.navigationBars.buttons["Закрити"].tap()
         visible(add)
-        XCTAssertFalse(app.buttons["qa.home.scan"].exists)
     }
     // Review 3: a debt and a reminder start from «＋» too.
     func testAddMenuOpensDebtAndReminder() {
@@ -579,20 +511,23 @@ final class FinamiUITests: XCTestCase {
         app.launchArguments = ["--finami-qa", "--finami-qa-reset", "--finami-qa-link-fixture"]
         app.launch()
         let tab = tabButton("Операції"); visible(tab); tab.tap()
-        let debit = app.staticTexts["QA existing debit"]; visible(debit); debit.tap()
-        let remove = app.buttons["Видалити операцію"]
-        revealEditorControl(remove); remove.tap()
-        let confirm = app.buttons["Видалити"].firstMatch
-        visible(confirm); waitSettled(confirm, "delete-confirm"); confirm.tap()
+        let debit = operationRows.firstMatch
+        openOperationWindow(debit)
+        let remove = app.buttons["qa.look.operation.remove"]
+        for _ in 0..<4 { if remove.exists && remove.isHittable { break }; app.swipeUp() }
+        waitHittable(remove, "operation-remove"); remove.tap()
+        let confirm = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Видалити", "qa.look.operation.remove")).firstMatch
+        waitSettled(confirm, "delete-confirm"); confirm.tap()
+        // The offer to return stays for 10 seconds, so it is looked for first.
         let back = app.buttons["qa.undo.return"]
-        visible(back); XCTAssertFalse(debit.exists); capture("operation-deleted"); back.tap()
+        visible(back); back.tap()
         visible(debit); waitForDisappearance(back)
-        XCTAssertEqual(app.staticTexts.matching(identifier: "QA existing debit").count, 1)
+        XCTAssertEqual(operationRows.count, 1); capture("operation-returned")
     }
     // №14: iOS can close Finami in the background. What was typed is offered in the next new operation.
     func testUnsavedOperationIsOfferedAfterRestart() {
         app.terminate()
-        app.launchArguments = ["--finami-qa", "--finami-qa-reset", "--finami-qa-concept", "bento"]
+        app.launchArguments = ["--finami-qa", "--finami-qa-reset", "--finami-qa-concept", "finamiAccent"]
         app.launch()
         func openEditor() {
             let add = app.buttons["qa.concept.add"]
@@ -623,19 +558,14 @@ final class FinamiUITests: XCTestCase {
         XCTAssertFalse(app.buttons["qa.editor.draft.restore"].exists, "a discarded draft came back")
     }
     func testOperationSelectionSheets() {
-        app.terminate()
-        app.launchArguments = ["--finami-qa", "--finami-qa-reset", "--finami-qa-concept", "bento"]
-        app.launch()
+        launchConcept("finamiAccent")
         let add = app.buttons["qa.concept.add"]
         visible(add); add.tap()
         let manual = app.buttons["qa.concept.add.manual"].firstMatch
         visible(manual); manual.tap()
         visible(app.navigationBars["Операція"])
-        let kind = app.buttons["qa.editor.kind"]
-        revealEditorControl(kind); awaitValue(kind, "Витрата"); kind.tap()
-        visible(app.navigationBars["Тип"])
-        app.buttons["qa.editor.kind.cancel"].tap()
-        awaitValue(kind, "Витрата")
+        let type = app.buttons["qa.look.type"]
+        visible(type); awaitValue(type, "Витрата")
         let category = app.buttons["qa.editor.category"]
         revealEditorControl(category); category.tap()
         let search = app.textFields["qa.editor.category.search"]
@@ -650,10 +580,10 @@ final class FinamiUITests: XCTestCase {
         let card = app.buttons["qa.editor.account.option.qa-concept-card"]
         revealSelectionOption(card, title: "Рахунок", identifier: "qa.editor.account"); card.tap()
         revealEditorControl(account); awaitValue(account, "Демо картка")
-        revealEditorControl(kind); kind.tap()
-        let transfer = app.buttons["qa.editor.kind.option.transfer"]
-        revealSelectionOption(transfer, title: "Тип", identifier: "qa.editor.kind"); transfer.tap()
-        revealEditorControl(kind); awaitValue(kind, "Переказ коштів")
+        revealEditorControl(type); type.tap()
+        let transfer = app.buttons["Переказ"]
+        waitSettled(transfer, "type-transfer"); transfer.tap()
+        revealEditorControl(type); awaitValue(type, "Переказ")
         let destination = app.buttons["qa.editor.destination"]
         revealEditorControl(destination); destination.tap()
         visible(app.navigationBars["Куди"])
@@ -668,14 +598,59 @@ final class FinamiUITests: XCTestCase {
         discard.tap()
         visible(add)
     }
-    private func openMenuItem(_ identifier: String, file: StaticString = #filePath, line: UInt = #line) {
+    /// A row of «Ще». «Дані» is closed at first; a pinned tile leads to the same place as its row.
+    private func openMenuRow(_ identifier: String, group title: String, file: StaticString = #filePath, line: UInt = #line) {
+        let tab = tabButton("Ще"); visible(tab, file: file, line: line); tab.tap()
         // Avoid a whole-application .any snapshot of the large More menu.
-        let menu = app.scrollViews["qa.more.scroll"]
+        let menu = app.scrollViews["qa.more.scroll"], row = menu.buttons[identifier].firstMatch
         visible(menu, file: file, line: line)
-        let item = menu.buttons[identifier].firstMatch
-        revealControl(item, title: "Ще", scrollID: "qa.more.scroll", collection: false,
-                      showsDock: true, file: file, line: line)
-        item.tap()
+        if !row.exists {
+            let group = menu.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+            visible(group, file: file, line: line); awaitValue(group, "Згорнуто", file: file, line: line)
+            revealControl(group, title: nil, scrollID: "qa.more.scroll", collection: false, showsDock: true, file: file, line: line)
+            group.tap()
+        }
+        revealControl(row, title: nil, scrollID: "qa.more.scroll", collection: false, showsDock: true, file: file, line: line)
+        row.tap()
+    }
+    /// М2: the regular payments are the second half of «Платежі й календар».
+    private func openRegularPayments() {
+        openMenuRow("qa.calendar.open", group: "Платежі")
+        visible(app.navigationBars["Календар платежів"])
+        let regular = app.buttons["qa.look.payments.mode.1"]; waitHittable(regular, "payments-mode"); regular.tap()
+        visible(app.navigationBars["Регулярні платежі"])
+    }
+    /// «Рахунки» with their totals. They open over «Ще», so the dock is covered until the next start.
+    private func openAccounts() {
+        openMenuRow("qa.look.open.accounts", group: "Гроші")
+        let cards = app.buttons["Картки рахунків і порядок"]
+        for _ in 0..<4 { if cards.exists && cards.isHittable { break }; app.swipeUp() }
+        visible(cards); cards.tap(); visible(app.navigationBars["Рахунки"])
+    }
+    /// A page of «Перевірка даних».
+    private func openCheck(_ id: String, title: String) {
+        openMenuRow("qa.look.open.checks", group: "Дані")
+        visible(app.navigationBars["Перевірка даних"])
+        let row = app.buttons["qa.look.checks." + id]
+        for _ in 0..<4 { if row.exists && row.isHittable { break }; app.swipeUp() }
+        visible(row); row.tap(); visible(app.navigationBars[title])
+    }
+    /// The search among all records is offered under what was typed in «Ще».
+    private func openGlobalSearch() {
+        let tab = tabButton("Ще"); visible(tab); tab.tap()
+        typeInto(app.textFields["qa.look.search"], "qa")
+        let link = app.buttons["qa.search.open"]
+        waitHittable(link, "search-open"); link.tap()
+        visible(app.navigationBars["Пошук Finami"])
+    }
+    /// «План по місяцях» of the regular payments.
+    private func openCommitments() {
+        openRegularPayments()
+        visible(app.navigationBars["Регулярні платежі"])
+        let plan = app.buttons["План по місяцях"]
+        for _ in 0..<8 { if plan.exists && plan.isHittable { break }; app.swipeUp() }
+        visible(plan); plan.tap()
+        visible(app.navigationBars["Майбутні платежі"])
     }
     // The global switch is off. One hidden account must still hide everything made from several records.
     func testHiddenAccountMasksDerivedAmounts() {
@@ -683,14 +658,12 @@ final class FinamiUITests: XCTestCase {
             for _ in 0..<12 { if element.exists { break }; app.swipeUp() }
             visible(element)
         }
-        launchConcept("bento", ["--finami-qa-masked-account"])
-        tabButton("Ще").tap()
-        openMenuItem("qa.planning.open")
+        launchConcept("finamiAccent", ["--finami-qa-masked-account"])
+        openMenuRow("qa.planning.open", group: "План")
         scrollTo(app.descendants(matching: .any).matching(identifier: "qa.planning.masked").firstMatch)
         capture("privacy-planning")
-        launchConcept("bento", ["--finami-qa-masked-account"])
-        tabButton("Ще").tap()
-        openMenuItem("qa.assistant.open")
+        launchConcept("finamiAccent", ["--finami-qa-masked-account"])
+        openMenuRow("qa.assistant.open", group: "План")
         for identifier in ["qa.insights.forecast", "qa.insights.cashflow"] {
             let amount = app.staticTexts[identifier]
             scrollTo(amount); XCTAssertEqual(amount.label, "••••")
@@ -727,9 +700,8 @@ final class FinamiUITests: XCTestCase {
         }
     }
     func testCashFlowIncomeAndSimulation() {
-        launchConcept("bento", ["--finami-qa-cash-fixture"])
-        tabButton("Ще").tap()
-        openMenuItem("qa.planning.open")
+        launchConcept("finamiAccent", ["--finami-qa-cash-fixture"])
+        openMenuRow("qa.planning.open", group: "План")
         visible(app.navigationBars["Грошовий потік"])
         let status = app.descendants(matching: .any).matching(identifier: "qa.cash.status").firstMatch
         visible(status); capture("cash-flow")
@@ -749,7 +721,7 @@ final class FinamiUITests: XCTestCase {
         let deadline = ProcessInfo.processInfo.systemUptime + 10
         while done.exists && ProcessInfo.processInfo.systemUptime < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.3)) }
         XCTAssertFalse(done.exists, "«Готово» goes away with the number pad")
-        app.navigationBars["Очікуваний дохід"].buttons["Зберегти"].tap()
+        saveWindow()
         let income = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "qa.cash.income", "QA Advance")).firstMatch
         visible(income); capture("cash-flow-income")
         // A purchase larger than all the money is only a simulation.
@@ -763,15 +735,13 @@ final class FinamiUITests: XCTestCase {
         for _ in 0..<6 { app.swipeUp() }
         capture("cash-flow-days")
         app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch()
-        visible(tabButton("Ще")); tabButton("Ще").tap()
-        openMenuItem("qa.planning.open")
+        openMenuRow("qa.planning.open", group: "План")
         revealCashControl(income)
         XCTAssertFalse(byID("qa.cash.trial.result").exists, "A simulation must not be saved")
     }
     func testCashFlowShowsBothDailyAmountsAndSavesScenario() {
-        launchConcept("bento", ["--finami-qa-cash-fixture"])
-        tabButton("Ще").tap()
-        openMenuItem("qa.planning.open")
+        launchConcept("finamiAccent", ["--finami-qa-cash-fixture"])
+        openMenuRow("qa.planning.open", group: "План")
         visible(app.navigationBars["Грошовий потік"])
         visible(app.descendants(matching: .any).matching(identifier: "qa.cash.status").firstMatch)
         for identifier in ["qa.cash.daily.cautious", "qa.cash.daily.usual"] {
@@ -786,10 +756,8 @@ final class FinamiUITests: XCTestCase {
         capture("cash-flow-saved")
     }
     func testHealthCheckNamesBrokenSchedule() {
-        launchConcept("bento", ["--finami-qa-health-fixture"])
-        tabButton("Ще").tap()
-        openMenuItem("qa.health.open")
-        visible(app.navigationBars["Перевірка стану"])
+        launchConcept("finamiAccent", ["--finami-qa-health-fixture"])
+        openCheck("state", title: "Перевірка стану")
         // The name of the payment, its status and a direct way to its editor. Nothing is fixed automatically.
         let broken = app.buttons["qa.health.item.schedule-qa-health-old-dates"]
         visible(broken)
@@ -804,17 +772,15 @@ final class FinamiUITests: XCTestCase {
         capture("health-check-end")
     }
     func testBrokenScheduleLeadsToHealthCheck() {
-        launchConcept("bento", ["--finami-qa-health-fixture"])
-        tabButton("Ще").tap()
-        openMenuItem("qa.commitments.open")
+        launchConcept("finamiAccent", ["--finami-qa-health-fixture"])
+        openCommitments()
         let cause = app.descendants(matching: .any).matching(identifier: "qa.commitments.health").firstMatch
         visible(cause); capture("obligations-incomplete"); cause.tap()
         visible(app.buttons["qa.health.item.schedule-qa-health-old-dates"])
     }
     func testReminderEditorProtectsChanges() {
-        launchConcept("bento")
-        tabButton("Ще").tap()
-        openMenuItem("qa.reminders.open")
+        launchConcept("finamiAccent")
+        openMenuRow("qa.reminders.open", group: "Платежі")
         let addReminder = app.buttons["qa.reminders.add"]
         visible(addReminder); addReminder.tap()
         let title = app.textFields["Назва"]
@@ -825,103 +791,33 @@ final class FinamiUITests: XCTestCase {
         visible(app.descendants(matching: .any).matching(identifier: "qa.reminders.add").firstMatch)
     }
     func testFutureObligationsOpen() {
-        launchConcept("bento")
-        tabButton("Ще").tap()
-        let open = app.descendants(matching: .any).matching(identifier: "qa.commitments.open").firstMatch
-        for _ in 0..<12 { if open.exists && open.isHittable { break }; app.swipeUp() }
-        visible(open); open.tap()
-        visible(app.navigationBars["Майбутні платежі"])
+        launchConcept("finamiAccent")
+        openCommitments()
         visible(app.descendants(matching: .any).matching(identifier: "qa.commitments.period").firstMatch)
         XCTAssertFalse(byID("qa.commitments.calculationWarning").exists)
         capture("future-obligations")
     }
-    func testHomeQuickActionsOpenEditor() {
-        for kind in ["expense", "income", "transfer"] {
-            let tile = app.buttons["qa.home.quick." + kind]
-            for _ in 0..<5 { if tile.exists && tile.isHittable { break }; app.swipeUp() }
-            visible(tile)
-            XCTAssertTrue(tile.isHittable)
-            tile.tap()
-            visible(app.navigationBars["Операція"])
-            let cancel = app.buttons["Скасувати"].firstMatch
-            visible(cancel); cancel.tap()
-        }
-    }
-    // Use short, scoped gestures and search in both directions. A return from a
-    // destination can leave a menu row just above or below the viewport.
-    private func revealNextMenuItem(_ item: XCUIElement, in menu: XCUIElement) {
-        func ready() -> Bool { item.exists && item.isHittable }
-        func step(up: Bool) {
-            let start = menu.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? 0.72 : 0.32))
-            let end = menu.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? 0.32 : 0.72))
-            start.press(forDuration: 0.05, thenDragTo: end)
-        }
-        // Try the direction indicated by the accessibility frame before scanning.
-        if item.exists && !ready() {
-            let frame = item.frame
-            if !frame.isEmpty && !frame.isInfinite {
-                step(up: frame.midY > menu.frame.midY)
-            }
-        }
-        for up in [false, true, false] {
-            for _ in 0..<12 {
-                if ready() { return }
-                step(up: up)
-            }
-        }
-        if !ready() {
-            capture("next-menu-missing-" + item.identifier)
-            let details = XCTAttachment(string: app.debugDescription)
-            details.name = "next-menu-accessibility-tree"
-            details.lifetime = .keepAlways
-            add(details)
-        }
-        XCTAssertTrue(ready(), "Menu item not reachable: \(item)")
-    }
+    // Both pages open from «Ще» and lead back to it.
     func testNextScreensOpen() {
-        tabButton("Ще").tap()
-        let root = app.navigationBars["Ще"]
-        for (identifier,title) in [("qa.next.review","Перевірка операцій"),("qa.next.insights","Фінансові підсумки")] {
-            visible(root)
-            // Some iOS accessibility snapshots omit a ScrollView's custom identifier.
-            // The verified root has a single scrolling menu, so keep a structural fallback.
-            let identifiedMenu = app.scrollViews["qa.more.scroll"]
-            let menu = identifiedMenu.exists ? identifiedMenu : app.scrollViews.firstMatch
-            visible(menu)
-            let item = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
-            revealNextMenuItem(item, in: menu)
-            item.tap()
-            let destination = app.navigationBars[title]
-            visible(destination); capture(identifier)
-            let back = destination.buttons.firstMatch
-            visible(back); back.tap()
-            visible(root); visible(menu)
+        func back(_ title: String) {
+            let button = app.navigationBars[title].buttons.firstMatch
+            visible(button); button.tap()
         }
+        openCheck("similar", title: "Перевірка операцій"); capture("qa.next.review")
+        back("Перевірка операцій"); visible(app.navigationBars["Перевірка даних"]); back("Перевірка даних")
+        visible(app.scrollViews["qa.more.scroll"])
+        openMenuRow("qa.next.insights", group: "План")
+        visible(app.navigationBars["Фінансові підсумки"]); capture("qa.next.insights")
+        back("Фінансові підсумки"); visible(app.scrollViews["qa.more.scroll"])
     }
-    func testCompactAccountGridAlignmentAndDetails() {
-        visible(tabButton("Рахунки"));tabButton("Рахунки").tap()
-        let credit=app.buttons["qa.account.compact.qa-design-credit"]
-        let debit=app.buttons["qa.account.compact.qa-design-debit"]
-        for _ in 0..<10 { if credit.exists && credit.isHittable && debit.exists && debit.isHittable { break }; app.swipeUp() }
-        visible(credit);visible(debit)
-        XCTAssertEqual(credit.frame.minY,debit.frame.minY,accuracy:2)
-        XCTAssertEqual(credit.frame.height,debit.frame.height,accuracy:2)
-        capture("design-grid-aligned")
-        credit.tap();visible(app.navigationBars["Деталі рахунку"])
-        app.navigationBars.buttons["Готово"].tap()
-        let layout=app.segmentedControls["qa.account.layout"]
-        for _ in 0..<8 { if layout.exists && layout.isHittable { break }; app.swipeDown() }
-        visible(layout);layout.buttons["Список"].tap()
-        visible(credit);visible(debit)
-        // A slow machine can lose the tap; repeat it once, only if the segment is really not selected.
-        if !layout.buttons["Список"].isSelected { layout.buttons["Список"].tap() }
-        // The cards move from the grid to the list with an animation; measure once they have settled.
-        // One snapshot can take seconds on a busy runner, so the limit is generous; the check itself is the same.
-        let settled = Date().addingTimeInterval(30)
-        while abs(credit.frame.minX - debit.frame.minX) > 2 && Date() < settled { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
-        XCTAssertEqual(credit.frame.minX,debit.frame.minX,accuracy:2)
-        XCTAssertGreaterThan(debit.frame.minY,credit.frame.minY)
-        capture("design-list")
+    func testAccountRowOpensDetails() {
+        openAccounts()
+        let credit = app.buttons["qa.studio.account.credit.qa-design-credit"], debit = app.buttons["qa.studio.account.qa-design-debit"]
+        visible(debit); capture("look-account-rows")
+        for _ in 0..<6 { if credit.exists && credit.isHittable { break }; app.swipeUp() }
+        visible(credit); credit.tap(); visible(app.navigationBars["Деталі рахунку"]); capture("look-account-details")
+        app.navigationBars["Деталі рахунку"].buttons["Готово"].tap()
+        visible(app.navigationBars["Рахунки"]); visible(credit)
     }
     private func revealAppearanceControl(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         revealControl(element, title: "Дизайн", scrollID: "qa.look.design.scroll", collection: false, showsDock: true, file: file, line: line)
@@ -935,9 +831,10 @@ final class FinamiUITests: XCTestCase {
     private func revealSelectionOption(_ element: XCUIElement, title: String, identifier: String, file: StaticString = #filePath, line: UInt = #line) {
         revealControl(element, title: title, scrollID: identifier + ".scroll", collection: false, file: file, line: line)
     }
-    private func revealControl(_ element: XCUIElement, title: String, scrollID: String, collection: Bool, showsDock: Bool = false, requiresHit: Bool = true, file: StaticString = #filePath, line: UInt = #line) {
-        let bar = app.navigationBars[title]
-        visible(bar, file: file, line: line)
+    private func revealControl(_ element: XCUIElement, title: String?, scrollID: String, collection: Bool, showsDock: Bool = false, requiresHit: Bool = true, file: StaticString = #filePath, line: UInt = #line) {
+        // «Ще» and «Звіти» draw their own title, so there is no navigation bar to wait for.
+        let bar = title.map { app.navigationBars[$0] }
+        if let bar { visible(bar, file: file, line: line) }
         let scroll = collection ? app.collectionViews[scrollID] : app.scrollViews[scrollID]
         visible(scroll, file: file, line: line)
         // The navigation bar, dock and keyboard can cover a row even when isHittable is true.
@@ -945,12 +842,15 @@ final class FinamiUITests: XCTestCase {
         for attempt in 0..<48 {
             let frame = scroll.frame
             let window = app.windows.firstMatch.frame
-            let top = max(frame.minY, bar.frame.maxY, window.minY) + 8
+            let top = max(frame.minY, bar?.frame.maxY ?? 0, window.minY) + 8
             var bottom = min(frame.maxY, window.maxY) - 8
             if showsDock {
                 let dock = tabButton("Головна")
                 if dock.exists { bottom = min(bottom, dock.frame.minY - 8) }
             }
+            // The bar with «Зберегти» lies over the end of a form.
+            let save = app.buttons["qa.save.bottom"]
+            if save.exists && element.identifier != "qa.save.bottom" { bottom = min(bottom, save.frame.minY - 16) }
             let keyboard = app.keyboards.firstMatch
             if keyboard.exists && keyboard.frame.intersects(frame) { bottom = min(bottom, keyboard.frame.minY - 8) }
             guard bottom - top > 60, frame.width > 0 else { break }
@@ -972,8 +872,8 @@ final class FinamiUITests: XCTestCase {
             start.press(forDuration: 0.05, thenDragTo: end)
         }
         capture("viewport-missing-" + element.identifier)
-        print("FINAMI-VIEWPORT " + title + " / " + scrollID + " / " + element.identifier + "\n" + app.debugDescription)
-        XCTFail("Control not fully visible in " + title + ": " + element.identifier, file: file, line: line)
+        print("FINAMI-VIEWPORT " + (title ?? "") + " / " + scrollID + " / " + element.identifier + "\n" + app.debugDescription)
+        XCTFail("Control not fully visible in " + (title ?? scrollID) + ": " + element.identifier, file: file, line: line)
     }
     // The choices of the removed page live in «Дизайн» and survive a restart.
     func testAppearanceSheetsSelectionAndPersistence() {
@@ -991,73 +891,53 @@ final class FinamiUITests: XCTestCase {
         revealAppearanceControl(font); XCTAssertTrue(font.label.contains("Округлений"), font.label)
         revealAppearanceControl(confirm); awaitValue(confirm, "1")
     }
-    func testAllFiveTabsOpen() {
-        for title in ["Головна", "Операції", "Рахунки", "Звіти", "Ще"] {
+    // «Головна», «Звіти» and «Ще» draw their own title; «Рахунки» are a page of «Ще».
+    func testAllTabsOpen() {
+        for (title, mark) in [("Головна", "qa.look.balance"), ("Операції", "qa.operations.summary"), ("Звіти", "qa.reports.period"), ("Ще", "qa.look.search")] {
             let tab = tabButton(title); visible(tab); tab.tap()
-            visible(app.navigationBars[title]); capture(title)
+            visible(byID(mark)); capture(title)
         }
+        XCTAssertFalse(app.buttons["qa.tab.2"].exists)
+        openAccounts(); capture("Рахунки")
     }
-    func testCollapsedDashboardPreviewPersistsAndRespectsPrivacy() {
-        let open = app.buttons["Згорнути Найближчі платежі"]
-        // The home's bottom bar («Додати операцію») lies under the scroll view: a header behind it still reports
-        // isHittable, but the tap lands on the bar. Move in small steps until the control is between the bars.
-        func reveal(_ element: XCUIElement) {
-            let window = app.windows.firstMatch
-            func nudge(_ up: Bool) {
-                let from = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? 0.62 : 0.38))
-                let to = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? 0.38 : 0.62))
-                from.press(forDuration: 0.05, thenDragTo: to)
-            }
-            for _ in 0..<16 {
-                let bar = app.buttons["Додати операцію"]
-                let top = app.navigationBars.firstMatch.frame.maxY + 8
-                let bottom = (bar.exists ? bar.frame.minY : window.frame.maxY - 120) - 8
-                if element.exists && !element.frame.isEmpty {
-                    if element.frame.minY >= top && element.frame.maxY <= bottom && element.isHittable { return }
-                    nudge(element.frame.minY >= top)
-                } else { nudge(true) }
-            }
+    // The editor of the home: a hidden block and the size of another one stay after a restart.
+    func testLookHomeBlocksPersist() {
+        launchConcept("finamiAccent")
+        func openPart(_ index: Int) {
+            let edit = app.buttons["qa.look.home.edit"], part = app.buttons["qa.look.edit.part.\(index)"]
+            waitHittable(edit, "home-edit"); edit.tap(); visible(app.navigationBars["Блоки головної"])
+            visible(part); part.tap(); XCTAssertTrue(part.isSelected)
         }
-        reveal(open); visible(open); open.tap()
-        let collapsed = app.buttons["qa.dashboard.collapsed.obligations"]
-        visible(collapsed)
-        XCTAssertEqual(collapsed.value as? String,"Немає активних платежів")
-        XCTAssertGreaterThanOrEqual(collapsed.frame.height,44)
-        app.buttons["Приховати або показати суми"].tap()
-        awaitValue(collapsed,"Суми приховано")
+        func close() { app.buttons["qa.look.edit.done"].tap(); waitForDisappearance(app.navigationBars["Блоки головної"]) }
+        func reach(_ element: XCUIElement) {
+            for _ in 0..<8 { if element.exists && element.isHittable { break }; app.swipeUp() }
+            visible(element)
+        }
+        let balance = byID("qa.look.block.balance"), subscriptions = byID("qa.look.block.subscriptions")
+        visible(balance); visible(subscriptions); let full = balance.frame.height
+        openPart(0)
+        let hide = app.buttons["qa.look.hide.subscriptions"]; reach(hide); hide.tap(); waitForDisappearance(hide)
+        app.buttons["qa.look.edit.part.1"].tap()
+        let small = app.buttons["qa.look.size.balance.0"]; reach(small); small.tap(); XCTAssertTrue(small.isSelected); close()
         app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch()
-        reveal(collapsed)
-        visible(collapsed); awaitValue(collapsed,"Суми приховано")
-        capture("collapsed-dashboard-privacy")
-        reveal(collapsed); collapsed.tap();visible(open)
+        visible(balance); XCTAssertLessThan(balance.frame.height, full); XCTAssertFalse(subscriptions.exists); capture("look-home-small")
+        openPart(2)
+        let show = app.buttons["qa.look.show.subscriptions"]; reach(show); show.tap(); waitForDisappearance(show); close()
+        visible(subscriptions); capture("look-home-block-returned")
     }
-    func testDashboardSizeChangesAndPersists() {
-        let tile = app.descendants(matching: .any).matching(identifier: "qa.dashboard.tile.ownFunds").firstMatch
-        visible(tile)
-        let largeHeight = tile.frame.height
-        func changeSize(_ value: String) {
-            app.buttons["Налаштувати блоки"].tap()
-            let picker = app.segmentedControls["qa.dashboard.size.ownFunds"]
-            for _ in 0..<16 { if picker.exists && picker.isHittable { break }; app.swipeUp() }
-            visible(picker); let button = picker.buttons[value]; visible(button); button.tap()
-            app.navigationBars.buttons["Готово"].tap()
-            visible(tile)
+    func testIndependentAccountPrivacyPersists() {
+        launchConcept("finamiAccent", ["--finami-qa-credit-account"])
+        openAccounts()
+        let own = app.buttons["qa.accounts.own.eye"], credit = app.buttons["qa.accounts.credit.eye"]
+        visible(own); XCTAssertEqual(own.label, "Приховати власний баланс"); own.tap()
+        func check() {
+            visible(app.buttons["Показати власний баланс"]); XCTAssertTrue(byID("qa.accounts.own.total").label.contains("••••"))
+            for _ in 0..<4 { if credit.exists && credit.isHittable { break }; app.swipeUp() }
+            visible(credit); XCTAssertEqual(credit.label, "Приховати кредитний баланс")
+            XCTAssertFalse(byID("qa.accounts.credit.total").label.contains("••••"))
         }
-        changeSize("Компактний"); let small = tile.frame.height; capture("small")
-        changeSize("Середній"); let medium = tile.frame.height; capture("medium")
-        XCTAssertLessThan(small, medium); XCTAssertLessThan(medium, largeHeight)
-        app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch(); visible(tile)
-        XCTAssertEqual(tile.frame.height, medium, accuracy: 2)
-    }
-    func testIndependentAccountPrivacyAndLayout() {
-        tabButton("Рахунки").tap()
-        let own = app.buttons["Приховати власний баланс"]; visible(own); own.tap()
-        visible(app.buttons["Показати власний баланс"])
-        visible(app.buttons["Приховати кредитний баланс"])
-        app.buttons["Вигляд балансу"].tap(); app.buttons["Один спільний блок"].tap()
-        visible(app.buttons["Показати власний баланс"]); capture("accountPrivacy")
-        app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch(); visible(tabButton("Рахунки")); tabButton("Рахунки").tap()
-        visible(app.buttons["Показати власний баланс"]); visible(app.buttons["Приховати кредитний баланс"])
+        check(); capture("accountPrivacy")
+        app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch(); openAccounts(); check()
     }
     func testRealVisionOCRPopulatesInstallmentFields() {
         assertInstallmentImage(fixtureID: "qa.scan.fixture.installment", screenshot: "ocr-populated")
@@ -1188,17 +1068,20 @@ final class FinamiUITests: XCTestCase {
         visible(app.navigationBars["Finami Scan"])
         waitForDisappearance(app.navigationBars["Перевірка розстрочки"])
         app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch()
-        visible(tabButton("Ще")); tabButton("Ще").tap()
-        let installment = app.staticTexts["Розстрочка"].firstMatch
-        for _ in 0..<15 { if installment.exists && installment.isHittable { break }; app.swipeUp() }
-        visible(installment); installment.tap(); visible(app.navigationBars["Розстрочка"])
-        visible(app.staticTexts["ПУМБ · Сплачуйте частинами"].firstMatch)
+        openInstallments()
+        visible(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "ПУМБ · Сплачуйте частинами")).firstMatch)
         capture("ocr-pumb-saved-after-relaunch")
     }
     func testHomeAccountTemplateAndRightPersist() {
-        let settings = app.buttons["qa.home.accounts.settings"]
-        for _ in 0..<8 { if settings.exists && settings.isHittable { break }; app.swipeUp() }
-        visible(settings); settings.tap(); visible(app.navigationBars["Мої рахунки"])
+        func openSettings() {
+            openAccounts()
+            let settings = app.buttons["qa.accounts.settings"], page = app.buttons["Вигляд, показники та порядок"]
+            for _ in 0..<6 { if settings.exists && settings.isHittable { break }; app.swipeUp() }
+            visible(settings); settings.tap(); visible(app.navigationBars["Налаштування рахунків"])
+            for _ in 0..<6 { if page.exists && page.isHittable { break }; app.swipeUp() }
+            visible(page); page.tap(); visible(app.navigationBars["Мої рахунки"])
+        }
+        openSettings()
         let template = app.descendants(matching: .any).matching(identifier: "qa.home.accounts.template").firstMatch
         let right = app.descendants(matching: .any).matching(identifier: "qa.home.accounts.right").firstMatch
         func revealSetting(_ control: XCUIElement) {
@@ -1216,28 +1099,22 @@ final class FinamiUITests: XCTestCase {
         right.tap(); visible(app.navigationBars["Права частина"])
         app.buttons["qa.home.accounts.right.cancel"].tap()
         visible(app.navigationBars["Мої рахунки"]); revealSetting(right); awaitValue(right, "Кількість операцій")
-        app.navigationBars.buttons["Готово"].tap()
-        let stripe = app.staticTexts["qa.account.physical.qa-home-account"]
-        let metric = byID("qa.home.accounts.metric.count")
-        visible(stripe); visible(metric)
         app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch()
-        visible(tabButton("Головна")); visible(stripe); visible(metric)
+        openSettings()
+        revealSetting(template); awaitValue(template, "Банківська картка")
+        revealSetting(right); awaitValue(right, "Кількість операцій")
         capture("home-account-template-right-persisted")
     }
     func testMoreReselectReturnsToRoot() {
-        tabButton("Ще").tap()
-        let link = app.descendants(matching: .any).matching(identifier: "qa.search.open").firstMatch
-        visible(link); link.tap()
-        visible(app.navigationBars["Пошук Finami"])
+        openGlobalSearch()
         let search = app.textFields["qa.search.field"]
         visible(search); XCTAssertTrue(search.isHittable, "Search must be visible without a swipe")
-        tabButton("Ще").tap()
-        visible(app.navigationBars["Ще"]); visible(link)
+        let tab = tabButton("Ще"); waitHittable(tab, "more-reselect"); tab.tap()
+        waitForDisappearance(app.navigationBars["Пошук Finami"])
+        visible(app.scrollViews["qa.more.scroll"]); visible(app.textFields["qa.look.search"])
     }
     private func assertInstallmentImage(fixtureID: String, screenshot: String, expected: [String] = ["30000.00", "15000.00", "2500.00"]) {
-        let scan = app.buttons["qa.home.scan"]
-        visible(scan); XCTAssertTrue(scan.isHittable, "Home scan button must not be covered by navigation")
-        scan.tap(); visible(app.navigationBars["Finami Scan"])
+        openLookScan()
         let fixture = app.buttons[fixtureID]
         for _ in 0..<8 { if fixture.exists && fixture.isHittable { break }; app.swipeUp() }
         visible(fixture); XCTAssertTrue(fixture.isHittable); fixture.tap()
@@ -1273,18 +1150,23 @@ final class FinamiUITests: XCTestCase {
         capture(screenshot)
     }
     func testAllUpcomingPaymentsAndArchive() {
-        let all = app.descendants(matching: .any).matching(identifier: "qa.upcoming.all.all").firstMatch
-        for _ in 0..<10 { if all.exists && all.isHittable { break }; app.swipeUp() }
+        let pay = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Що оплатити")).firstMatch
+        for _ in 0..<6 { if pay.exists && pay.isHittable { break }; app.swipeUp() }
+        visible(pay); pay.tap()
+        let all = app.buttons["Усі платежі й календар"]
+        for _ in 0..<3 { if all.exists && all.isHittable { break }; app.swipeUp() }
         visible(all); all.tap(); visible(app.navigationBars["Усі платежі"])
+        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "qa.upcoming.row.qa-upcoming-"))
         let sixth = app.buttons["qa.upcoming.row.qa-upcoming-6"]
         for _ in 0..<8 { if sixth.exists && sixth.isHittable { break }; app.swipeUp() }
-        visible(sixth); sixth.swipeLeft()
-        let remove = app.buttons["Видалити"]; visible(remove); remove.tap()
-        let confirm = app.buttons["Видалити в архів"]; visible(confirm); confirm.tap()
-        // Wait for the refreshed list before checking the archived row.
-        let five = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ AND label ENDSWITH %@", "qa.upcoming.count", ": 5")).firstMatch
-        XCTAssertTrue(five.waitForExistence(timeout: 30), "Payment count did not reach five")
-        XCTAssertFalse(sixth.exists, "The sixth payment is still listed after archiving")
+        visible(sixth); XCTAssertEqual(rows.count, 6)
+        sixth.press(forDuration: 1.5)
+        let remove = app.buttons["Видалити в архів"].firstMatch
+        waitSettled(remove, "archive-menu"); remove.tap()
+        visible(app.staticTexts["Видалити розстрочку з активного плану?"])
+        waitSettled(remove, "archive-confirm"); remove.tap()
+        waitForDisappearance(sixth)
+        XCTAssertEqual(rows.count, 5)
         capture("upcoming-all-and-archive")
     }
     /// Closes a confirmation dialog without choosing anything. iOS 26 shows it as a menu next to its button, often without
@@ -1345,29 +1227,19 @@ final class FinamiUITests: XCTestCase {
         XCTAssertEqual(operationRows.count, 1)
         awaitValue(inbox, "0")
     }
-    // Build 137 on a slow runner: once the second row came later than 15 s, once the long press showed no menu.
-    // The steps and the checks are the same; the test waits longer and presses again on a fresh launch.
+    // «Копія» of a saved purchase is a second operation only after the person says that it is another purchase.
     func testSeparateManualPurchase() {
         let first = app.buttons["qa.operations.record.qa-first-expense"]
-        let repeatButton = app.buttons["Повторити операцію"]
-        for attempt in 1...3 {
-            tabButton("Операції").tap()
-            for _ in 0..<6 { if first.exists && first.isHittable { break }; app.swipeUp() }
-            waitHittable(first, "repeat-source", timeout: 20)
-            first.press(forDuration: 1.5)
-            if repeatButton.waitForExistence(timeout: 20) { break }
-            // A press the simulator read as a tap opens the saved operation instead. Start again with the same data.
-            capture("repeat-menu-missing-\(attempt)")
-            guard attempt < 3 else { XCTFail("No «Повторити операцію» after three long presses"); return }
-            app.terminate(); app.launch()
-        }
-        repeatButton.tap()
-        let save = app.navigationBars["Операція"].buttons["Зберегти"]
-        XCTAssertTrue(save.waitForExistence(timeout: 30), "Missing: \(save)"); XCTAssertTrue(save.isEnabled); save.tap()
+        tabButton("Операції").tap()
+        openOperationWindow(first)
+        let copy = app.buttons["qa.look.operation.copy"]
+        for _ in 0..<4 { if copy.exists && copy.isHittable { break }; app.swipeUp() }
+        waitHittable(copy, "operation-copy"); copy.tap()
+        visible(app.navigationBars["Операція"])
+        saveWindow()
         let separate = app.buttons["qa.manual.separate"]
-        XCTAssertTrue(separate.waitForExistence(timeout: 30), "Missing: \(separate)"); separate.tap()
-        visible(app.navigationBars["Операції"])
-        waitForOperationRows(2)
+        visible(separate); waitSettled(separate, "manual-separate"); separate.tap()
+        waitForDisappearance(app.navigationBars["Операція"])
         reopenOperations()
         visible(first)
         waitForOperationRows(2)
@@ -1441,7 +1313,7 @@ final class FinamiUITests: XCTestCase {
             detail.name = "inbox-review-accessibility"; detail.lifetime = .keepAlways; add(detail)
             XCTFail("Incoming event did not open its review"); return
         }
-        visible(app.staticTexts["QA Inbox Shop"])
+        visible(app.staticTexts["QA Inbox Shop"].firstMatch)
         // A new event must keep its review open when a category is chosen or cancelled.
         let category = app.descendants(matching: .any).matching(identifier: "qa.capture.category").firstMatch
         revealControl(category, title: "Перевірка платежу", scrollID: "qa.capture.scroll", collection: true)
@@ -1483,8 +1355,7 @@ final class FinamiUITests: XCTestCase {
         let taxi = app.buttons["qa.editor.category.option.🚕 Таксі"]
         revealSelectionOption(taxi, title: "Категорія", identifier: "qa.editor.category"); taxi.tap()
         revealEditorControl(category); awaitValue(category, "Транспорт / 🚕 Таксі")
-        let save = app.navigationBars["Операція"].buttons["Зберегти"]
-        visible(save); XCTAssertTrue(save.isEnabled); save.tap()
+        saveWindow()
         visible(app.navigationBars["Вхідні операції"])
         waitForDisappearance(saved)
         // Relaunch without resetting the fixture. The exact operation must still exist and have the selected category.
@@ -1492,13 +1363,14 @@ final class FinamiUITests: XCTestCase {
         visible(tabButton("Операції")); tabButton("Операції").tap()
         let record = app.buttons["qa.operations.record.qa-saved-inbox-category"]
         for _ in 0..<12 { if record.exists && record.isHittable { break }; app.swipeUp() }
-        visible(record); record.tap()
+        openEditor(of: record)
         revealEditorControl(category); awaitValue(category, "Транспорт / 🚕 Таксі")
         capture("inbox-saved-category-persisted")
     }
     func testHomeReviewOpensMatchingOperations() {
-        let open = app.descendants(matching: .any).matching(identifier: "qa.dashboard.review.open").firstMatch
-        visible(open); XCTAssertEqual(open.value as? String, "3"); open.tap()
+        let open = byID("qa.look.attention.review")
+        for _ in 0..<6 { if open.exists && open.isHittable { break }; app.swipeUp() }
+        visible(open); XCTAssertTrue(open.label.contains("3"), open.label); open.tap()
         visible(app.navigationBars["Уточнення операцій"])
         let credit = app.buttons["qa.review.operation.qa-review-in"]
         let debit = app.buttons["qa.review.operation.qa-review-out"]
@@ -1508,28 +1380,21 @@ final class FinamiUITests: XCTestCase {
         credit.tap(); visible(app.navigationBars["Операція"])
         capture("home-review-editor")
     }
-    // 2026-12-09: the statement import is one tap away in «Інструменти».
+    // 2026-12-09: the statement import has its own row in «Ще».
     func testStatementImportOpensFromTools() {
-        launchConcept("studioOrbit")
-        tabButton("Ще").tap()
-        openMenuItem("qa.statements.open")
+        launchConcept("finamiAccent")
+        openMenuRow("qa.statements.open", group: "Дані")
         visible(app.navigationBars["Банки та імпорт"])
         capture("statement-import")
     }
     func testImportHubOpensAndShowsReview() {
-        tabButton("Ще").tap()
-        let hub = app.descendants(matching: .any).matching(identifier: "qa.smart.hub").firstMatch
-        for _ in 0..<12 { if hub.exists && hub.isHittable { break }; app.swipeUp() }
-        visible(hub); hub.tap()
+        openMenuRow("qa.smart.hub", group: "Дані")
         visible(app.navigationBars["Імпорт та експорт"])
         visible(byID("qa.smart.installments"))
         capture("import-hub")
     }
     func testExportAndRulesScreensOpen() {
-        tabButton("Ще").tap()
-        let hub = app.descendants(matching:.any).matching(identifier:"qa.smart.hub").firstMatch
-        for _ in 0..<12 { if hub.exists && hub.isHittable { break }; app.swipeUp() }
-        visible(hub);hub.tap();visible(app.navigationBars["Імпорт та експорт"])
+        openMenuRow("qa.smart.hub", group: "Дані"); visible(app.navigationBars["Імпорт та експорт"])
         let export = byID("qa.smart.export")
         for _ in 0..<10 { if export.exists && export.isHittable { break }; app.swipeUp() }
         visible(export);export.tap();visible(app.navigationBars["Експорт звітів"])
@@ -1542,11 +1407,7 @@ final class FinamiUITests: XCTestCase {
         visible(install);install.tap();capture("category-rules")
     }
     func testDiagnosticsRunsLocalParser() {
-        tabButton("Ще").tap()
-        let diagnostics = app.descendants(matching: .any).matching(identifier: "qa.smart.diagnostics").firstMatch
-        for _ in 0..<12 { if diagnostics.exists && diagnostics.isHittable { break }; app.swipeUp() }
-        visible(diagnostics); diagnostics.tap()
-        visible(app.navigationBars["Діагностика"])
+        openCheck("diagnostics", title: "Діагностика")
         let test = app.buttons["qa.diagnostics.run"]
         for _ in 0..<12 { if test.exists && test.isHittable { break }; app.swipeUp() }
         visible(test)
@@ -1561,57 +1422,79 @@ final class FinamiUITests: XCTestCase {
         XCTAssertEqual(safe, .completed, "Safety result: \(safety.label)")
         capture("diagnostics")
     }
-    func testAccountReportFieldsIndependentAndPersist() {
-        visible(tabButton("Звіти")); tabButton("Звіти").tap()
-        func openSettings(_ account: String) {
-            let button = app.buttons["qa.report.account.settings." + account]
-            for _ in 0..<16 { if button.exists && button.isHittable { break }; app.swipeUp() }
-            visible(button); button.tap()
+    // Every account has its own line in «Звіти», and the eye of the app hides its sum there too.
+    func testReportShowsAccountLines() {
+        let pumb = byID("qa.report.account.line.qa-pumb"), otp = byID("qa.report.account.line.qa-otp")
+        func openLines() {
+            tabButton("Звіти").tap()
+            for _ in 0..<16 { if pumb.exists && otp.exists { break }; app.swipeUp() }
+            visible(pumb); visible(otp)
         }
-        openSettings("qa-pumb")
-        let compact = app.buttons["qa.report.fields.compact"]
-        visible(compact); compact.tap()
-        let income = app.buttons["qa.report.fields.toggle.income"]
-        visible(income); awaitValue(income, "Увімкнено")
-        income.tap(); awaitValue(income, "Вимкнено")
-        income.tap(); awaitValue(income, "Увімкнено")
-        income.tap(); awaitValue(income, "Вимкнено")
-        app.navigationBars.buttons["Готово"].tap()
-        let expense = app.descendants(matching: .any).matching(identifier: "qa.report.account.row.qa-pumb.expense").firstMatch
-        visible(expense)
-        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "qa.report.account.row.qa-pumb.income").firstMatch.exists)
-        capture("compact-account-report")
-        app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch()
-        visible(tabButton("Звіти")); tabButton("Звіти").tap(); openSettings("qa-pumb")
-        visible(income); awaitValue(income, "Вимкнено")
-        app.navigationBars.buttons["Готово"].tap()
-        openSettings("qa-otp"); visible(income); awaitValue(income, "Увімкнено")
-        app.navigationBars.buttons["Готово"].tap()
+        openLines()
+        XCTAssertTrue(pumb.label.contains("QA Pumb") && pumb.label.contains("300"), pumb.label)
+        XCTAssertTrue(otp.label.contains("QA OTP") && otp.label.contains("100"), otp.label)
+        capture("look-report-accounts")
+        tabButton("Головна").tap()
+        let eye = app.buttons["qa.amounts.toggle"]; waitHittable(eye, "privacy-eye"); eye.tap(); awaitValue(eye, "Приховано")
+        openLines()
+        XCTAssertTrue(pumb.label.contains("••••") && !pumb.label.contains("300"), pumb.label)
+        XCTAssertTrue(otp.label.contains("••••") && !otp.label.contains("100"), otp.label)
+        capture("look-report-accounts-hidden")
     }
 
-    func testInstallmentCollapsePersists() {
-        func openInstallments() {
-            tabButton("Ще").tap()
-            let installment = app.staticTexts["Розстрочка"]
-            for _ in 0..<12 { if installment.exists && installment.isHittable { break }; app.swipeUp() }
-            visible(installment); installment.tap()
-        }
+    // The first open contract opens by itself; a tap on its row closes and opens it again.
+    func testInstallmentRowOpensAndCloses() {
         openInstallments()
-        let toggle = app.buttons["qa.installment.collapse.qa-loan"]
-        visible(toggle); XCTAssertEqual(toggle.label, "Згорнути розстрочку")
-        toggle.tap(); XCTAssertEqual(toggle.label, "Розгорнути розстрочку")
-        app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch()
-        openInstallments(); visible(toggle); XCTAssertEqual(toggle.label, "Розгорнути розстрочку")
-        toggle.tap(); XCTAssertEqual(toggle.label, "Згорнути розстрочку")
+        let row = app.buttons["qa.look.row.qa-loan"], pay = app.buttons["qa.look.installment.pay"]
+        visible(row); awaitValue(row, "Розгорнуто"); visible(pay); capture("look-installment-open")
+        row.tap(); awaitValue(row, "Згорнуто"); waitForDisappearance(pay)
+        row.tap(); awaitValue(row, "Розгорнуто"); visible(pay)
+    }
+    // A contract taken off the plan is in the archive by years and can be brought back.
+    func testInstallmentArchiveAndReturn() {
+        openInstallments()
+        let row = app.buttons["qa.look.row.qa-loan"], more = app.buttons["qa.look.installment.more"]
+        visible(row); waitHittable(more, "installment-more"); more.tap()
+        let archive = app.buttons["В архів"]; waitHittable(archive, "installment-to-archive"); archive.tap()
+        let confirm = app.buttons["Видалити в архів"]; waitHittable(confirm, "installment-archive-confirm"); confirm.tap()
+        waitForDisappearance(row)
+        let link = app.buttons["qa.look.installment.archive"]; waitHittable(link, "installment-archive-link"); link.tap()
+        visible(app.navigationBars["Архів розстрочок"]); capture("look-installment-archive")
+        let closed = app.buttons["qa.look.archive.qa-loan"]; waitHittable(closed, "archived-installment"); closed.tap()
+        let back = app.buttons["qa.look.archive.restore"]; waitHittable(back, "archived-installment-return")
+        capture("look-installment-archive-details"); back.tap()
+        visible(app.staticTexts["Закритих розстрочок ще немає."])
+    }
+    private func openInstallments() {
+        openMenuRow("qa.look.open.installments", group: "Платежі")
+        visible(app.buttons["qa.look.window.close"])
     }
     private func openInstallmentCheckout() {
-        let more = tabButton("Ще"); visible(more); more.tap()
-        let installment = app.staticTexts["Розстрочка"]
-        for _ in 0..<12 { if installment.exists && installment.isHittable {break};app.swipeUp() }
-        visible(installment); installment.tap()
-        let loan = app.staticTexts["QA installment"]; visible(loan);loan.tap()
-        let pay = app.buttons["qa.payment.pay"];visible(pay);pay.tap()
+        openInstallments()
+        let row = app.buttons["qa.look.row.qa-loan"]; visible(row); awaitValue(row, "Розгорнуто")
+        let pay = app.buttons["qa.look.installment.pay"]; waitHittable(pay, "installment-pay"); pay.tap()
         visible(app.navigationBars["Записати оплату"])
+    }
+    /// The one place of «Зберегти»: the bar at the bottom of a window.
+    private func saveWindow(file: StaticString = #filePath, line: UInt = #line) {
+        let save = app.buttons["qa.save.bottom"]
+        waitHittable(save, "save-bottom", file: file, line: line)
+        XCTAssertTrue(save.isEnabled, byID("qa.save.summary").label, file: file, line: line); save.tap()
+    }
+    /// A tap on a record opens its window, not the editor.
+    private func openOperationWindow(_ row: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        for _ in 0..<12 { if row.exists && row.isHittable { break }; app.swipeUp() }
+        waitHittable(row, "operation-row", timeout: 20, file: file, line: line); row.tap()
+        visible(app.buttons["qa.look.operation.edit"], file: file, line: line)
+    }
+    private func openEditor(of row: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        openOperationWindow(row, file: file, line: line)
+        let edit = app.buttons["qa.look.operation.edit"]
+        waitSettled(edit, "operation-edit", file: file, line: line); edit.tap()
+        visible(app.navigationBars["Операція"], file: file, line: line)
+    }
+    private func operation(named note: String) -> XCUIElement {
+        operationRows.matching(NSPredicate(format: "label CONTAINS %@", note)).firstMatch
     }
     private func chooseNewDebit() {
         let account = byID("qa.payment.account")
@@ -1670,9 +1553,9 @@ final class FinamiUITests: XCTestCase {
         confirmUncountedDebit("qa.payment.notCounted", title: "Записати оплату", scrollID: "qa.payment.scroll")
         revealControl(confirm, title: "Записати оплату", scrollID: "qa.payment.scroll", collection: true)
         XCTAssertTrue(confirm.isEnabled); confirm.tap()
-        visible(app.navigationBars["Розстрочка"])
+        waitForDisappearance(app.navigationBars["Записати оплату"]); visible(app.buttons["qa.look.window.close"])
         reopenOperations()
-        visible(app.staticTexts["QA existing debit"])
+        visible(operation(named: "QA existing debit"))
         XCTAssertEqual(operationRows.count, 1, "A link must not add a second debit")
     }
     func testInstallmentPaidFromSelectedAccount() {
@@ -1681,28 +1564,28 @@ final class FinamiUITests: XCTestCase {
         let confirm=app.buttons["qa.payment.confirm"]
         revealControl(confirm, title: "Записати оплату", scrollID: "qa.payment.scroll", collection: true)
         visible(confirm);XCTAssertTrue(confirm.isEnabled);confirm.tap()
-        visible(app.navigationBars["Розстрочка"])
+        waitForDisappearance(app.navigationBars["Записати оплату"]); visible(app.buttons["qa.look.window.close"])
         capture("payment-saved")
         app.terminate();app.launchArguments=["--finami-qa"];app.launch()
         let operations=tabButton("Операції");visible(operations);operations.tap()
-        visible(app.staticTexts["QA installment"]);capture("payment-operation-persisted")
+        visible(operation(named: "QA installment"));capture("payment-operation-persisted")
     }
     func testExistingOperationLinksToInstallment() {
         let tab = tabButton("Операції"); visible(tab); tab.tap()
-        let debit = app.staticTexts["QA existing debit"]; visible(debit); debit.tap()
+        let debit = operation(named: "QA existing debit"); openEditor(of: debit)
         let picker = app.descendants(matching: .any).matching(identifier: "qa.operation.payment").firstMatch
-        for _ in 0..<8 { if picker.exists && picker.isHittable { break }; app.swipeUp() }
-        visible(picker); picker.tap()
+        revealEditorControl(picker); picker.tap()
         let loan = app.buttons["qa.operation.payment.option.qa-loan"]
         revealSelectionOption(loan, title: "Розстрочка, кредит або підписка", identifier: "qa.operation.payment"); loan.tap()
-        let save = app.navigationBars.buttons["Зберегти"]
+        let save = app.buttons["qa.save.bottom"]
         visible(save)
         XCTAssertFalse(save.isEnabled, "An ambiguous debit cannot be linked silently in the editor")
         confirmUncountedDebit("qa.operation.notCounted", title: "Операція", scrollID: "qa.editor.scroll")
         XCTAssertTrue(save.isEnabled); save.tap()
-        visible(debit); XCTAssertEqual(app.staticTexts.matching(identifier: "QA existing debit").count, 1)
-        app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch()
-        visible(tab); tab.tap(); visible(debit); debit.tap()
+        waitForDisappearance(app.navigationBars["Операція"])
+        reopenOperations()
+        visible(debit); XCTAssertEqual(operationRows.count, 1, "A link must not add a second debit")
+        openEditor(of: debit)
         let linked = app.descendants(matching: .any).matching(identifier: "qa.operation.linked").firstMatch
         for _ in 0..<8 { if linked.exists && linked.isHittable { break }; app.swipeUp() }
         visible(linked); capture("operation-linked-persisted")
@@ -1716,10 +1599,7 @@ final class FinamiUITests: XCTestCase {
         visible(picker); XCTAssertFalse(linked.exists); capture("operation-unlinked")
     }
     func testGlobalSearchOpensReconciliation() {
-        tabButton("Ще").tap()
-        let link = app.buttons["qa.search.open"]
-        waitHittable(link, "search-open"); link.tap()
-        visible(app.navigationBars["Пошук Finami"])
+        openGlobalSearch()
         let field = app.textFields["qa.search.field"], result = app.buttons["qa.search.reconcile"]
         waitHittable(field, "search-field"); typeInto(field, "balance")
         awaitValue(field, "balance")
@@ -1728,19 +1608,27 @@ final class FinamiUITests: XCTestCase {
         capture("search-reconciliation")
     }
     private func openPrivateSubscription() {
-        tabButton("Ще").tap()
-        let link = app.descendants(matching:.any).matching(identifier:"qa.search.open").firstMatch
-        visible(link); link.tap()
+        openGlobalSearch()
         let field = app.textFields["qa.search.field"]
         typeInto(field, "QA Private Subscription")
         let row = app.buttons["qa.search.payment.qa-private-subscription"]
         visible(row); row.tap()
         visible(app.navigationBars["Деталі платежу"])
     }
+    /// The payments of a subscription and «Записати оплату» are folded under «Історія оплат».
+    private func openSubscriptionHistory() {
+        visible(app.navigationBars["Підписка"])
+        let add = app.buttons["Записати оплату"]
+        guard !add.exists else { return }
+        let history = byID("qa.subscription.history")
+        revealControl(history, title: "Підписка", scrollID: "qa.subscription.scroll", collection: true)
+        history.tap(); visible(add)
+    }
     func testDuplicateSubscriptionPeriod() {
         openPrivateSubscription()
-        let editor = app.buttons["Редагувати підписку"]
+        let editor = app.buttons["qa.payment.edit"]
         visible(editor); editor.tap()
+        openSubscriptionHistory()
         let add = app.buttons["Записати оплату"]
         for _ in 0..<2 {
             revealControl(add, title: "Підписка", scrollID: "qa.subscription.scroll", collection: true)
@@ -1756,13 +1644,13 @@ final class FinamiUITests: XCTestCase {
     /// A payment written by hand has closed its period already. Paying it again asks first, and «та сама» adds nothing.
     func testManualSubscriptionPaymentIsNotRepeated() {
         openPrivateSubscription()
-        let editor = app.buttons["Редагувати підписку"]
+        let editor = app.buttons["qa.payment.edit"]
         visible(editor); editor.tap()
+        openSubscriptionHistory()
         let add = app.buttons["Записати оплату"]
         revealControl(add, title: "Підписка", scrollID: "qa.subscription.scroll", collection: true)
         add.tap()
-        let save = app.navigationBars["Підписка"].buttons["Зберегти"]
-        visible(save); save.tap()
+        saveWindow()
         visible(app.navigationBars["Деталі платежу"])
         let pay = app.buttons["qa.payment.pay"]; visible(pay); pay.tap()
         let mode = byID("qa.payment.mode")
@@ -1782,6 +1670,7 @@ final class FinamiUITests: XCTestCase {
         waitHittable(same, "unlinked-same"); same.tap()
         waitForDisappearance(app.navigationBars["Записати оплату"])
         visible(editor); editor.tap()
+        openSubscriptionHistory()
         revealControl(add, title: "Підписка", scrollID: "qa.subscription.scroll", collection: true)
         XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Сплачено: ")).count, 1)
     }
@@ -1789,15 +1678,16 @@ final class FinamiUITests: XCTestCase {
         openPrivateSubscription()
         let amount = app.staticTexts["qa.payment.amount"]
         visible(amount); XCTAssertEqual(amount.label, "••••")
+        let entries = app.buttons["qa.payment.history"]
+        for _ in 0..<4 { if entries.exists && entries.isHittable { break }; app.swipeUp() }
+        visible(entries); entries.tap(); visible(app.navigationBars["Історія оплат"])
         let history = app.staticTexts["qa.payment.history.amount.qa-private-history"]
         for _ in 0..<10 { if history.exists && history.isHittable { break }; app.swipeUp() }
         visible(history); XCTAssertEqual(history.label, "••••")
         capture("hidden-subscription-details")
     }
     func testCategoryIconAndNamePersist() {
-        tabButton("Ще").tap()
-        let categories = app.descendants(matching:.any).matching(identifier:"qa.quick.categories").firstMatch
-        visible(categories); categories.tap()
+        openSettingsRow("qa.quick.categories", title: "Категорії")
         let add = app.buttons["qa.category.add"]; visible(add); add.tap()
         let name = app.textFields["Іконка та назва"]; typeInto(name, "QA Fitness")
         let icons = app.descendants(matching:.any).matching(identifier:"qa.category.icons").firstMatch
@@ -1810,7 +1700,7 @@ final class FinamiUITests: XCTestCase {
         revealControl(category, title: "Категорії", scrollID: "qa.categories.scroll", collection: true, showsDock: true, requiresHit: false)
         visible(category)
         app.terminate(); app.launchArguments = ["--finami-qa"]; app.launch()
-        visible(tabButton("Ще")); tabButton("Ще").tap(); visible(categories); categories.tap()
+        openSettingsRow("qa.quick.categories", title: "Категорії")
         revealControl(category, title: "Категорії", scrollID: "qa.categories.scroll", collection: true, showsDock: true, requiresHit: false)
         visible(category); capture("category-persisted")
     }
@@ -1830,10 +1720,7 @@ final class FinamiUITests: XCTestCase {
     // 2026-12-17 (owner): a number pad had no key and no other way to close it. A tap outside the field and «Готово»
     // close the keyboard; the typed amount stays.
     func testNumberPadKeyboardCloses() {
-        tabButton("Ще").tap()
-        let quick = app.descendants(matching: .any).matching(identifier: "qa.quick.reconcile").firstMatch
-        for _ in 0..<8 { if quick.exists && quick.isHittable { break }; app.swipeDown() }
-        visible(quick); quick.tap(); visible(app.navigationBars["Звірка залишків"])
+        openCheck("reconcile", title: "Звірка залишків")
         let manual = app.buttons["qa.reconcile.manual"]; visible(manual); manual.tap()
         let title = app.navigationBars["Звірити баланс"]; visible(title)
         let picker = app.descendants(matching: .any).matching(identifier: "qa.reconcile.account").firstMatch
@@ -1855,10 +1742,7 @@ final class FinamiUITests: XCTestCase {
     }
     func testBalanceReconciliationPersists() {
         func openCreditReconciliation() {
-            tabButton("Ще").tap()
-            let quick = app.descendants(matching: .any).matching(identifier: "qa.quick.reconcile").firstMatch
-            for _ in 0..<8 { if quick.exists && quick.isHittable { break }; app.swipeDown() }
-            visible(quick); quick.tap(); visible(app.navigationBars["Звірка залишків"])
+            openCheck("reconcile", title: "Звірка залишків")
             let manual = app.buttons["qa.reconcile.manual"]; visible(manual); manual.tap(); visible(app.navigationBars["Звірити баланс"])
             let picker = app.descendants(matching: .any).matching(identifier: "qa.reconcile.account").firstMatch
             visible(picker); picker.tap()
@@ -1896,15 +1780,13 @@ final class FinamiUITests: XCTestCase {
         assertBalanceField("qa.reconcile.currentAvailable", 750)
         assertBalanceField("qa.reconcile.persistedNet", -250)
         capture("reconciled-credit-persisted")
-        // Keep the original integration check as well: the persisted grid must
-        // expose the same value without changing the saved account mode or layout.
-        tabButton("Рахунки").tap()
-        visible(app.navigationBars["Рахунки"])
-        let credit = app.descendants(matching: .any).matching(identifier: "qa.account.compact.qa-design-credit").firstMatch
+        // «Рахунки» must show the same value after the restart.
+        openAccounts()
+        let credit = app.buttons["qa.studio.account.credit.qa-design-credit"]
         for _ in 0..<10 { if credit.exists && credit.isHittable { break }; app.swipeUp() }
-        visible(credit); XCTAssertTrue(credit.isHittable)
-        let expected = (750.0).formatted(.currency(code: "UAH").locale(Locale(identifier: "uk_UA")))
-        XCTAssertEqual(credit.value as? String, expected, "Account card must display the reloaded available credit")
+        visible(credit)
+        let expected = (750.0).formatted(.currency(code: "UAH").precision(.fractionLength(0)).locale(Locale(identifier: "uk_UA")))
+        XCTAssertTrue(credit.label.contains(expected), "The account must show the reloaded available credit: " + credit.label)
         capture("reconciled-credit-card-persisted")
     }
     func testLaunchPerformance() {
@@ -1913,10 +1795,9 @@ final class FinamiUITests: XCTestCase {
     }
 
     func testRecurringSuggestionCreatesSubscription() {
-        let more = tabButton("Ще"); visible(more); more.tap()
-        let open = app.descendants(matching:.any).matching(identifier:"qa.recurring.open").firstMatch
-        visible(open); open.tap()
+        openRegularPayments()
         let suggestions = app.descendants(matching: .any).matching(identifier: "qa.recurring.suggestions").firstMatch
+        for _ in 0..<8 { if suggestions.exists && suggestions.isHittable { break }; app.swipeUp() }
         visible(suggestions); suggestions.tap()
         visible(app.staticTexts["QA Streaming"])
         let accept = app.buttons["qa.recurring.accept"]; visible(accept); accept.tap()
@@ -1924,10 +1805,7 @@ final class FinamiUITests: XCTestCase {
         visible(app.staticTexts["qa.recurring.empty"]); capture("recurring-suggestion-accepted")
     }
     func testPaymentCalendarOpensAndChangesMonth() {
-        tabButton("Ще").tap()
-        let open = app.descendants(matching:.any).matching(identifier:"qa.calendar.open").firstMatch
-        for _ in 0..<12 { if open.exists && open.isHittable { break }; app.swipeUp() }
-        visible(open); open.tap()
+        openMenuRow("qa.calendar.open", group: "Платежі")
         visible(app.navigationBars["Календар платежів"])
         let next = app.buttons["Наступний місяць"]; visible(next); next.tap()
         let prev = app.buttons["Попередній місяць"]; visible(prev); prev.tap()

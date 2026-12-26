@@ -28,8 +28,8 @@ struct FinamiLookGallery: View {
     @State private var undo: FinamiDesignUndo?
 
     private var prefs: AppearancePreferences { s.db.preferences ?? .init() }
-    private var current: FinamiDesign { FinamiDesign(rawValue: prefs.design ?? "") ?? .finamiAccent }
-    private var target: FinamiDesign { chosen ?? (current.isLook ? current : .finamiAccent) }
+    private var current: FinamiDesign { .shown(prefs.design) }
+    private var target: FinamiDesign { chosen ?? current }
 
     private func step(_ value: Int) {
         let all = FinamiDesign.looks

@@ -3,6 +3,7 @@ import SwiftUI
 /// The top of the assistant: what deserves attention now, and why.
 struct FinamiAssistantPanel: View {
     @EnvironmentObject private var s: Store
+    @State private var window: FinamiLookPlace?
     private func tint(_ tone: FinamiInsight.Tone) -> Color {
         switch tone {
         case .good: return .finamiPositive
@@ -32,13 +33,13 @@ struct FinamiAssistantPanel: View {
                 row(insight)
                 if insight.id != insights.last?.id { Divider() }
             }
-            if !masked && s.db.budget <= 0 { NavigationLink("Задати бюджет") { Budgets() } }
+            if !masked && s.db.budget <= 0 { Button("Задати бюджет") { window = .budgets } }
             NavigationLink { FinamiSmartCategoriesView() } label: { Label("Розкласти операції без категорії", systemImage: "wand.and.stars").frame(minHeight: 44) }
                 .accessibilityIdentifier("qa.assistant.categories")
             NavigationLink { FinamiCommitmentsView() } label: { Label("Майбутні платежі", systemImage: "calendar.badge.clock").frame(minHeight: 44) }
                 .accessibilityIdentifier("qa.assistant.commitments")
             NavigationLink { FinamiLearnedAnswersView() } label: { Label("Навчені відповіді", systemImage: "brain").frame(minHeight: 44) }
-        }
+        }.finamiLookWindow($window)
     }
 }
 

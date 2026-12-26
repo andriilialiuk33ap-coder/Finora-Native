@@ -11,11 +11,12 @@ if grep -rn '\.navigationTitle(' Finora --include='*.swift' | grep -v 'finamiPag
 fi
 grep -q 'environment(\\.finamiTheme, FinamiTheme.of(p))' Finora/IzanamiFeatures.swift || { echo "FAIL: the theme is set once for the whole app"; exit 1; }
 
+# The files with an eye (FinamiNavigation and FinamiPolish have none since the old looks were deleted).
 # An eye that cannot show amounts again must not do nothing: it opens the reasons and can show everything.
 if grep -rnE '\.disabled\((s\.aggregatesMasked|aggregateMasked|blockMasked \|\| s\.privateAmounts|s\.privateAmounts \|\| \(block)' Finora --include='*.swift'; then
   echo "FAIL: an eye was switched off while amounts were hidden somewhere else"; exit 1
 fi
-for file in Finora/FinamiNavigation.swift Finora/FinamiAccountCards.swift Finora/FinamiConceptViews.swift Finora/FinamiCustomDashboardViews.swift Finora/FinamiPolish.swift Finora/FinamiSignatureHomes.swift; do
+for file in Finora/FinamiAccountCards.swift Finora/FinamiLookHome.swift Finora/FinamiCustomDashboardViews.swift Finora/FinamiSignatureHomes.swift; do
   grep -qE 'finamiHiddenAmounts\(|route = \.privacy' "$file" || { echo "FAIL: $file has an eye without the reasons"; exit 1; }
 done
 grep -q 'p.designHiddenSubscriptions = nil' Finora/FinamiHiddenAmounts.swift && grep -q 'p.reportsHiddenSections = nil' Finora/FinamiHiddenAmounts.swift \

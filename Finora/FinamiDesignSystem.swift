@@ -1,24 +1,14 @@
 import SwiftUI
 
-// 2026-12-23: every earlier design was removed from the choice. Old identifiers remain readable.
+// 2026-12-23: every earlier design was removed from the choice; 2026-12-26: their drawings too. Old names remain readable.
 extension FinamiDesign {
-    /// The nearest known drawing of an earlier name, for UI tests in the simulator. A person's stored name becomes a look at the start.
-    var replacement: FinamiDesign? {
-        if isStudio { return nil }
-        return FinamiDesign(rawValue: FinamiDesignPolicy.legacyDesign(rawValue)) ?? .ivoryLedger
-    }
+    /// The look of a stored name. A name that is no longer a look, or none, is «Акцент».
+    static func shown(_ name: String?) -> FinamiDesign { FinamiDesign(rawValue: FinamiDesignPolicy.currentDesign(name)) ?? .finamiAccent }
 }
 
 @MainActor extension Store {
-    /// After a successful start. A QA launch that names a design keeps it, so the older screens can still be tested.
+    /// After a successful start: a stored name that is no longer a look becomes «Акцент».
     @discardableResult func adoptNewDesignIfRetired() -> Bool {
-        #if DEBUG && targetEnvironment(simulator)
-        let arguments = ProcessInfo.processInfo.arguments
-        if arguments.contains("--finami-qa") && !arguments.contains("--finami-qa-adopt") {
-            // Legacy fixtures remain runnable; never expose them in the release gallery.
-            return false
-        }
-        #endif
         let old = db.preferences?.design
         let target = FinamiDesignPolicy.currentDesign(old)
         guard old != target else { return false }

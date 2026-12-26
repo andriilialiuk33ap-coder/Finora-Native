@@ -5,14 +5,13 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 
 # Rules for the source itself.
-grep -q 'private var date: Date { FinamiFocusMonth.resolve(focusMonth) }' Finora/FinamiReports.swift
-grep -q 'private var selectedAccount: String { s.focusAccount }' Finora/FinamiReports.swift
-grep -q 'private var month: Date { FinamiFocusMonth.resolve(focusMonth) }' Finora/FinamiPlanningView.swift
+grep -q 'private var monthDate: Date { FinamiFocusMonth.resolve(focusMonth) }' Finora/FinamiLookReports.swift
+grep -q 's.focusAccount' Finora/FinamiLookReports.swift
 grep -q 'private var accountFilter: String { s.focusAccount }' Finora/FinamiOperations.swift
 grep -q 'if on { syncPeriod(force: true) }' Finora/FinamiOperations.swift
 grep -q 'removeObject(forKey: FinamiFocusMonth.key)' Finora/FinamiQAFixtures.swift
 # H1: Home keeps its own current month and never reads the shared one.
-if grep -nE 'FinamiFocusMonth\.resolve' Finora/FinamiStudioHomes.swift; then
+if grep -nE 'FinamiFocusMonth\.resolve' Finora/FinamiLookHome.swift; then
   echo "FAIL: Home always shows the current month"; exit 1
 fi
 echo "PASS: one month and one account for the tabs"

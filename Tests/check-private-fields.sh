@@ -32,6 +32,6 @@ for name in total remaining monthly; do need FinamiScan.swift "text: \$$name,"; 
 need FinamiPayments.swift 'text: $chargedText,'
 grep -F 'text:$exactReceived' Finora/FinamiOperations.swift | grep -qv 'hidden:' && { echo "FAIL: the received sum of an operation is shown"; bad=1; }
 grep -qF 'value: amount)' Finora/FinamiOperations.swift && { echo "FAIL: the calculator shows the saved sum"; bad=1; }
-grep -qF 'amount = masked ? "" : amountText(s.db.limits' Finora/FinamiBudgetViews.swift || { echo "FAIL: the budget alert opens with the saved limit"; bad=1; }
+grep -qF 'amount = !masked && limit(category) > 0 ? amountText(limit(category)) : ""' Finora/FinamiLookMoney.swift || { echo "FAIL: the budget alert opens with the saved limit"; bad=1; }
 [ "$bad" = 0 ] || exit 1
 echo "PASS: every editor covers its saved sums"

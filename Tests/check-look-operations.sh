@@ -79,7 +79,7 @@ SWIFT
 swiftc -swift-version 5 "$tmp/Models.swift" "$tmp/Sort.swift" Finora/FinamiSimilarRecord.swift Finora/FinamiStatementMatch.swift Finora/FinamiContractIdentity.swift Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiScanCore.swift Finora/AutomationCore.swift Finora/FinamiDatabaseSafety.swift Finora/FinamiPaymentCore.swift Finora/FinamiBalanceCore.swift Finora/FinamiRecurrence.swift Finora/FinamiStatementLinks.swift Finora/FinamiHistoryQuery.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiLookOperationsCore.swift Finora/FinamiDateText.swift "$tmp/main.swift" -o "$tmp/test"
 "$tmp/test"
 need() { grep -qF -- "$2" "$1" || { echo "FAIL: $3"; exit 1; }; }
-need Finora/FinamiOperations.swift 'if newLook { FinamiLookOperationWindow(line: line, edit: presentEditor) }' "a tap does not open the window of the operation"
+need Finora/FinamiOperations.swift '{ FinamiLookOperationWindow(line: $0, edit: presentEditor) }' "a tap does not open the window of the operation"
 need Finora/FinamiOperations.swift 'lookHidden(rows) ? "••••"' "the sum of a day shows hidden amounts"
 need Finora/FinamiOperations.swift 'hidden = lookHidden(period.rows)' "the sum of the period shows hidden amounts"
 need Finora/FinamiLookOperations.swift 'mask || s.operationAmountsMasked(o)' "a row shows a hidden amount"
