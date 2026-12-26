@@ -104,6 +104,9 @@ struct Database: Codable {
   var removedBankKeys: [String: [String]]? = nil
   /// 2026-12-23 (ЧС1): similar operations that a person called different, as `FinamiReviewPair.key`. Older copies decode it as nil.
   var separatePairs: [String]? = nil
+  /// 2026-12-26: names of one shop in a message and in a statement, «own|bank», with the operations for which a person answered
+  /// «Одна покупка». Older copies decode it as nil.
+  var shopPairs: [String: [String]]? = nil
   /// №7: categories whose unspent limit is added to the next month. nil: none, as before.
   var limitCarry: [String]? = nil
   mutating func carryLimit(_ category: String, _ on: Bool) {

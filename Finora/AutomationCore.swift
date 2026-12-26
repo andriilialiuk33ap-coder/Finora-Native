@@ -28,6 +28,19 @@ struct CapturedPayment: Codable, Identifiable, Equatable, Sendable {
     let source: String
     var incoming: Bool
     var clearPurchase: Bool
+    // A + Б (owner, 2026-12-26): money certainly left the card, and nothing says transfer, loan, cash or fee. It is written as an
+    // expense at once, although the text does not name a purchase. nil in events queued by an older build.
+    var plainDebit: Bool? = nil
+    // Such a text names no shop at all, so an answer given to one of them says nothing about the next.
+    var shopUnknown: Bool? = nil
+    // The name is only the text after the sum, and it can be a person or a purpose («Іван Тестовий», «за послуги»). It is shown, but
+    // earlier answers about it never choose a category by themselves.
+    var shopGuessed: Bool? = nil
+    // «Оплату 100 грн скасовано» (owner, 2026-12-26: a taxi blocks the money and gives it back). It is never a payment itself: it only
+    // finds the recorded debit. Without one it leaves the queue.
+    var cancelled: Bool? = nil
+    // The text names a return, so the debit is looked for among a week and not a day.
+    var returned: Bool? = nil
     // Optional for decoding events from Preview 4. Contains no raw SMS text.
     var messageFingerprint: String? = nil
     var cardSuffix: String? = nil
@@ -117,6 +130,21 @@ private enum CapturePattern {
     // A masked credit-card label does not make a normal purchase a credit repayment.
     static let cardLabel = #"(?:(?:кредитн|дебетов)\p{L}{1,3} )?(?:карт\p{L}{1,4}|рахун\p{L}{2,4})\s*(?::\s*[•*●… .\d]+|:?\s*[•*●xх…]+\s*\d{4})"#
 
+    // The bank gave the money back or never took it.
+    static let cancelled = #"(?i)(?<!\p{L})(?:скасован(?:о|а|ий|і)|скасування|анульован(?:о|а|ий|і)|анулювання|сторно(?:вано)?|розблокован(?:о|а|і)|cancell?ed|reversed|reversal|voided|skasovan[oa]|skasuvann(?:ya|ia|ja))(?!\p{L})"#
+    static let returned = #"(?i)(?<!\p{L})(?:повернен(?:ня|о)|refund(?:s|ed)?|povernenn(?:ya|ia|ja)|poverneno)(?!\p{L})"#
+
+    // «Не скасовано», «буде скасовано», «запит на скасування»: the cancellation itself has not happened.
+    static let cancelDenied = #"(?i)(?<!\p{L})(?:не|ні|неможлив\p{L}*|буд(?:е|уть)|може|можна|можливо|запит\p{L}*|заявк\p{L}*|відхилен\p{L}*|якщо|not|cannot|will|may|if|request\p{L}*|pending|ne|bude|nemozhlyv\p{L}*)(?!\p{L})"#
+
+    // «Для скасування зверніться до банку» is advice, and «підписку скасовано» is not about the payment beside it.
+    private static let subscription = #"(?:підписк|автоплат|автоспис|автопродовж|subscription|auto-?(?:pay|renew))\p{L}*"#
+    static let cancelAdvice = #"(?i)(?<!\p{L})(?:для|щоб|to)\s+(?:\p{L}+\s+)?(?:скасув|анулюв|cancel|skasuv)\p{L}*[^.!?;\n\d*]*"#
+    static let cancelledSubscription = #"\#(cancelled)\s+(?:(?!оплат|плат|списан|операц|покупк)\p{L}+\s+)?\#(subscription)|(?<!\p{L})\#(subscription)(?:\s+[\p{L}\d]+){0,2}\s+\#(cancelled)"#
+    static let subscriptionPayment = #"(?i)(?<!\p{L})(?:оплат|плат[іе]ж|списан|операці|покупк|payment)\p{L}*\s+(?:\p{L}+\s+)?\#(subscription)"#
+    // A later payment. Its own sentence after the sum («Наступний платіж 5 січня») does not stop the payment itself.
+    static let later = #"(?i)(?<!\p{L})(?:наступн|майбутн|upcoming|next)\p{L}*"#
+
     // Security codes and operations that did not happen.
     static let bankNameOTP = #"(?<![\p{L}\d])otp[ -]?(?:bank|банк)"#
     static let refused = #"одноразов|код підтвердж|код подтвержд|код авторизац|код для|код операції|пароль|не повідомляйте|не передавайте|не сообщайте|відхилен|отклон[её]н|неуспіш|скасован|отмен[её]н|відмов|отказано|недостатньо коштів|недостаточно средств|не вдал|не проведен|не виконан|не списан|не ?сплачен|не ?оплачен|(?<!\p{L})не (?:(?:була?|було|були) )?(?:здійсн|пройш|відбул|прийнят|проведен|виконан|списан|сплачен|оплачен)|анульован|verification code|security code|password|one-time|declined|rejected|failed|cancell?ed|(?<!\p{L})(?:voided|unsuccessful|not (?:been )?(?:completed|paid|processed|charged|debited))(?!\p{L})|insufficient funds|(?<!\p{L})(?:parol|odnoraz|kod (?:pidtv|avtor|dl)|vidkhyl|vidhyl|vidmov|skasov|nedostatn|ne (?:bula )?(?:zd[iy]{1,2}sn|pro[iy]shl|v[iy]dbul|proveden|vykonan)|ne povidoml|ne peredav)|(?<![\p{L}\d])otp|(?<![\p{L}\d])3-?ds(?![\p{L}\d])|3-?d[ -]?secure|(?<![\p{L}\d])(?<!mcc[ -])(?:код|code|kod|пін|pin|cvv2?|cvc2?)(?![\p{L}\d])\s*[№#=:-]?\s*\d{4,8}(?!\d)"#
@@ -136,7 +164,7 @@ private enum CapturePattern {
     static let looseMinus = #"(?i)(?<![\d+-])-(?:\s+|\s*\#(currency)\s*)\d"#
     static let maskedCard = #"(?:(?:кредитн|дебетов)\p{L}{1,3} )?(?:карт\p{L}{1,4}|рахун\p{L}{2,4})\s*:?\s*(?:[•*●xх…]+|\.{2,})\s*\d{4}(?!\d)"#
     // Checked in the whole text as well: a status may hide where the shop name is expected.
-    static let unsettled = #"(?<!\p{L})(?:не|ні|буд(?:е|уть)|відбудеться|очіку\p{L}+|запланован\p{L}+|планов\p{L}+|обробк\p{L}+|обробц\p{L}+|обробля\p{L}+|нагад\p{L}+|підтверд(?:іть|ьте|ити|ження)|потрібн\p{L}+|необхідн\p{L}+|завтра|помилк\p{L}+|неможлив\p{L}+|незаверш\p{L}+|непідтвердж\p{L}+|нездійсн\p{L}+|зупин\p{L}+|призупин\p{L}+|відклад\p{L}+|відкликан\p{L}+|до сплати|рахунок (?:на|до|за)|ne|bude|budut|ochiku\p{L}+|zaplan\p{L}+|pomylk\p{L}+|zavtra|not|never|cannot|will|pending|processing|scheduled|upcoming|reminder|unpaid|unconfirmed|unsettled|expired|reversed|reversal|estimated|awaiting|requested)(?!\p{L})|(?<=\p{L})n['’]t(?!\p{L})"#
+    static let unsettled = #"(?<!\p{L})(?:не|ні|буд(?:е|уть)|відбудеться|очіку\p{L}+|запланован\p{L}+|планов\p{L}+|обробк\p{L}+|обробц\p{L}+|обробля\p{L}+|нагад\p{L}+|підтверд(?:іть|ьте|ити|ження)|потрібн\p{L}+|необхідн\p{L}+|завтра|помилк\p{L}+|неможлив\p{L}+|незаверш\p{L}+|непідтвердж\p{L}+|нездійсн\p{L}+|зупин\p{L}+|призупин\p{L}+|відклад\p{L}+|відкликан\p{L}+|до сплати|рахунок (?:на|до|за)|холд\p{L}*|утриман\p{L}*|утриму\p{L}+|(?:за)?блокован\p{L}*|(?:за)?блокуван\p{L}+|резерв\p{L}*|зарезерв\p{L}*|преавториз\p{L}+|авторизаці\p{L}+|через \d+ ?(?:хв|год|дн|день|тиж|міс)\p{L}*|планує\p{L}*|спише\p{L}+|спишуть|запит\p{L}*|заморож\p{L}+|скасу\p{L}+|опрацюван\p{L}+|hold|on hold|pre-?auth\p{L}*|authori[sz]\p{L}+|reserved|blocked|kholdy?|zablokovan\p{L}*|rezerv\p{L}*|ne|bude|budut|ochiku\p{L}+|zaplan\p{L}+|pomylk\p{L}+|zavtra|not|never|cannot|will|pending|processing|scheduled|upcoming|reminder|unpaid|unconfirmed|unsettled|expired|reversed|reversal|estimated|awaiting|requested)(?!\p{L})|(?<=\p{L})n['’]t(?!\p{L})"#
 
     // An offer or an advertisement is not an operation, even with a sum in it.
     static let offer = #"(?i)%|https?:|www\.|!|(?<!\p{L})(?:акці|знижк|розпродаж|промокод|пропозиц|подару|вигра|приз|розіграш|оформ|отримай|запрос|запрош|замов|купуй|плати(?!\p{L})|встигн|лише|тільки|всього за|від|до|під|тариф|вартіст|ціна|нагаду|рахунок на оплат|до сплати|заборгован|борг|ліміт|кредит\p{L}{0,3}|sale|offer|promo|discount|win|up to|from)"#
@@ -426,11 +454,54 @@ func captureTemplateKey(_ text: String, suffix: String?) -> String? {
     guard words.count >= 2 else { return nil }
     return captureSHA256(Array(("finami-template-v1|" + (suffix ?? "") + "|" + words.joined(separator: " ")).utf8))
 }
+private func captureSentences(_ text: String) -> [String] {
+    text.replacingOccurrences(of: #"[.!?;\n]+(?=\s|$)|\n"#, with: "\u{1}", options: .regularExpression).components(separatedBy: "\u{1}")
+}
+/// The text without words about cancelling that are not about this operation. subscription: one of them was a cancelled subscription.
+private func captureWithoutAsides(_ text: String) -> (text: String, subscription: Bool) {
+    var result = captureStrip(CapturePattern.cancelAdvice, from: text), found = false
+    for part in captureSentences(result) where !captureHas(CapturePattern.subscriptionPayment, in: part) && captureHas(CapturePattern.cancelledSubscription, in: part) {
+        result = result.replacingOccurrences(of: part, with: captureStrip(CapturePattern.cancelledSubscription, from: part)); found = true
+    }
+    return (result, found)
+}
+/// The sentence of the sum, or anything before it, speaks about a later payment. «грн.» does not end a sentence.
+private func captureLater(_ payment: String) -> Bool {
+    let sums = captureMatches(#"(?i)\d\s*(?:UAH|грн|₴)|(?:UAH|₴)\s*\d"#, in: payment)
+    guard let sum = sums.last, let end = Range(sum.range, in: payment)?.upperBound else { return captureHas(CapturePattern.later, in: payment) }
+    let rest = payment[end...].replacingOccurrences(of: #"^[.\s]+"#, with: " ", options: .regularExpression)
+    return captureHas(CapturePattern.later, in: payment[..<end] + (captureSentences(rest).first ?? ""))
+}
+/// True only when a sentence says that the operation was cancelled, not that it was not, will be or may be.
+private func captureCancelled(_ text: String) -> Bool {
+    let said = captureSentences(text).filter { captureHas(CapturePattern.cancelled, in: $0) }
+    return !said.isEmpty && !said.contains { captureHas(CapturePattern.cancelDenied, in: $0) }
+}
+/// Terminals are named in Latin letters or have a number, a quotation mark or one word. Two or three Cyrillic words can be a person,
+/// and a small first letter is a purpose.
+private func captureUncertainShop(_ name: String) -> Bool {
+    guard !captureHas(#"[A-Za-z\d«»"“”]"#, in: name) else { return false }
+    let words = captureMatches(#"[\p{L}'’]+"#, in: name)
+    return (2...3).contains(words.count) || name.first?.isLowercase == true
+}
+/// nil unless the name is short, has letters and holds no long number, no status word and no second sum.
+private func captureShopAfterAmount(_ text: String) -> String? {
+    let pattern = #"(?i)\d(?:[.,]\d{1,2})?\s*(?:UAH|грн\.?|₴)[\s.,;:|]+([\p{L}][^;|\n]{2,60}?)\s*(?=карт|рахун|баланс|доступн|залиш|дата|card|account|balance|available|[*•●]|\d{2}[.:/-]\d{2}|[;|\n]|$)"#
+    guard let match = captureMatches(pattern, in: text).first else { return nil }
+    let name = captureGroup(match, 1, in: text).trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
+    let words = captureMatches(#"\p{L}+"#, in: name.lowercased()).map { captureGroup($0, 0, in: name.lowercased()) }
+    guard words.contains(where: { $0.count >= 3 && !captureHas(CapturePattern.settledWord, in: $0) }), words.count <= 6,
+          !captureHas(#"\d(?:[ -]?\d){4,}"#, in: name), finamiCaptureAmounts(name).isEmpty else { return nil }
+    return String(bankRedact(name).prefix(80))
+}
 func captureMessage(_ text: String, account: String) throws -> CapturedPayment {
     let account = account.trimmingCharacters(in:.whitespacesAndNewlines)
     guard !account.isEmpty, text.count <= 4000 else {throw CaptureError.invalid}
     let normalized = bankClean(text)
-    let readable = finamiCaptureReadable(normalized)
+    let (received, subscriptionCancelled) = captureWithoutAsides(finamiCaptureReadable(normalized))
+    // Codes, refusals and lack of money are still refused: only the words of the cancellation itself are set aside.
+    let cancelled = captureCancelled(received)
+    let readable = cancelled ? received.replacingOccurrences(of: CapturePattern.cancelled, with: " ", options: .regularExpression) : received
     guard !finamiCaptureRefused(readable) else {throw CaptureError.unsafeMessage}
     // Balances, limits, rates and a zero fee are reference amounts, wherever the bank puts them.
     let charged = captureStrip(CapturePattern.rate, from: captureStrip(CapturePattern.freeOfCharge, from: readable))
@@ -496,7 +567,9 @@ func captureMessage(_ text: String, account: String) throws -> CapturedPayment {
         else { confirmed = hasBalance && (hasCard || hasTime) }
         // Audit 22.12, no. 40: «Платіж 200 UAH», «Продукти 250 грн. Баланс…». A sum with its currency is kept, and a person says
         // what it is, unless the text is an offer or its words contradict each other.
-        guard confirmed || (!debit && !captureHas(CapturePattern.offer, in: readable)) else { throw debit ? CaptureError.ambiguous : CaptureError.nonPayment }
+        // «Оплату підписки скасовано» has no word of a debit in this form.
+        let undone = cancelled && captureHas(#"(?i)(?<!\p{L})(?:оплат|плат[іе]ж|списан|операці|покупк|купівл)\p{L}*"#, in: words)
+        guard confirmed || undone || (!debit && !captureHas(CapturePattern.offer, in: readable)) else { throw debit ? CaptureError.ambiguous : CaptureError.nonPayment }
         incoming = sign > 0
         directionUnknown = sign == 0
     }
@@ -523,8 +596,10 @@ func captureMessage(_ text: String, account: String) throws -> CapturedPayment {
     var transactionDate: Date? = nil
     var pumbShop: String? = nil
     if let m = captureMatches(pumbPattern, in: payment).first {
+        // «Купівля 100 UAH Кешбек: 1.00UAH TEST SHOP 01-12-2026 18:50»: the cashback is not a part of the shop's name.
         let candidate = captureGroup(m, 1, in: payment)
-        if candidate.count <= 160 && !captureHas(#"(?i)(?:рахунок|картка|доступно|баланс|\d{6,})"#, in: candidate) {
+            .replacingOccurrences(of: #"(?i)^\s*(?:кешб[еє]к|cashback)\s*[:=]?\s*\+?\d+(?:[.,]\d+)?\s*(?:UAH|USD|грн\.?|₴|\$)\s*"#, with: "", options: .regularExpression)
+        if !candidate.isEmpty && candidate.count <= 160 && !captureHas(#"(?i)(?:рахунок|картка|доступно|баланс|\d{6,})"#, in: candidate) {
             if merchant.isEmpty { merchant = bankRedact(candidate) }
             pumbShop = candidate
             details = details.replacingOccurrences(of: candidate, with: " | ")
@@ -538,8 +613,23 @@ func captureMessage(_ text: String, account: String) throws -> CapturedPayment {
     let foreign = captureHas(CapturePattern.foreignAmount, in: money)
     // A mask right before the amount with a space between them: the amount is read, but a person confirms it.
     let unclearMask = captureHas(CapturePattern.unclearMask, in: payment)
-    let plain = purchase && !missingAmount && !transfer && !foreign && !unclearMask && !directionUnknown && reading.exact && sign <= 0 && captureSettled(details, message: readable)
-    var event = CapturedPayment(account:account,currency:currency,minor:minor,merchant:merchant,source:"Bank message",incoming:incoming,clearPurchase:plain && !merchant.isEmpty)
+    // A later debit is not a payment yet, and a cancelled subscription beside a payment is a question.
+    let doubtful = subscriptionCancelled || captureLater(payment)
+    let plain = purchase && !doubtful && !missingAmount && !transfer && !foreign && !unclearMask && !directionUnknown && reading.exact && sign <= 0 && captureSettled(details, message: readable)
+    let clear = plain && !merchant.isEmpty
+    let left = !credit && !incoming && !directionUnknown && (debit || sign < 0) && sign <= 0
+    let plainDebit = left && !doubtful && !missingAmount && !transfer && !foreign && !unclearMask && reading.exact && masks.count <= 1
+        && !captureHas(CapturePattern.unsettled, in: readable.lowercased()) && !captureHas(CapturePattern.offer, in: readable)
+    let settled = captureSettled(details, message: readable)
+    // «Списання 120 грн TEST SHOP Картка *1234»: only a short name between the sum and the next known detail.
+    var guessed = false
+    // A return or a cancellation is compared with the shop of its purchase.
+    let givenBack = cancelled || (incoming && captureHas(CapturePattern.returned, in: received))
+    if plainDebit || givenBack, merchant.isEmpty, !settled, let name = captureShopAfterAmount(money) { merchant = name; guessed = captureUncertainShop(name) }
+    var event = CapturedPayment(account:account,currency:currency,minor:minor,merchant:merchant,source:"Bank message",incoming:incoming,clearPurchase:clear)
+    if plainDebit { event.plainDebit = true }
+    if merchant.isEmpty && settled { event.shopUnknown = true }
+    if guessed { event.shopGuessed = true }
     if let pair {
         event.amountMissing = true
         event.amountHint = pair.hint
@@ -551,6 +641,11 @@ func captureMessage(_ text: String, account: String) throws -> CapturedPayment {
     }
     if directionUnknown { event.directionUnknown = true }
     if explicitIncome && incoming { event.incomeHint = true }
+    if cancelled {
+        event.cancelled = true; event.incoming = true
+        event.clearPurchase = false; event.plainDebit = nil; event.directionUnknown = nil; event.incomeHint = nil
+    }
+    if givenBack { event.returned = true }
     if let transactionDate { event.date = transactionDate }
     // Always the original text: fingerprints saved by earlier builds must still block a delayed replay.
     event.messageFingerprint = captureMessageFingerprint(account:account, text:normalized)

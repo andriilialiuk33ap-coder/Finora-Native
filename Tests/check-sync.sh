@@ -238,6 +238,21 @@ let shops = ["Bread House", "Coffee Point", "Metro Taxi", "Book Shop"], categori
     d.paidRecords![0].operationID = "start1"; s.db = d
     check(!reason().contains("Radio"), "a payment moved to another operation is no longer the reason")
 }
+/// An installment in the archive keeps its name and kind, so its paid months do not leave the calendar of installments.
+@MainActor func archivedPaymentsStay() {
+    let s = Store(); var d = start()
+    let contract = Obligation(id: "old", kind: .installment, name: "Old phone", target: 300_000, paid: 100_000, monthly: 100_000, due: now)
+    d.obligations.append(contract)
+    d.paidRecords = (d.paidRecords ?? []) + [FinamiPaidRecord(id: "oldpaid", paymentID: "old", scheduledDate: now, paidDate: now, amount: 100_000, currency: "UAH")]
+    s.db = d
+    func event() -> FinamiCalendarEvent? { s.calendarEvents(interval: cal.dateInterval(of: .month, for: now)!).events.first { $0.id == "paid-oldpaid" } }
+    check(event()?.name == "Old phone", "a paid month is in the calendar")
+    _ = finamiRemoveInstallment("old", from: &d); s.db = d
+    check(event()?.name == "Old phone" && event()?.kind == ObligationKind.installment.title, "and stays there as an installment after the contract goes to the archive")
+    _ = finamiRestoreInstallment("old", into: &d); s.db = d
+    check(event()?.name == "Old phone" && event()?.kind == ObligationKind.installment.title, "and after it comes back")
+}
+await archivedPaymentsStay()
 await run()
 await reasonsFollowPayments()
 SWIFT

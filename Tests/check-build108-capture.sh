@@ -30,8 +30,13 @@ check(unfinished.allSatisfy { read($0 + shop)?.clearPurchase != true }, "\(unfin
 for text in ["Оплата 100 грн; Магазин: Test, очікує підтвердження", "Оплата 100 грн; Магазин: Test. Операція не завершена", "Купівля 20.00UAH Test Shop pending 26-11-2026 16:20"] {
     check(read(text)?.clearPurchase != true, "status inside the shop name: " + text)
 }
-for text in ["Оплата не здійснена 100 грн", "Оплата не пройшла 100 грн", "Покупка не відбулася 100 грн", "Оплата анульована 100 грн", "Purchase unsuccessful 100 UAH"] {
+for text in ["Оплата не здійснена 100 грн", "Оплата не пройшла 100 грн", "Покупка не відбулася 100 грн", "Purchase unsuccessful 100 UAH"] {
     check(refusal(text + shop) == .ignored, "failed payment is dropped: " + text)
+}
+// A cancelled payment is not dropped (СС3): it asks about its debit and is never a payment itself.
+do {
+    let cancelled = read("Оплата анульована 100 грн" + shop)
+    check(cancelled?.cancelled == true && cancelled?.clearPurchase == false && cancelled?.plainDebit == nil, "a cancelled payment only asks")
 }
 // A hold may be real spending, so it waits for a person instead of disappearing.
 for text in ["Оплата очікує підтвердження 100 грн", "Purchase pending 100 UAH", "Оплата в обробці 100 грн", "Оплата під питанням 100 грн"] {

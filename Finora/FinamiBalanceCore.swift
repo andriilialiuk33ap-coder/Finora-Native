@@ -264,7 +264,9 @@ func finamiRefundPart(_ purchase: Operation, amount: Int64) -> String {
 /// category: the part of a split purchase that the refund is for; nil is the main one.
 func finamiLinkRefund(_ id: String, to purchaseID: String, category: String? = nil, in operations: inout [Operation]) -> Bool {
     guard let i = operations.firstIndex(where: { $0.id == id }), finamiIsRefundCandidate(operations[i]),
-          let purchase = operations.first(where: { $0.id == purchaseID && $0.kind == .expense }) else { return false }
+          let purchase = operations.first(where: { $0.id == purchaseID && $0.kind == .expense }),
+          // Two returns can never give back more than the purchase cost.
+          finamiRefundChoices(operations[i], operations: operations, merchantKey: { $0 }, anyName: true).contains(where: { $0.id == purchaseID }) else { return false }
     let part = category ?? purchase.category
     guard purchase.shares.contains(where: { $0.category == part }) else { return false }
     var o = operations[i]

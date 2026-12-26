@@ -54,9 +54,11 @@ struct CaptureReview: View {
         guard !prepared else { return }
         prepared = true
         accountID = event.account
-        kind = event.incoming ? (event.incomeHint == true ? .income : .unclassifiedCredit) : (event.clearPurchase || event.source == "Apple Pay") ? .expense : .unclassifiedDebit
+        kind = event.incoming ? (event.incomeHint == true ? .income : .unclassifiedCredit) : (event.clearPurchase || event.plainDebit == true || event.source == "Apple Pay") ? .expense : .unclassifiedDebit
         // A type that is not known yet is a question, so it is not folded. Money received has its question in the window itself.
         moreOpen = kind.needsReview && !incoming
+        // A name that may be a person is remembered only when it is asked for.
+        if event.shopGuessed == true { remember = false }
         guard let hint else { return }
         if needsDirection { chosenIncoming = hint.kind.incoming }
         if accountID.isEmpty && event.ambiguousCard != true { accountID = hint.account ?? "" }
@@ -64,11 +66,12 @@ struct CaptureReview: View {
         category = hint.category ?? ""
         moreOpen = kind.needsReview && !incoming
     }
-    private func save() {
+    private func save() { save(accepting: accepted, repeated: acceptedRepeat) }
+    private func save(accepting similar: Set<FinamiSimilarRecord>, repeated: Bool) {
         guard var o = s.capturedOperation(selectedEvent, kind: kind) else { return }
         if kind.isReportCategory && categories.contains(category) { o.category = category }
         if kind == .receipt { o.receiptTreatment = receiptTreatment }
-        finish(FinamiCaptureAnswer(event: selectedEvent, operation: o, separate: accepted, repeated: acceptedRepeat,
+        finish(FinamiCaptureAnswer(event: selectedEvent, operation: o, separate: similar, repeated: repeated,
                                    learn: remember && !category.isEmpty && category != "Без категорії",
                                    remember: rememberAnswer, bindCard: bindCard && event.walletKey != nil))
     }
@@ -78,6 +81,13 @@ struct CaptureReview: View {
             saving = false
             if saved { dismiss() }
         })
+    }
+    private func removeCharge(_ charge: Operation) {
+        guard !saving else { return }
+        saving = s.removeCancelledCharge(charge, event: selectedEvent) { saved in
+            saving = false
+            if saved { dismiss() }
+        }
     }
     @ViewBuilder private var suggestionRow: some View {
         if let hint {
@@ -105,6 +115,10 @@ struct CaptureReview: View {
     // What the person has called a different purchase. Anything else that is similar needs a new answer.
     @State private var accepted: Set<FinamiSimilarRecord> = []
     @State private var acceptedRepeat = false
+    @State private var notTransfer = false
+    @State private var chosenLeg: String?
+    @State private var notRefund = false
+    @State private var askRepeat = false
     @State private var saving = false
     private func clearAccepted() { accepted = []; acceptedRepeat = false }
     private var allowed: [Kind] {Kind.allCases.filter{$0 != .transfer && $0.incoming==incoming}}
@@ -155,8 +169,8 @@ struct CaptureReview: View {
             Text(candidate.date.formatted(FinamiDateText.dayTime) + " · " + candidate.sourceLabel)
                 .font(.caption).foregroundStyle(.secondary)
             Text(s.accountName(candidate.account)).font(.caption)
-            if complete && kind == .expense && FinamiCaptureAnswer.canMatch(selectedEvent, to: candidate) {
-                Button("Це та сама покупка") { matchToConfirm = candidate }
+            if complete && FinamiCaptureAnswer.canMatch(selectedEvent, to: candidate) {
+                Button("Це та сама операція") { matchToConfirm = candidate }
                     .buttonStyle(.bordered).accessibilityIdentifier("qa.capture.match." + candidate.id)
             }
         }
@@ -190,6 +204,9 @@ struct CaptureReview: View {
         let operation = s.capturedOperation(selectedEvent, kind: kind)
         let missing = finamiCaptureBlock(unanswered: duplicate && !separate, direction: !needsDirection || chosenIncoming != nil,
                                          amount: !needsAmount || enteredMinor != nil, account: !accountID.isEmpty, ready: operation != nil)
+        // «Зберегти» asks the open question itself instead of staying silent.
+        let asks = duplicate && !separate && operation != nil && complete && !accountID.isEmpty
+        let same = candidates.first { FinamiCaptureAnswer.canMatch(selectedEvent, to: $0) }
         return FinamiForm {
             Section {
                 FinamiLookPair(needsAmount ? "" : captureMasked ? "••••" : (incoming ? "+" : "−") + s.visibleMoney(event.minor, selectedEvent.currency), weight: .bold) {
@@ -199,13 +216,18 @@ struct CaptureReview: View {
                 if needsAmount { amountRow }
                 directionRow
             }
-            if duplicate { question(candidates, similar: similar, repeated: repeated, separate: separate) }
+            cancelledQuestion
+            refundQuestion
+            transferQuestion
+            if duplicate && event.cancelled != true { question(candidates, similar: similar, repeated: repeated, separate: separate) }
             Section {
                 ready(!accountID.isEmpty) {
                     FinamiOperationAccountPicker(title: "Рахунок", identifier: "qa.capture.account", accounts: accountChoices, selection: $accountID, allowEmpty: true, showsBalances: false)
                 }
                 if accountID.isEmpty { Text("Рахунок не визначено однозначно. Вибери його вручну.").font(.caption).foregroundStyle(Color.finamiWarning) }
-                if incoming {
+                if event.cancelled == true {
+                    EmptyView()
+                } else if incoming {
                     FinamiIncomingMenu(selected: incomingChoice(operation)) { choice in
                         picked = choice
                         if kind == choice.kind { category = choice.category } else { kind = choice.kind }
@@ -217,10 +239,12 @@ struct CaptureReview: View {
                     ready(!(category.isEmpty ? operation.category : category).hasPrefix("Без категорії")) { categorySelection(automatic: operation.category) }
                     if category.isEmpty, let reason = s.categoryReason(event.merchant, kind: kind) { Text(reason).font(.caption).foregroundStyle(look.muted) }
                 }
-                if operation != nil { receiptPicker } else { missingNote }
-                suggestionRow
+                if event.cancelled != true {
+                    if operation != nil { receiptPicker } else { missingNote }
+                    suggestionRow
+                }
             }
-            Section {
+            if event.cancelled != true { Section {
                 DisclosureGroup(isExpanded: $moreOpen) {
                     typePicker
                     incomeNote
@@ -229,13 +253,20 @@ struct CaptureReview: View {
                     if let operation { rateRows(operation) }
                     availableRow
                 } label: { LabeledContent("Тип і додаткове", value: kind.title) }.accessibilityIdentifier("qa.capture.more")
-            }
+            } }
             Section { Button("Відхилити подію", role: .destructive) { discard = true } }
-        }.accessibilityIdentifier("qa.capture.scroll").safeAreaInset(edge: .bottom, spacing: 0) {
+        }.accessibilityIdentifier("qa.capture.scroll")
+        .confirmationDialog("Схожа операція вже записана", isPresented: $askRepeat, titleVisibility: .visible) {
+            if let same { Button("Це повтор, не записувати") { finish(FinamiCaptureAnswer(event: selectedEvent, operation: nil, bindCard: bindCard && event.walletKey != nil, matched: same)) } }
+            else { Button("Це повтор, не записувати") { finish(FinamiCaptureAnswer(event: event, operation: nil)) } }
+            Button("Це інша операція, зберегти") { accepted = similar; acceptedRepeat = repeated; save(accepting: similar, repeated: repeated) }
+            Button("Скасувати", role: .cancel) {}
+        } message: { Text("Повтор не змінить залишок рахунку, а подія зникне з «Вхідних».") }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             // The window itself is the check, so one touch saves and no second question comes out from the top.
-            FinamiSaveBar(sum: captureMasked ? "••••" : (incoming ? "+" : "−") + s.visibleMoney(selectedEvent.minor, selectedEvent.currency),
+            if event.cancelled != true { FinamiSaveBar(sum: captureMasked ? "••••" : (incoming ? "+" : "−") + s.visibleMoney(selectedEvent.minor, selectedEvent.currency),
                           detail: [kind.isReportCategory ? (category.isEmpty ? operation?.category ?? "" : category) : kind.title, accountID.isEmpty ? "" : s.accountName(accountID)].filter { !$0.isEmpty }.joined(separator: " · "),
-                          ready: missing == nil, missing: missing, saving: saving, action: save)
+                          ready: missing == nil || asks, missing: asks ? nil : missing, saving: saving) { if asks { askRepeat = true } else { save() } } }
         }
     }
     private func incomingChoice(_ operation: Operation?) -> FinamiIncomingChoice? {
@@ -250,19 +281,99 @@ struct CaptureReview: View {
             row()
         }
     }
+    private func answerButton(_ title: String, _ detail: String, _ id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 2) { Text(title); Text(detail).font(.caption) }.frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(.borderedProminent).accessibilityIdentifier(id)
+    }
+    private func described(_ o: Operation) -> String { finamiOperationTitle(o, accounts: s.db.accounts) + " · " + o.date.formatted(FinamiDateText.dayTime) }
+    /// The money of a recorded debit was given back, as after a cancelled taxi. A cancellation is never a payment itself.
+    @ViewBuilder private var cancelledQuestion: some View {
+        if event.cancelled == true {
+            let charges = FinamiCaptureBatch.cancelledCharges(selectedEvent, in: s.db)
+            Section {
+                Label(charges.isEmpty ? "Платіж скасовано" : "Списання скасовано?", systemImage: "arrow.uturn.backward").font(.headline)
+                Text(charges.isEmpty ? "Відповідного списання ще немає. Подія почекає на нього. Якщо воно не потрібне, відхили подію."
+                     : "Обране списання зникне з витрат. Доходу не буде. Щоб вирішити пізніше, просто закрий вікно.").font(.caption).foregroundStyle(look.muted)
+                ForEach(charges) { charge in
+                    answerButton("Так, прибрати списання", described(charge), "qa.capture.cancelled." + charge.id) { removeCharge(charge) }
+                    if finamiShopsDiffer(event.merchant, charge.note) { Text("Назви магазинів різні. Перевір, чи це те саме замовлення.").font(.caption).foregroundStyle(Color.finamiWarning) }
+                }
+                if !charges.isEmpty {
+                    Button { finish(FinamiCaptureAnswer(event: event, operation: nil)) } label: { Text("Ні, лишити списання").frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle()) }
+                        .buttonStyle(.bordered).accessibilityIdentifier("qa.capture.notCancelled")
+                }
+            }
+        }
+    }
+    /// The return of a real purchase. Both records stay.
+    @ViewBuilder private var refundQuestion: some View {
+        let purchases = notRefund ? [] : FinamiCaptureBatch.returnedPurchases(selectedEvent, in: s.db)
+        if !purchases.isEmpty {
+            Section {
+                Label("Це повернення за покупку?", systemImage: "arrow.uturn.backward").font(.headline)
+                Text("Обидва записи лишаться. Покупка коштуватиме менше, а повернення не стане доходом.").font(.caption).foregroundStyle(look.muted)
+                ForEach(purchases) { purchase in
+                    answerButton("Так, за цю покупку", described(purchase), "qa.capture.refund." + purchase.id) {
+                        guard !saving else { return }
+                        saving = s.refundPurchase(purchase, event: selectedEvent) { saved in
+                            saving = false
+                            if saved { dismiss() }
+                        }
+                    }
+                }
+                Button { notRefund = true } label: { Text("Ні").frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle()) }
+                    .buttonStyle(.bordered).accessibilityIdentifier("qa.capture.notRefund")
+            }
+        }
+    }
+    private func transferLeg(_ leg: Operation, chosen: Bool) -> some View {
+        let own = s.accountName(accountID), far = s.accountName(leg.account)
+        let amount = captureMasked || s.operationAmountsMasked(leg) ? "••••" : s.visibleMoney(leg.amount)
+        return HStack(spacing: 10) {
+            Image(systemName: chosen ? "checkmark.circle.fill" : "circle").foregroundStyle(chosen ? look.positive : look.muted).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(incoming ? far + " → " + own : own + " → " + far).font(.subheadline.weight(.semibold))
+                    .accessibilityLabel("З рахунку " + (incoming ? far : own) + " на рахунок " + (incoming ? own : far))
+                Text(finamiOperationTitle(leg, accounts: s.db.accounts) + " · " + leg.date.formatted(FinamiDateText.dayTime)).font(.caption).foregroundStyle(look.muted)
+            }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+            Text(amount).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+        }.frame(minHeight: 44).contentShape(Rectangle())
+    }
+    /// The same sum on another own account at nearly the same time. «Ні» only closes the question.
+    @ViewBuilder private var transferQuestion: some View {
+        // ПС3: every record that fits, as «з рахунку → на рахунок». The only one is chosen already; one more tap confirms it.
+        let legs = notTransfer ? [] : FinamiCaptureBatch.ownTransferLegs(selectedEvent, in: s.db)
+        if !legs.isEmpty {
+            let leg = legs.count == 1 ? legs[0] : legs.first { $0.id == chosenLeg }
+            Section {
+                Label("Це переказ між своїми?", systemImage: "arrow.left.arrow.right").font(.headline)
+                Text("Така сама сума щойно пройшла на іншому твоєму рахунку. Якщо це переказ, два записи стануть одним, і він не потрапить ні у витрати, ні в доходи.")
+                    .font(.caption).foregroundStyle(look.muted)
+                ForEach(legs) { one in
+                    Button { chosenLeg = one.id } label: { transferLeg(one, chosen: one.id == leg?.id) }
+                        .buttonStyle(.plain).accessibilityAddTraits(one.id == leg?.id ? .isSelected : []).accessibilityIdentifier("qa.capture.transfer.leg." + one.id)
+                }
+                Button { if let leg { finish(FinamiCaptureAnswer(event: selectedEvent, operation: nil, ownTransfer: leg)) } } label: { Text("Так, це переказ").frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle()) }
+                    .buttonStyle(.borderedProminent).disabled(leg == nil).accessibilityIdentifier("qa.capture.transfer")
+                Button { notTransfer = true } label: { Text(legs.count == 1 ? "Ні" : "Жоден із цих").frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle()) }
+                    .buttonStyle(.bordered).accessibilityIdentifier("qa.capture.notTransfer")
+            }
+        }
+    }
     private func question(_ candidates: [Operation], similar: Set<FinamiSimilarRecord>, repeated: Bool, separate: Bool) -> some View {
         Section {
             if separate {
                 HStack {
-                    Label("Це інша, окрема покупка", systemImage: "checkmark.circle.fill").foregroundStyle(look.positive)
+                    Label("Це інша, окрема операція", systemImage: "checkmark.circle.fill").foregroundStyle(look.positive)
                     Spacer(minLength: 8)
                     Button("Змінити") { clearAccepted() }.buttonStyle(.borderless)
                 }
             } else {
-                Label(candidates.isEmpty ? "Це повідомлення вже було" : "Схожа покупка вже є", systemImage: "exclamationmark.circle").font(.headline).foregroundStyle(look.warning)
+                Label(candidates.isEmpty ? "Це повідомлення вже було" : "Схожа операція вже є", systemImage: "exclamationmark.circle").font(.headline).foregroundStyle(look.warning)
                 Text(repeatText(repeated)).font(.caption).foregroundStyle(look.muted)
                 if !captureMasked { ForEach(candidates) { matchRow($0) } } else if !candidates.isEmpty { hiddenNote }
-                Button { accepted = similar; acceptedRepeat = repeated } label: { Text("Інша покупка").frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle()) }
+                Button { accepted = similar; acceptedRepeat = repeated } label: { Text("Інша операція").frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle()) }
                     .buttonStyle(.bordered).accessibilityIdentifier("qa.capture.separate")
             }
         }
@@ -286,10 +397,10 @@ struct CaptureReview: View {
                     // 100 typed for a hryvnia account is not 100 dollars: the same digits are never moved to another currency.
                     if let typed = enteredCurrency, typed != selectedEvent.currency { enteredAmount = ""; enteredCurrency = nil }
                 }
-                .confirmationDialog("Пов’язати з наявною витратою?", isPresented: Binding(
+                .confirmationDialog("Це та сама операція?", isPresented: Binding(
                     get: { matchToConfirm != nil }, set: { if !$0 { matchToConfirm = nil } }
                 ), titleVisibility: .visible, presenting: matchToConfirm) { saved in
-                    Button("Пов’язати без нового списання") {
+                    Button("Так, не записувати вдруге") {
                         finish(FinamiCaptureAnswer(event: selectedEvent, operation: nil, bindCard: bindCard && event.walletKey != nil, matched: saved))
                     }
                     Button("Скасувати", role: .cancel) {}

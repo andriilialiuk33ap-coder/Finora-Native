@@ -13,6 +13,16 @@ extension Store {
         similarStamp = stamp
         if similarCount != count { similarCount = count }
     }
+    /// «Це повтор»: one record stays. «Повернути» gives both back.
+    func mergeRepeat(_ first: Operation, _ second: Operation, prefer: String? = nil, completion: @escaping @MainActor () -> Void) {
+        guard let plan = FinamiMergedRepeat(first, second, prefer: prefer, in: db) else { return }
+        let place = db.operations.firstIndex { $0.id == plan.dropped.id } ?? 0
+        perform(.mergeRepeat(first, second, prefer: prefer)) { saved in
+            guard saved else { return }
+            self.undoOffer = FinamiUndoOffer(text: "Повтор прибрано", command: .splitRepeat(merged: plan.merged, kept: plan.kept, dropped: FinamiRemovedOperation(operation: plan.dropped, place: place)), returned: completion)
+            completion()
+        }
+    }
     /// «Це різні операції»: no record changes, only the question goes away.
     func markSeparate(_ pairs: [FinamiReviewPair], completion: @escaping @MainActor () -> Void) {
         perform(.separatePairs(pairs, different: true)) { saved in

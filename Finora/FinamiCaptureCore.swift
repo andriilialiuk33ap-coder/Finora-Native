@@ -18,12 +18,26 @@ struct FinamiCaptureState {
     }
     var repeated = false
     var duplicate = false
+    /// The same sum has just moved the other way on another own account.
+    var ownTransfer = false
+    /// The recorded debits whose money may have come back, the best one first.
+    var cancelledCharges: [Operation] = []
+    /// A purchase that this credit can be the return of.
+    var returnsPurchase = false
     var ready: Ready? = nil
 }
 // Says what to check, in the order in which it blocks saving.
-func finamiCaptureReasons(_ e: CapturedPayment, state: FinamiCaptureState, autoEnabled: Bool? = nil) -> [String] {
+func finamiCaptureReasons(_ e: CapturedPayment, state: FinamiCaptureState, autoEnabled: Bool? = nil, now: Date = Date()) -> [String] {
+    // A cancellation has one question only. An early one waits a week for its debit and then stays as unmatched, so nothing disappears silently.
+    if e.cancelled == true {
+        if !state.cancelledCharges.isEmpty { return ["Списання скасовано?"] }
+        if e.account.isEmpty { return ["Вибери рахунок"] }
+        return [now.timeIntervalSince(e.date) <= FinamiCaptureBatch.cancelWait ? "Скасовано. Чекає на списання" : "Без збігу: списання не знайдено"]
+    }
     var reasons: [String] = []
     if state.duplicate { reasons.append(state.repeated ? "Повтор повідомлення" : "Можливий дублікат") }
+    if state.returnsPurchase { reasons.append("Повернення за покупку?") }
+    if state.ownTransfer { reasons.append("Це переказ між своїми?") }
     if e.amountMissing == true { reasons.append("Вкажи суму") }
     if e.directionUnknown == true { reasons.append("Вибери напрям") }
     if e.account.isEmpty {
@@ -33,7 +47,7 @@ func finamiCaptureReasons(_ e: CapturedPayment, state: FinamiCaptureState, autoE
     if e.ambiguousCard == true { reasons.append("Картка неоднозначна") }
     guard reasons.isEmpty else { return reasons }
     if e.incoming { return ["Підтвердь тип надходження"] }
-    if !e.clearPurchase { return ["Перевір статус і тип операції"] }
+    if !e.clearPurchase && e.plainDebit != true { return ["Перевір статус і тип операції"] }
     if e.rules != CapturedPayment.currentRules { return ["Отримано попередньою версією, перевір"] }
     if e.currency != "UAH" { return ["Валютна операція потребує підтвердження"] }
     if autoEnabled == false { return ["Автоматичний запис вимкнено"] }
@@ -121,22 +135,83 @@ struct FinamiCaptureBatch {
         let accounts = Self.accounts(database)
         let preferences = database.capturePreferences ?? .init()
         var identity: FinamiCaptureIdentityIndex?
+        var memory: FinamiAnswerMemory?
         var seen = Set<String>()
         for original in scan.events where seen.insert(original.id).inserted {
             let e = Self.routed(original, in: database, accounts: accounts)
             if handled.contains(e.id) || existing.contains(e.id) { finished.append(e); continue }
+            if e.cancelled == true {
+                // Its debit may come later. Only a person puts it away.
+                pending.append(e); continue
+            }
             let enabled = e.source == "Apple Pay" ? preferences.walletAuto : preferences.messageAuto
             // Events marked by the rules of an older build are never posted without a person.
-            guard auto, enabled, e.rules == CapturedPayment.currentRules, e.currency == "UAH", e.clearPurchase, !e.incoming,
+            guard auto, enabled, e.rules == CapturedPayment.currentRules, e.currency == "UAH", e.clearPurchase || e.plainDebit == true, !e.incoming,
                   e.amountMissing != true, e.currencyAssumed != true, e.directionUnknown != true, e.ambiguousCard != true,
                   !captureRepeatedMessage(e, handled: staged.captureMessageFingerprints ?? []) else { pending.append(e); continue }
             if identity == nil { identity = Self.index(staged) }
-            guard identity?.candidates(e).isEmpty == true,
-                  let o = Self.operation(e, kind: .expense, in: database, rate: rate, category: category) else { pending.append(e); continue }
+            if memory == nil { memory = FinamiAnswerMemory(database.operations) }
+            let hint = Self.hint(for: e, in: database, memory: memory)
+            // «Це був переказ» answered earlier: the same words are not an expense. The same sum received on another own account: a question.
+            guard identity?.candidates(e).isEmpty == true, hint == nil || hint?.kind == .expense, Self.ownTransferLegs(e, in: staged).isEmpty,
+                  var o = Self.operation(e, kind: .expense, in: database, rate: rate, category: category) else { pending.append(e); continue }
+            // Two equal answers about the shop decide its category from then on.
+            // For a name that may be a person only a rule the person has saved, or a known shop, counts.
+            if e.shopGuessed == true {
+                o.category = finamiIntelligentCategory(e.merchant, kind: .expense, allowed: finamiAllowedCategories(.expense, database: database), rules: FinamiMerchantRules(database.merchantRules ?? [:]))
+            } else if e.shopUnknown != true, let hint, hint.confirmations >= Self.trustedAnswers, let learned = hint.category { o.category = learned }
             Self.record(e, operation: o, learn: false, in: &staged)
             identity?.insert(o)
             accepted.append(e)
         }
+    }
+    static let trustedAnswers = 2
+    static let cancelWait: TimeInterval = 7 * 86_400
+    /// Recorded debits that a cancellation can take back: the same account and sum, written by the app itself and not confirmed by a
+    /// statement, up to a week earlier or a day later than the message. The same shop first, then the newest.
+    static func cancelledCharges(_ e: CapturedPayment, in d: Database) -> [Operation] {
+        guard e.cancelled == true, e.minor > 0, e.amountMissing != true, e.currencyAssumed != true, e.currency == "UAH", !e.account.isEmpty else { return [] }
+        let shop = finamiMerchantKey(e.merchant)
+        let found = d.operations.filter { o in
+            guard o.captureSource != nil, o.id != e.id, o.kind == .expense || o.kind == .unclassifiedDebit, o.account == e.account,
+                  o.amount == e.minor, (o.sourceMinor ?? o.amount) == e.minor, o.bankKey == nil, o.groupedBankParts == nil,
+                  o.splitParts.isEmpty, o.refundOriginalID == nil else { return false }
+            let passed = e.date.timeIntervalSince(o.date)
+            return passed >= -86_400 && passed <= cancelWait
+        }
+        guard !found.isEmpty else { return [] }
+        // A debit of a payment or with a refund is corrected in its own window.
+        let linked = Set((d.paidRecords ?? []).compactMap(\.operationID) + d.operations.compactMap(\.refundOriginalID))
+        return found.filter { !linked.contains($0.id) }.sorted {
+            let first = !shop.isEmpty && finamiMerchantKey($0.note) == shop, second = !shop.isEmpty && finamiMerchantKey($1.note) == shop
+            return first != second ? first : $0.date != $1.date ? $0.date > $1.date : $0.id < $1.id
+        }
+    }
+    /// Recorded messages about the same sum on another own account at nearly the same time, in the other direction. They may be the
+    /// other side of a transfer; only a person says so. Records tied to a payment, a refund or a statement never take part.
+    static func ownTransferLegs(_ e: CapturedPayment, in d: Database) -> [Operation] {
+        guard e.cancelled != true, e.returned != true, e.minor > 0, e.amountMissing != true, e.directionUnknown != true, e.currencyAssumed != true, e.currency == "UAH",
+              d.accounts.contains(where: { $0.id == e.account && $0.code == "UAH" }) else { return [] }
+        let kinds: [Kind] = e.incoming ? [.expense, .unclassifiedDebit, .movementOut] : [.unclassifiedCredit, .receipt, .movementIn]
+        let legs = d.operations.filter { o in
+            o.captureSource != nil && o.id != e.id && kinds.contains(o.kind) && o.amount == e.minor && (o.sourceMinor ?? o.amount) == e.minor &&
+            o.account != e.account && abs(o.date.timeIntervalSince(e.date)) <= 1800 && o.destination.isEmpty &&
+            o.bankKey == nil && o.destinationBankKey == nil && o.groupedBankParts == nil && o.splitParts.isEmpty && o.refundOriginalID == nil &&
+            d.accounts.contains(where: { $0.id == o.account && $0.code == "UAH" })
+        }
+        guard !legs.isEmpty else { return [] }
+        let paid = Set((d.paidRecords ?? []).compactMap(\.operationID)), refunded = Set(d.operations.compactMap(\.refundOriginalID))
+        return legs.filter { !paid.contains($0.id) && !refunded.contains($0.id) }.sorted { abs($0.date.timeIntervalSince(e.date)) < abs($1.date.timeIntervalSince(e.date)) }
+    }
+    /// One transfer instead of the recorded side. It keeps the identifier, tags and receipt of that record.
+    static func ownTransfer(_ e: CapturedPayment, with leg: Operation) -> Operation {
+        var o = leg
+        if e.incoming { o.destination = e.account } else { o.account = e.account; o.destination = leg.account; o.date = e.date }
+        o.kind = .transfer; o.category = "Без категорії"; o.classificationReviewed = true
+        o.sourceMinor = o.amount; o.destinationMinor = o.amount; o.entryCurrency = "UAH"
+        o.receiptTreatment = nil; o.receiptExpenseCategory = nil; o.split = nil
+        o.matchedCaptureSources = (leg.matchedCaptureSources ?? [:]).merging([e.id: e.source]) { first, _ in first }
+        return o
     }
     static func accounts(_ database: Database) -> [FinamiCaptureAccount] {
         database.accounts.map { a in FinamiCaptureAccount(id: a.id, currency: a.code, suffix: a.lastFour, bank: finamiAccountBank(bankName: a.bankName, name: a.name), additionalMasks: Set((a.additionalCardMasks ?? []).filter { $0.count == 4 && $0.allSatisfy { $0.isASCII && $0.isNumber } })) }
@@ -172,7 +247,7 @@ struct FinamiCaptureBatch {
         FinamiCaptureIdentityIndex(operations: database.operations, accounts: database.accounts, paid: Set((database.paidRecords ?? []).compactMap(\.operationID)))
     }
     static func operation(_ e: CapturedPayment, kind: Kind, in database: Database, rate: Decimal?, category: (String, Kind) -> String) -> Operation? {
-        guard e.minor > 0, e.directionUnknown != true, let a=database.accounts.first(where:{$0.id==e.account && $0.code==e.currency}), kind != .transfer, kind.incoming==e.incoming else {return nil}
+        guard e.cancelled != true, e.minor > 0, e.directionUnknown != true, let a=database.accounts.first(where:{$0.id==e.account && $0.code==e.currency}), kind != .transfer, kind.incoming==e.incoming else {return nil}
         let used = a.code == "USD" ? rate : nil
         let total: Int64
         if a.code == "USD" {guard let used, let value=fxMinor(e.minor,rate:used),value>0 else{return nil};total=value}
@@ -180,6 +255,8 @@ struct FinamiCaptureBatch {
         let name = kind.isReportCategory ? category(e.merchant, kind) : "Без категорії"
         var o=Operation(id:e.id,kind:kind,amount:total,date:e.date,category:name,note:e.merchant.isEmpty ? e.source:e.merchant,account:a.id)
         o.sourceMinor=e.minor; o.entryCurrency=a.code; o.originalAmount=e.minor; o.originalCurrency=a.code; o.exchangeRate=used.map(fxString); o.captureSource=e.source
+        // «Повернення» stays known in the journal, so the record can be linked to its purchase later too.
+        if e.returned == true, kind == .unclassifiedCredit { o.bankType = "Повернення" }
         return o
     }
     /// The answer to an earlier message, else what the journal says about the same name.
@@ -196,7 +273,7 @@ struct FinamiCaptureBatch {
     static func suggested(_ e: CapturedPayment, in database: Database, memory: FinamiAnswerMemory? = nil, rate: Decimal?, category: (String, Kind) -> String) -> FinamiCaptureState.Ready? {
         guard e.amountMissing != true, e.currencyAssumed != true, e.ambiguousCard != true,
               let hint = hint(for: e, in: database, memory: memory),
-              hint.kind == .expense || hint.kind == .income else { return nil }
+              hint.kind == .expense || hint.kind == .income, ownTransferLegs(e, in: database).isEmpty else { return nil }
         var event = e
         if event.account.isEmpty { event.account = hint.account ?? "" }
         if event.directionUnknown == true {
@@ -271,11 +348,18 @@ struct FinamiCaptureAnswer {
     var remember = false
     var bindCard = false
     var matched: Operation? = nil
+    /// «Так, це переказ між своїми»: the recorded other side, as it was on the screen.
+    var ownTransfer: Operation? = nil
+    /// «Так, скасовано»: the recorded debit, as it was on the screen.
+    var cancelledCharge: Operation? = nil
 
+    /// The recorded operation can be this very event: the same direction, account and sum, whatever type it has.
     static func canMatch(_ event: CapturedPayment, to operation: Operation) -> Bool {
-        !event.incoming && event.directionUnknown != true && event.amountMissing != true &&
-        event.minor > 0 && operation.kind == .expense && operation.account == event.account &&
-        (operation.sourceMinor ?? operation.amount) == event.minor && operation.id != event.id
+        guard event.cancelled != true, event.directionUnknown != true, event.amountMissing != true, event.minor > 0, operation.id != event.id else { return false }
+        if event.incoming, operation.kind == .transfer {
+            return operation.destination == event.account && operation.groupedBankParts == nil && (operation.destinationMinor ?? operation.amount) == event.minor
+        }
+        return operation.kind.incoming == event.incoming && operation.account == event.account && (operation.sourceMinor ?? operation.amount) == event.minor
     }
     /// One tap without a review: the received event and what was shown.
     var suggestion: (received: CapturedPayment, shown: FinamiCaptureState.Ready)? = nil
@@ -291,9 +375,33 @@ struct FinamiCaptureAnswer {
         guard !(d.captureHandled ?? []).contains(event.id), !d.operations.contains(where: { $0.id == event.id }) else {
             throw FinamiEditConflict.related("Цю подію вже записано або відхилено. Перевір журнал операцій.")
         }
+        guard event.cancelled != true || (operation == nil && matched == nil && ownTransfer == nil) else {
+            throw FinamiEditConflict.related("Скасування не можна записати як операцію.")
+        }
+        if let cancelledCharge {
+            guard operation == nil, matched == nil, ownTransfer == nil, FinamiCaptureBatch.cancelledCharges(event, in: d).contains(cancelledCharge) else {
+                throw FinamiEditConflict.related("Запис тим часом змінився. Відкрий подію й перевір ще раз.")
+            }
+            d.operations.removeAll { $0.id == cancelledCharge.id }
+            index = nil
+            FinamiCaptureBatch.record(event, operation: nil, learn: false, in: &d)
+            FinamiCaptureBatch.recordBalance(event, for: event.account, in: &d)
+            return
+        }
+        if let ownTransfer {
+            guard operation == nil, matched == nil, FinamiCaptureBatch.ownTransferLegs(event, in: d).contains(ownTransfer),
+                  let place = d.operations.firstIndex(where: { $0.id == ownTransfer.id }) else {
+                throw FinamiEditConflict.related("Запис тим часом змінився. Відкрий подію й перевір ще раз.")
+            }
+            d.operations[place] = FinamiCaptureBatch.ownTransfer(event, with: ownTransfer)
+            index = nil
+            FinamiCaptureBatch.record(event, operation: nil, learn: false, in: &d)
+            FinamiCaptureBatch.recordBalance(event, for: event.account, in: &d)
+            return
+        }
         if let matched {
             guard operation == nil, Self.canMatch(event, to: matched),
-                  d.accounts.contains(where: { $0.id == matched.account && $0.code == event.currency }),
+                  d.accounts.contains(where: { $0.id == event.account && $0.code == event.currency }),
                   let place = d.operations.firstIndex(where: { $0.id == matched.id }),
                   d.operations[place] == matched,
                   FinamiCaptureBatch.index(d).candidates(event).contains(matched) else {
@@ -304,9 +412,9 @@ struct FinamiCaptureAnswer {
             d.operations[place].matchedCaptureSources = sources
             index = nil
             FinamiCaptureBatch.record(event, operation: nil, learn: false, in: &d)
-            FinamiCaptureBatch.recordBalance(event, for: matched.account, in: &d)
+            FinamiCaptureBatch.recordBalance(event, for: event.account, in: &d)
             // Linking to a purchase already in the journal keeps the person's choice about the card too.
-            if bindCard { FinamiCaptureBatch.bindWallet(event, to: matched.account, in: &d) }
+            if bindCard { FinamiCaptureBatch.bindWallet(event, to: event.account, in: &d) }
             return
         }
         guard let operation else {

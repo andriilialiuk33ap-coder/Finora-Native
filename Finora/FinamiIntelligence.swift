@@ -108,7 +108,8 @@ struct FinamiCalendarEvent: Identifiable {
         }
         for r in db.paidRecords ?? [] where r.paidDate >= interval.start && r.paidDate < interval.end {
             let sub = db.subscriptions?.first { $0.id == r.paymentID }
-            let obligation = db.obligations.first { $0.id == r.paymentID }
+            // A contract in the archive keeps its name and kind.
+            let obligation = (db.obligations + (db.removedInstallments ?? [])).first { $0.id == r.paymentID }
             let name = sub?.name ?? obligation?.name ?? "Архівний платіж"
             events.append(.init(id: "paid-" + r.id, paymentID: r.paymentID, date: r.paidDate, name: name, currency: r.currency, amount: r.amount, kind: sub != nil ? "Підписка" : obligation?.kind.title ?? "Платіж", projected: false, paid: true, payment: nil, accountID: r.accountID, operationID: r.operationID))
         }

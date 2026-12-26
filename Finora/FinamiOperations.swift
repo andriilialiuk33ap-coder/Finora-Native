@@ -171,10 +171,14 @@ struct Operations: View {
     chosen.toggle(line)
   }
   private func stopChoosing() { choosing = false; chosen = FinamiChosenOperations() }
-  private func lookRow(_ line: FinamiOperationLine) -> some View {
+  /// К3: one tap on a category saves it; «Повернути» takes it back.
+  private func setCategory(_ name: String, for operation: Operation) {
+    s.change(.category(name, kind: operation.kind, [operation], in: s.db)) { _ in }
+  }
+  private func lookRow(_ line: FinamiOperationLine, open: Bool) -> some View {
     // A button would also open the window when the finger is lifted after a long press. Copying and editing are in the window.
     let marked = choosing && chosen.contains(line), paint = skin.action(.green).fill
-    return FinamiLookOperationRow(line: line).padding(.horizontal, 12)
+    return FinamiLookOperationRow(line: line, pick: open && !choosing ? { setCategory($0, for: line.main) } : nil).padding(.horizontal, 12)
       .background(marked ? paint.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
       .overlay { if marked { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(paint, lineWidth: 1.5).allowsHitTesting(false) } }
       .onTapGesture { if choosing { chosen.toggle(line) } else { inspectedRecord = line } }
@@ -186,10 +190,11 @@ struct Operations: View {
   }
   private func lookList(_ values: [Operation]) -> some View {
     let lines = finamiOperationLines(values, accounts: s.db.accounts, masked: s.operationAmountsMasked)
+    let open = finamiOpenCategories(values, in: s.db)
     return FinamiLookCard(padding: 0) {
       LazyVStack(spacing: 0) {
         ForEach(lines) { line in
-          lookRow(line)
+          lookRow(line, open: line.other == nil && open.contains(line.main.id))
           if line.id != lines.last?.id { Rectangle().fill(skin.line).frame(height: 1).padding(.leading, 61) }
         }
       }

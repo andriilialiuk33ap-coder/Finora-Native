@@ -41,6 +41,57 @@ struct FinamiReturnedInbox {
 struct FinamiReceiptPhoto: Equatable {
     let id: String, hash: String
 }
+/// The return of a real purchase: both records stay, the purchase costs less, and there is no income.
+extension FinamiCaptureBatch {
+    /// The same shop, or the same sum when the text says it is a return. A purchase that is already returned is not offered.
+    static func returnedPurchases(_ e: CapturedPayment, in d: Database) -> [Operation] {
+        guard e.incoming, e.cancelled != true, e.amountMissing != true, e.currencyAssumed != true, e.currency == "UAH",
+              var refund = operation(e, kind: .unclassifiedCredit, in: d, rate: nil, category: { _, _ in "" }) else { return [] }
+        refund.bankType = "Повернення"
+        let paid = Set((d.paidRecords ?? []).compactMap(\.operationID))
+        return finamiRefundChoices(refund, operations: d.operations, merchantKey: finamiMerchantKey, anyName: true).filter { purchase in
+            !paid.contains(purchase.id) && e.date.timeIntervalSince(purchase.date) <= 60 * 86_400 &&
+                (finamiSameShop(e.merchant, purchase.note) || (e.returned == true && (purchase.sourceMinor ?? purchase.amount) == e.minor && !finamiShopsDiffer(e.merchant, purchase.note)))
+        }
+    }
+}
+/// «Це повтор» (owner, 2026-12-26): two records of one payment become one. The better confirmed one stays and takes from the other
+/// only what it lacks itself. nil: the bank lists both, or both belong to a payment or a refund, so they are not a repeat.
+struct FinamiMergedRepeat {
+    let kept: Operation, dropped: Operation, merged: Operation
+    /// Both records have their own category, receipt, parts or name, so a person chooses which one stays (ПВ2).
+    static func differ(_ a: Operation, _ b: Operation) -> Bool {
+        func set(_ o: Operation) -> Bool { o.kind.isReportCategory && !["", "Без категорії"].contains(o.category) }
+        func named(_ o: Operation) -> Bool { finamiLearnableMerchant(finamiMerchantKey(o.note)) }
+        return (set(a) && set(b) && a.category != b.category) || (a.receiptID != nil && b.receiptID != nil && a.receiptID != b.receiptID)
+            || (!a.splitParts.isEmpty && !b.splitParts.isEmpty && a.split != b.split) || (named(a) && named(b) && finamiMerchantKey(a.note) != finamiMerchantKey(b.note))
+    }
+    /// prefer: the record whose category, parts, name and receipt stay. The bank's confirmation and links stay in any case.
+    init?(_ first: Operation, _ second: Operation, prefer: String? = nil, in d: Database) {
+        let linked = Set(finamiLinkedOperations(d))
+        func weight(_ o: Operation) -> Int { (linked.contains(o.id) ? 4 : 0) + (o.bankKey != nil ? 2 : 0) + (o.captureSource != nil ? 1 : 0) }
+        let swapped = weight(second) > weight(first)
+        kept = swapped ? second : first
+        dropped = swapped ? first : second
+        guard kept.id != dropped.id, kept.account == dropped.account, kept.kind == dropped.kind, kept.kind != .transfer, kept.amount == dropped.amount,
+              dropped.bankKey == nil, dropped.groupedBankParts == nil, kept.groupedBankParts == nil, !linked.contains(dropped.id),
+              finamiRemovable([dropped], in: d).count == 1 else { return nil }
+        var o = kept
+        let wanted = prefer == dropped.id ? dropped : kept, other = prefer == dropped.id ? kept : dropped
+        if prefer == dropped.id { o.category = dropped.category; o.split = dropped.split; if !dropped.note.isEmpty { o.note = dropped.note } }
+        // «Bank message» is not a name, so the name of the other record is kept.
+        if !finamiLearnableMerchant(finamiMerchantKey(o.note)), !other.note.isEmpty { o.note = other.note }
+        if o.kind.isReportCategory, ["", "Без категорії"].contains(o.category), !other.category.isEmpty { o.category = other.category }
+        if o.splitParts.isEmpty, !other.splitParts.isEmpty, o.category == other.category { o.split = other.split }
+        let tags = (o.tags ?? []) + (dropped.tags ?? []).filter { !(o.tags ?? []).contains($0) }
+        o.tags = tags.isEmpty ? nil : tags
+        o.receiptID = wanted.receiptID ?? other.receiptID
+        var sources = (o.matchedCaptureSources ?? [:]).merging(dropped.matchedCaptureSources ?? [:]) { own, _ in own }
+        if let source = dropped.captureSource { sources[dropped.id] = source }
+        o.matchedCaptureSources = sources.isEmpty ? nil : sources
+        merged = o
+    }
+}
 /// A change that can safely wait for another save. It has the new values of its records and what its editor was given,
 /// never a copy of the database. The same command can never be applied twice: after the first time, its record is different.
 enum FinamiCommand {
@@ -74,8 +125,13 @@ enum FinamiCommand {
     case unlinkPayment(String)
     case answerCapture(FinamiCaptureAnswer)
     case returnInbox(FinamiReturnedInbox)
+    /// A received credit becomes the refund of a recorded purchase.
+    case refundPurchase(CapturedPayment, Operation)
     /// «Це різні операції». different: false takes the answer back.
     case separatePairs([FinamiReviewPair], different: Bool)
+    /// «Це повтор», and its «Повернути».
+    case mergeRepeat(Operation, Operation, prefer: String? = nil)
+    case splitRepeat(merged: Operation, kept: Operation, dropped: FinamiRemovedOperation)
     /// The photo of the receipt of one operation; nil takes it away. Nothing else in the record changes.
     case saveReceipt(FinamiReceiptPhoto?, FinamiEditConflictGuard<Operation>)
     /// Several steps of one action: all of them or none.
@@ -201,6 +257,15 @@ enum FinamiCommand {
             try finamiUnlinkPayment(id, in: &d)
         case .answerCapture(let answer):
             try answer.apply(to: &d)
+        case .refundPurchase(let event, let purchase):
+            guard !(d.captureHandled ?? []).contains(event.id), !d.operations.contains(where: { $0.id == event.id }),
+                  FinamiCaptureBatch.returnedPurchases(event, in: d).contains(purchase),
+                  var refund = FinamiCaptureBatch.operation(event, kind: .unclassifiedCredit, in: d, rate: nil, category: { _, _ in "" }) else {
+                throw FinamiEditConflict.related("Покупка тим часом змінилася. Відкрий подію й перевір ще раз.")
+            }
+            refund.bankType = "Повернення"
+            FinamiCaptureBatch.record(event, operation: refund, learn: false, in: &d)
+            guard finamiLinkRefund(refund.id, to: purchase.id, category: finamiRefundPart(purchase, amount: refund.sourceMinor ?? refund.amount), in: &d.operations) else { throw FinamiEditConflict.changed }
         case .returnInbox(let returned):
             try returned.apply(to: &d)
         case .separatePairs(let pairs, let different):
@@ -208,6 +273,16 @@ enum FinamiCommand {
             guard !pairs.isEmpty, pairs.allSatisfy({ known.contains($0.first) && known.contains($0.second) }) else { throw FinamiEditConflict.changed }
             let rest = (d.separatePairs ?? []).filter { !keys.contains($0) }, all = different ? rest + keys.sorted() : rest
             d.separatePairs = all.isEmpty ? nil : all
+        case .mergeRepeat(let first, let second, let prefer):
+            guard d.operations.contains(first), d.operations.contains(second) else { throw FinamiEditConflict.changed }
+            guard let plan = FinamiMergedRepeat(first, second, prefer: prefer, in: d) else {
+                throw FinamiEditConflict.related("Ці записи не можна об’єднати. Перевір їх окремо.")
+            }
+            d.operations = d.operations.compactMap { $0.id == plan.dropped.id ? nil : $0.id == plan.kept.id ? plan.merged : $0 }
+        case .splitRepeat(let merged, let kept, let dropped):
+            guard let place = d.operations.firstIndex(of: merged) else { throw FinamiEditConflict.changed }
+            d.operations[place] = kept
+            try Self.restoreOperation(dropped).apply(to: &d)
         case .saveReceipt(let photo, let conflicts):
             guard let opened = conflicts.opened, let index = try conflicts.place(of: opened.id, in: d.operations) else { throw FinamiEditConflict.removed }
             d.operations[index].receiptID = photo?.id
@@ -380,6 +455,12 @@ struct FinamiBulkChange {
         let codes = Dictionary(d.accounts.map { ($0.id, $0.code) }, uniquingKeysWith: { first, _ in first })
         return Self(rows, d, allowed: { $0.kind != .transfer && codes[$0.account] == target.code }, change: { $0.account = target.id })
     }
+}
+/// К3 (owner, 2026-12-26): records written by the app itself that still have no category. The list offers «Обрати категорію» for them.
+func finamiOpenCategories(_ rows: [Operation], in d: Database) -> Set<String> {
+    let open = rows.filter { $0.kind.isReportCategory && ($0.kind == .expense || $0.kind == .income) && $0.needsCaptureAttention && $0.splitParts.isEmpty }
+    guard !open.isEmpty else { return [] }
+    return Set(open.map(\.id)).subtracting(finamiLinkedOperations(d))
 }
 /// What the long press has chosen. A row of two bank records is chosen with both of them.
 struct FinamiChosenOperations: Equatable {

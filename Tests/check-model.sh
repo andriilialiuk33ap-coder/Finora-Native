@@ -109,6 +109,8 @@ enum FinamiCommand { case answerCapture(FinamiCaptureAnswer) }
 }
 SWIFT
 } > "$tmp/CaptureModels.swift"
+{ echo 'import Foundation'; sed -n '/^extension FinamiCaptureBatch {/,/^}/p' Finora/FinamiCommands.swift; } > "$tmp/Returned.swift"
+grep -qF 'static func returnedPurchases' "$tmp/Returned.swift"
 cat > "$tmp/CaptureHarness.swift" <<'SWIFT'
 import Foundation
 @main struct CaptureHarness {
@@ -394,5 +396,5 @@ import Foundation
     }
 }
 SWIFT
-swiftc Finora/FinamiDateText.swift Finora/FinamiIntelligenceCore.swift Finora/BankCore.swift Finora/FinamiScanCore.swift Finora/MoneyCore.swift Finora/AutomationCore.swift "$tmp/CaptureModels.swift" "$tmp/CaptureHarness.swift" Finora/FinamiRecurrence.swift Finora/FinamiCaptureLearning.swift Finora/FinamiEditConflict.swift Finora/FinamiSimilarRecord.swift Finora/FinamiCaptureCore.swift -o "$tmp/capture-test"
+swiftc Finora/FinamiDateText.swift Finora/FinamiIntelligenceCore.swift Finora/BankCore.swift Finora/FinamiScanCore.swift Finora/MoneyCore.swift Finora/AutomationCore.swift "$tmp/CaptureModels.swift" "$tmp/CaptureHarness.swift" Finora/FinamiRecurrence.swift Finora/FinamiCaptureLearning.swift Finora/FinamiEditConflict.swift Finora/FinamiSimilarRecord.swift Finora/FinamiCaptureCore.swift "$tmp/Returned.swift" Finora/FinamiBalanceCore.swift -o "$tmp/capture-test"
 "$tmp/capture-test"

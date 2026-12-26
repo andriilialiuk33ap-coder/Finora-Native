@@ -9,6 +9,8 @@ struct FinamiNextReviewView: View {
     @State private var allDifferent=false
     @State private var running=false
     @State private var analyzedVersion:UInt64?
+    @State private var repeated:FinamiReviewPair?
+    @State private var choosing:FinamiReviewPair?
     private func refresh() async {
         running=true
         let rows=s.db.operations, version=s.financialRevision, separate=Set(s.db.separatePairs ?? [])
@@ -24,6 +26,25 @@ struct FinamiNextReviewView: View {
             }
         }
     }
+    private func pairOperations(_ pair:FinamiReviewPair)->(Operation,Operation)? {
+        guard let first=s.db.operations.first(where:{$0.id==pair.first}),let second=s.db.operations.first(where:{$0.id==pair.second}) else{return nil}
+        return (first,second)
+    }
+    @ViewBuilder private func answers(_ pair:FinamiReviewPair)->some View {
+        if let both=pairOperations(pair) {
+            if FinamiMergedRepeat(both.0,both.1,in:s.db) != nil {
+                Button("Це повтор — лишити одну") {if FinamiMergedRepeat.differ(both.0,both.1) {choosing=pair} else {repeated=pair}}.font(.subheadline.weight(.semibold)).buttonStyle(.borderless).frame(minHeight:44).accessibilityIdentifier("qa.similar.repeat")
+            } else {
+                Text("Обидві є у виписці банку або пов’язані з платежем, тому об’єднати їх не можна.").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        Button("Це різні операції") { separate(pair) }.font(.subheadline).buttonStyle(.borderless).frame(minHeight:44).accessibilityIdentifier("qa.similar.separate")
+    }
+    private func separate(_ pair:FinamiReviewPair) { s.markSeparate([pair]) { Task { await refresh(); await s.refreshSimilar() } } }
+    private func merge(_ pair:FinamiReviewPair,prefer:String?=nil) {
+        guard let both=pairOperations(pair) else{return}
+        s.mergeRepeat(both.0,both.1,prefer:prefer) {Task {await refresh();await s.refreshSimilar()}}
+    }
     var body: some View {
         FinamiList {
             Section {
@@ -34,10 +55,10 @@ struct FinamiNextReviewView: View {
             }
             if analyzedVersion==s.financialRevision {
                 Section("Схожі операції · \(pairs.count)") {
-                    if !pairs.isEmpty {Text("Якщо це повтор, відкрий зайвий запис і видали його.").font(.caption)}
+                    if !pairs.isEmpty {Text("Це одна оплата, записана двічі, чи дві різні? Дай відповідь під кожною парою.").font(.caption)}
                     if pairs.isEmpty {Text("Не знайдено за поточними правилами").foregroundStyle(.secondary)}
                     ForEach(pairs) {pair in VStack(alignment:.leading,spacing:8){row(pair.first);Divider();row(pair.second)
-                        Button("Це різні операції") { s.markSeparate([pair]) { Task { await refresh(); await s.refreshSimilar() } } }.font(.subheadline).buttonStyle(.borderless).frame(minHeight:44).accessibilityIdentifier("qa.similar.separate")
+                        answers(pair)
                     }}
                     if pairs.count>1 {
                         Button("Усі показані — різні операції") {allDifferent=true}.frame(minHeight:44).accessibilityIdentifier("qa.similar.separate.all")
@@ -62,6 +83,67 @@ struct FinamiNextReviewView: View {
                 }
             }
         }.finamiPage().navigationTitle("Перевірка операцій").task {await refresh()}.sheet(item:$edit){OpEditor(.saved($0))}
+            .sheet(item:$choosing) {pair in
+                if let both=pairOperations(pair) {
+                    FinamiRepeatChoice(first:both.0,second:both.1,keep:{merge(pair,prefer:$0)},both:{separate(pair)})
+                }
+            }
+            .confirmationDialog("Лишити одну операцію?",isPresented:Binding(get:{repeated != nil},set:{if !$0 {repeated=nil}}),titleVisibility:.visible,presenting:repeated) {pair in
+                Button("Прибрати повтор",role:.destructive) {merge(pair)}
+                Button("Скасувати",role:.cancel) {}
+            } message: {_ in Text("Другий запис зникне, а залишок рахунку зміниться на його суму. Категорія, мітки й чек збережуться. Одразу після цього можна натиснути «Повернути».")}
+    }
+}
+
+/// ПВ2 (owner, 2026-12-26): two records of one payment have different categories, receipts or names, so a person chooses the whole record.
+private struct FinamiRepeatChoice: View {
+    @EnvironmentObject private var s: Store
+    @Environment(\.finamiLook) private var look
+    @Environment(\.dismiss) private var dismiss
+    let first: Operation, second: Operation
+    let keep: (String) -> Void, both: () -> Void
+    @State private var chosen: String?
+    private func details(_ o: Operation) -> String {
+        var parts = [o.date.formatted(FinamiDateText.dayTime)]
+        parts.append(o.bankKey != nil ? "з виписки" : o.captureSource != nil ? "з повідомлення" : "вручну")
+        if !o.splitParts.isEmpty { parts.append("поділено на категорії") }
+        if o.receiptID != nil { parts.append("є чек") }
+        return parts.joined(separator: " · ")
+    }
+    private func card(_ o: Operation) -> some View {
+        let on = chosen == o.id
+        return Button { chosen = o.id } label: {
+            HStack(spacing: 10) {
+                Image(systemName: on ? "checkmark.circle.fill" : "circle").foregroundStyle(on ? look.positive : look.muted).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(finamiOperationTitle(o, accounts: s.db.accounts)).font(.subheadline.weight(.semibold))
+                    if o.kind.isReportCategory { Text(o.category.isEmpty ? "Без категорії" : o.category).font(.subheadline) }
+                    Text(details(o)).font(.caption).foregroundStyle(look.muted)
+                }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                Text(s.operationAmountsMasked(o) ? "••••" : s.visibleMoney(o.amount)).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+            }.frame(minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : []).accessibilityIdentifier("qa.repeat.choice." + o.id)
+    }
+    var body: some View {
+        NavigationStack {
+            FinamiForm {
+                Section {
+                    card(first)
+                    card(second)
+                } footer: {
+                    Text(first.receiptID != nil && second.receiptID != nil && first.receiptID != second.receiptID
+                         ? "Лишиться чек вибраного запису. Інший чек у застосунку вже не відкриється, якщо не натиснути «Повернути» одразу."
+                         : "Категорія й назва лишаться від вибраного запису. Залишок рахунку зміниться на суму повтору.")
+                }
+                Section {
+                    Button { if let chosen { dismiss(); keep(chosen) } } label: { Text("Лишити цей").frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle()) }
+                        .buttonStyle(.borderedProminent).disabled(chosen == nil).accessibilityIdentifier("qa.repeat.keep")
+                    Button { dismiss(); both() } label: { Text("Лишити обидві").frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle()) }
+                        .buttonStyle(.bordered).accessibilityIdentifier("qa.repeat.both")
+                }
+            }.finamiPage().navigationTitle("Який запис лишити?").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Скасувати") { dismiss() } } }
+        }.presentationDetents([.medium, .large])
     }
 }
 

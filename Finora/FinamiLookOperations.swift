@@ -77,6 +77,8 @@ struct FinamiLookOperationRow: View {
     @Environment(\.finamiMask) private var mask
     @Environment(\.dynamicTypeSize) private var typeSize
     let line: FinamiOperationLine
+    /// К3: the category is still open, so it is chosen under the sum. nil: there is nothing to choose.
+    var pick: ((String) -> Void)? = nil
     private var o: Operation { line.main }
     private var destination: String { line.other?.account ?? o.destination }
     private var moved: Bool { line.other != nil || o.kind == .transfer }
@@ -87,7 +89,7 @@ struct FinamiLookOperationRow: View {
     private var detail: String {
         let account = s.accountName(o.account)
         if moved { return destination.isEmpty ? account : account + " → " + s.accountName(destination) }
-        let type = o.kind.isReportCategory && !o.category.isEmpty ? o.categoryLabel : o.displayKindTitle
+        let type = pick == nil && o.kind.isReportCategory && !o.category.isEmpty ? o.categoryLabel : o.displayKindTitle
         return type == title ? account : type + " · " + account
     }
     private var sum: String {
@@ -114,7 +116,17 @@ struct FinamiLookOperationRow: View {
         VStack(alignment: .trailing, spacing: 2) {
             Text(sum).font(.subheadline).foregroundStyle(sumColor)
             if let original { Text(original).font(.caption).foregroundStyle(look.muted) }
+            if let pick { categoryMenu(pick).padding(.top, 2) }
         }.monospacedDigit().lineLimit(1)
+    }
+    private func categoryMenu(_ pick: @escaping (String) -> Void) -> some View {
+        Menu {
+            ForEach(finamiAllowedCategories(o.kind, database: s.db).filter { $0 != "Без категорії" }, id: \.self) { name in Button(name) { pick(name) } }
+        } label: {
+            Text("Обрати категорію").font(.caption).foregroundStyle(look.warning).padding(.horizontal, 8).padding(.vertical, 5)
+                .background(look.warning.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .contentShape(Rectangle().inset(by: -9))
+        }.accessibilityIdentifier("qa.operations.category." + o.id)
     }
     var body: some View {
         HStack(alignment: typeSize.isAccessibilitySize ? .top : .center, spacing: 11) {

@@ -49,6 +49,16 @@ let bytes = try JSONDecoder().decode(Database.self, from: done.bytes)
 check(bytes.operations == d.operations && bytes.paidRecords?.count == 5 && bytes.obligations == d.obligations && bytes.subscriptions?.count == 2 && bytes.merchantRules == d.merchantRules, "the bytes of one file have all of it")
 check(done.notes == ["Створено розстрочку «Laptop».", "Створено підписку «Music».", "Оплата «Club» чекає на твоє рішення: витрату записано, підписку не змінено. Відкрий її деталі й прив’яжи списання.", "Платіж зараховано до «Phone».", "Платіж зараховано до «Phone».", "Оплату зараховано до «Video»."], "one honest line for each: \(done.notes)")
 
+// «Одна покупка» by a person is remembered with the import; a pair the import joined itself, or a similar name, is not.
+var shops = base, noted = operation(first, .expense)
+noted.id = "noted"; noted.note = "OTHER PLACE"; noted.captureSource = "Bank message"; shops.operations = [noted]
+let shopKey = FinamiShopAliases.key("OTHER PLACE", first.note)
+for (answer, saved) in [([first.id: "noted"], shopKey.map { [$0: ["noted"]] }), ([:], nil)] {
+    let result = try FinamiImportPreparation.prepare(before: shops, operations: shops.operations, recordUndo: false, choices: FinamiStatementChoices(account: "card", rows: [first], joined: answer))
+    check(shopKey != nil && result.database.shopPairs == saved, "only an answer of a person teaches a pair of names")
+    let kept = try JSONDecoder().decode(Database.self, from: result.bytes)
+    check(kept.shopPairs == saved, "it is kept in the file")
+}
 // What cannot be linked stays an ordinary operation, and the import is not lost.
 var changed = base; changed.obligations[0].paid = 60_000
 let late = try FinamiImportPreparation.prepare(before: changed, operations: operations, recordUndo: false, choices: choices)
@@ -81,7 +91,7 @@ let after = FinamiStatementFacts(file, account: "card", history: known.operation
 check(facts.similar(laptop).isEmpty && after.similar(laptop).map(\.id) == ["manual"], "a record added in the meantime is seen by the next facts")
 print(failures == 0 ? "STATEMENT SAVE: OK" : "FAIL: \(failures) checks"); if failures > 0 { exit(1) }
 SWIFT
-swiftc -swift-version 5 "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiScanCore.swift Finora/AutomationCore.swift Finora/FinamiDatabaseSafety.swift Finora/FinamiRecurrence.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiPaymentCore.swift Finora/FinamiBalanceCore.swift Finora/FinamiNextCore.swift Finora/FinamiCaptureLearning.swift Finora/FinamiEditConflict.swift Finora/FinamiSimilarRecord.swift Finora/FinamiCategoryRule.swift Finora/FinamiCaptureCore.swift Finora/FinamiPaymentPlan.swift Finora/FinamiCommands.swift Finora/FinamiContractIdentity.swift Finora/FinamiAuditCore.swift Finora/FinamiStatementMatch.swift Finora/FinamiStatementLinks.swift Finora/FinamiStatementSubscriptions.swift Finora/FinamiIncomingChoice.swift Finora/FinamiImportPreparation.swift Finora/FinamiStatementSave.swift Finora/FinamiStatementFacts.swift "$tmp/main.swift" -o "$tmp/test"
+swiftc -swift-version 5 "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiScanCore.swift Finora/AutomationCore.swift Finora/FinamiDatabaseSafety.swift Finora/FinamiRecurrence.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiPaymentCore.swift Finora/FinamiBalanceCore.swift Finora/FinamiNextCore.swift Finora/FinamiCaptureLearning.swift Finora/FinamiEditConflict.swift Finora/FinamiSimilarRecord.swift Finora/FinamiCategoryRule.swift Finora/FinamiCaptureCore.swift Finora/FinamiPaymentPlan.swift Finora/FinamiCommands.swift Finora/FinamiContractIdentity.swift Finora/FinamiAuditCore.swift Finora/FinamiStatementMatch.swift Finora/FinamiStatementLinks.swift Finora/FinamiStatementSubscriptions.swift Finora/FinamiIncomingChoice.swift Finora/FinamiImportPreparation.swift Finora/FinamiStatementSave.swift Finora/FinamiStatementFacts.swift Finora/FinamiStatementRepeats.swift "$tmp/main.swift" -o "$tmp/test"
 "$tmp/test"
 python3 - <<'PY'
 from pathlib import Path

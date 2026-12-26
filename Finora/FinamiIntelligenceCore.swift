@@ -26,6 +26,33 @@ func finamiLearnableMerchant(_ key: String) -> Bool {
     key.count >= 3 && key.rangeOfCharacter(from: .letters) != nil &&
         !["apple pay", "bank message", "переказ", "transfer", "зарахування", "надходження", "інше", "покупка", "kiosk", "clover", "apple com bill", "google play"].contains(key)
 }
+/// The kinds of a place, in the same form as the compared names: «Київ» becomes «киів» there.
+private enum FinamiGeneralWords {
+    static let all: Set<String> = {
+        let words = ["shop", "store", "market", "supermarket", "minimarket", "cafe", "coffee", "restaurant", "bar", "pizza", "sushi", "food", "bakery", "pharmacy", "apteka", "taxi", "hotel",
+                     "service", "online", "payment", "city", "center", "centre", "station", "fuel", "azs", "kiosk", "magazin", "kafe", "fop", "tov", "llc", "the", "kyiv", "kiev", "lviv", "odesa", "ukraine",
+                     "магазин", "маркет", "супермаркет", "мінімаркет", "кафе", "кава", "ресторан", "бар", "піцерія", "піца", "суші", "пекарня", "аптека", "таксі", "готель", "сервіс", "послуги", "онлайн", "оплата",
+                     "центр", "станція", "азс", "кіоск", "фоп", "тов", "продукти", "їжа", "київ", "львів", "одеса", "україна"]
+        return Set(words + words.map { finamiMerchantKey($0) })
+    }()
+}
+/// «SHOP», «Кафе 12»: the kind of a place, not its name. It is inside the names of different shops.
+func finamiGeneralName(_ key: String) -> Bool {
+    key.split(separator: " ").allSatisfy { $0.count < 3 || $0.allSatisfy(\.isNumber) || FinamiGeneralWords.all.contains(String($0)) }
+}
+/// The same shop written shorter or longer: one name is the other or is inside it as whole words («BOLT» and «BOLT KYIV RIDE»).
+func finamiSameShop(_ first: String, _ second: String) -> Bool {
+    let a = finamiMerchantKey(first), b = finamiMerchantKey(second)
+    guard finamiLearnableMerchant(a), finamiLearnableMerchant(b) else { return false }
+    // Two equal general words are still no name of a shop.
+    if a == b { return !finamiGeneralName(a) }
+    let short = a.count < b.count ? a : b, long = a.count < b.count ? b : a
+    return !finamiGeneralName(short) && (" " + long + " ").contains(" " + short + " ")
+}
+/// Both names say something, and they say different things. Equal words never differ, also general ones.
+func finamiShopsDiffer(_ first: String, _ second: String) -> Bool {
+    finamiMerchantKey(first) != finamiMerchantKey(second) && finamiLearnableMerchant(finamiMerchantKey(first)) && finamiLearnableMerchant(finamiMerchantKey(second)) && !finamiSameShop(first, second)
+}
 // Explicit user choices replace equivalent older rules only for the same financial kind.
 func finamiWords(_ text: String) -> [String] {
     finamiMerchantKey(text).split(separator: " ").map(String.init).filter { $0.count >= 3 && !$0.allSatisfy(\.isNumber) }

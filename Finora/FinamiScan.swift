@@ -684,6 +684,8 @@ private struct ScanInstallmentReview: View {
     @Environment(\.finamiLook) private var look
     @State private var matched = false
     @State private var alternatives: [String] = []
+    /// КС3 (owner, 2026-12-26): a smaller debt is a payment or only a correction, and a person says which.
+    @State private var wasPaid: Bool?
     @State private var answer: ExpenseAnswer?
     @State private var linked: Set<String> = []
     @State private var expenseAccount = ""
@@ -770,12 +772,13 @@ private struct ScanInstallmentReview: View {
     /// Fills the window from the contract; what the screenshot has not said stays as it was.
     private func adopt(_ old: Obligation) {
         name = old.name
-        total = amountText(scanDraft.total ?? old.target)
+        let left = finamiInstallmentRemaining(scanDraft, contract: old)
+        total = amountText(finamiInstallmentTotal(scanDraft.total, contract: old, remaining: left))
         monthly = amountText(scanDraft.monthlyEstimated ? old.monthly : scanDraft.monthly ?? old.monthly)
-        remaining = finamiInstallmentRemaining(scanDraft, contract: old).map(amountText) ?? ""
+        remaining = left.map(amountText) ?? ""
         details = remaining.isEmpty
         due = scanDraft.due ?? old.due
-        linked = []; answer = nil
+        linked = []; answer = nil; wasPaid = nil
         renew()
     }
     /// The date after the paid months, on the payment day of the contract.
@@ -792,6 +795,7 @@ private struct ScanInstallmentReview: View {
         }
         linked = finamiInstallmentLikely(debits, contract: contract, paid: paidNow)
         answer = linked.isEmpty ? nil : .link
+        wasPaid = linked.isEmpty ? nil : true
         expenseDate = min(contract.due, Date())
         let accounts = s.db.accounts.filter { $0.code == "UAH" }
         expenseAccount = finamiLastPaymentAccount(contract.id, records: s.db.paidRecords ?? [], accounts: Set(accounts.map(\.id))) ?? (accounts.count == 1 ? accounts[0].id : "")
@@ -809,7 +813,7 @@ private struct ScanInstallmentReview: View {
     }
     /// What «Зберегти» of the update still waits for.
     private var missing: String? {
-        let paid = paidNow > 0
+        let paid = paidNow > 0 && wasPaid == true
         let numbers = FinamiScanParser.validInstallment(total: parsedTotal ?? -1, remaining: parsedRemaining ?? -1, monthly: parsedMonthly ?? -1)
         let scheduled = contract?.confirmedSchedule == nil || scheduleLeft != nil || replaceSchedule
         return finamiFirstMissing([
@@ -819,6 +823,7 @@ private struct ScanInstallmentReview: View {
             (parsedRemaining != nil, "Введи новий залишок"),
             (numbers, "Перевір суми договору"),
             (scheduled, "Перевір графік платежів"),
+            (paidNow <= 0 || wasPaid != nil, "Вкажи, чи була оплата"),
             (!paid || answer != nil, "Вибери витрату"),
             (!paid || answer != .link || !linked.isEmpty, "Вибери витрату"),
             (answer != .link || linkedSum <= paidNow, "Витрати більші за оплату"),
@@ -884,9 +889,13 @@ private struct ScanInstallmentReview: View {
                         }.frame(minHeight: 44).accessibilityIdentifier("qa.scan.update.contract")
                     }
                     progress(old)
+                    if let bank = scanDraft.total, let sum = parsedTotal, bank != sum, !savedHidden {
+                        Text("На скриншоті загальна сума \(shown(bank)). У розстрочці лишається \(shown(sum)), щоб не втратити сплачене. Змінити можна в «Змінити суми».")
+                            .font(.caption).foregroundStyle(look.warning).accessibilityIdentifier("qa.scan.update.total")
+                    }
                     Text(newsText(old)).font(.subheadline).foregroundStyle(paidNow > 0 ? look.ink : look.warning).accessibilityIdentifier("qa.scan.update.news")
                 }
-                if paidNow > 0 { expenseQuestion }
+                if paidNow > 0 { paidQuestion; if wasPaid == true { expenseQuestion } }
                 Section {
                     DatePicker("Наступний платіж", selection: $due, displayedComponents: .date).disabled(parsedRemaining == 0 || scheduleLeft != nil)
                     if !recognizedDue && scheduleLeft == nil { Text("Дати на скриншоті немає. Перевір її.").font(.caption).foregroundStyle(look.warning) }
@@ -924,6 +933,18 @@ private struct ScanInstallmentReview: View {
             }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
     }
+    /// Without a payment the debt is corrected: no expense, no paid month, and the date stays unless the bank shows another one.
+    private func setPaid(_ paid: Bool) {
+        guard wasPaid != paid, let contract else { return }
+        wasPaid = paid; linked = []; answer = nil
+        if !recognizedDue && scheduleLeft == nil { due = paid ? countedDue ?? contract.due : contract.due }
+    }
+    private var paidQuestion: some View {
+        Section("Була оплата?") {
+            choice("Так, оплачено", "", on: wasPaid == true) { setPaid(true) }.accessibilityIdentifier("qa.scan.update.paid")
+            choice("Ні, виправити залишок", "", on: wasPaid == false) { setPaid(false) }.accessibilityIdentifier("qa.scan.update.fix")
+        }
+    }
     private var expenseQuestion: some View {
         Section("Яка це витрата?") {
             ForEach(debits) { o in
@@ -942,7 +963,7 @@ private struct ScanInstallmentReview: View {
                 Picker("Тип списання", selection: $expenseKind) { Text("Погашення кредиту / боргу").tag(Kind.creditRepayment); Text("Витрата").tag(Kind.expense) }
                 if !debits.isEmpty { Text("Схожа витрата вже є вище. Нова буде ще однією.").font(.caption).foregroundStyle(look.warning) }
             }
-            choice("Лише оновити залишок", "Без витрати", on: answer == .skip) { answer = .skip; linked = [] }
+            choice("Без витрати", "У календарі буде «Сплачено»", on: answer == .skip) { answer = .skip; linked = [] }
         }
     }
     // Apart from the chain below: one long expression is too slow for the compiler.
@@ -953,7 +974,7 @@ private struct ScanInstallmentReview: View {
     /// «Це нова розстрочка»: the names and sums of the other contract do not stay in the form.
     private func startNew() {
         name = scanDraft.name; total = scanDraft.total.map(amountText) ?? ""; remaining = scanDraft.remaining.map(amountText) ?? ""
-        monthly = scanDraft.monthly.map(amountText) ?? ""; due = scanDraft.due ?? Date(); linked = []; answer = nil
+        monthly = scanDraft.monthly.map(amountText) ?? ""; due = scanDraft.due ?? Date(); linked = []; answer = nil; wasPaid = nil
     }
     var body: some View {
         window.onChange(of: targetID) { id in
@@ -970,7 +991,7 @@ private struct ScanInstallmentReview: View {
         FinamiForm {
             ScanSourceSection(photo: photo)
             Section("Новий запис або оновлення") {
-                if !alternatives.isEmpty { Text("Схожих розстрочок кілька. Вибери свою, щоб оновити її.").font(.caption).foregroundStyle(Color.finamiWarning) }
+                if !alternatives.isEmpty { Text(alternatives.count == 1 ? "Є розстрочка на таку саму суму. Якщо це вона, вибери її нижче, щоб оновити." : "Схожих розстрочок кілька. Вибери свою, щоб оновити її.").font(.caption).foregroundStyle(Color.finamiWarning) }
                 Picker("Запис", selection: $targetID) { Text("Створити розстрочку").tag(""); ForEach(existing) { Text($0.name).tag($0.id) } }
                 Text("Оновлення змінює дані договору, але не створює операцію списання. Історія рахунків не змінюється.").font(.caption)
                 if exact { Label("Скриншот вже пов’язаний з іншим договором. Вибери його для оновлення або спочатку віднови з архіву.", systemImage: "exclamationmark.triangle").foregroundStyle(Color.finamiWarning) }
@@ -1126,7 +1147,7 @@ private struct ScanInstallmentReview: View {
         if scanDraft.pumbParts, let next = scanDraft.nextAmount, next > 0, due == scanDraft.bankNextDue, next < min(m, r), m - next <= o.paid { o.currentDuePaid = m - next }
         else if scanDraft.pumbParts { o.currentDuePaid = nil }
         // A part of this month was paid and the date is the same: the rest of the month stays due.
-        else if updating, let previous, previous.due == o.due, paidNow > 0, paidNow < previous.nextCharge { o.currentDuePaid = max(0, previous.currentDuePaid ?? 0) + paidNow }
+        else if updating, let previous, previous.due == o.due, wasPaid == true, paidNow > 0, paidNow < previous.nextCharge { o.currentDuePaid = max(0, previous.currentDuePaid ?? 0) + paidNow }
         if hasBankFacts && keepBankFacts {
             o.bankContractSnapshot = .init(capturedAt: Date(), firstContribution: scanDraft.firstContribution,
                 totalBankFee: scanDraft.totalBankFee, monthlyBankFee: scanDraft.monthlyBankFee,
@@ -1156,10 +1177,11 @@ private struct ScanInstallmentReview: View {
         }
         // The expense is checked before anything is written, so a refusal changes nothing.
         var expense = s.db
-        if updating, paidNow > 0, answer != .skip, let previous, let i = expense.obligations.firstIndex(where: { $0.id == o.id }) {
+        if updating, paidNow > 0, wasPaid == true, let previous, let i = expense.obligations.firstIndex(where: { $0.id == o.id }) {
             expense.obligations[i] = o
             do { try finamiRecordScanned(before: previous, after: o, linked: answer == .link ? linkedParts : [:], added: addedExpense, in: &expense) }
             catch { busy = false; s.error = error.localizedDescription; return }
+            finamiMarkScanned(before: previous, after: o, linked: answer == .link ? linkedParts : [:], added: addedExpense, in: &expense)
         }
         let attachmentHash: String?
         do { attachmentHash = try (attach ? photo.image.map { try s.stageScanImage($0) } : nil) }

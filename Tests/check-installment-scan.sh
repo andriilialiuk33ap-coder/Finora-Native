@@ -35,6 +35,10 @@ twin.scanFingerprint = "seen"
 check(match(draft(1_250_000), [phone, twin], photo: ["seen"]).id == "twin", "the same screenshot belongs to its contract")
 check(match(draft(1_250_000, total: 700_000), [phone, tablet]) == .init(id: nil, others: []), "an unknown contract is a new one")
 check(match(draft(nil, total: nil, monthly: nil), [phone]).id == nil && match(draft(1_250_000, name: "Телефон", total: nil), [phone]).id == "phone", "without a total only the name can tell")
+func counted(_ monthly: Int64, name: String = "") -> ScanInstallmentDraft { var d = draft(1_000_000, name: name, monthly: monthly); d.monthlyEstimated = true; return d }
+check(match(counted(1_000_000), [phone]) == .init(id: nil, others: ["phone"]), "another purchase of the same price is asked about, not written over the contract")
+check(match(counted(250_000), [phone]).id == "phone" && match(counted(1_000_000, name: "Телефон"), [phone]).id == "phone", "the same payment or name still finds it")
+check(match(draft(1_250_000, monthly: nil), [phone]) == .init(id: nil, others: ["phone"]) && match(draft(1_250_000, name: "Телефон", monthly: nil), [phone]).id == "phone", "without a payment the same price alone is not enough")
 var loan = phone; loan.kind = .owe
 check(match(draft(1_250_000), [loan]).id == nil, "a debt to a person is not an installment")
 
@@ -102,6 +106,59 @@ let dollarRecord = paidDollars.paidRecords!.last!
 check(dollarRecord.amount == 250_000 && dollarRecord.currency == "UAH" && dollarRecord.chargedAmount == 6_098 && dollarRecord.chargedCurrency == "USD" && finamiInstallmentFees("phone", records: paidDollars.paidRecords!).isEmpty, "dollars are kept beside the hryvnias and are not a fee")
 check([paidFee, paidDollars].allSatisfy { finamiPaymentIntegrityIssues(operations: $0.operations, accounts: $0.accounts, records: $0.paidRecords!).isEmpty }, "both links are sound")
 
+// КС3, «Без витрати»: the paid months stay in the calendar as paid ones, without an expense (owner, 2026-12-26).
+func marks(_ before: Obligation, paid: Int64, linked: [String: Int64] = [:], added: Operation? = nil, _ change: (inout Database) -> Void = { _ in }) -> [FinamiPaidRecord] {
+    var copy = db, next = before; next.paid += paid; copy.obligations = [next]; copy.paidRecords = nil; change(&copy)
+    finamiMarkScanned(before: before, after: next, linked: linked, added: added, now: now, in: &copy)
+    check(copy.operations == db.operations || added != nil, "marking writes no expense")
+    return copy.paidRecords ?? []
+}
+let month = Calendar.current.date(byAdding: .month, value: -1, to: due)!
+let one = marks(phone, paid: 250_000)
+check(one.count == 1 && one[0].operationID == nil && one[0].amount == 250_000 && one[0].paidDate == due && one[0].paymentID == "phone", "a payment seen only on the screenshot is kept as paid on its date")
+var behind = phone; behind.due = month
+check(marks(behind, paid: 500_000).map(\.paidDate) == [month, due] && marks(behind, paid: 500_000).map(\.amount) == [250_000, 250_000], "each missed month has its own mark")
+check(marks(behind, paid: 500_000, linked: ["this": 250_000]).map(\.paidDate) == [month], "the month of a linked expense is not marked twice")
+check(marks(phone, paid: 250_000, linked: ["this": 250_000]).isEmpty && marks(phone, paid: 0).isEmpty, "nothing is marked when an expense covers it or nothing was paid")
+check(marks(phone, paid: 1_500_000).map(\.amount) == [250_000, 1_250_000] && marks(phone, paid: 1_500_000).allSatisfy { $0.paidDate <= now }, "an early closing is marked today, never in the future")
+check(marks(phone, paid: 100_000).map(\.amount) == [100_000], "an uneven sum is one mark")
+var planned = phone; planned.due = month; planned.confirmedSchedule = [FinamiScheduleRow(date: month, amount: 200_000), FinamiScheduleRow(date: due, amount: 300_000), FinamiScheduleRow(date: due.addingTimeInterval(31 * day), amount: 1_000_000)]
+check(marks(planned, paid: 500_000).map(\.amount) == [200_000, 300_000] && marks(planned, paid: 500_000).map(\.paidDate) == [month, due], "a bank schedule gives its own dates and sums")
+// Some banks show only the debt that is left as the sum of the contract: what was paid must not become zero.
+check(finamiInstallmentTotal(1_500_000, contract: phone, remaining: 1_500_000) == 3_000_000 && finamiInstallmentTotal(1_500_000, contract: phone, remaining: 1_250_000) == 3_000_000, "the sum of a known contract stays, so its paid part does too")
+check(finamiInstallmentTotal(3_600_000, contract: phone, remaining: 3_100_000) == 3_600_000 && finamiInstallmentTotal(nil, contract: phone, remaining: nil) == 3_000_000, "only a debt above the whole sum needs the new one")
+// Both steps on one database, as the window does (ChatGPT, 2026-12-26): a linked month never takes another one with it.
+func both(_ linked: [String: Int64], on date: Date, added: Operation? = nil, times: Int = 1) throws -> [FinamiPaidRecord] {
+    var copy = db, next = behind; next.paid += 500_000; copy.obligations = [next]; copy.paidRecords = nil; copy.operations[0].date = date
+    // An expense never covers more than it took.
+    if let sum = linked["this"], sum > copy.operations[0].amount { copy.operations[0].amount = sum; copy.operations[0].sourceMinor = nil }
+    try finamiRecordScanned(before: behind, after: next, linked: linked, added: added, now: now, in: &copy)
+    for _ in 0..<times { finamiMarkScanned(before: behind, after: next, linked: linked, added: added, now: now, in: &copy) }
+    let again = try JSONDecoder().decode(Database.self, from: JSONEncoder().encode(copy)).paidRecords!
+    check(again.count == copy.paidRecords!.count, "the history is the same after a new start")
+    return again.sorted { $0.scheduledDate < $1.scheduledDate }
+}
+let atDue = finamiNewPaymentOperation(name: "Телефон", account: accounts[0], currency: "UAH", amount: 250_000, date: due, kind: .creditRepayment, rate: nil, categories: [])!
+for (name, rows) in [("no link", try both([:], on: due)), ("the first month", try both(["this": 250_000], on: month)), ("the second month", try both(["this": 250_000], on: due)),
+                     ("a new expense", try both([:], on: due, added: atDue)), ("seen twice", try both(["this": 250_000], on: due, times: 2))] {
+    check(rows.map(\.amount) == [250_000, 250_000] && rows.map(\.scheduledDate) == [month, due], "both months are in the history: " + name)
+}
+let partly = try both(["this": 100_000], on: due)
+check(partly.reduce(0) { $0 + $1.amount } == 500_000 && partly.filter { $0.operationID != nil }.map(\.amount) == [100_000], "a part of a month is completed by a mark")
+let whole = try both(["this": 500_000], on: due, times: 2)
+check(whole.count == 1 && whole[0].scheduledDate == month, "one expense for both months stays one record")
+// A wrong debt corrected back and forth does not pay one month twice.
+var swing = db; swing.obligations = [after]; swing.paidRecords = nil
+for _ in 0..<2 { finamiMarkScanned(before: phone, after: after, linked: [:], added: nil, now: now, in: &swing) }
+check(swing.paidRecords!.count == 1, "one month has one mark")
+var later = db; finamiMarkScanned(before: phone, after: after, linked: [:], added: nil, now: now, in: &later)
+let mark = later.paidRecords!.last!
+check(finamiInstallmentMarks(after, amount: 250_000, date: due, records: later.paidRecords!).map(\.id) == [mark.id], "a debit that comes later finds the mark")
+try finamiAttachMarkedPayment(FinamiSimilarRecord(mark), to: ledger[0], in: &later)
+check(later.paidRecords!.last!.operationID == "this" && later.obligations == db.obligations, "and is joined to it without lowering the debt again")
+try finamiUnlinkPayment(mark.id, in: &later)
+check(later.paidRecords!.last!.id == mark.id && later.paidRecords!.last!.operationID == nil, "without its debit the month is still paid")
+
 phone.confirmedSchedule = (0..<6).map { FinamiScheduleRow(date: due.addingTimeInterval(Double($0) * 31 * day), amount: 250_000) }
 let rows = finamiScheduleLeft(phone, remaining: 1_000_000)
 check(rows?.count == 4 && rows?.first?.date == phone.confirmedSchedule![2].date, "whole payments leave the confirmed schedule")
@@ -115,7 +172,7 @@ from pathlib import Path
 s = Path('Finora/FinamiScan.swift').read_text(encoding='utf-8')
 view = s.split('private struct ScanInstallmentReview')[1]
 look = view.split('private func debitTitle(')[1].split('\n}\n')[0]
-for part in ('FinamiSaveBar(', 'Схоже, оплачено', 'Нової оплати не видно', 'Додати нову витрату', 'Лише оновити залишок', 'savedHidden', 'схоже на комісію', 'за курсом'): assert part in look, part
-assert 'finamiInstallmentMatch(' in view and 'finamiRecordScanned(' in view
+for part in ('FinamiSaveBar(', 'Схоже, оплачено', 'Нової оплати не видно', 'Додати нову витрату', 'Була оплата?', 'Ні, виправити залишок', 'Без витрати', 'wasPaid == true, let previous', 'savedHidden', 'схоже на комісію', 'за курсом'): assert part in look, part
+assert 'finamiInstallmentMatch(' in view and 'finamiRecordScanned(' in view and 'finamiMarkScanned(' in view
 print('PASS: the window finds the contract, says what was paid and asks about the expense (source checks)')
 PY

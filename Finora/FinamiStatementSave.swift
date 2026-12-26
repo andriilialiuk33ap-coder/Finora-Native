@@ -20,11 +20,14 @@ struct FinamiStatementChoices {
     var categories: [String: FinamiIncomingChoice] = [:]
     /// Rows whose subscription still waits for an answer: the key of the row and the name.
     var waiting: [(key: String, name: String)] = []
+    /// Rows that a person joined with a recorded operation (row → operation). What the import joined itself is not here.
+    var joined: [String: String] = [:]
 
     /// d: the database with the imported operations. Each choice is checked by itself, like a change of its own: one that
     /// does not fit leaves an ordinary operation and says so, and never stops the import. Returns one line for each.
     func apply(to d: inout Database) -> [String] {
         remember(in: &d)
+        rememberShops(in: &d)
         // Payments are confirmed after everything else, in the order in which they were prepared.
         var queue: [FinamiStatementLink<FinamiPaymentRequest>] = []
         var notes = linkInstallments(in: &d, queue: &queue)
@@ -33,6 +36,16 @@ struct FinamiStatementChoices {
             notes.append("Оплата «\(item.name)» чекає на твоє рішення: витрату записано, підписку не змінено. Відкрий її деталі й прив’яжи списання.")
         }
         return notes + finamiStatementLinkNotes(queue) { request in Self.change(&d) { try FinamiCommand.confirmPayment(request).apply(to: &$0) } }
+    }
+    private func rememberShops(in d: inout Database) {
+        for row in rows {
+            guard let id = joined[row.id], let o = d.operations.first(where: { $0.id == id }), o.bankKey == row.key, o.account == account,
+                  let key = FinamiShopAliases.key(o.note, row.note) else { continue }
+            var answers = d.shopPairs?[key] ?? []
+            if !answers.contains(id) { answers.append(id) }
+            // Two are enough; the newest stay.
+            d.shopPairs = (d.shopPairs ?? [:]).merging([key: Array(answers.suffix(5))]) { _, new in new }
+        }
     }
     private static func change(_ d: inout Database, _ update: (inout Database) throws -> Void) -> Bool {
         var copy = d

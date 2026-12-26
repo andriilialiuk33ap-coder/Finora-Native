@@ -1034,7 +1034,10 @@ final class FinamiUITests: XCTestCase {
         let news = app.staticTexts["qa.scan.update.news"]
         visible(news); XCTAssertTrue(news.label.contains("оплачено 1 платіж"), news.label)
         capture("scan-installment-update")
-        let only = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Лише оновити залишок")).firstMatch
+        let paid = app.buttons["qa.scan.update.paid"]
+        for _ in 0..<6 { if paid.exists && paid.isHittable { break }; app.swipeUp() }
+        visible(paid); paid.tap()
+        let only = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Без витрати")).firstMatch
         for _ in 0..<6 { if only.exists && only.isHittable { break }; app.swipeUp() }
         visible(only); only.tap()
         let save = app.buttons["qa.scan.update.save"]
@@ -1218,7 +1221,7 @@ final class FinamiUITests: XCTestCase {
         let match = app.buttons["qa.capture.match.qa-first-expense"]
         revealControl(match, title: "Перевірка платежу", scrollID: "qa.capture.scroll", collection: true)
         match.tap()
-        let confirm = app.buttons["Пов’язати без нового списання"]
+        let confirm = app.buttons["Так, не записувати вдруге"]
         visible(confirm); confirm.tap()
         visible(app.navigationBars["Вхідні операції"])
         visible(app.staticTexts["Немає нових повідомлень"])
@@ -1622,7 +1625,9 @@ final class FinamiUITests: XCTestCase {
         guard !add.exists else { return }
         let history = byID("qa.subscription.history")
         revealControl(history, title: "Підписка", scrollID: "qa.subscription.scroll", collection: true)
-        history.tap(); visible(add)
+        history.tap()
+        // Each recorded payment is one more row, so the button can start below the visible part of the lazy list.
+        revealControl(add, title: "Підписка", scrollID: "qa.subscription.scroll", collection: true)
     }
     func testDuplicateSubscriptionPeriod() {
         openPrivateSubscription()

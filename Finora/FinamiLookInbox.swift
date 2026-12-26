@@ -63,6 +63,71 @@ extension Store {
     }
 }
 
+extension Store {
+    /// The debit of a cancelled order leaves the journal together with the message about its return. «Повернути» gives the debit back.
+    @discardableResult func removeCancelledCharge(_ charge: Operation, event: CapturedPayment, completion: @escaping @MainActor (Bool) -> Void) -> Bool {
+        let removed = FinamiRemovedOperation(operation: charge, place: db.operations.firstIndex { $0.id == charge.id } ?? 0)
+        let file: CapturedPayment
+        // The message exactly as it arrived. Without it the answer could not be taken back.
+        do {
+            guard let found = try CaptureInbox.scan(in: CaptureInbox.folder()).events.first(where: { $0.id == event.id }) else { error = "Черга змінилася. Онови її та спробуй ще раз."; return false }
+            file = found
+        } catch { self.error = error.localizedDescription; return false }
+        let back = FinamiReturnedInbox(events: [event], saved: [removed], in: db)
+        return answerCapture(FinamiCaptureAnswer(event: event, operation: nil, cancelledCharge: charge), completion: { saved in
+            if saved {
+                self.undoOffer = FinamiUndoOffer(text: "Скасоване списання прибрано", command: .returnInbox(back), returned: {
+                    do { try CaptureInbox.enqueue(file, in: CaptureInbox.folder()) } catch { self.error = error.localizedDescription }
+                    self.refreshCaptures(auto: false)
+                })
+            }
+            completion(saved)
+        })
+    }
+    /// The credit is recorded as the return of this purchase.
+    @discardableResult func refundPurchase(_ purchase: Operation, event: CapturedPayment, completion: @escaping @MainActor (Bool) -> Void) -> Bool {
+        guard !captureAnswering.contains(event.id) else { return false }
+        captureAnswering.insert(event.id)
+        let started = perform(.refundPurchase(event, purchase)) { saved in
+            self.captureAnswering.remove(event.id)
+            if saved { self.leaveQueue([event.id]) }
+            completion(saved)
+        }
+        if !started { captureAnswering.remove(event.id) }
+        return started
+    }
+}
+/// СС3: «Скасовано?» is answered in the row itself.
+struct FinamiCancelledChargeRow: View {
+    @EnvironmentObject private var s: Store
+    @Environment(\.finamiLook) private var look
+    let event: CapturedPayment
+    let charge: Operation
+    let open: () -> Void
+    let keep: () -> Void
+    let done: () -> Void
+    private var amount: String { s.operationAmountsMasked(charge) ? "••••" : "−" + s.visibleMoney(charge.amount) }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button(action: open) {
+                HStack(spacing: 12) {
+                    FinamiIconTile(icon: "arrow.uturn.backward", tint: .orange, side: 36)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(finamiOperationTitle(charge, accounts: s.db.accounts)).font(.subheadline.weight(.semibold)).strikethrough()
+                        Text("Скасовано? · " + s.accountName(charge.account) + " · " + charge.date.formatted(FinamiDateText.dayTime)).font(.caption).foregroundStyle(look.muted)
+                    }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(amount).font(.subheadline.weight(.semibold)).monospacedDigit().strikethrough().foregroundStyle(look.muted).lineLimit(1).minimumScaleFactor(0.7)
+                }.frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityElement(children: .combine).accessibilityIdentifier("qa.inbox.event." + event.id)
+            HStack(spacing: 8) {
+                Button("Прибрати") { if !s.removeCancelledCharge(charge, event: event, completion: { _ in done() }) { done() } }
+                    .buttonStyle(FinamiLookButtonStyle(role: .main(.green))).accessibilityLabel("Прибрати скасоване списання").accessibilityIdentifier("qa.inbox.cancelled.remove." + event.id)
+                Button("Лишити", action: keep).buttonStyle(FinamiLookButtonStyle()).accessibilityLabel("Лишити списання").accessibilityIdentifier("qa.inbox.cancelled.keep." + event.id)
+            }.disabled(s.captureAnswering.contains(event.id))
+        }
+    }
+}
+
 /// The answers to «Що це за гроші?» inside a menu.
 struct FinamiReceivedChoices: View {
     @EnvironmentObject private var s: Store

@@ -248,7 +248,7 @@ grep -qF 'operation: nil, bindCard: bindCard && event.walletKey != nil, matched:
 grep -qF 'guard let value = finamiTypedMinor(enteredAmount)' Finora/CaptureReview.swift
 grep -qF '(finamiTypedMinor(enteredAmount) ?? 0)' Finora/FinamiPayments.swift
 grep -qF 'private var padValid: Bool { finamiTypedMinor(padDraft) != nil }' Finora/FinamiOperations.swift
-grep -qF 'if bindCard { FinamiCaptureBatch.bindWallet(event, to: matched.account, in: &d) }' Finora/FinamiCaptureCore.swift
+grep -qF 'if bindCard { FinamiCaptureBatch.bindWallet(event, to: event.account, in: &d) }' Finora/FinamiCaptureCore.swift
 grep -qF '(incoming ? "Сума зарахування, " : "Сума списання, ")' Finora/CaptureReview.swift
 grep -qF 'if !incoming, let match = FinamiCaptureBatch.possibleBankMatch(event, in: s.db)' Finora/CaptureReview.swift
 grep -qF 'Введи суму, яку банк зарахував на рахунок.' Finora/CaptureReview.swift

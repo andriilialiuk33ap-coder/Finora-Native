@@ -27,6 +27,10 @@ struct FinamiReportReviewList: View {
     }
     @State private var reviewSheet: ReviewSheet?
     @State private var states: [String: FinamiCaptureState] = [:]
+    /// A cancellation says nothing else, so it leaves the queue.
+    private func keepCharge(_ e: CapturedPayment) {
+        if !s.answerCapture(FinamiCaptureAnswer(event: e, operation: nil), completion: { _ in refreshStates() }) { refreshStates() }
+    }
     @Environment(\.dynamicTypeSize) private var typeSize
     private enum InboxFilter: String, CaseIterable {
         case all = "Усі", wallet = "Apple Pay", bank = "Банківські повідомлення"
@@ -145,7 +149,7 @@ struct FinamiReportReviewList: View {
     private func reason(_ o: Operation) -> String {
         if o.kind.needsReview { return "Вибери тип операції" }
         if o.kind == .receipt && o.requiresReview { return o.category == "Без категорії" ? "Вибери категорію зарахування" : "Вибери, чи це дохід" }
-        return "Вибери категорію"
+        return "Обрати категорію"
     }
     private func reasonLabel(_ text: String) -> some View {
         Label(text, systemImage: "exclamationmark.circle").font(.caption.weight(.medium)).foregroundStyle(Color.finamiWarning)
@@ -168,6 +172,10 @@ struct FinamiReportReviewList: View {
             if events.isEmpty { Text(scope == .all ? "Немає нових повідомлень" : "За цим фільтром немає подій").foregroundStyle(.secondary) }
             ForEach(events) { e in
                 if choosing { FinamiInboxChoiceRow(id: e.id, chosen: $chosen) { inboxRow(e) } }
+                // Two debits of one sum, or another shop, are compared in the event itself.
+                else if let charges = states[e.id]?.cancelledCharges, charges.count == 1, !finamiShopsDiffer(e.merchant, charges[0].note) {
+                    FinamiCancelledChargeRow(event: e, charge: charges[0], open: { reviewSheet = .incoming(e) }, keep: { keepCharge(e) }, done: refreshStates)
+                }
                 else if let ready = suggestion(e) { tickRow(e, ready) }
                 else {
                     Button { reviewSheet = .incoming(e) } label: { inboxRow(e) }

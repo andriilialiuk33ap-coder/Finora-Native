@@ -473,6 +473,9 @@ struct BankReview: View {
     @State private var excluded: Set<String> = []
     @State private var includedMatches: Set<String> = []
     @State private var linked: [String: String] = [:]
+    /// Repeats joined by the app itself. A row is offered once, so an answer of the owner is never overwritten.
+    @State private var autoLinked: [String: String] = [:]
+    @State private var autoOffered: Set<String> = []
     /// I4, ВП2: answers the owner picked on this screen. They are used for the new operations and remembered for the merchant.
     @State private var chosenAnswers: [String: FinamiIncomingChoice] = [:]
     /// Answers given earlier for the same words. Worked out once per database version, not in the body.
@@ -526,7 +529,20 @@ struct BankReview: View {
         if case .same? = unlinkedAnswers[row.id] { return true }
         return false
     }
+    private func joinRepeats() {
+        let certain = facts.certain
+        // The journal changed: a pair that is not certain any more becomes a question again.
+        for (row, operation) in autoLinked where linked[row] == operation && certain[row] != operation {
+            linked.removeValue(forKey: row); autoLinked.removeValue(forKey: row); autoOffered.remove(row)
+        }
+        for (row, operation) in certain where !autoOffered.contains(row) {
+            autoOffered.insert(row)
+            guard linked[row] == nil, transferPairs[row] == nil, !includedMatches.contains(row), !linked.values.contains(operation) else { continue }
+            linked[row] = operation; autoLinked[row] = operation
+        }
+    }
     private func refreshAnswers() {
+        joinRepeats()
         let memory = FinamiAnswerMemory(s.db.operations)
         var found: [String: FinamiAnswerMemory.Answer] = [:]
         for row in batch.rows where row.directionUnknown != true { found[row.id] = memory.answer(for: row.note, incoming: row.signed > 0) }
@@ -859,7 +875,15 @@ struct BankReview: View {
                 Text(earlierText(previous)).font(.caption).foregroundStyle(Color.finamiWarning).accessibilityIdentifier("qa.statement.earlier." + row.id)
             }
             if !matches.isEmpty && !blocked {
-                Text("Можливий дубль: запис із такою сумою вже є. Обери його або увімкни імпорт, якщо це інша операція.").font(.caption).foregroundStyle(Color.finamiWarning)
+                let sure = linked[row.id] != nil && linked[row.id] == autoLinked[row.id]
+                if sure { Text("Це дубль: магазин, сума і час збігаються із записом у журналі. Удруге не запишеться. Якщо це інша операція, увімкни її.").font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("qa.statement.repeat." + row.id) }
+                else { Text("Можливий дубль: запис із такою сумою вже є. Обери його або увімкни імпорт, якщо це інша операція.").font(.caption).foregroundStyle(Color.finamiWarning) }
+                if matches.count == 1, let one = matches.first, linked[row.id] == nil, !includedMatches.contains(row.id), !linked.values.contains(one.id) {
+                    HStack(spacing: 8) {
+                        Button("Одна покупка") { linked[row.id] = one.id; excluded.insert(row.id) }.accessibilityIdentifier("qa.statement.one." + row.id)
+                        Button("Дві різні") { setSelected(row, true) }.accessibilityIdentifier("qa.statement.two." + row.id)
+                    }.buttonStyle(.bordered).frame(minHeight: 44)
+                }
                 Picker("Пов’язати з операцією",selection:Binding(get:{linked[row.id] ?? ""},set:{ value in
                     if value.isEmpty {linked.removeValue(forKey:row.id)}
                     else { linked[row.id]=value; includedMatches.remove(row.id); excluded.insert(row.id) }
@@ -916,6 +940,8 @@ struct BankReview: View {
                 }
                 LabeledContent("Нових операцій до запису",value:String(selected.count))
                 LabeledContent("Звірити без списання",value:String(linkedCount))
+                let joined = rows.filter { linked[$0.id] != nil && linked[$0.id] == autoLinked[$0.id] }.count
+                if joined > 0 { Text("Дублів знайдено автоматично: \(joined). Магазин, сума і час збігаються, тому натискати нічого не треба.").font(.caption).foregroundStyle(Color.finamiPositive).accessibilityIdentifier("qa.statement.repeats") }
                 if pairCount > 0 { LabeledContent("Об’єднати в перекази", value: String(pairCount)) }
                 if enrichCount>0 {LabeledContent("Оновити реквізити наявних",value:String(enrichCount))}
                 LabeledContent("Не розпізнано / не проведено",value:String(batch.rejected))
@@ -1124,7 +1150,8 @@ struct BankReview: View {
             return (row.key, r.name)
         }
         let choices = FinamiStatementChoices(account: account, rows: batch.rows, installments: installmentLinks, newInstallments: newInstallments, subscriptions: subscriptionLinks,
-                                             newSubscriptions: newSubscriptions, unlinked: unlinkedAnswers, prices: priceAnswers, categories: chosenAnswers, waiting: waiting)
+                                             newSubscriptions: newSubscriptions, unlinked: unlinkedAnswers, prices: priceAnswers, categories: chosenAnswers, waiting: waiting,
+                                             joined: linked.filter { autoLinked[$0.key] != $0.value })
         saving = true
         Task { @MainActor in
             defer { saving = false }

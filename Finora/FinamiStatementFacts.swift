@@ -9,6 +9,8 @@ struct FinamiStatementFacts {
     let matches: [String: [Operation]]
     /// Records of an earlier import, or in another currency, that can be the row.
     let earlier: [String: [Operation]]
+    /// Rows that are certainly one of `matches`: the same shop and sum at the same time.
+    let certain: [String: String]
     let otherKeys: FinamiOtherAccountKeys
     let moves: [String: String]
     let enriched: (operations: [Operation], count: Int)
@@ -21,9 +23,14 @@ struct FinamiStatementFacts {
         matches = Dictionary(rows.map { ($0.id, index.candidates($0)) }, uniquingKeysWith: { first, _ in first })
         earlier = Dictionary(rows.map { ($0.id, older.matches($0) + index.otherRate($0)) }, uniquingKeysWith: { first, _ in first })
         otherKeys = FinamiOtherAccountKeys(operations: d.operations, account: account)
-        moves = d.accounts.first { $0.id == account }.map {
+        let moved: [String: String] = d.accounts.first { $0.id == account }.map {
             finamiStatementReassignments(batch, operations: d.operations, target: $0, accounts: d.accounts, protected: Set((d.paidRecords ?? []).compactMap(\.operationID)))
         } ?? [:]
+        moves = moved
+        // A row with any other question keeps it.
+        var sure = finamiCertainRepeats(rows, account: account, matches: matches, aliases: FinamiShopAliases(d.shopPairs, operations: d.operations))
+        for row in rows where !(earlier[row.id] ?? []).isEmpty || removed.contains(row.id) || otherKeys.check(row) != .none || moved[row.id] != nil { sure[row.id] = nil }
+        certain = sure
         enriched = finamiEnrichStatementMetadata(batch, operations: d.operations, account: account)
     }
     /// Everything that makes a row a question.

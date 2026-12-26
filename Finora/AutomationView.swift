@@ -158,9 +158,11 @@ import UserNotifications
         let memory = FinamiAnswerMemory(db.operations)
         var states: [String: FinamiCaptureState] = [:]
         for e in capturePending {
-            var state = FinamiCaptureState(repeated: captureRepeatedMessage(e, handled: handled), duplicate: blocked(e))
+            var state = FinamiCaptureState(repeated: captureRepeatedMessage(e, handled: handled), duplicate: blocked(e), ownTransfer: !FinamiCaptureBatch.ownTransferLegs(e, in: db).isEmpty,
+                                            cancelledCharges: FinamiCaptureBatch.cancelledCharges(e, in: db),
+                                            returnsPurchase: !FinamiCaptureBatch.returnedPurchases(e, in: db).isEmpty)
             // The completed event has another account or direction, so it is compared with the journal again.
-            if !state.duplicate, let ready = suggestedCapture(e, memory: memory), !blocked(ready.event) { state.ready = ready }
+            if !state.duplicate, !state.returnsPurchase, let ready = suggestedCapture(e, memory: memory), !blocked(ready.event) { state.ready = ready }
             states[e.id] = state
         }
         return states
@@ -357,13 +359,13 @@ struct AutomationCenter: View {
     private var autoSection: some View {
         Section("2. Автоматичне збереження") {
             Toggle("Apple Pay без підтвердження",isOn:setting(\.walletAuto))
-            Toggle("Однозначні покупки з SMS / сповіщень",isOn:setting(\.messageAuto))
+            Toggle("Списання з SMS / сповіщень без підтвердження",isOn:setting(\.messageAuto))
             Toggle("Сповіщати про збережені операції", isOn: Binding(get: { s.db.capturePreferences?.notifySaved ?? false }, set: { value in
                 s.change { d in var p = d.capturePreferences ?? .init(); p.notifySaved = value; d.capturePreferences = p }
                 if value { Task { _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert,.sound]) } }
             }))
             NavigationLink { FinamiLearnedAnswersView() } label: { LabeledContent("Навчені відповіді", value: String(s.db.captureLessons?.items.count ?? 0)) }.accessibilityIdentifier("qa.automation.lessons")
-            Text("Автоматично записуються лише завершені покупки з повністю зрозумілим текстом. Нове формулювання, заперечення або майбутній час залишають подію у Вхідних. Навчені відповіді тільки підказують і нічого не записують самі.").font(.caption)
+            Text("Списання з картки відразу записується як витрата. Перекази, кредити, готівка, комісії, можливі дублікати, заперечення та майбутній час лишаються у «Вхідних». Після двох однакових відповідей про магазин його категорія ставиться сама.").font(.caption)
             Text("Спочатку обидва вимкнені. Перевірте одну реальну покупку, потім увімкніть потрібний режим. Події зберігаються Командами без відкриття Finami. Обробка виконується при доступному фоновому запуску iOS або при наступному відкритті після розблокування. Невідомий магазин отримує категорію «Без категорії». Повторні повідомлення ніколи не додаються автоматично, навіть після перезапуску. Схожі платежі, доларові суми та неоднозначні рухи залишаються на перевірку. Не вмикайте одночасно кілька джерел для однієї картки без звірки.").font(.caption)
         }
     }
@@ -386,7 +388,7 @@ struct AutomationCenter: View {
                 do {
                     let e = try captureMessage(sample, account: account)
                     let direction = e.directionUnknown == true ? "Напрям не вказано" : e.incoming ? "Зарахування" : "Списання"
-                    testResult = [currencyMoney(e.minor, e.currency), direction, e.clearPurchase ? "Покупка" : "Потрібна перевірка"].joined(separator: " · ")
+                    testResult = [currencyMoney(e.minor, e.currency), direction, e.clearPurchase ? "Покупка" : e.plainDebit == true ? "Витрата" : "Потрібна перевірка"].joined(separator: " · ")
                 }
                 catch {testResult=error.localizedDescription}
             }.disabled(account.isEmpty)
