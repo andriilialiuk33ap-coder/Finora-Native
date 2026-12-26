@@ -363,7 +363,7 @@ struct DashboardSettings: View {
                         Toggle(isOn: Binding(get: { shown(item.id) }, set: { v in setShown(item.id, v) })) { Label(item.kind.title, systemImage: item.kind.icon) }
                         if item.enabled {
                             NavigationLink("Оформлення та показники") { FinamiBlockSettings(id:item.id) }
-                            Picker("Розмір", selection: Binding(get: { let size = items.first(where: { $0.id == item.id })?.size ?? .medium; return item.kind == .ownFunds && size == .small ? .medium : size }, set: { v in modify(item.id) { $0.size = v } })) { ForEach(DashboardSize.allCases.filter { !(studio && item.kind == .ownFunds && $0 == .small) }, id: \.self) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented).accessibilityIdentifier("qa.dashboard.size." + item.id)
+                            Picker("Розмір", selection: Binding(get: { let size = items.first(where: { $0.id == item.id })?.size ?? .medium; return item.kind == .ownFunds && size == .small ? .medium : size }, set: { v in modify(item.id) { $0.size = v } })) { ForEach(DashboardSize.allCases.filter { !(item.kind == .ownFunds && $0 == .small) }, id: \.self) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented).accessibilityIdentifier("qa.dashboard.size." + item.id)
                             if item.kind == .ownFunds {
                                 Picker("Головне число", selection: Binding(get: { FinamiHeroFigure.stored(s.db.preferences?.homeHeroFigure) }, set: { s.setHomeHeroFigure($0) })) {
                                     ForEach(FinamiHeroFigure.allCases) { Text($0.title).tag($0) }
