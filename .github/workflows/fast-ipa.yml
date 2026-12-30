@@ -1,0 +1,106 @@
+name: Fast Finami IPA
+on:
+  push:
+    branches: [finami-fast-ipa]
+    paths: ['.github/fast-ipa.txt']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+env:
+  HOMEBREW_NO_AUTO_UPDATE: '1'
+jobs:
+  ipa:
+    runs-on: macos-26-intel
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+        working-directory: source
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Require the full successful run for the current branch tip
+        id: gate
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 .github/test_verify_ipa.py
+          python3 .github/verify_ipa.py
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ steps.gate.outputs.sha }}
+          path: source
+          persist-credentials: false
+      - name: Verify exact checkout and original build recipe
+        run: |
+          test "$(git rev-parse HEAD)" = "${{ steps.gate.outputs.sha }}"
+          cmp .github/workflows/simulator.yml ../.github/workflows/simulator.yml
+      - name: Select Xcode 26.6 and record architecture
+        run: |
+          developer=/Applications/Xcode_26.6.app/Contents/Developer
+          if [ ! -d "$developer" ]; then
+            echo '::error::Xcode 26.6 is unavailable on this runner.'
+            exit 1
+          fi
+          sudo xcode-select --switch "$developer"
+          uname -m
+          xcodebuild -version
+      - name: Generate Xcode project
+        run: |
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+      - name: Build unsigned IPA (only after successful tests)
+        run: |
+          mkdir -p ipa-results
+          xcodebuild -project Finora.xcodeproj -scheme Finora -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath device-build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -showBuildTimingSummary build 2>&1 | tee ipa-results/ipa-build.log
+          app=device-build/Build/Products/Release-iphoneos/Finora.app
+          test -d "$app/PlugIns/FinamiWidgets.appex"
+          for key in CFBundleVersion CFBundleShortVersionString; do
+            parent=$(/usr/libexec/PlistBuddy -c "Print :$key" "$app/Info.plist")
+            widget=$(/usr/libexec/PlistBuddy -c "Print :$key" "$app/PlugIns/FinamiWidgets.appex/Info.plist")
+            test "$parent" = "$widget"
+          done
+          mkdir -p dist/Payload
+          cp -R "$app" dist/Payload/
+          (cd dist && zip -qry Finami.ipa Payload && unzip -tq Finami.ipa && shasum -a 256 Finami.ipa > Finami.ipa.sha256)
+          cat dist/Finami.ipa.sha256 >> "$GITHUB_STEP_SUMMARY"
+          cp dist/Finami.ipa.sha256 ipa-results/
+      - name: Publish failure details as annotations
+        if: failure()
+        run: |
+          # The Release build runs only here; a Debug build that passed does not show its errors.
+          python3 - <<'PYTHON'
+          import os, re
+          root = os.environ.get('GITHUB_WORKSPACE', '') + '/'
+          path = 'ipa-results/ipa-build.log'
+          lines = open(path, errors='replace').read().splitlines() if os.path.exists(path) else []
+          errors = list(dict.fromkeys(l for l in lines if re.search(r'(error|fatal error): |FAIL|failed|Assertion|Traceback|^\s*\w*Error', l)))
+          for title, chosen in (('ipa - error lines', errors[:120]), ('ipa - last lines', lines[-80:])):
+              if chosen:
+                  text = '\n'.join(l.replace(root, '') for l in chosen)[-60000:]
+                  print(f"::error title={title}::" + text.replace('%', '%25').replace('\r', '').replace('\n', '%0A'))
+          PYTHON
+      - name: Recheck branch and tests before publishing
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/verify_ipa.py after-build
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: Finami-IPA-Build-Log
+          path: source/ipa-results/
+          if-no-files-found: warn
+          retention-days: 14
+          # A re-run of a failed job replaces its own earlier result instead of failing on the same name.
+          overwrite: true
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Finami-IPA-Tested
+          path: source/dist/Finami.ipa
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
