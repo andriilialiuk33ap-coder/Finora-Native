@@ -849,9 +849,10 @@ final class FinamiUITests: XCTestCase {
                 let dock = tabButton("Головна")
                 if dock.exists { bottom = min(bottom, dock.frame.minY - 8) }
             }
-            // The bar with «Зберегти» lies over the end of a form.
+            // The bar with «Зберегти» lies over the end of a form. A row below the visible part of a lazy list is not in the tree
+            // yet, and reading its identifier would end the test before the first scroll (build 52716095777).
             let save = app.buttons["qa.save.bottom"]
-            if save.exists && element.identifier != "qa.save.bottom" { bottom = min(bottom, save.frame.minY - 16) }
+            if save.exists && !(element.exists && element.identifier == "qa.save.bottom") { bottom = min(bottom, save.frame.minY - 16) }
             let keyboard = app.keyboards.firstMatch
             if keyboard.exists && keyboard.frame.intersects(frame) { bottom = min(bottom, keyboard.frame.minY - 8) }
             guard bottom - top > 60, frame.width > 0 else { break }
@@ -1697,7 +1698,7 @@ final class FinamiUITests: XCTestCase {
         let mode = byID("qa.payment.mode")
         revealControl(mode, title: "Записати оплату", scrollID: "qa.payment.scroll", collection: true)
         mode.tap()
-        let mark = app.buttons["Лише позначити сплаченим"]; visible(mark); mark.tap()
+        let mark = app.buttons["Лише позначити сплаченим"]; waitSettled(mark, "payment-mode-mark"); mark.tap()
         let confirm = app.buttons["qa.payment.confirm"]
         revealControl(confirm, title: "Записати оплату", scrollID: "qa.payment.scroll", collection: true)
         XCTAssertTrue(confirm.isEnabled); confirm.tap()
