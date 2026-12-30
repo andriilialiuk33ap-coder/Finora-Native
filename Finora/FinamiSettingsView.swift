@@ -66,6 +66,14 @@ struct Settings: View {
           "Старий імпорт переносить доходи, витрати, категорії та загальний бюджет. Рахунки, перекази, борги й цілі зі старих копій не переносяться автоматично."
         ).font(.caption)
       }
+      Section("Скидання даних") {
+        ForEach(FinamiRestartMode.allCases) { mode in
+          NavigationLink { FinamiRestartScreen(mode: mode) } label: {
+            Text(mode.title).foregroundStyle(mode == .full ? Color.red : Color.primary)
+          }
+        }
+        Text("Перед скиданням перевір склад даних. Потрібні підтвердження та Face ID або код iPhone.").font(.caption)
+      }
     }.disabled(busy).overlay { if busy { ProgressView("Зачекай…").padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12)) } }
     .finamiPage().navigationTitle("Захист і копії").fileExporter(
       isPresented: $exporting, document: doc, contentType: format, defaultFilename: fileName

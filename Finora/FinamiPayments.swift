@@ -100,7 +100,7 @@ struct FinamiPaidRecordActions: View {
 struct FinamiPaymentCard:View {
     @EnvironmentObject var s:Store
     @Environment(\.finamiMask) private var masked
-    private var hidePayment: Bool { masked || !FinamiWidgetPrivacyPolicy.showsPayment(subscription: payment.subscription, id: payment.id, hiddenSubscriptions: s.db.preferences?.designHiddenSubscriptions ?? []) }
+    private var hidePayment: Bool { masked || s.paymentMasked(payment.id) }
     var payment:FinamiPayment
     var showRemaining = true
     var showDate = true
@@ -262,6 +262,9 @@ struct FinamiPaymentCheckout: View {
     @State private var paymentKind = Kind.creditRepayment
     // The similar records that the person has called different payments.
     @State private var accepted: Set<FinamiSimilarRecord> = []
+    /// The answer about the kopiykas of rounding. It belongs to the typed sum.
+    @State private var closesRounding = false
+    @State private var wholeMonth: Bool?
     // The answer about payments of this contract that were only marked as paid.
     @State private var markedAnswer: FinamiMarkedAnswer?
     @State private var saving = false
@@ -365,7 +368,7 @@ struct FinamiPaymentCheckout: View {
             if mode == .markOnly, case .same? = answer { dismiss(); return }
         }
         let request = FinamiPaymentRequest(payment: payment, mode: mode, paidDate: paidDate, accountID: accountID, existing: mode == .existing ? selected : nil,
-                                           kind: paymentKind, amount: amount, searchDays: searchDays, separate: alreadyCounted ? [] : accepted, unlinked: answer, alreadyCounted: alreadyCounted,
+                                           kind: paymentKind, amount: amount, searchDays: searchDays, closesRounding: closesRounding && roundingRest != nil, wholeMonth: wholeMonth, separate: alreadyCounted ? [] : accepted, unlinked: answer, alreadyCounted: alreadyCounted,
                                            marked: markedAnswer, charged: charged, price: repricedChoice == nil ? nil : priceAnswer)
         saving = s.perform(.confirmPayment(request)) { saved in
             saving = false
@@ -389,6 +392,9 @@ struct FinamiPaymentCheckout: View {
     }
 
     private var amount: Int64 { repricedChoice?.amount ?? plannedAmount }
+    private var contract: Obligation? { payment.kind == "Розстрочка" ? s.db.obligations.first { $0.id == payment.id } : nil }
+    /// The debt does not change when the debit only joins a payment that is marked already.
+    private var roundingRest: Int64? { sameAsMarked ? nil : contract.flatMap { $0.canAdjustLast(amount) ? abs($0.remaining - amount) : nil } }
     private var plannedAmount: Int64 { payment.kind == "Розстрочка" && !enteredAmount.isEmpty ? (finamiTypedMinor(enteredAmount) ?? 0) : payment.amount }
     private var mode: FinamiPaymentMode? { FinamiPaymentMode(rawValue:selectedMode) }
     /// Accounts in the currency of the payment first. The bank can also take it from the others.
@@ -454,8 +460,9 @@ struct FinamiPaymentCheckout: View {
         return finamiCanSetPrice(r, date: selected.date)
     }
     private var valid: Bool {
-        guard let mode,amount>0,repricedChoice != nil || amount <= (payment.remaining ?? payment.amount) else { return false }
-        if payment.confirmedSchedule != nil && amount > payment.amount && amount != payment.remaining { return false }
+        guard let mode,amount>0,repricedChoice != nil || amount <= (payment.remaining ?? payment.amount) || (closesRounding && roundingRest != nil) else { return false }
+        if !sameAsMarked, let contract, contract.needsTermChoice(amount), wholeMonth == nil { return false }
+        if payment.requiresUpdatedSchedule(amount) { return false }
         if mode == .markOnly { return similar.isSubset(of: accepted) }
         guard accounts.contains(where:{$0.id==accountID}) else { return false }
         guard markedSettled else { return false }
@@ -465,16 +472,25 @@ struct FinamiPaymentCheckout: View {
     }
     var body: some View {
         NavigationStack { FinamiForm {
-            Section { LabeledContent("Платіж",value:payment.name); LabeledContent("Плановий платіж",value:displayedAmount(payment.amount,currency:payment.currency,account:accountID)); if payment.kind == "Розстрочка" { if hidePayment && amountFilledByApp { LabeledContent("Фактично сплачено", value: "•••• · уся сума боргу").accessibilityElement(children: .ignore).accessibilityLabel("Фактично сплачено: уся сума боргу, сума прихована").accessibilityIdentifier("qa.payment.filledHidden"); Button("Ввести суму вручну") { enteredAmount = ""; filledAmount = nil } } else { FinamiField("Фактично сплачено (порожньо = планова сума)",text:$enteredAmount,keyboard:.decimalPad) }; Text(payment.confirmedSchedule == nil ? "Часткова оплата залишає поточну дату; дострокова оплата зменшує борг. Графік банку перевір окремо." : "Підтверджений графік: сплати частину внеску, поточний внесок або весь борг. Для іншої дострокової суми спочатку онови графік банку.").font(.caption) }; DatePicker("Дата оплати",selection:$paidDate,in:...Date(),displayedComponents:.date) }
+            Section { LabeledContent("Платіж",value:payment.name); LabeledContent("Плановий платіж",value:displayedAmount(payment.amount,currency:payment.currency,account:accountID)); if payment.kind == "Розстрочка" { if hidePayment && amountFilledByApp { LabeledContent("Фактично сплачено", value: "•••• · уся сума боргу").accessibilityElement(children: .ignore).accessibilityLabel("Фактично сплачено: уся сума боргу, сума прихована").accessibilityIdentifier("qa.payment.filledHidden"); Button("Ввести суму вручну") { enteredAmount = ""; filledAmount = nil } } else { FinamiField("Фактично сплачено (порожньо = планова сума)",text:$enteredAmount,keyboard:.decimalPad,hidden:hidePayment) }; Text(payment.confirmedSchedule == nil ? "Часткова оплата залишає поточну дату; дострокова оплата зменшує борг. Графік банку перевір окремо." : "Підтверджений графік: сплати частину внеску, поточний внесок або весь борг. Для іншої дострокової суми спочатку онови графік банку.").font(.caption) }; DatePicker("Дата оплати",selection:$paidDate,in:...Date(),displayedComponents:.date) }
+            if hidePayment, contract != nil {
+                Text("Щоб перевірити умови зарахування платежу, відкрий суми.").font(.caption)
+            }
             if payment.kind == "Розстрочка", let remaining = payment.remaining, remaining > 0, !hidePayment {
                 Section("Залишок за договором") {
-                    if amount <= 0 || amount > remaining {
+                    if let contract, !sameAsMarked {
+                        FinamiTermAnswer(contract: contract, amount: amount, whole: $wholeMonth, closes: $closesRounding)
+                    }
+                    if amount <= 0 || (amount > remaining && roundingRest == nil) {
                         Text("Вкажи суму від 0,01 до " + s.visibleMoney(remaining, payment.currency)).foregroundStyle(Color.finamiWarning)
-                    } else if payment.confirmedSchedule != nil && amount > payment.amount && amount != remaining {
-                        Text("Для такої суми спочатку онови графік банку.").foregroundStyle(Color.finamiWarning)
+                    } else if amount > remaining && !closesRounding {
+                        Text("Підтвердь зміну договору або виправ списання.")
+                    } else if payment.requiresUpdatedSchedule(amount) {
+                        Text(FinamiPayment.scheduleWarning).foregroundStyle(Color.finamiWarning)
                     } else {
-                        LabeledContent("Після сплати", value: s.visibleMoney(sameAsMarked ? remaining : remaining - amount, payment.currency))
+                        LabeledContent("Після сплати", value: s.visibleMoney(sameAsMarked ? remaining : (closesRounding && roundingRest != nil ? 0 : remaining - amount), payment.currency))
                             .accessibilityIdentifier("qa.payment.preview")
+
                     }
                     if remaining != amount {
                         Button("Підставити всю суму боргу") { enteredAmount = amountText(remaining); filledAmount = enteredAmount }
@@ -577,11 +593,59 @@ struct FinamiPaymentCheckout: View {
         }
         .onChange(of:accountID) { _ in chosen=nil;accepted=[];markedAnswer=nil;chargedText="";suggestCharge() }
         .onChange(of:paidDate) { _ in chosen=nil;accepted=[];markedAnswer=nil }
-        .onChange(of:enteredAmount) { _ in chosen=nil;accepted=[];markedAnswer=nil }
+        .onChange(of:enteredAmount) { _ in chosen=nil;accepted=[];markedAnswer=nil;closesRounding=false;wholeMonth=nil }
         .onChange(of:searchDays) { _ in chosen=nil;accepted=[];markedAnswer=nil }
         .onChange(of:selectedMode) { _ in chosen=nil;accepted=[];markedAnswer=nil;suggestCharge() }
         .onChange(of:chosen) { _ in chargeConfirmed=false;priceAnswer=nil }
         .sheet(item:$openedOperation) { OpEditor(.saved($0)) }
         }
+    }
+}
+/// The kopiykas that are left when a sum was divided into equal payments. They stay a debt until the person closes them.
+/// Only rendered with visible amounts. A decision belongs to this debit and this contract.
+struct FinamiTermAnswer: View {
+    @EnvironmentObject private var s: Store
+    let contract: Obligation
+    let amount: Int64
+    @Binding var whole: Bool?
+    @Binding var closes: Bool
+    var body: some View {
+        if contract.canAdjustLast(amount) {
+            LabeledContent("Залишок", value: s.visibleMoney(contract.remaining))
+            LabeledContent("Списання", value: s.visibleMoney(amount))
+            LabeledContent("Різниця", value: s.visibleMoney(abs(contract.remaining - amount)))
+            LabeledContent("Сума договору після закриття", value: s.visibleMoney(contract.paid + amount))
+            Toggle("Закрити договір", isOn: $closes)
+            Text("При закритті сума договору дорівнюватиме фактичним оплатам.").font(.caption)
+        } else if contract.needsTermChoice(amount) {
+            Picker("Що сплачено?", selection: $whole) {
+                Text("Вибери").tag(nil as Bool?)
+                Text("Частина").tag(Optional(false))
+                if contract.revisedMonthly(amount) != nil { Text("Весь внесок").tag(Optional(true)) }
+            }.pickerStyle(.menu)
+            if whole == true, let next = contract.revisedMonthly(amount) {
+                Text("Дата перейде на місяць уперед. Новий внесок · " + s.visibleMoney(next)).font(.caption)
+            } else if whole == false {
+                Text("Дата платежу залишиться без змін.").font(.caption)
+            } else if contract.revisedMonthly(amount) == nil {
+                Text("Для повного внеску уточни графік договору.").font(.caption)
+            }
+        } else if contract.smallMonthlyGap(amount) {
+            Text("Місяць зарахуємо повністю. Різниця залишиться в боргу.").font(.caption)
+        } else if contract.confirmedSchedule == nil && (amount > contract.remaining || (contract.estimatedTerms == 1 && amount > 0 && amount < contract.remaining)) {
+            Text("Щоб закрити договір, уточни його суму.").font(.caption)
+        }
+    }
+}
+
+struct FinamiRoundingChoice: View {
+    let rest: String
+    @Binding var closes: Bool
+    var body: some View {
+        Picker("Різниця", selection: $closes) {
+            Text("Залишити борг " + rest).tag(false)
+            Text("Закрити як округлення").tag(true)
+        }.accessibilityIdentifier("qa.payment.rounding")
+        Text("Такі копійки лишаються, коли суму ділять на рівні платежі. Якщо банк їх не чекає, закрий їх.").font(.caption).foregroundStyle(.secondary)
     }
 }

@@ -89,8 +89,10 @@ g = sources['FinamiLookGallery.swift']
 assert 'guard FinamiDesign.readyLooks.contains(design)' in g and set(re.findall(r'styleRow\(FinamiDesign\.(\w+)\)', g)) == {'claudeLooks', 'gptLooks'}
 for gone in ('AppearanceView', 'FinamiDesignLab', 'FinamiDesignGallery', 'FinamiDesignApplyBar', 'FinamiDesignThumbnail', 'FinamiHomeThumbnail', 'FinamiStudioThumbnail', 'FinamiAppearancePicker', 'FinamiAccentPicker', 'FinamiDesignSizePicker', '"Finami Design"', 'Попередні вигляди"'):
     assert not [n for n, t in sources.items() if re.search(re.escape(gone) + (r'\b' if gone[-1].isalnum() else ''), t)], gone + ' is removed'
-# Nothing that was switched on there stays without its switch.
-for kept in ('designEditorConfirm', 'designEditorKeyboard', 'designEditorHaptics', 'designEditorLastAccountEnabled', 'noCharts', '$0.font', 'FinamiHiddenAmountsView()'):
+assert "designEditorKeyboard" not in g and "designEditorHaptics" not in g
+assert "FinamiDesignKeyboard(" not in r("Finora/FinamiOperations.swift") and "qa.editor.amount.system" in r("Finora/FinamiOperations.swift") and ".keyboardType(.decimalPad)" in r("Finora/FinamiOperations.swift")
+# Remaining design options retain their switches.
+for kept in ('designEditorConfirm', 'designEditorLastAccountEnabled', 'noCharts', '$0.font', 'FinamiHiddenAmountsView()'):
     assert kept in g, kept + ' has its switch in «Дизайн»'
 assert '$0.adoptLook(target)' in r('Finora/FinamiDesignSystem.swift')
 assert '.navigationBarTitleDisplayMode(.inline)' in r('Finora/FinamiTheme.swift')

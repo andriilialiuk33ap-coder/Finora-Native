@@ -48,17 +48,21 @@ struct Obligation: Codable, Identifiable, Equatable {
   // Agreed payment day (29...31) while a shorter month shows an earlier date. nil = the day of due.
   var dueDay: Int? = nil
   var remaining: Int64 { max(0, target - paid) }
+  var roundingPayments: Int64 { finamiRoundingPayments(target: target, monthly: monthly, known: bankContractSnapshot?.paymentCount) }
   var nextCharge: Int64 {
     if let rows = confirmedSchedule { return rows.first?.amount ?? 0 }
     guard monthly > 0 else { return remaining }
     let charge = min(max(0, monthly - max(0, currentDuePaid ?? 0)), remaining)
-    return finamiRoundingTail(remaining - charge, monthly: monthly) ? remaining : charge
+    return finamiRoundingTail(remaining - charge, monthly: monthly, payments: roundingPayments) ? remaining : charge
   }
   /// The usual amount was paid and only the rounding is left: the contract is settled.
   func settles(_ amount: Int64) -> Bool {
     confirmedSchedule == nil && monthly > 0 && amount <= remaining && max(0, currentDuePaid ?? 0) >= monthly - amount
-      && finamiRoundingTail(remaining - amount, monthly: monthly)
+      && finamiRoundingTail(remaining - amount, monthly: monthly, payments: roundingPayments)
   }
+  /// The kopiykas that rounding leaves after this payment. nil: there is nothing to ask about.
+  func roundingRest(after amount: Int64) -> Int64? { settles(amount) ? remaining - amount : nil }
+  func debt(after amount: Int64, closesRounding: Bool) -> Int64 { closesRounding && settles(amount) ? 0 : remaining - amount }
   // nil = legacy projection; empty = confirmed schedule fully settled.
   var confirmedScheduleValid: Bool {
     guard let rows = confirmedSchedule else { return true }
@@ -152,6 +156,8 @@ struct FinamiObligationUndo: Codable {
   var target: Int64; var monthly: Int64
   var priorReminders: [PersonalReminder]
   var renewedReminders: [PersonalReminder]
+  var afterMonthly: Int64? = nil
+  var afterTarget: Int64? = nil
   var beforeSchedule: [FinamiScheduleRow]? = nil
   var afterSchedule: [FinamiScheduleRow]? = nil
   // Missing in records saved before Build 108. Present even when both days are nil.

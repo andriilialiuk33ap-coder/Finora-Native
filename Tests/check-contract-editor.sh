@@ -7,13 +7,13 @@ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 
 # The screen uses the shared rules instead of its own arithmetic.
 grep -q 'finamiInstallmentPaid(target:' Finora/FinamiObligationViews.swift
-grep -q 'finamiApplyEditorPayment(&o, amount: extra)' Finora/FinamiObligationViews.swift
+grep -q 'finamiApplyEditorPayment(&o, amount: extra, closesRounding: closesRounding, wholeMonth: wholeMonth)' Finora/FinamiObligationViews.swift
 grep -q 'original.target == 0 ? "" : amountText(original.remaining)' Finora/FinamiObligationViews.swift
 echo "PASS: the editor uses the shared rules"
 
 {
   echo 'import Foundation'; echo 'struct PersonalReminder: Codable {}'; cat Finora/Domain/PaymentModels.swift
-  sed -n '/^func finamiAdvanceObligation(/,/^}/p' Finora/FinamiPaymentCore.swift
+  sed -n '/^func finamiTermCount(/,/^}/p;/^func finamiTermMonthly(/,/^}/p;/^extension Obligation {/,/^}/p;/^func finamiAdvanceObligation(/,/^}/p' Finora/FinamiPaymentCore.swift
   sed -n '/^\/\/ The first occurrence can be partially paid/,/^func finamiSafeProgressFraction(/p' Finora/FinamiPaymentCore.swift | sed '$d'
 } > "$tmp/Models.swift"
 cat > "$tmp/main.swift" <<'SWIFT'

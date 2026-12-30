@@ -467,6 +467,21 @@ struct OpEditor: View {
   @State private var exactReceived = ""
   @State private var entryFee = ""
   @State private var linkedPaymentID = ""
+  @State private var wholeMonth: Bool?
+  @State private var closesRounding = false
+  private var linkedInstallment: Obligation? {
+    guard !sameAsMarked, selectedPayment?.kind == "Розстрочка" else { return nil }
+    return s.db.obligations.first { $0.id == linkedPaymentID && $0.kind == .installment }
+  }
+  private var hideTerms: Bool { editorMasked || s.operationAmountsMasked(o) || s.paymentMasked(linkedPaymentID) }
+  private func acceptsInstallment(_ sum: Int64, payment: FinamiPayment) -> Bool {
+    if !sameAsMarked && payment.requiresUpdatedSchedule(sum) { return false }
+    if let contract = linkedInstallment {
+      if contract.needsTermChoice(sum) && wholeMonth == nil { return false }
+      if closesRounding && contract.canAdjustLast(sum) { return true }
+    }
+    return sum <= (payment.remaining ?? 0)
+  }
   @State private var restored: FinamiOperationDraft.Fields?
   // The similar records that the person has called different payments.
   @State private var acceptedSimilar: Set<FinamiSimilarRecord> = []
@@ -478,6 +493,7 @@ struct OpEditor: View {
   @State private var calculator = false
   @State private var numberPad = false
   @State private var padDraft = ""
+  @FocusState private var amountFocused: Bool
   @State private var calculatorInput = ""
   @State private var calculatorMode = "+"
 
@@ -579,7 +595,7 @@ struct OpEditor: View {
     }
   }
   private var paymentSelectionValid: Bool {
-    linkedPaymentID.isEmpty || (editorChoice != .withdrawal && linkedRecord == nil && finamiPaymentDebitKind(o.kind) && selectedPayment.map { p in if let amount=nativeAmount { return amount > 0 && (p.kind == "Розстрочка" ? amount <= (p.remaining ?? 0) : amount == p.amount) };return false } == true && o.date <= Date() && similarPayments.isSubset(of: acceptedSimilar))
+    linkedPaymentID.isEmpty || (editorChoice != .withdrawal && linkedRecord == nil && finamiPaymentDebitKind(o.kind) && selectedPayment.map { p in if let amount=nativeAmount { return amount > 0 && (p.kind == "Розстрочка" ? acceptsInstallment(amount, payment: p) : amount == p.amount) };return false } == true && o.date <= Date() && similarPayments.isSubset(of: acceptedSimilar))
   }
   private let preserveAccount: Bool
   private let categoryNavigation: Bool
@@ -723,7 +739,8 @@ struct OpEditor: View {
               guard let payment = selectedPayment else { return }
               let request = FinamiPaymentRequest(payment: payment, mode: .newOperation, paidDate: operation.date, accountID: operation.account,
                                                  kind: operation.kind, amount: operation.sourceMinor ?? operation.amount,
-                                                 separate: acceptedSimilar, unlinked: unlinkedPayments.isEmpty ? nil : unlinkedAnswer, draft: operation, learnCategory: shouldLearn,
+                                                 closesRounding: closesRounding && linkedInstallment?.canAdjustLast(nativeAmount ?? 0) == true,
+                                                 wholeMonth: sameAsMarked ? nil : wholeMonth, separate: acceptedSimilar, unlinked: unlinkedPayments.isEmpty ? nil : unlinkedAnswer, draft: operation, learnCategory: shouldLearn,
                                                  marked: markedAnswer)
               command = .linkPayment(request, currencies: currencies, conflicts)
             }
@@ -916,11 +933,23 @@ struct OpEditor: View {
         if choices.isEmpty { Text("Немає активних платежів у валюті цього рахунку.").font(.caption) }
         if let payment = selectedPayment {
           Button("Підставити суму платежу") { amount = amountText(payment.amount); entryCurrency = sourceCode }.disabled(o.sourceBank != nil)
-          if nativeAmount != payment.amount { Text(payment.kind == "Розстрочка" ? "Часткова або дострокова оплата: перевір графік банку." : "Сума має дорівнювати плановому платежу.").font(.caption).foregroundStyle(Color.finamiWarning) }
+          if let contract = linkedInstallment {
+            if hideTerms {
+              Text("Щоб перевірити умови зарахування платежу, відкрий суми.").font(.caption)
+            } else if let sum = nativeAmount {
+              if payment.requiresUpdatedSchedule(sum) {
+                Text(FinamiPayment.scheduleWarning).foregroundStyle(Color.finamiWarning)
+              } else {
+                FinamiTermAnswer(contract: contract, amount: sum, whole: $wholeMonth, closes: $closesRounding)
+              }
+            }
+          } else if payment.kind != "Розстрочка" && nativeAmount != payment.amount {
+            Text("Сума має дорівнювати плановому платежу.").font(.caption).foregroundStyle(Color.finamiWarning)
+          }
           markedQuestion(payment)
           similarQuestion
           unlinkedQuestion(payment)
-          Text(sameAsMarked ? "Збереження додасть списання до позначеної оплати. Борг і дата не зміняться." : "Збереження оновить рахунок, залишок договору, наступну дату та нагадування одним записом.").font(.caption)
+          Text(sameAsMarked ? "Збереження додасть списання до позначеної оплати. Борг і дата не зміняться." : "Після збереження операцію буде прив’язано до платежу.").font(.caption)
           if o.kind == .transfer { Text("Прив’язуй переказ лише якщо це фактична оплата договору, а не звичайне поповнення кредитної картки.").font(.caption).foregroundStyle(Color.finamiWarning) }
         }
       }
@@ -1156,13 +1185,15 @@ struct OpEditor: View {
             if editorMasked || s.operationAmountsMasked(o) {
               Text("Початкову суму приховано. Введи нову суму або скасуй зміну.").font(.caption).foregroundStyle(.secondary)
             }
-            Text(padDraft.isEmpty ? "0" : padDraft)
-              .font(.largeTitle.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.55)
-              .accessibilityLabel("Сума, " + entryCurrency + " " + padDraft)
+            TextField("0", text: $padDraft)
+              .keyboardType(.decimalPad).focused($amountFocused)
+              .font(.largeTitle.bold()).monospacedDigit().multilineTextAlignment(.center)
+              .accessibilityLabel("Сума, " + entryCurrency)
+              .accessibilityIdentifier("qa.editor.amount.system")
+              .task { await Task.yield(); amountFocused = true }
             if !padDraft.isEmpty && !padValid {
               Text("Введи додатну суму з точністю до копійок або центів.").font(.caption).foregroundStyle(.secondary)
             }
-            FinamiDesignKeyboard(amount: $padDraft, haptics: s.db.preferences?.designEditorHaptics != false)
             Button("Очистити") { padDraft = "" }.frame(minHeight: 44)
           }.padding()
         }.finamiPage().navigationTitle("Сума").navigationBarTitleDisplayMode(.inline)
@@ -1182,6 +1213,8 @@ struct OpEditor: View {
       .onChange(of:o.account) { _ in if keepsRestored() { return }; accountChanged() }
       .onChange(of: o.destination) { _ in if keepsRestored() { return }; exactReceived = ""; acceptedSimilar = []; markedAnswer = nil }
       .onChange(of: entryCurrency) { _ in if keepsRestored() { return }; exactReceived = ""; acceptedSimilar = []; markedAnswer = nil }
+      .onChange(of: nativeAmount) { _ in wholeMonth = nil; closesRounding = false }
+      .onChange(of: linkedInstallment) { _ in wholeMonth = nil; closesRounding = false }
       .onChange(of:linkedPaymentID) { _ in acceptedSimilar=[];unlinkedAnswer=nil;markedAnswer=nil }
       .onChange(of:amount) { _ in acceptedSimilar=[];markedAnswer=nil }
       .onChange(of:exactReceived) { _ in acceptedSimilar=[];markedAnswer=nil }

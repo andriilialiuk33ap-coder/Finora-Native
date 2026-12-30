@@ -57,7 +57,7 @@ private func accountStyle(_ value: String?) -> HomeAccountStyle { HomeAccountSty
 private func accountRight(_ value: String?, style: HomeAccountStyle) -> HomeAccountRight {
     HomeAccountRight(rawValue: value ?? "") ?? (style == .compact ? .none : style == .detailed ? .expenses : .art)
 }
-private func accountArtIcon(_ a: Account) -> String {
+func accountArtIcon(_ a: Account) -> String {
     a.accountType == "cash" || a.id == cash ? "banknote.fill" : a.isCredit || a.accountType == "debit" ? "creditcard.fill" : "wallet.pass.fill"
 }
 func accountTint(_ a: Account, fallback: Color) -> Color {
@@ -154,7 +154,7 @@ struct FinamiHomeAccountCard: View {
     }
     private func header(_ a: Account, fields: Set<String>, tint: Color) -> some View {
         HStack(spacing: 8) {
-            FinamiBrandTile(name: a.bankName ?? a.name, icon: accountArtIcon(a), tint: tint, side: 38, banksOnly: true)
+            FinamiAccountBadge(a, tint: tint, side: 38)
             Button { route = .history } label: {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(a.name).font(.headline).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
@@ -396,7 +396,7 @@ struct FinamiHomeAccountsSettings: View {
         if rows.isEmpty { Text("Немає рахунків").foregroundStyle(.secondary) }
         ForEach(rows) { a in
             NavigationLink { FinamiHomeAccountSettings(accountID: a.id) } label: {
-                HStack { FinamiArt(icon: accountArtIcon(a), tint: accountTint(a, fallback: .teal), size: 36); VStack(alignment: .leading) { Text(a.name); Text(a.hiddenInOverview == true ? "Приховано на головній" : accountStyle(a.cardOptions?.style ?? s.db.preferences?.homeAccountLayout).title).font(.caption).foregroundStyle(.secondary) } }
+                HStack { FinamiAccountBadge(a, tint: accountTint(a, fallback: .teal), side: 36); VStack(alignment: .leading) { Text(a.name); Text(a.hiddenInOverview == true ? "Приховано на головній" : accountStyle(a.cardOptions?.style ?? s.db.preferences?.homeAccountLayout).title).font(.caption).foregroundStyle(.secondary) } }
             }
         }.onMove { source, destination in
             var moved = rows; moved.move(fromOffsets: source, toOffset: destination)
@@ -525,7 +525,7 @@ struct FinamiCompactAccountsGrid: View {
         return (label,isHidden(a,field:key) ? "••••" : s.visibleMoney(amount,a.code))
     }
     private func icon(_ a:Account) -> some View {
-        FinamiBrandTile(name:a.bankName ?? a.name,icon:accountArtIcon(a),tint:accountTint(a,fallback:.teal),side:32,banksOnly:true)
+        FinamiAccountBadge(a, tint: accountTint(a, fallback: .teal), side: 32)
     }
     private func markers(_ a:Account) -> some View {
         HStack(spacing:4) {

@@ -26,6 +26,10 @@ bad=0
 need() { grep -F -- "$2" "Finora/$1" | grep -q 'hidden:' || { echo "FAIL: $1: $2 shows a saved sum"; bad=1; }; }
 for name in limitText ownText usedText actualText opening; do need FinamiAccountViews.swift "text: \$$name,"; done
 for name in target remainingText paid monthly; do need FinamiObligationViews.swift "text: \$$name,"; done
+need BankImport.swift 'FinamiField(title, text: text, keyboard: .decimalPad, hidden: masked)'
+grep -Fq 'if !masked && sums.unusual(' Finora/BankImport.swift
+grep -Fq 'if !statementMasked, !s.paymentMasked(o.id)' Finora/BankImport.swift
+grep -Fq 'if !masked {' Finora/BankImport.swift
 need FinamiSubscriptionViews.swift 'FinamiField("Тариф"'
 for name in workday weekend planned reserve amount; do need FinamiCashFlowView.swift "text: \$$name,"; done
 for name in total remaining monthly; do need FinamiScan.swift "text: \$$name,"; done

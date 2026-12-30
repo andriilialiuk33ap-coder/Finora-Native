@@ -191,10 +191,65 @@ func finamiPaymentIntegrityPreserved(beforeOperations: [Operation], beforeAccoun
     return true
 }
 
+// Count the same last charge as finamiPlannedOccurrences, without constructing up to 600 dates in a view.
+func finamiTermCount(_ remaining: Int64, first: Int64, monthly: Int64, payments: Int64) -> Int64 {
+    guard remaining > 0, first > 0, monthly > 0 else { return 0 }
+    guard remaining > first else { return 1 }
+    let rest = remaining - first, tail = rest % monthly
+    return 1 + rest / monthly + (tail == 0 || finamiRoundingTail(tail, monthly: monthly, payments: payments) ? 0 : 1)
+}
+
+func finamiTermMonthly(target: Int64, left: Int64, count: Int64, entered: Int64? = nil, known: Int? = nil) -> Int64? {
+    guard count > 0, count <= 600, left >= count, left <= target, target <= 1_000_000_000_000 else { return nil }
+    let lower = left / count
+    for m in entered.map({ [$0] }) ?? [lower, lower + 1] where m > 0 && m <= left && (count != 1 || m == left) {
+        let n = finamiRoundingPayments(target: target, monthly: m, known: known)
+        if finamiTermCount(left, first: m, monthly: m, payments: n) == count { return m }
+    }
+    return nil
+}
+
+extension Obligation {
+    var estimatedTerms: Int64 {
+        finamiTermCount(remaining, first: nextCharge, monthly: monthly, payments: roundingPayments)
+    }
+    func canAdjustLast(_ sum: Int64) -> Bool {
+        guard kind == .installment, confirmedSchedule == nil, remaining > 0, sum > 0, sum != remaining,
+              sum <= 1_000_000_000_000 - paid, estimatedTerms == 1 else { return false }
+        return finamiRoundingTail(abs(remaining - sum), monthly: monthly, payments: roundingPayments)
+    }
+    func smallMonthlyGap(_ sum: Int64) -> Bool {
+        guard kind == .installment, confirmedSchedule == nil, sum > 0, sum < nextCharge, estimatedTerms > 1 else { return false }
+        return finamiRoundingTail(nextCharge - sum, monthly: monthly, payments: estimatedTerms)
+            && finamiTermCount(remaining - sum, first: monthly, monthly: monthly, payments: roundingPayments) == estimatedTerms - 1
+    }
+    func needsTermChoice(_ sum: Int64) -> Bool {
+        kind == .installment && confirmedSchedule == nil && sum > 0 && sum < nextCharge
+            && estimatedTerms > 1 && !smallMonthlyGap(sum)
+    }
+    func revisedMonthly(_ sum: Int64) -> Int64? {
+        guard sum > 0, sum < remaining, confirmedSchedule == nil else { return nil }
+        return finamiTermMonthly(target: target, left: remaining - sum, count: estimatedTerms - 1, known: bankContractSnapshot?.paymentCount)
+    }
+}
+
 // The first occurrence can be partially paid. Extra principal reduces remaining debt,
 // but never pretends that the bank waived or moved multiple due dates.
-func finamiApplyInstallment(_ o: inout Obligation, scheduled: Date, amount: Int64, calendar: Calendar = .current) -> Bool {
-    guard o.kind == .installment, o.due == scheduled, amount > 0, amount <= o.remaining, o.nextCharge > 0 else { return false }
+func finamiApplyInstallment(_ o: inout Obligation, scheduled: Date, amount: Int64, closesRounding: Bool = false, wholeMonth: Bool? = nil, calendar: Calendar = .current) -> Bool {
+    guard o.kind == .installment, o.due == scheduled, amount > 0, o.nextCharge > 0 else { return false }
+    if closesRounding && o.canAdjustLast(amount) {
+        o.target = o.paid + amount; o.paid = o.target; o.currentDuePaid = nil
+        return true
+    }
+    guard amount <= o.remaining else { return false }
+    let keepPlan = o.smallMonthlyGap(amount)
+    if keepPlan || (wholeMonth == true && o.needsTermChoice(amount)) {
+        guard let monthly = keepPlan ? Optional(o.monthly) : o.revisedMonthly(amount),
+              let next = FinamiRecurrence.nextDue(after: o.due, adding: .month, step: 1, day: o.dueDay, calendar: calendar) else { return false }
+        o.dueDay = FinamiRecurrence.dayToKeep(o.dueDay, for: o.due, calendar: calendar)
+        o.monthly = monthly; o.due = next; o.paid += amount; o.currentDuePaid = nil
+        return true
+    }
     let due = o.nextCharge
     if var rows = o.confirmedSchedule {
         guard o.confirmedScheduleValid, !rows.isEmpty, amount <= due || amount == o.remaining else { return false }
@@ -207,9 +262,10 @@ func finamiApplyInstallment(_ o: inout Obligation, scheduled: Date, amount: Int6
         if let first = rows.first { o.due = first.date }
         return true
     }
-    if o.settles(amount) { o.paid = o.target; o.currentDuePaid = nil; return true }
+    let settled = o.settles(amount)
+    if settled, closesRounding { o.paid = o.target; o.currentDuePaid = nil; return true }
     // Without a monthly amount there is no part of a month to remember: the debt is smaller and its date stays.
-    if amount < due { o.currentDuePaid = o.monthly > 0 ? max(0,o.currentDuePaid ?? 0) + amount : nil }
+    if amount < due, !settled { o.currentDuePaid = o.monthly > 0 ? max(0,o.currentDuePaid ?? 0) + amount : nil }
     else {
         if o.remaining > amount {
             guard let next = FinamiRecurrence.nextDue(after: o.due, adding: .month, step: 1, day: o.dueDay, calendar: calendar) else { return false }
@@ -230,11 +286,16 @@ func finamiInstallmentPaid(target: Int64?, remaining: Int64?, isEmpty: Bool, isN
 }
 /// A payment entered in the editor of a contract. A part of the monthly amount keeps the date and is remembered; the
 /// whole amount, or more, closes one month.
-func finamiApplyEditorPayment(_ o: inout Obligation, amount: Int64, calendar: Calendar = .current) -> Bool {
+func finamiApplyEditorPayment(_ o: inout Obligation, amount: Int64, closesRounding: Bool = false, wholeMonth: Bool? = nil, calendar: Calendar = .current) -> Bool {
+    if o.kind == .installment, o.confirmedSchedule == nil,
+       o.canAdjustLast(amount) || o.needsTermChoice(amount) || o.smallMonthlyGap(amount) {
+        return finamiApplyInstallment(&o, scheduled: o.due, amount: amount, closesRounding: closesRounding, wholeMonth: wholeMonth, calendar: calendar)
+    }
     guard amount > 0, amount <= o.remaining, o.confirmedSchedule == nil else { return false }
     let scheduled = [.owe, .recurring, .installment].contains(o.kind)
-    if scheduled, o.settles(amount) { o.paid = o.target; o.currentDuePaid = nil; return true }
-    if scheduled, o.monthly > 0, amount < o.nextCharge {
+    let settled = o.settles(amount)
+    if scheduled, settled, closesRounding { o.paid = o.target; o.currentDuePaid = nil; return true }
+    if scheduled, o.monthly > 0, amount < o.nextCharge, !settled {
         o.currentDuePaid = max(0, o.currentDuePaid ?? 0) + amount
     } else {
         // A debt without a monthly amount has one date for the whole sum.

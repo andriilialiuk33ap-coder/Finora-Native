@@ -24,21 +24,22 @@ for (target, monthly, times) in [(Int64(1_000_000), Int64(333_333), 3), (1_250_0
     check(plan.count == times && plan.map(\.amount).reduce(0, +) == target, "\(target) by \(monthly): the plan has \(times) dates and the whole debt")
     var exact = o, usual = o
     for _ in 0..<times { check(finamiApplyInstallment(&exact, scheduled: exact.due, amount: exact.nextCharge), "the next payment is accepted") }
-    for _ in 0..<times { check(finamiApplyInstallment(&usual, scheduled: usual.due, amount: min(monthly, usual.remaining)), "so is the usual sum") }
+    for _ in 0..<times { check(finamiApplyInstallment(&usual, scheduled: usual.due, amount: min(monthly, usual.remaining), closesRounding: true), "so is the usual sum") }
     check(exact.remaining == 0 && usual.remaining == 0 && usual.currentDuePaid == nil, "and nothing is left")
 }
 var part = loan(1_000_000, 333_333); part.paid = 666_666
 check(part.nextCharge == 333_334, "the last payment takes the kopiyka")
 var small = part
 check(finamiApplyInstallment(&small, scheduled: small.due, amount: 330_000) && small.remaining == 3_334 && small.currentDuePaid == 330_000, "a payment that is short by more than rounding forgives nothing")
-check(finamiApplyInstallment(&small, scheduled: small.due, amount: 3_333) && small.remaining == 0, "its rest settles the debt")
+check(finamiApplyInstallment(&small, scheduled: small.due, amount: 3_333, closesRounding: true) && small.remaining == 0, "its rest settles the debt")
 var typed = part
-check(finamiApplyEditorPayment(&typed, amount: 333_333) && typed.remaining == 0 && typed.currentDuePaid == nil, "the same in the editor of the contract")
+check(finamiApplyEditorPayment(&typed, amount: 333_333, closesRounding: true) && typed.remaining == 0 && typed.currentDuePaid == nil, "the same in the editor of the contract")
 let entered = FinamiEditorPayment(before: part, operation: Operation(id: "e", kind: .creditRepayment, amount: 333_333, date: now, account: "card"))
-check(try finamiEditorPaymentRecord(entered, after: typed, prior: [], renewed: [])?.obligationUndo?.afterPaid == 1_000_000, "its record can be kept")
+let revised = try finamiEditorPaymentRecord(entered, after: typed, prior: [], renewed: [])?.obligationUndo
+check(revised?.afterPaid == 999_999 && revised?.afterTarget == 999_999 && revised?.target == 1_000_000, "actual payments become the total, preserving the old one for undo")
 var debts = Database(); debts.accounts.append(Account(id: "card", name: "Card", opening: 1_000_000)); debts.obligations = [part]
 let last = finamiUpcomingPayments(debts)[0]
-try finamiConfirmPayment(.init(payment: last, mode: .markOnly, paidDate: now, amount: 333_333), in: &debts)
+try finamiConfirmPayment(.init(payment: last, mode: .markOnly, paidDate: now, amount: 333_333, closesRounding: true), in: &debts)
 check(debts.obligations[0].remaining == 0 && finamiUpcomingPayments(debts).isEmpty, "paid by the usual sum: no payment of one kopiyka next month")
 try FinamiDatabaseSafety.validate(debts)
 try finamiUndoPayment(debts.paidRecords![0].id, in: &debts)

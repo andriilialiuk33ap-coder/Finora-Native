@@ -149,5 +149,5 @@ check(finamiRefundConflict([small, back])?.contains("«Крамниця пове
 check(!gone.contains("50"), "no amount in the message")
 print("PASS: repeats and deletion of statements")
 SWIFT
-swiftc -swift-version 5 -warnings-as-errors Finora/Domain/Ledger/LedgerModels.swift Finora/Domain/Ledger/LedgerIndex.swift Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiStatementMatch.swift Finora/FinamiBalanceCore.swift "$tmp/main.swift" -o "$tmp/test"
+swiftc -swift-version 5 -warnings-as-errors Finora/Domain/Ledger/LedgerModels.swift Finora/Domain/Ledger/LedgerIndex.swift Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiStatementMatch.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiRecurrence.swift Finora/FinamiBalanceCore.swift "$tmp/main.swift" -o "$tmp/test"
 "$tmp/test"

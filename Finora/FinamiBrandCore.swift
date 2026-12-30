@@ -129,7 +129,7 @@ enum FinamiBrand: String, CaseIterable, Identifiable {
         case .gemini: return ["gemini", "google ai pro"]
         }
     }
-    private static func normalized(_ value: String) -> String {
+    fileprivate static func normalized(_ value: String) -> String {
         let folded = value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "uk_UA"))
         return folded.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: " ")
     }
@@ -140,10 +140,15 @@ enum FinamiBrand: String, CaseIterable, Identifiable {
         let term = Self.normalized(query)
         return term.isEmpty || Self.normalized(name).contains(term) || (Self.matchAliases[self] ?? []).contains { $0.contains(term) }
     }
+    private static let shortBankNames: [FinamiBrand: String] = [
+        FinamiBrand.sense: "Сенс", .raif: "Райф", .oschad: "Ощад", .ukrsib: "УкрСиб"
+    ].mapValues { " " + normalized($0) + " " }
     static func match(_ value: String, banksOnly: Bool = false, merchantsOnly: Bool = false) -> FinamiBrand? {
         let text = " " + normalized(value) + " "
         var matches = allCases.filter { brand in
-            (!banksOnly || brand.isBank) && (!merchantsOnly || !brand.isBank) && (matchAliases[brand] ?? []).contains { text.contains($0) }
+            guard (!banksOnly || brand.isBank) && (!merchantsOnly || !brand.isBank) else { return false }
+            if banksOnly, let short = shortBankNames[brand], text.contains(short) { return true }
+            return (matchAliases[brand] ?? []).contains { text.contains($0) }
         }
         // Explicit Bolt Food identifies a distinct service, not a ride. Other multi-brand strings remain ambiguous.
         if matches.contains(.boltFood) {
@@ -154,5 +159,39 @@ enum FinamiBrand: String, CaseIterable, Identifiable {
             }
         }
         return matches.count == 1 ? matches.first : nil
+    }
+}
+
+// Local appearance only. These values never take part in statement or account matching.
+enum FinamiAccountIcon: Codable, Equatable {
+    case automatic
+    case bank(String)
+    case symbol(String)
+    case photo(Data)
+
+    static let namesKey = "finami.icons.customBanks.v1"
+    static func key(_ id: String) -> String { "finami.icons.account.v1." + id }
+    static func photoKey(_ name: String) -> String { "finami.icons.bank.v1." + FinamiBrand.normalized(name) }
+    static func names(_ data: Data) -> [String] { (try? JSONDecoder().decode([String].self, from: data)) ?? [] }
+    static func read(_ data: Data) -> Self { (try? JSONDecoder().decode(Self.self, from: data)) ?? .automatic }
+    static func load(_ id: String, defaults: UserDefaults = .standard) -> Self {
+        read(defaults.data(forKey: key(id)) ?? Data())
+    }
+    func save(_ id: String, defaults: UserDefaults = .standard) throws {
+        if self == .automatic { defaults.removeObject(forKey: Self.key(id)) }
+        else { defaults.set(try JSONEncoder().encode(self), forKey: Self.key(id)) }
+    }
+    static func title(bank: String?, account: String) -> String {
+        let value = bank?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return value.isEmpty ? account : value
+    }
+    static func custom(_ name: String, in names: [String]) -> String? {
+        let query = FinamiBrand.normalized(name)
+        guard !query.isEmpty else { return nil }
+        return names.first { FinamiBrand.normalized($0) == query }
+    }
+    static func canAdd(_ name: String, to names: [String]) -> Bool {
+        !FinamiBrand.normalized(name).isEmpty && name.count <= 64 &&
+        custom(name, in: names) == nil && FinamiBrand.match(name, banksOnly: true) == nil
     }
 }

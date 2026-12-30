@@ -42,6 +42,7 @@ final class FinamiUITests: XCTestCase {
                         "testInstallmentRowOpensAndCloses":"--finami-qa-payment-fixture",
                         "testInstallmentArchiveAndReturn":"--finami-qa-payment-fixture",
                         "testExistingOperationLinksToInstallment":"--finami-qa-link-fixture",
+                        "testStatementAsksAboutMovedDates":"--finami-qa-shift-fixture",
                         "testRecurringSuggestionCreatesSubscription":"--finami-qa-recurring-fixture"]
         if let fixture = fixtures.first(where: { name.contains($0.key) })?.value { app.launchArguments.append(fixture) }
         app.launch()
@@ -1389,6 +1390,41 @@ final class FinamiUITests: XCTestCase {
         openMenuRow("qa.statements.open", group: "Дані")
         visible(app.navigationBars["Банки та імпорт"])
         capture("statement-import")
+    }
+    /// Six rows are saved with the purchase of the next day; the seventh asks. After the answer the same file has nothing new.
+    func testStatementAsksAboutMovedDates() {
+        openMenuRow("qa.statements.open", group: "Дані")
+        visible(app.navigationBars["Банки та імпорт"])
+        func openStatement() {
+            let fixture = app.buttons["qa.statement.fixture.shift"]; waitHittable(fixture, "statement-fixture"); fixture.tap()
+            let open = byID("qa.statement.open")
+            for _ in 0..<8 where !(open.exists && open.isHittable) { app.swipeUp() }
+            waitHittable(open, "statement-open"); open.tap()
+            visible(app.navigationBars["Перевірити імпорт"])
+        }
+        openStatement()
+        let save = app.buttons["qa.statement.save"]
+        visible(save); XCTAssertFalse(save.isEnabled, "Nothing is saved before an answer")
+        let review = app.buttons["qa.statement.review"]
+        revealControl(review, title: "Перевірити імпорт", scrollID: "qa.statement.scroll", collection: true)
+        review.tap()
+        confirmUncountedDebit("qa.statement.shift.all", title: "Перевірити імпорт", scrollID: "qa.statement.scroll")
+        capture("statement-moved-dates")
+        XCTAssertTrue(save.isEnabled); save.tap()
+        let confirm = app.buttons["Зберегти"]; waitHittable(confirm, "statement-confirm"); confirm.tap()
+        waitForDisappearance(app.navigationBars["Перевірити імпорт"])
+        // The summary of the import is an alert.
+        let ok = app.alerts.buttons.firstMatch
+        if ok.waitForExistence(timeout: 15) { ok.tap() }
+        for _ in 0..<8 where !app.buttons["qa.statement.fixture.shift"].isHittable { app.swipeDown() }
+        openStatement()
+        visible(save); XCTAssertFalse(save.isEnabled, "The same file has nothing new")
+        let done = app.staticTexts["У цій виписці немає нових операцій"]
+        revealControl(done, title: "Перевірити імпорт", scrollID: "qa.statement.scroll", collection: true, requiresHit: false)
+        XCTAssertFalse(app.switches["qa.statement.shift.all"].exists)
+        reopenOperations()
+        visible(operation(named: "QA Silpo"))
+        XCTAssertFalse(operation(named: "QA Silpo 123").exists, "No purchase was added")
     }
     func testImportHubOpensAndShowsReview() {
         openMenuRow("qa.smart.hub", group: "Дані")

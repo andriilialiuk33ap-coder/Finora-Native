@@ -72,5 +72,5 @@ if CommandLine.arguments.count>1 {
     check(candidates.filter{$0.account==d.id}.reduce(Int64(0)){$0+$1.signedNative}==204000,"four legitimate receipts already represented in manual FX total")
 }
 SWIFT
-swiftc -swift-version 5 -warnings-as-errors "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiStatementMatch.swift Finora/FinamiBalanceCore.swift "$tmp/main.swift" -o "$tmp/test"
+swiftc -swift-version 5 -warnings-as-errors "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiStatementMatch.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiRecurrence.swift Finora/FinamiBalanceCore.swift "$tmp/main.swift" -o "$tmp/test"
 "$tmp/test" "$@"

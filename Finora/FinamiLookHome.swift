@@ -566,12 +566,12 @@ struct FinamiLookHome: View {
                 VStack(alignment: .leading, spacing: 14) {
                     FinamiLookHeading(title: "Розстрочки", value: open.isEmpty ? "немає ›" : "\(open.count) · усі ›")
                     ForEach(shown) { o in
-                        let late = o.due < day, count = o.lookCount
+                        let late = o.due < day
                         VStack(alignment: .leading, spacing: 6) {
                             FinamiLookPair(hidden || s.paymentMasked(o.id) ? "••••" : finamiShortMoney(o.remaining), weight: .semibold) { Text(o.name) }.font(.subheadline)
-                            if let count { FinamiLookSteps(paid: count.paid, total: count.total) }
+                            if let text = o.remainingTermText { Text(text).font(.caption).foregroundStyle(look.muted) }
                             (Text((late ? "прострочено · " : "наступний ") + finamiLookDay(o.due) + " · " + (hidden || s.paymentMasked(o.id) ? "••••" : finamiShortMoney(o.nextCharge))).foregroundColor(late ? look.danger : look.muted)
-                                + Text(count.map { " · сплачено \($0.paid) з \($0.total)" } ?? "").foregroundColor(look.muted)).font(.footnote).fixedSize(horizontal: false, vertical: true)
+                                ).font(.footnote).fixedSize(horizontal: false, vertical: true)
                         }.accessibilityElement(children: .combine)
                     }
                 }.multilineTextAlignment(.leading)

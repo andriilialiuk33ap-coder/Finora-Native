@@ -100,7 +100,7 @@ struct Root: View {
     }
     if p == .active, lockState.asksOnReturn(enabled: lockEnabled) { unlock() }
     if p == .background { FinamiCaptureBackground.schedule() }
-    if p == .active { updateWidgets(); store.reportUnfinishedSaves(); store.synchronizeReminders() }
+    if p == .active { updateWidgets() }
   }
   private var tabs: some View {
     TabView(selection: $tab) {
@@ -143,7 +143,7 @@ struct Root: View {
         FinamiRecoveryView()
       } else {
         VStack(spacing: 0) {
-          tabs.finamiLookAdd($addRecord)
+          tabs.id(store.restartGeneration).finamiLookAdd($addRecord)
           undoBar
           // Reserve layout space rather than overlaying a nested bottom inset.
           if !keyboardVisible { dock }
@@ -180,6 +180,14 @@ struct Root: View {
         updateWidgets()
       }
       .onChange(of: locked) { _ in routeWidget() }
+      // Keep the unlocking frame free of reminder scheduling and service file writes.
+      .task(id: phase == .active && !locked) {
+        guard phase == .active, !locked else { return }
+        do { try await Task.sleep(nanoseconds: 150_000_000) } catch { return }
+        guard !Task.isCancelled else { return }
+        store.reportUnfinishedSaves()
+        store.synchronizeReminders()
+      }
       .onChange(of: store.widgetRoute) { _ in routeWidget() }
       .alert("Встановити сповіщення нагадувань?", isPresented: $store.offerReminderActivation) {
         Button("Встановити") { store.activateReminders() }

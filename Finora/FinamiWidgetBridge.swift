@@ -22,12 +22,12 @@ import WidgetKit
             || (store.currentRate == nil && store.includedAccounts.contains { $0.code == "USD" })
         let own: Int64 = ownMasked ? 0 : store.ownFundsToday(now)
         guard own >= 0 else { return nil }
-        // A hidden subscription is skipped, not shown as if there were no payments at all.
+        // Skip hidden contracts as well as hidden subscriptions, including after a ledger restart.
         let hiddenSubscriptions = store.db.preferences?.designHiddenSubscriptions ?? []
         // The nearest unpaid date, as in «Що оплатити». A subscription without a sum made the whole widget empty: the reader
         // refuses a payment of zero.
         let payment = store.upcomingPayments.filter { item in
-            item.amount > 0 && FinamiWidgetPrivacyPolicy.showsPayment(subscription: item.subscription, id: item.id, hiddenSubscriptions: hiddenSubscriptions)
+            item.amount > 0 && !store.paymentMasked(item.id) && FinamiWidgetPrivacyPolicy.showsPayment(subscription: item.subscription, id: item.id, hiddenSubscriptions: hiddenSubscriptions)
         }.min { $0.firstDate < $1.firstDate }
         // A bank schedule can have another sum on that date.
         let sum = payment.flatMap { item in item.confirmedSchedule?.filter { $0.date == item.firstDate && $0.amount > 0 }.first?.amount ?? item.amount }
@@ -60,12 +60,15 @@ struct FinamiWidgetsSettings: View {
                 Text("Затисни головний екран iPhone → Додати віджет → Finami. Доступність залежить від підпису IPA та підтримки розширень.").font(.caption)
             }
             Section("Приватність") {
+                Label(availability == .ready ? "Суми можна показувати" : "Доступні швидкі дії без сум",
+                      systemImage: availability == .ready ? "checkmark.shield" : "lock.shield")
+                    .font(.headline)
                 // Always allow revocation, including while a previous preference is paused.
                 Toggle("Дозволити суми у віджетах", isOn: $share)
                     .disabled(!share && availability != .ready)
                     .accessibilityIdentifier("qa.widgets.share")
                 LabeledContent("Спільний контейнер", value: FinamiWidgetSnapshot.url() == nil ? "Недоступний" : "Доступний")
-                LabeledContent("Показ сум", value: availability == .ready && share ? "Дозволено" : "Вимкнено")
+                LabeledContent("Показ сум", value: share ? (availability == .ready ? "Дозволено" : "Призупинено") : "Вимкнено")
                 Text(availability.explanation).font(.caption).foregroundStyle(.secondary)
                     .accessibilityIdentifier("qa.widgets.availability")
                 Text("Віджети не є захищеним екраном Finami. За зміни приватності фінансова копія видаляється; iOS може оновити вже намальований віджет із затримкою. Не вмикай показ сум, якщо потрібна абсолютна приватність.").font(.caption)

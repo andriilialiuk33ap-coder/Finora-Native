@@ -109,6 +109,6 @@ check(finamiInstallmentFromPayment(name: "X", amount: 900_000_000_000, date: otp
 print("PASS: statement transfers and installment payments")
 SWIFT
 # The rule that moves a contract to its next payment; the rest of that file needs the whole database.
-{ echo 'import Foundation'; sed -n '/^func finamiAdvanceObligation(/,/^}/p;/^func finamiApplyInstallment(/,/^}/p' Finora/FinamiPaymentCore.swift | tr -d '\r'; } > "$tmp/Apply.swift"
-swiftc -swift-version 5 -warnings-as-errors "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiScanCore.swift Finora/FinamiRecurrence.swift Finora/FinamiContractIdentity.swift Finora/FinamiStatementMatch.swift Finora/FinamiBalanceCore.swift Finora/FinamiStatementLinks.swift Finora/FinamiSimilarRecord.swift "$tmp/Apply.swift" "$tmp/main.swift" -o "$tmp/test"
+{ echo 'import Foundation'; sed -n '/^func finamiTermCount(/,/^}/p;/^func finamiTermMonthly(/,/^}/p;/^extension Obligation {/,/^}/p;/^func finamiAdvanceObligation(/,/^}/p;/^func finamiApplyInstallment(/,/^}/p' Finora/FinamiPaymentCore.swift | tr -d '\r'; } > "$tmp/Apply.swift"
+swiftc -swift-version 5 -warnings-as-errors "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiScanCore.swift Finora/FinamiRecurrence.swift Finora/FinamiContractIdentity.swift Finora/FinamiStatementMatch.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiBalanceCore.swift Finora/FinamiStatementLinks.swift Finora/FinamiSimilarRecord.swift "$tmp/Apply.swift" "$tmp/main.swift" -o "$tmp/test"
 "$tmp/test"

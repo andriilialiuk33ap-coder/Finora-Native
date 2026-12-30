@@ -198,9 +198,8 @@ struct FinamiLookGallery: View {
                     Divider().overlay(look.line)
                     choice("Пропонувати останній рахунок", \.designEditorLastAccountEnabled, usual: false, id: "lastAccount")
                     Divider().overlay(look.line)
-                    choice("Клавіатура Finami", \.designEditorKeyboard, usual: false, id: "keyboard")
-                    Divider().overlay(look.line)
-                    choice("Вібровідгук клавіатури", \.designEditorHaptics, usual: true, id: "haptics")
+                    Label("Системна клавіатура iPhone · калькулятор окремо", systemImage: "keyboard")
+                        .font(.footnote).foregroundStyle(look.muted).padding(.vertical, 10)
                 }
             }
         }
@@ -214,8 +213,14 @@ struct FinamiLookGallery: View {
                 Divider().overlay(look.line)
                 accent
                 Divider().overlay(look.line)
-                Toggle("Дрібні іконки", isOn: Binding(get: { prefs.menuCompact ?? false }, set: { value in s.changeAppearance { $0.menuCompact = value } }))
+                Toggle("Компактні іконки меню", isOn: Binding(get: { prefs.menuCompact ?? false }, set: { value in s.changeAppearance { $0.menuCompact = value } }))
                     .font(.subheadline).foregroundStyle(look.ink).frame(minHeight: 48).accessibilityIdentifier("qa.look.design.smallIcons")
+                HStack(spacing: 12) {
+                    FinamiLookIcon(symbol: "wallet.pass", mark: .blue, side: prefs.menuCompact == true ? 24 : 30, rounded: true)
+                    Text("Рахунки").font(.subheadline).foregroundStyle(look.ink)
+                    Spacer()
+                    Text("Приклад").font(.caption).foregroundStyle(look.muted)
+                }.frame(minHeight: 48).accessibilityElement(children: .combine)
                 Group {
                     Divider().overlay(look.line)
                     font

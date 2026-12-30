@@ -35,7 +35,7 @@ struct FinamiStatementMatchIndex {
         var matches = all.filter { $0.distance <= 36 * 3600 }
         // A bank can post a purchase days later. Only the same shop counts then, and only when no nearer record exists:
         // the same coffee every morning is not a repeat.
-        if matches.isEmpty { matches = all.filter { $0.sameMerchant && $0.distance <= finamiLatePosting } }
+        if matches.isEmpty { matches = all.filter { ($0.sameMerchant || finamiSameShop($0.operation.note, row.note)) && $0.distance <= finamiLatePosting } }
         return matches.sorted { lhs, rhs in
             if lhs.sameMerchant != rhs.sameMerchant { return lhs.sameMerchant }
             if lhs.distance != rhs.distance { return lhs.distance < rhs.distance }
@@ -86,6 +86,8 @@ func finamiLegacyNew(_ incoming: [Operation], existing: [Operation]) -> [Operati
 struct FinamiEarlierImportIndex {
     private struct Entry { let operation: Operation; let date: Date; let limit: TimeInterval }
     private var bySigned: [Int64: [Entry]] = [:]
+    /// Records of this account by the likeness of their bank key, only those that the rows of this statement do not explain.
+    private var unexplained: [String: [Operation]] = [:]
     init(operations: [Operation], account: String, batch: BankBatch) {
         guard let first = batch.rows.map(\.date).min(), let last = batch.rows.map(\.date).max() else { return }
         var calendar = Calendar(identifier: .gregorian)
@@ -95,7 +97,9 @@ struct FinamiEarlierImportIndex {
         guard let end = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: last)) else { return }
         let keys = Set(batch.rows.map(\.key))
         func add(_ operation: Operation, _ key: String?, _ signed: Int64, _ date: Date) {
-            guard let key, !keys.contains(key) else { return }
+            guard let key else { return }
+            if let likeness = BankRow.likeness(ofKey: key) { unexplained[likeness, default: []].append(operation) }
+            guard !keys.contains(key) else { return }
             bySigned[signed, default: []].append(Entry(operation: operation, date: date, limit: (date >= start && date < end) || operation.kind == .transfer ? 36 * 3600 : 3600))
         }
         for o in operations {
@@ -106,18 +110,23 @@ struct FinamiEarlierImportIndex {
                 else { add(o, o.destinationBankKey, o.destinationMinor ?? o.amount, o.date) }
             }
         }
+        // A purchase and its return in one file are two operations. Only when there are more records than rows can one of them have a
+        // wrong sign. All of them are shown then: nothing says which one it is.
+        var rows: [String: Int] = [:]
+        for row in batch.rows { if let likeness = row.likeness { rows[likeness, default: 0] += 1 } }
+        unexplained = unexplained.filter { $0.value.count > rows[$0.key, default: 0] }
     }
     func matches(_ row: BankRow) -> [Operation] {
         var other = row
         other.signed = 0 - row.signed
-        let key = other.key
-        // The same row, recorded when it was called the other direction. It is a question, never a second record by itself.
-        let answered = row.directionAnswered != true ? [] : (bySigned[other.signed] ?? []).map(\.operation).filter { o in
-            o.bankKey == key || o.destinationBankKey == key || (o.groupedBankParts ?? []).contains { $0.key == key }
-        }
+        // The same row, recorded with the other direction by a person or by an earlier version: the time, the text and the sum are the
+        // same, only the sign is not. It can be a real return too, so it is a question, never a second record by itself.
+        let asks = row.signed != 0 && (row.directionAnswered == true || row.signDoubt == true)
+        let answered = asks ? other.likeness.flatMap { unexplained[$0] } ?? [] : []
+        let named = Set(answered.map(\.id))
         return answered + (bySigned[row.signed] ?? []).compactMap { entry -> (operation: Operation, distance: TimeInterval)? in
             let distance = abs(entry.date.timeIntervalSince(row.date))
-            return distance <= entry.limit ? (entry.operation, distance) : nil
+            return distance <= entry.limit && !named.contains(entry.operation.id) ? (entry.operation, distance) : nil
         }.sorted { $0.distance != $1.distance ? $0.distance < $1.distance : $0.operation.id < $1.operation.id }.map(\.operation)
     }
 }
@@ -153,6 +162,7 @@ func finamiAttachStatement(_ row: BankRow, to operation: inout Operation, accoun
     // Do not overwrite amounts, category, date, transfer destination or other metadata.
     if operation.account == account, operation.bankKey == nil, operation.signedNative == row.signed {
         operation.bankKey = row.key
+        operation.bankRowDate = row.date
         if operation.kind == .transfer, operation.destinationBankKey != nil, let earlier, let batch { operation.mergedImportBatches = [batch, earlier] }
         return true
     }
@@ -197,7 +207,7 @@ struct FinamiBatchRemoval {
                 return copy
             }
             if sides.sending == id && sides.receiving == id { return nil }
-            if sides.sending == id { copy.bankKey = nil; copy.importBatch = sides.receiving }
+            if sides.sending == id { copy.bankKey = nil; copy.bankRowDate = nil; copy.importBatch = sides.receiving }
             else { copy.destinationBankKey = nil; copy.destinationBankNote = nil; copy.importBatch = sides.sending }
             copy.mergedImportBatches = nil
             return copy

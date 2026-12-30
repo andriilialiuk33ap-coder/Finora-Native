@@ -84,5 +84,5 @@ check(bankKind(signed: -44492, note: "Оплата частинами", mcc: nil
 check(bankKind(signed: -1000, note: "Магазин розстрочки", mcc: nil, operationType: "Покупка", creditAccount: false) == "expense", "a purchase that only mentions installments stays a purchase")
 print("PASS: statements as the banks issue them")
 SWIFT
-swiftc -swift-version 5 -warnings-as-errors "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiStatementMatch.swift Finora/FinamiBalanceCore.swift "$tmp/main.swift" -o "$tmp/test"
+swiftc -swift-version 5 -warnings-as-errors "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiStatementMatch.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiRecurrence.swift Finora/FinamiBalanceCore.swift "$tmp/main.swift" -o "$tmp/test"
 "$tmp/test"

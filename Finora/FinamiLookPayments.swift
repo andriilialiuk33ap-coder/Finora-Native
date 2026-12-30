@@ -85,8 +85,6 @@ struct FinamiLookAllPayments: View {
     @ViewBuilder private func icon(_ payment: FinamiPayment) -> some View {
         if let data = s.db.paymentPhotos?[payment.id], let image = FinamiImageCache.shared.image(data) {
             Image(uiImage: image).resizable().scaledToFill().frame(width: 42, height: 42).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous)).accessibilityHidden(true)
-        } else if let count = payment.subscription ? nil : s.db.obligations.first(where: { $0.id == payment.id })?.lookCount {
-            FinamiLookRing(paid: count.paid, total: count.total, side: 42)
         } else {
             let paint = look.palette.fill(1)
             Image(systemName: payment.subscription ? "arrow.triangle.2.circlepath" : "calendar").font(.system(size: 17, weight: .semibold)).foregroundStyle(paint.ink)
@@ -98,6 +96,7 @@ struct FinamiLookAllPayments: View {
         var parts = late ? [finamiLookDay(date), finamiLookOverdueText(date, now: today)] : [finamiDaysUntilText(date, now: today), finamiLookDay(date)]
         if row.payment.subscription { parts.insert("підписка", at: 0) } else if regular { parts.insert(row.payment.kind.lowercased(), at: 0) }
         if row.payment.confirmedSchedule != nil { parts.append("за графіком банку") }
+        if row.isFirstUnpaid, let text = installment(row.payment)?.remainingTermText { parts.append(text) }
         return parts.joined(separator: " · ")
     }
     @ViewBuilder private func rowView(_ row: FinamiDuePayment, late: Bool) -> some View {
@@ -256,7 +255,7 @@ struct FinamiLookPaymentDetails: View {
     // Edited on this screen too, so it always shows the saved payment.
     private var payment: FinamiPayment { s.upcomingPayments.first { $0.id == opened.id && $0.subscription == opened.subscription } ?? opened }
     private var contract: Obligation? { payment.subscription ? nil : s.db.obligations.first { $0.id == payment.id } }
-    private var hidePayment: Bool { maskAmounts || s.privateAmounts || !FinamiWidgetPrivacyPolicy.showsPayment(subscription: payment.subscription, id: payment.id, hiddenSubscriptions: s.db.preferences?.designHiddenSubscriptions ?? []) }
+    private var hidePayment: Bool { maskAmounts || s.paymentMasked(payment.id) }
     private func money(_ value: Int64) -> String { hidePayment ? "••••" : finamiShortMoney(value, payment.currency) }
     private func longDay(_ date: Date) -> String {
         if Calendar.current.isDate(date, equalTo: today, toGranularity: .year) { return date.formatted(.finamiDate.day().month(.wide).locale(Locale(identifier: "uk_UA"))) }
@@ -266,10 +265,8 @@ struct FinamiLookPaymentDetails: View {
     // MARK: The payment
 
     @ViewBuilder private var progress: some View {
-        if let count = contract?.lookCount {
-            FinamiLookSteps(paid: count.paid, total: count.total).padding(.top, 8)
-            FinamiLookPair(payment.remaining.map { "лишилось " + money($0) } ?? "", color: look.muted) { Text("Сплачено \(count.paid) з \(count.total)") }.font(.footnote)
-        } else if let remaining = payment.remaining {
+        if let text = contract?.remainingTermText { Text(text).font(.footnote).padding(.top, 8) }
+        if let remaining = payment.remaining {
             Text("Лишилось " + money(remaining) + (payment.confirmedSchedule == nil ? "" : " · за графіком банку")).font(.footnote).foregroundStyle(look.muted).padding(.top, 4)
         }
     }

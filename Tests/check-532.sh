@@ -134,5 +134,5 @@ check(update.count==1 && update.operations[0].bankPostingDate==date && update.op
 check(finamiEnrichStatementMetadata(metaBatch,operations:update.operations,account:debit.id).count==0,"metadata update is idempotent")
 let persisted=try JSONDecoder().decode(Operation.self,from:JSONEncoder().encode(merged));check(persisted==merged,"group metadata roundtrip")
 SWIFT
-swiftc -swift-version 5 -warnings-as-errors "$tmp/Models.swift" "$tmp/AccountEditorCalculation.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiStatementMatch.swift Finora/FinamiBalanceCore.swift "$tmp/main.swift" -o "$tmp/test"
+swiftc -swift-version 5 -warnings-as-errors "$tmp/Models.swift" "$tmp/AccountEditorCalculation.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiStatementMatch.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiRecurrence.swift Finora/FinamiBalanceCore.swift "$tmp/main.swift" -o "$tmp/test"
 "$tmp/test" "$@"

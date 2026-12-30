@@ -239,6 +239,13 @@ struct BankCenter: View {
                 IzanamiLabel(title: "Завантажити виписки PDF / Excel / CSV", icon: "doc.badge.plus", color: .red)
             }
             .disabled(busy)
+            #if DEBUG && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("--finami-qa-shift-fixture") {
+                Button("QA: виписка зі зміщеними датами") {
+                    statements = [BankStatementEntry(label: "QA", batch: BankBatch(rows: FinamiQAFixtures.shiftedRows()), account: "qa-shift-card")]
+                }.accessibilityIdentifier("qa.statement.fixture.shift")
+            }
+            #endif
             Text("Можна вибрати до 10 файлів за раз. Для кожної виписки перевір рахунок і баланс, потім підтвердь імпорт. PDF: ПУМБ, А-БАНК, ПриватБанк. Excel (.xlsx) і CSV будь-якого банку: колонки дати, суми й опису Finami знаходить сам. Повтори не записуються вдруге. Лише гривневі рахунки; оригінальні суми в іншій валюті зберігаються.")
                 .font(.caption)
             NavigationLink { AutomationCenter() } label: { IzanamiLabel(title: "Apple Pay / SMS — налаштування", icon: "bolt.fill", color: .orange) }
@@ -342,6 +349,7 @@ struct BankCenter: View {
                     if let i = statements.firstIndex(where: { $0.id == id }) { statements[i].savedSummary = summary }
                 })
             }
+            .accessibilityIdentifier("qa.statement.open")
             .disabled(busy || account.isEmpty || !entry.wrappedValue.ready || (supportedLocalAccounts.first(where:{$0.id==account}).map{finamiStatementConflict(batch,account:$0,accounts:supportedLocalAccounts)} ?? true))
         }
     }
@@ -476,6 +484,14 @@ struct BankReview: View {
     /// Repeats joined by the app itself. A row is offered once, so an answer of the owner is never overwritten.
     @State private var autoLinked: [String: String] = [:]
     @State private var autoOffered: Set<String> = []
+    /// Moved dates: the groups with saved rows that the person has checked, and the last question shown by «Переглянути».
+    @State private var checkedShifts: Set<String> = []
+    /// The pair that the person saw when the row was joined (row → pair). With other dates it is a question again.
+    @State private var checkedPairs: [String: FinamiDateShift.Pair] = [:]
+    @State private var reviewed: String?
+    /// Rows whose purchase, chosen by the person, was deleted or changed in the journal meanwhile. They wait for a new answer.
+    @State private var reopenedPairs: Set<String> = []
+    @State private var lostAnswers: Set<String> = []
     /// I4, ВП2: answers the owner picked on this screen. They are used for the new operations and remembered for the merchant.
     @State private var chosenAnswers: [String: FinamiIncomingChoice] = [:]
     /// Answers given earlier for the same words. Worked out once per database version, not in the body.
@@ -519,27 +535,83 @@ struct BankReview: View {
         return other != .recorded && linked[row.id] == nil && transferPairs[row.id] == nil && !excluded.contains(row.id) && ((matches.isEmpty && other == .none && !rowNeedsReview(row) && !removed.contains(row.id)) || includedMatches.contains(row.id))
     }
     private func rowNeedsReview(_ row: BankRow) -> Bool {
-        row.warning != nil || row.directionUnknown == true || (row.postingKnown == true && row.postingDate == nil)
+        lostAnswers.contains(row.id) || row.warning != nil || row.directionUnknown == true || (row.postingKnown == true && row.postingDate == nil)
     }
     private func setSelected(_ row: BankRow, _ value: Bool) {
+        lostAnswers.remove(row.id); reopenedPairs.remove(row.id)
+        if value { autoLinked[row.id] = nil; checkedPairs[row.id] = nil }
         if value { excluded.remove(row.id); includedMatches.insert(row.id); linked.removeValue(forKey:row.id); transferPairs.removeValue(forKey: row.id) }
         else { excluded.insert(row.id); includedMatches.remove(row.id); pendingTransfers.removeValue(forKey: row.id); installmentLinks.removeValue(forKey: row.id); newInstallments.removeValue(forKey: row.id); subscriptionLinks.removeValue(forKey: row.id); priceAnswers.removeValue(forKey: row.id); unlinkedAnswers.removeValue(forKey: row.id); newSubscriptions.removeValue(forKey: row.id) }
+        releaseShifts()
     }
     private func linksOnly(_ row: BankRow) -> Bool {
         if case .same? = unlinkedAnswers[row.id] { return true }
         return false
     }
+    /// The purchase that the person chose for a row; nil: none. This answer replaces what the app joined or offered for the row before, so
+    /// a change of the journal does not take it away together with an old pair.
+    private func join(_ row: String, _ purchase: String?) {
+        autoLinked[row] = nil; checkedPairs[row] = nil; lostAnswers.remove(row); reopenedPairs.remove(row); linked[row] = purchase
+        if purchase == nil { excluded.remove(row) } else { includedMatches.remove(row); excluded.insert(row) }
+    }
+    private func link(_ pair: FinamiDateShift.Pair, _ value: Bool) {
+        guard let row = pair.row else { return }
+        guard value else {
+            if linked[row] == pair.operation { join(row, nil) }
+            return
+        }
+        // One purchase has one row.
+        for (other, operation) in linked where operation == pair.operation && other != row { join(other, nil) }
+        join(row, pair.operation)
+        checkedPairs[row] = pair
+        transferPairs.removeValue(forKey: row); pendingTransfers.removeValue(forKey: row)
+    }
+    private func setShift(_ group: FinamiDateShift.Group, _ value: Bool) {
+        for pair in group.pairs { link(pair, value) }
+        if group.saved { if value { checkedShifts.insert(group.id) } else { checkedShifts.remove(group.id) } }
+    }
+    /// A checked group with saved rows holds only as a whole. After another answer its rows are questions again.
+    private func releaseShifts() { for group in facts.shift.broken(checkedShifts, linked) { setShift(group, false) } }
+    private func shiftAnswered(_ group: FinamiDateShift.Group) -> Bool { group.answered(linked) && (!group.saved || checkedShifts.contains(group.id)) }
+    /// Checked pairs whose rows are saved already.
+    private func savedShifts(_ facts: FinamiStatementFacts) -> [FinamiDateShift.Pair] { facts.shift.groups.filter { $0.saved && shiftAnswered($0) }.flatMap(\.pairs) }
     private func joinRepeats() {
-        let certain = facts.certain
+        let facts = self.facts, certain = facts.certain, answers = linked.filter { autoLinked[$0.key] != $0.value }.keys
+        for row in facts.shift.outdated(checkedPairs) {
+            if let pair = checkedPairs.removeValue(forKey: row), linked[row] == pair.operation { linked.removeValue(forKey: row); excluded.remove(row) }
+        }
+        // The journal changed: pairs that are not on the screen any more are not answered.
+        let lost = checkedShifts.subtracting(facts.shift.groups.map(\.id))
+        if !lost.isEmpty {
+            checkedShifts.subtract(lost)
+            // The other checked groups have not changed: their rows keep the purchases that saved rows still have.
+            let whole = facts.shift.groups.filter { checkedShifts.contains($0.id) }.flatMap(\.pairs).compactMap { pair in pair.row.map { $0 + "|" + pair.operation } }
+            let free = Set(facts.rows.flatMap { row in facts.choices(row).map { row.id + "|" + $0.id } } + whole)
+            for (row, operation) in linked where !free.contains(row + "|" + operation) { linked.removeValue(forKey: row); excluded.remove(row) }
+        }
         // The journal changed: a pair that is not certain any more becomes a question again.
         for (row, operation) in autoLinked where linked[row] == operation && certain[row] != operation {
             linked.removeValue(forKey: row); autoLinked.removeValue(forKey: row); autoOffered.remove(row)
         }
+        // The journal changed: a purchase that was chosen for a row is deleted or is another one now, or the row is saved already. The
+        // import could not be saved with it. The rows of a checked group are kept: their purchases still have saved rows.
+        let held = Set(facts.shift.groups.filter { checkedShifts.contains($0.id) }.flatMap(\.pairs).compactMap(\.row))
+        let live = Dictionary(facts.enriched.operations.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let waiting = Dictionary(facts.rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for (id, operation) in linked where !held.contains(id) {
+            guard let row = waiting[id], var purchase = live[operation], finamiAttachStatement(row, to: &purchase, account: account) else { join(id, nil); continue }
+        }
+        // A row that has lost the answer of the person waits for a new one: another purchase is never joined instead of it, and the row
+        // never becomes a new operation by itself.
+        lostAnswers.formUnion(answers.filter { linked[$0] == nil })
         for (row, operation) in certain where !autoOffered.contains(row) {
             autoOffered.insert(row)
-            guard linked[row] == nil, transferPairs[row] == nil, !includedMatches.contains(row), !linked.values.contains(operation) else { continue }
+            guard !lostAnswers.contains(row), linked[row] == nil, transferPairs[row] == nil, !includedMatches.contains(row), !linked.values.contains(operation) else { continue }
             linked[row] = operation; autoLinked[row] = operation
         }
+        releaseShifts()
+        // The answers of a group that is not whole any more are lost as well.
+        lostAnswers.formUnion(answers.filter { linked[$0] == nil })
     }
     private func refreshAnswers() {
         joinRepeats()
@@ -684,13 +756,13 @@ struct BankReview: View {
             }
         }.padding(.top, 4)
     }
-    /// Only one row can be the payment due now; older payments of the same contract stay history.
+    /// Keep a saved choice while a transfer or a different kind makes the row ineligible.
     private func installmentModes(_ o: Obligation, row: BankRow) -> [FinamiInstallmentMode] {
-        finamiInstallmentModes(o, row: row, rows: batch.rows, choices: installmentLinks, records: s.db.paidRecords ?? [])
+        finamiInstallmentModes(o, row: row, rows: batch.rows, choices: installmentLinks, records: s.db.paidRecords ?? [], debits: installmentDebits)
     }
     /// The contract as this row meets it: after the payments chosen in the earlier rows.
     private func installmentState(_ o: Obligation, row: BankRow) -> Obligation {
-        finamiInstallmentAfter(o, before: row, rows: batch.rows, choices: installmentLinks) ?? o
+        finamiInstallmentAfter(o, before: row, rows: batch.rows, choices: installmentLinks, records: s.db.paidRecords ?? [], debits: installmentDebits) ?? o
     }
     private func chooseInstallment(_ o: Obligation, _ mode: FinamiInstallmentMode, row: BankRow) {
         installmentLinks[row.id] = FinamiInstallmentChoice(contract: o.id, mode: mode, seen: Set(finamiInstallmentMarks(o, amount: abs(row.signed), date: row.date, records: s.db.paidRecords ?? []).map { FinamiSimilarRecord($0) }))
@@ -698,11 +770,9 @@ struct BankReview: View {
         setSelected(row, true)
     }
     private func installmentTitle(_ contract: Obligation, _ mode: FinamiInstallmentMode, row: BankRow) -> String {
-        let o = installmentState(contract, row: row)
         switch mode {
         case .early: return "Зарахувати як оплату наперед"
         case .current:
-            if let n = finamiPaymentCount(target: o.target, paid: o.paid, monthly: o.monthly, confirmedSchedule: o.confirmedSchedule != nil), n.paid < n.total { return "Зарахувати як платіж \(n.paid + 1) з \(n.total)" }
             return "Зарахувати як платіж"
         case .historical: return "Позначити як уже врахований платіж"
         case .marked(let id):
@@ -713,15 +783,30 @@ struct BankReview: View {
     }
     /// What each answer does to the debt and the next date.
     private func installmentEffect(_ o: Obligation, _ mode: FinamiInstallmentMode, row: BankRow) -> String {
-        if case .marked = mode { return "Цю оплату вже позначено сплаченою. Борг і дата не зміняться, до неї додасться списання." }
-        let o = mode == .historical ? o : installmentState(o, row: row)
-        var after = o
-        let day = Date.FormatStyle.finamiDate.day().month(.abbreviated).locale(Locale(identifier: "uk_UA"))
-        guard mode == .current || mode == .early, finamiApplyInstallment(&after, scheduled: o.due, amount: abs(row.signed)) else {
-            return "Борг \(subscriptionMoney(o.remaining, "UAH", id: o.id)) і дата \(o.due.formatted(day)) не зміняться, списання додасться до історії."
+        let debits = installmentDebits
+        let op = debits[row.id], selected = installmentLinks[row.id]
+        let amount = op?.amount ?? abs(row.signed), date = op?.date ?? row.date
+        let unavailable = "План змінився. Перевір платіж ще раз, інакше запишемо лише операцію."
+        if selected != nil && op == nil { return "Цей рядок не змінить борг за розстрочкою." }
+        if statementMasked || s.paymentMasked(o.id) { return "Щоб перевірити умови зарахування платежу, відкрий суми." }
+        let queue = finamiQueueBefore(o, row: row, rows: batch.rows, choices: installmentLinks, records: s.db.paidRecords ?? [], debits: debits)
+        let state = queue.state
+        let marks = finamiInstallmentMarks(state, amount: amount, date: date, records: queue.records)
+        let pick = selected ?? FinamiInstallmentChoice(contract: o.id, mode: mode, seen: Set(marks.map { FinamiSimilarRecord($0) }))
+        guard pick.answers(marks), queue.modes(amount, date: date).contains(mode),
+              pick.answerBasis == nil || pick.answerBasis == state else { return unavailable }
+        if mode == .current || mode == .early {
+            if (state.needsTermChoice(amount) && pick.wholeMonth == nil) || (amount > state.remaining && !pick.closesRounding) {
+                return "Без підтвердження запишемо лише операцію. Борг і дата не зміняться."
+            }
         }
+        guard let after = queue.applying(pick, amount: amount, date: date)?.state else { return unavailable }
+        if case .marked = mode { return "До позначеної оплати додамо списання. Борг і дата не зміняться." }
+        if mode == .historical { return "Додамо списання до історії. Борг і дата не зміняться." }
+        let day = Date.FormatStyle.finamiDate.day().month(.abbreviated).locale(Locale(identifier: "uk_UA"))
         let left = subscriptionMoney(after.remaining, "UAH", id: o.id)
-        return after.remaining > 0 ? "Борг стане \(left), наступна дата \(after.due.formatted(day))." : "Борг стане \(left), розстрочку буде сплачено."
+        guard after.remaining > 0 else { return "Борг стане \(left), розстрочку буде сплачено." }
+        return "Борг стане \(left), наступна дата \(after.due.formatted(day))." + (after.remainingTermText.map { " " + $0 } ?? "")
     }
     private func installmentIdentifier(_ mode: FinamiInstallmentMode, row: BankRow) -> String {
         switch mode {
@@ -755,22 +840,46 @@ struct BankReview: View {
             }.font(.caption)
         }
     }
+    private func simultaneousContracts(_ row: BankRow) -> [Obligation] {
+        guard !installmentLinks.isEmpty else { return [] }
+        let debits = installmentDebits
+        let date = debits[row.id]?.date ?? row.date
+        let ids = Set(batch.rows.compactMap { other -> String? in
+            guard other.id != row.id, let pick = installmentLinks[other.id], let op = debits[other.id],
+                  op.date == date, pick.mode == .current || pick.mode == .early,
+                  let contract = s.db.obligations.first(where: { $0.id == pick.contract }) else { return nil }
+            let plan = finamiQueueBefore(contract, row: other, rows: batch.rows, choices: installmentLinks,
+                                         records: s.db.paidRecords ?? [], debits: debits)
+            return plan.applying(pick, amount: op.amount, date: op.date) == nil ? nil : contract.id
+        })
+        return s.db.obligations.filter { ids.contains($0.id) }
+    }
     @ViewBuilder private func installmentCard(_ row: BankRow, _ found: [Obligation]) -> some View {
-        // A contract whose current payment is already chosen in another row is not offered again.
+        let busy = simultaneousContracts(row)
         let candidates = found.filter { !installmentModes($0, row: row).isEmpty }
         let others = s.db.obligations.filter { o in o.kind == .installment && !found.contains(where: { $0.id == o.id }) && !installmentModes(o, row: row).isEmpty }
         let near = found.isEmpty ? finamiInstallmentNear(row: row, kind: kind(row), obligations: s.db.obligations, archived: s.db.removedInstallments ?? [], records: s.db.paidRecords ?? []) : .init()
         VStack(alignment: .leading, spacing: 6) {
+            if !busy.isEmpty, installmentLinks[row.id] == nil, newInstallments[row.id] == nil {
+                ForEach(busy) { contract in
+                    Text("Для «\(contract.name)» уже вибрано внесок із таким самим часом. Перевір друге списання після імпорту.").font(.caption)
+                }
+            }
             if let draft = newInstallments[row.id] {
                 Label("Буде створено розстрочку «\(draft.name)»: \(draft.total) платежів, сплачено \(draft.paidCount)", systemImage: "checkmark.circle").font(.caption).foregroundStyle(Color.finamiPositive)
+                if let sums = FinamiInstallmentAmounts(amount: abs(row.signed), total: draft.total, paidCount: draft.paidCount, exactTarget: draft.exactTarget, exactPaid: draft.exactPaid) {
+                    Text((draft.exactTarget == nil ? "Орієнтовний залишок · " : "Залишок · ") + statementMoney(sums.remaining)).font(.caption)
+                }
+                Button("Змінити розрахунок") { installmentSheet = row }.font(.caption).buttonStyle(.borderless)
                 Button("Скасувати") { newInstallments.removeValue(forKey: row.id) }.font(.caption).buttonStyle(.borderless)
             } else if let choice = installmentLinks[row.id], let o = s.db.obligations.first(where: { $0.id == choice.contract }) {
                 Label("«\(o.name)»: \(installmentTitle(o, choice.mode, row: row).lowercased())", systemImage: "checkmark.circle").font(.caption).foregroundStyle(Color.finamiPositive)
+                installmentRounding(row, choice, o)
                 Button("Скасувати") { installmentLinks.removeValue(forKey: row.id) }.font(.caption).buttonStyle(.borderless)
             } else if let o = candidates.first, let mode = installmentModes(o, row: row).first {
                 let modes = installmentModes(o, row: row), state = installmentState(o, row: row)
                 Label("Платіж за розстрочкою", systemImage: "calendar.badge.clock").font(.caption.weight(.semibold)).foregroundStyle(.blue)
-                Text("Схоже на вашу розстрочку «\(o.name)» — \(subscriptionMoney(o.monthly, "UAH", id: o.id))/міс, платіж \(state.due.formatted(.finamiDate.day().month(.abbreviated).locale(Locale(identifier: "uk_UA")))).").font(.caption)
+                Text("Схоже на вашу розстрочку «\(o.name)» — \(subscriptionMoney(state.monthly, "UAH", id: o.id))/міс, платіж \(state.due.formatted(.finamiDate.day().month(.abbreviated).locale(Locale(identifier: "uk_UA")))).").font(.caption)
                 if mode == .early {
                     Text("Списання задовго до дати платежу. Якщо це оплата наперед, зарахуй її. Якщо ні, нічого не вибирай.").font(.caption).foregroundStyle(Color.finamiWarning)
                     Text(installmentEffect(o, mode, row: row)).font(.caption2).foregroundStyle(.secondary)
@@ -778,6 +887,9 @@ struct BankReview: View {
                 if modes.count > 1 { installmentQuestion(o, modes, row: row) }
                 else { Button(installmentTitle(o, mode, row: row)) { chooseInstallment(o, mode, row: row) }.buttonStyle(.borderedProminent).font(.caption).accessibilityIdentifier("qa.statement.installment." + row.id) }
                 if candidates.count + others.count > 1 { otherInstallmentMenu(row, Array(candidates.dropFirst()) + others) }
+            } else if !busy.isEmpty {
+                if !others.isEmpty { otherInstallmentMenu(row, others) }
+                Button("Створити іншу розстрочку") { installmentSheet = row }.font(.caption).buttonStyle(.borderless)
             } else if let o = found.first {
                 Label("Платіж за розстрочкою «\(o.name)»", systemImage: "calendar.badge.clock").font(.caption.weight(.semibold)).foregroundStyle(.blue)
                 Text("Поточний платіж цієї розстрочки вже вибрано в іншому рядку. Цей рядок запишеться як погашення кредиту. Якщо це платіж за попередній місяць, вибери спершу його.").font(.caption).foregroundStyle(.secondary)
@@ -801,6 +913,26 @@ struct BankReview: View {
                 Text("Без вибору платіж просто запишеться як погашення кредиту.").font(.caption2).foregroundStyle(.secondary)
             }
         }.padding(.top, 4)
+    }
+    @ViewBuilder private func installmentRounding(_ row: BankRow, _ choice: FinamiInstallmentChoice, _ o: Obligation) -> some View {
+        Text(installmentEffect(o, choice.mode, row: row)).font(.caption).foregroundStyle(.secondary)
+        if choice.mode == .current || choice.mode == .early {
+            if !statementMasked, !s.paymentMasked(o.id) {
+                let state = installmentState(o, row: row)
+                let queue = finamiQueueBefore(o, row: row, rows: batch.rows, choices: installmentLinks,
+                                               records: s.db.paidRecords ?? [], debits: installmentDebits)
+                if !queue.modes(abs(row.signed), date: row.date).contains(choice.mode)
+                    || !choice.answers(finamiInstallmentMarks(state, amount: abs(row.signed), date: row.date, records: queue.records)) {
+                    Button("Вибрати заново") { installmentLinks.removeValue(forKey: row.id) }.buttonStyle(.borderless)
+                } else if let basis = choice.answerBasis, basis != state {
+                    Button("Перевірити заново") { chooseInstallment(o, choice.mode, row: row) }.buttonStyle(.borderless)
+                } else {
+                    FinamiTermAnswer(contract: state, amount: abs(row.signed),
+                    whole: Binding(get: { installmentLinks[row.id]?.wholeMonth }, set: { installmentLinks[row.id]?.answerBasis = state; installmentLinks[row.id]?.wholeMonth = $0 }),
+                    closes: Binding(get: { installmentLinks[row.id]?.closesRounding ?? false }, set: { installmentLinks[row.id]?.answerBasis = state; installmentLinks[row.id]?.closesRounding = $0 }))
+                }
+            }
+        }
     }
     private func otherInstallmentMenu(_ row: BankRow, _ list: [Obligation]) -> some View {
         Menu("Інша розстрочка…") {
@@ -850,12 +982,57 @@ struct BankReview: View {
             .accessibilityIdentifier("qa.statement.answer." + row.id)
         if answer.source == .chosen && !answer.open { Text("Finami запам’ятає цю відповідь для «\(row.note.isEmpty ? "Без опису" : row.note)»").font(.caption2).foregroundStyle(.secondary) }
     }
-    private func rowView(_ row: BankRow, matches: [Operation], earlier: [Operation], otherKeys:FinamiOtherAccountKeys, removed: Set<String>, transfer: FinamiTransferSuggestion?, installments: [Obligation]) -> some View {
-        let other = otherKeys.check(row), blocked = other == .recorded
+    private func reconsiderAutomatic(_ id: String, _ operation: String) {
+        guard autoLinked[id] == operation, linked[id] == operation else { return }
+        join(id, nil)
+        lostAnswers.insert(id); reopenedPairs.insert(id)
+        releaseShifts()
+    }
+
+    private struct AutomaticPair: Identifiable {
+        let row: BankRow
+        let purchase: Operation
+        var id: String { "auto:" + row.id }
+    }
+
+    @ViewBuilder private func automaticReview(_ facts: FinamiStatementFacts, _ scroll: ScrollViewProxy) -> some View {
+        let pairs = facts.rows.compactMap { row -> AutomaticPair? in
+            guard let id = autoLinked[row.id], linked[row.id] == id,
+                  let match = facts.matches[row.id]?.first(where: { $0.id == id }) else { return nil }
+            return AutomaticPair(row: row, purchase: match)
+        }
+        if !pairs.isEmpty {
+            DisclosureGroup {
+                Text("Сума й магазин збігаються, різниця в часі не перевищує 10 хв. Якщо це дві покупки, відкрий рядок і вибери «Дві різні покупки».")
+                    .font(.caption).foregroundStyle(.secondary)
+                ForEach(pairs) { pair in
+                    Button {
+                        withAnimation { scroll.scrollTo(pair.row.id, anchor: .top) }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(statementMoney(pair.row.signed)).font(.headline).monospacedDigit()
+                            Text("Виписка · " + pair.row.note + " · " + pair.row.date.formatted(FinamiDateText.dayTime))
+                            Text("Журнал · " + pair.purchase.note + " · " + pair.purchase.date.formatted(FinamiDateText.dayTime))
+                            Label("Перевірити пару", systemImage: "arrow.down.circle")
+                        }.font(.subheadline).multilineTextAlignment(.leading)
+                    }.buttonStyle(.borderless).accessibilityIdentifier("qa.statement.auto.open." + pair.row.id)
+                }
+            } label: {
+                Label("Зв’язано автоматично (\(pairs.count))", systemImage: "link")
+                    .accessibilityIdentifier("qa.statement.repeats")
+            }
+        }
+    }
+
+    private func rowView(_ row: BankRow, facts: FinamiStatementFacts, transfer: FinamiTransferSuggestion?, installments: [Obligation]) -> some View {
+        let matches = facts.choices(row), earlier = facts.earlier[row.id] ?? [], removed = facts.removed, otherKeys = facts.otherKeys
+        let other = otherKeys.check(row), blocked = other == .recorded, shifted = shiftText(row, facts)
         let answer = statementAnswer(row)
+        let showsSuggestions = facts.similar(row).isEmpty && other == .none && linked[row.id] == nil
+        let showsInstallment = showsSuggestions && transfer == nil && answer.kind == .creditRepayment && row.signed < 0 && row.fee == 0
         let asks = !blocked && linked[row.id] == nil && transferPairs[row.id] == nil && pendingTransfers[row.id] == nil && FinamiStatementAnswer.editable(statementKind(of: row))
         return VStack(alignment:.leading,spacing:8) {
-            Toggle(isOn:Binding(get:{isSelected(row,matches:matches+earlier,otherKeys:otherKeys,removed:removed)},set:{setSelected(row,$0)})) {
+            Toggle(isOn:Binding(get:{isSelected(row,matches:facts.similar(row),otherKeys:otherKeys,removed:removed)},set:{setSelected(row,$0)})) {
                 VStack(alignment:.leading,spacing:4) {
                     Text(row.note.isEmpty ? "Без опису":row.note)
                     Text(statementMoney(row.signed)).bold()
@@ -866,6 +1043,7 @@ struct BankReview: View {
                     if other == .similar {Text("Такий самий запис (час, сума й опис) уже є на іншому рахунку. Якщо це окрема операція цієї картки, увімкни її. Якщо ні, перевір, чи правильно вибрано рахунок.").font(.caption).foregroundStyle(Color.finamiWarning).accessibilityIdentifier("qa.statement.otherAccount." + row.id)}
                     if row.postingKnown == true && row.postingDate == nil {Text("Дата постінгу відсутня — звірити з банком").font(.caption).foregroundStyle(Color.finamiWarning)}
                     if let warning=row.warning {Text(statementMasked ? "Рядок потребує перевірки." : warning).font(.caption).foregroundStyle(Color.finamiWarning)}
+                    if lostAnswers.contains(row.id) {Text(reopenedPairs.contains(row.id) ? "Ти зняв автоматичний зв’язок. Вибери покупку або підтвердь окрему операцію." : "Вибрана покупка змінилася або зникла. Перевір цей рядок ще раз.").font(.caption).foregroundStyle(Color.finamiWarning)}
                     if row.fee>0 {Text("Комісія: "+statementMoney(row.fee)).font(.caption)}
                 }
             }.disabled(blocked).accessibilityIdentifier("qa.statement.new." + row.id)
@@ -874,43 +1052,118 @@ struct BankReview: View {
             if let previous = earlier.first, !blocked {
                 Text(earlierText(previous)).font(.caption).foregroundStyle(Color.finamiWarning).accessibilityIdentifier("qa.statement.earlier." + row.id)
             }
+            if let shifted, !blocked, linked[row.id] == nil, !includedMatches.contains(row.id) {
+                Text(shifted).font(.caption).foregroundStyle(Color.finamiWarning).accessibilityIdentifier("qa.statement.shifted." + row.id)
+            }
             if !matches.isEmpty && !blocked {
                 let sure = linked[row.id] != nil && linked[row.id] == autoLinked[row.id]
-                if sure { Text("Це дубль: магазин, сума і час збігаються із записом у журналі. Удруге не запишеться. Якщо це інша операція, увімкни її.").font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("qa.statement.repeat." + row.id) }
-                else { Text("Можливий дубль: запис із такою сумою вже є. Обери його або увімкни імпорт, якщо це інша операція.").font(.caption).foregroundStyle(Color.finamiWarning) }
-                if matches.count == 1, let one = matches.first, linked[row.id] == nil, !includedMatches.contains(row.id), !linked.values.contains(one.id) {
+                if sure, let id = autoLinked[row.id], let purchase = matches.first(where: { $0.id == id }) {
+                    Text("Зв’язано із записом «\(purchase.note)» · \(purchase.date.formatted(FinamiDateText.dayTime)). Нового руху коштів не буде.")
+                        .font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("qa.statement.repeat." + row.id)
+                    Button("Повернути на звірку") { reconsiderAutomatic(row.id, id) }
+                        .buttonStyle(.borderless).accessibilityIdentifier("qa.statement.auto.review." + row.id)
+                    Button("Дві різні покупки") { setSelected(row, true) }
+                        .buttonStyle(.borderless).accessibilityIdentifier("qa.statement.auto.separate." + row.id)
+                    Text("«Дві різні покупки» додасть ще одну операцію після збереження.").font(.caption).foregroundStyle(.secondary)
+                }
+                else if shifted == nil { Text("Можливий дубль: запис із такою сумою вже є. Обери його або увімкни імпорт, якщо це інша операція.").font(.caption).foregroundStyle(Color.finamiWarning) }
+                if shifted == nil, matches.count == 1, let one = matches.first, linked[row.id] == nil, !includedMatches.contains(row.id), !linked.values.contains(one.id) {
                     HStack(spacing: 8) {
-                        Button("Одна покупка") { linked[row.id] = one.id; excluded.insert(row.id) }.accessibilityIdentifier("qa.statement.one." + row.id)
-                        Button("Дві різні") { setSelected(row, true) }.accessibilityIdentifier("qa.statement.two." + row.id)
+                        Button("Одна покупка") { join(row.id, one.id); releaseShifts() }.accessibilityIdentifier("qa.statement.one." + row.id)
+                        Button("Дві різні покупки") { setSelected(row, true) }.accessibilityIdentifier("qa.statement.two." + row.id)
                     }.buttonStyle(.bordered).frame(minHeight: 44)
                 }
-                Picker("Пов’язати з операцією",selection:Binding(get:{linked[row.id] ?? ""},set:{ value in
-                    if value.isEmpty {linked.removeValue(forKey:row.id)}
-                    else { linked[row.id]=value; includedMatches.remove(row.id); excluded.insert(row.id) }
-                })) {
+                if linked[row.id].map({ id in matches.contains { $0.id == id } }) ?? true { Picker("Пов’язати з операцією",selection:Binding(get:{linked[row.id] ?? ""},set:{ join(row.id, $0.isEmpty ? nil : $0); releaseShifts() })) {
                     Text("Не пов’язувати").tag("")
                     ForEach(matches.filter { candidate in !linked.contains(where: { $0.key != row.id && $0.value == candidate.id }) }) { candidate in
                         Text(candidate.note + " · " + candidate.date.formatted(FinamiDateText.dayTime)).tag(candidate.id)
                     }
-                }
+                } }
+            }
+            if !blocked {
                 if linked[row.id] != nil { Label("Буде звірено без зміни балансу",systemImage:"link").font(.caption).foregroundStyle(Color.finamiPositive) }
             }
             // Step B: only for rows without another match; each suggestion waits for the owner's tap.
-            if matches.isEmpty && earlier.isEmpty && other == .none && linked[row.id] == nil {
+            if !showsInstallment, let pick = installmentLinks[row.id],
+               let contract = s.db.obligations.first(where: { $0.id == pick.contract }) {
+                Text(installmentEffect(contract, pick.mode, row: row)).font(.caption).foregroundStyle(.secondary)
+                Button("Зняти вибір розстрочки") { installmentLinks.removeValue(forKey: row.id) }
+                    .font(.caption).buttonStyle(.borderless)
+            }
+            if showsSuggestions {
                 if let transfer { transferCard(row, transfer) }
                 else if kind(row) == .creditRepayment && row.signed < 0 && row.fee == 0 { installmentCard(row, installments) }
                 else if kind(row) == .expense, let hint = subscriptionHints[row.id] { subscriptionCard(row, hint) }
             }
         }
     }
+    // MARK: Moved dates
+    private func shiftText(_ row: BankRow, _ facts: FinamiStatementFacts) -> String? {
+        if facts.shift.groups.contains(where: { group in group.pairs.contains { $0.row == row.id } }) {
+            return "Можливе зміщення дати: перевір пари в розділі «Можливе зміщення дати» вище. Якщо це окрема покупка, увімкни рядок."
+        }
+        if facts.shift.doubtful.contains(row.id) { return "Можливе зміщення дати: така сама покупка є і в інший день. Обери ту, якої стосується рядок." }
+        guard let first = facts.shift.questions[row.id]?.first else { return nil }
+        if first.bankKey != nil { return "Можливе зміщення дати: така сама покупка в цей час уже має рядок іншого дня. Якщо цей рядок — окрема покупка, увімкни його." }
+        return "Можливе зміщення дати: для покупки «\(first.note)» (\(first.date.formatted(FinamiDateText.dayTime))) у виписці немає рядка. Якщо цей рядок — окрема покупка, увімкни його."
+    }
+    @ViewBuilder private func shiftSection(_ facts: FinamiStatementFacts) -> some View {
+        if !facts.shift.groups.isEmpty {
+            Section("Можливе зміщення дати") {
+                Text("Схоже, банк поставив цим покупкам пізнішу дату. Звір дні й увімкни лише правильні пари. Суми, дати покупок і баланс не зміняться.").font(.caption)
+                ForEach(facts.shift.groups) { group in shiftCard(group) }
+            }
+        }
+    }
+    private func shiftCard(_ group: FinamiDateShift.Group) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(group.note.isEmpty ? "Без опису" : group.note)
+            Text(statementMoney(group.signed)).bold()
+            Text("У виписці пізніше на " + (group.days == 1 ? "1 день" : "\(group.days) дні")).font(.caption).foregroundStyle(Color.finamiWarning)
+            ForEach(group.pairs) { pair in
+                if group.saved { shiftDates(pair) }
+                else {
+                    Toggle(isOn: Binding(get: { pair.row.map { linked[$0] == pair.operation } ?? false }, set: { link(pair, $0); releaseShifts() })) { shiftDates(pair) }
+                        .accessibilityIdentifier("qa.statement.shift.pair." + pair.operation)
+                }
+            }
+            if group.saved {
+                Text("Частину цих рядків уже збережено з іншим днем, тому пари змінюються лише разом.").font(.caption).foregroundStyle(.secondary)
+            }
+            Toggle("Усі пари правильні", isOn: Binding(get: { shiftAnswered(group) }, set: { setShift(group, $0); releaseShifts() }))
+                .accessibilityIdentifier("qa.statement.shift.all")
+        }
+    }
+    private func shiftDates(_ pair: FinamiDateShift.Pair) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Покупка: " + pair.date.formatted(FinamiDateText.dayTime))
+            Text("У виписці: " + pair.bankDate.formatted(FinamiDateText.dayTime)).foregroundStyle(.secondary)
+        }.font(.caption).accessibilityElement(children: .combine)
+    }
+    /// Shows the next question. It works while «Зберегти» has nothing to save.
+    @ViewBuilder private func reviewRows(_ review: FinamiStatementReview, _ facts: FinamiStatementFacts, _ scroll: ScrollViewProxy) -> some View {
+        LabeledContent("Чекають відповіді", value: String(review.waiting.count)).accessibilityIdentifier("qa.statement.waiting")
+        if !review.waiting.isEmpty {
+            let groups = facts.open(review.waiting), grouped = Set(groups.flatMap { $0.pairs.compactMap(\.row) })
+            let questions = groups.map(\.id) + review.waiting.filter { !grouped.contains($0) }
+            Button("Переглянути") {
+                let next = reviewed.flatMap { questions.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
+                guard let target = next < questions.count ? questions[next] : questions.first else { return }
+                reviewed = target
+                withAnimation { scroll.scrollTo(target, anchor: .top) }
+            }.accessibilityIdentifier("qa.statement.review")
+            Text("Без відповіді ці рядки не запишуться.").font(.caption).foregroundStyle(Color.finamiWarning)
+        }
+        if !review.blocked.isEmpty { LabeledContent("Заблоковано, є на іншому рахунку", value: String(review.blocked.count)).accessibilityIdentifier("qa.statement.blocked") }
+    }
     var body: some View {
         let facts = self.facts, rows = facts.rows, removed = facts.removed, matches = facts.matches, earlier = facts.earlier
         let otherKeys = facts.otherKeys, moves = facts.moves
         // A moved operation already is its row, so the row is not counted again.
         let moving = repairAccounts ? moves : [:]
-        let selected = rows.filter { moving[$0.id] == nil && isSelected($0,matches:(matches[$0.id] ?? []) + (earlier[$0.id] ?? []),otherKeys:otherKeys,removed:removed) }
+        let selected = rows.filter { moving[$0.id] == nil && isSelected($0,matches:facts.similar($0),otherKeys:otherKeys,removed:removed) }
         let hintsKey = self.hintsKey
-        let transfers = transfersMemo.value(for: hintsKey) { transferSuggestions(rows.filter { !removed.contains($0.id) }, matches: matches, earlier: earlier, otherKeys: otherKeys) }
+        let transfers = transfersMemo.value(for: hintsKey) { transferSuggestions(rows.filter { !removed.contains($0.id) && (facts.shift.questions[$0.id] ?? []).isEmpty }, matches: matches, earlier: earlier, otherKeys: otherKeys) }
         let installments = installmentsMemo.value(for: hintsKey) {
             let records = s.db.paidRecords ?? []
             return Dictionary(rows.map { ($0.id, finamiInstallmentCandidates(row: $0, kind: kind($0), obligations: s.db.obligations, records: records)) }, uniquingKeysWith: { first, _ in first })
@@ -919,9 +1172,10 @@ struct BankReview: View {
         let linkedCount = rows.filter { moving[$0.id] == nil && linked[$0.id] != nil }.count
         let enrichCount = facts.enriched.count
         let moveCount=moving.count
-        let needsReview = rows.filter { !removed.contains($0.id) && (!(matches[$0.id] ?? []).isEmpty || !(earlier[$0.id] ?? []).isEmpty || otherKeys.check($0) != .none || rowNeedsReview($0)) && linked[$0.id] == nil && transferPairs[$0.id] == nil && !isSelected($0,matches:(matches[$0.id] ?? []) + (earlier[$0.id] ?? []),otherKeys:otherKeys,removed:removed) }.count
+        let answered = Set(linked.keys).union(transferPairs.keys).union(excluded).union(selected.map(\.id))
+        let review = FinamiStatementReview(facts, answered: answered, moving: Set(moving.keys), unclear: rowNeedsReview)
         let removedCount = rows.filter { removed.contains($0.id) && !includedMatches.contains($0.id) && linked[$0.id] == nil && transferPairs[$0.id] == nil }.count
-        return FinamiList {
+        return ScrollViewReader { scroll in FinamiList {
             balanceSection
             Section {
                 LabeledContent("Рахунок",value:s.accountName(account))
@@ -931,7 +1185,7 @@ struct BankReview: View {
                 if similarCount > 0 { Text("Рядків, які вже є на іншому рахунку: \(similarCount). Їх не вибрано. Перевір, чи це та картка, і ввімкни лише окремі операції.").font(.caption).foregroundStyle(Color.finamiWarning) }
                 LabeledContent("Уже імпортовано / повтори",value:String(batch.rows.count-rows.count))
                 if removedCount > 0 { LabeledContent("Видалені раніше, не буде записано", value: String(removedCount)) }
-                LabeledContent("Потребують звірки",value:String(needsReview))
+                reviewRows(review, facts, scroll)
                 // Only what will be written: a transfer or a linked row needs no answer.
                 let written = selected.filter { pendingTransfers[$0.id] == nil }.map { statementAnswer($0) }
                 let filled = written.filter { $0.source == .remembered }.count, open = written.filter(\.open).count
@@ -940,8 +1194,7 @@ struct BankReview: View {
                 }
                 LabeledContent("Нових операцій до запису",value:String(selected.count))
                 LabeledContent("Звірити без списання",value:String(linkedCount))
-                let joined = rows.filter { linked[$0.id] != nil && linked[$0.id] == autoLinked[$0.id] }.count
-                if joined > 0 { Text("Дублів знайдено автоматично: \(joined). Магазин, сума і час збігаються, тому натискати нічого не треба.").font(.caption).foregroundStyle(Color.finamiPositive).accessibilityIdentifier("qa.statement.repeats") }
+                automaticReview(facts, scroll)
                 if pairCount > 0 { LabeledContent("Об’єднати в перекази", value: String(pairCount)) }
                 if enrichCount>0 {LabeledContent("Оновити реквізити наявних",value:String(enrichCount))}
                 LabeledContent("Не розпізнано / не проведено",value:String(batch.rejected))
@@ -954,10 +1207,11 @@ struct BankReview: View {
                 else {Text("Нові однозначні рядки вибрано автоматично. Схожі ручні, скановані та автоматичні операції й рядки з попередженнями потребують підтвердження.").font(.caption)}
             }
             if !moves.isEmpty { repairSection(moves) }
-            ForEach(rows) { row in rowView(row,matches:matches[row.id] ?? [],earlier:earlier[row.id] ?? [],otherKeys:otherKeys,removed:removed,transfer:transfers[row.id],installments:installments[row.id] ?? []) }
-        }.disabled(saving).overlay { if saving { ProgressView("Збереження…").padding().background(.regularMaterial,in:RoundedRectangle(cornerRadius:12)) } }.finamiPage().navigationTitle("Перевірити імпорт").toolbar{Button("Зберегти (\(selected.count + linkedCount + pairCount + enrichCount + moveCount))"){confirmedVersion=s.databaseVersion;confirm=true}.disabled(saving || (selected.isEmpty && linkedCount==0 && pairCount==0 && enrichCount==0 && moveCount==0))}.confirmationDialog("Зберегти вибрані операції?",isPresented:$confirm){Button("Зберегти") { save() }}
+            shiftSection(facts)
+            ForEach(rows) { row in rowView(row,facts:facts,transfer:transfers[row.id],installments:installments[row.id] ?? []) }
+        }.accessibilityIdentifier("qa.statement.scroll") }.disabled(saving).overlay { if saving { ProgressView("Збереження…").padding().background(.regularMaterial,in:RoundedRectangle(cornerRadius:12)) } }.finamiPage().navigationTitle("Перевірити імпорт").toolbar{Button("Зберегти (\(selected.count + linkedCount + pairCount + enrichCount + moveCount))"){confirmedVersion=s.databaseVersion;confirm=true}.accessibilityIdentifier("qa.statement.save").disabled(saving || (selected.isEmpty && linkedCount==0 && pairCount==0 && enrichCount==0 && moveCount==0))}.confirmationDialog("Зберегти вибрані операції?",isPresented:$confirm){Button("Зберегти") { save() }} message: { if !review.waiting.isEmpty { Text("Чекають відповіді: \(review.waiting.count). Ці рядки не запишуться.") } }
             .sheet(item: $installmentSheet) { row in
-                NavigationStack { InstallmentDraftForm(row: row, amount: statementMoney(abs(row.signed))) { draft in newInstallments[row.id] = draft; installmentLinks.removeValue(forKey: row.id); setSelected(row, true) } }
+                NavigationStack { InstallmentDraftForm(row: row, existing: newInstallments[row.id], masked: statementMasked, money: statementMoney) { draft in newInstallments[row.id] = draft; installmentLinks.removeValue(forKey: row.id); setSelected(row, true) } }
             }
             .sheet(item: $subscriptionSheet) { row in
                 NavigationStack {
@@ -981,13 +1235,14 @@ struct BankReview: View {
         let pairs: [String: String]
         let pending: [String: String]
         let repair: Bool
+        let shifts: Set<String>
         let start: Date
         let end: Date
         let masked: Bool
     }
     private var reconciliationTrigger: ReconciliationTrigger {
         .init(version: s.databaseVersion, excluded: excluded, included: includedMatches, linked: linked, pairs: transferPairs, pending: pendingTransfers,
-              repair: repairAccounts, start: periodStart, end: periodEnd, masked: statementMasked)
+              repair: repairAccounts, shifts: checkedShifts, start: periodStart, end: periodEnd, masked: statementMasked)
     }
     private var balanceSection: some View {
         Section("Звірка балансу") {
@@ -1085,13 +1340,27 @@ struct BankReview: View {
         if let c = mccCategory(row.mcc,incoming:row.signed>0),allowed.contains(c) {return c}
         return "Без категорії"
     }
+    private struct DebitKey: Equatable {
+        let hints: HintsKey
+        let trigger: ReconciliationTrigger
+        let lost: Set<String>
+    }
+    @State private var debitMemo = FinamiMemo<DebitKey, [String: Operation]>()
+    private var installmentDebits: [String: Operation] {
+        guard !installmentLinks.isEmpty else { return [:] }
+        return debitMemo.value(for: DebitKey(hints: hintsKey, trigger: reconciliationTrigger, lost: lostAnswers)) {
+            prepareImport()?.debits ?? [:]
+        }
+    }
     private struct ImportProposal {
+        let debits: [String: Operation]
         let operations: [Operation]
         let added: Int
         let matched: Int
         let paired: Int
         let updated: Int
         let moved: Int
+        let redated: Int
         let unresolved: Int
     }
     private func prepareImport() -> ImportProposal? {
@@ -1104,10 +1373,15 @@ struct BankReview: View {
         let enriched = moveIDs.isEmpty ? facts.enriched
             : finamiEnrichStatementMetadata(batch, operations: s.db.operations.map { o in var copy = o; if moveIDs.contains(o.id) { copy.account = account }; return copy }, account: account)
         var operations = enriched.operations
+        // Saved rows go to the purchases that the person has checked; a row of this file then takes the one that is left.
+        let shifts = savedShifts(facts)
+        guard shifts.isEmpty || finamiMoveBankRows(shifts, operations: &operations, account: account) else { return nil }
         let positions = Dictionary(operations.enumerated().map { ($0.element.id,$0.offset) },uniquingKeysWith:{first,_ in first})
         let otherKeys = facts.otherKeys
         let batchID = UUID().uuidString
         var added = 0, matched = 0, paired = 0, heldBack = 0
+        var debits: [String: Operation] = [:]
+        let usedPayments = Set((s.db.paidRecords ?? []).compactMap { $0.operationID })
         var usedLegs = Set<String>()
         for row in rows {
             // A moved operation already is this row.
@@ -1122,6 +1396,7 @@ struct BankReview: View {
                 paired += 1
             } else if let id = linked[row.id] {
                 guard let i = positions[id], finamiAttachStatement(row,to:&operations[i],account:account,batch:batchID) else { return nil }
+                if finamiAvailableDebit(operations[i], account: account, used: usedPayments) { debits[row.id] = operations[i] }
                 matched += 1
             } else if isSelected(row,matches:facts.similar(row),otherKeys:otherKeys,removed:removed) {
                 guard row.signed != 0, row.signed >= -FinamiLedgerBounds.amountLimit, row.signed <= FinamiLedgerBounds.amountLimit else { return nil }
@@ -1131,11 +1406,12 @@ struct BankReview: View {
                           let transfer = finamiStatementTransfer(base: o, row: row, account: account, otherAccount: other, counterpart: nil) else { return nil }
                     o = transfer
                 }
+                if finamiAvailableDebit(o, account: account, used: usedPayments) { debits[row.id] = o }
                 operations.append(o);added += 1
             } else if removed.contains(row.id) { heldBack += 1 }
         }
         let unresolved = max(0, rows.count - added - matched - paired - moves.count - heldBack)
-        return ImportProposal(operations: operations, added: added, matched: matched, paired: paired, updated: enriched.count, moved: moveIDs.count, unresolved: unresolved)
+        return ImportProposal(debits: debits, operations: operations, added: added, matched: matched, paired: paired, updated: enriched.count, moved: moveIDs.count, redated: shifts.filter { $0.row == nil }.count, unresolved: unresolved)
     }
     func save() {
         guard !saving else { return }
@@ -1149,14 +1425,16 @@ struct BankReview: View {
                   finamiSubscriptionLinkable(r, accountCode: code, row: row), !subscriptionLinks.values.contains(r.id) else { return nil }
             return (row.key, r.name)
         }
-        let choices = FinamiStatementChoices(account: account, rows: batch.rows, installments: installmentLinks, newInstallments: newInstallments, subscriptions: subscriptionLinks,
+        let choices = FinamiStatementChoices(account: account, rows: batch.rows, installments: installmentLinks.filter { proposal.debits[$0.key] != nil },
+                                             newInstallments: newInstallments.filter { proposal.debits[$0.key] != nil }, subscriptions: subscriptionLinks,
                                              newSubscriptions: newSubscriptions, unlinked: unlinkedAnswers, prices: priceAnswers, categories: chosenAnswers, waiting: waiting,
                                              joined: linked.filter { autoLinked[$0.key] != $0.value })
         saving = true
         Task { @MainActor in
             defer { saving = false }
-            guard let notes = await s.saveStatement(proposal.operations, choices: choices, expectedVersion: version, recordUndo: proposal.moved > 0) else { return }
+            guard let notes = await s.saveStatement(proposal.operations, choices: choices, expectedVersion: version, recordUndo: proposal.moved + proposal.redated > 0) else { return }
             var summary = "Додано: \(proposal.added). Звірено без зміни балансу: \(proposal.matched). Перенесено: \(proposal.moved). Оновлено реквізитів: \(proposal.updated)."
+            if proposal.redated > 0 { summary += " Виправлено дні раніше збережених рядків: \(proposal.redated)." }
             if proposal.paired > 0 { summary += " Об’єднано в перекази: \(proposal.paired)." }
             summary = ([summary] + notes).joined(separator: " ")
             s.error = summary
@@ -1194,33 +1472,105 @@ private struct SubscriptionDraftForm: View {
     }
 }
 
-/// Step B: the two facts the statement does not know.
 private struct InstallmentDraftForm: View {
     @Environment(\.dismiss) private var dismiss
     let row: BankRow
-    let amount: String
+    let masked: Bool
+    let money: (Int64) -> String
     let done: (FinamiNewInstallment) -> Void
     @State private var name: String
-    @State private var total = 12
-    @State private var paidCount = 1
-    init(row: BankRow, amount: String, done: @escaping (FinamiNewInstallment) -> Void) {
-        self.row = row; self.amount = amount; self.done = done
+    @State private var total: Int
+    @State private var paidCount: Int
+    @State private var exact: Bool
+    @State private var targetText: String
+    @State private var paidText: String
+    @State private var nextText: String
+
+    init(row: BankRow, existing: FinamiNewInstallment?, masked: Bool, money: @escaping (Int64) -> String, done: @escaping (FinamiNewInstallment) -> Void) {
+        self.row = row; self.masked = masked; self.money = money; self.done = done
         let note = row.note.components(separatedBy: "·").first.map(bankClean) ?? ""
-        _name = State(initialValue: note.isEmpty ? "Розстрочка" : String(note.prefix(60)))
+        _name = State(initialValue: existing?.name ?? (note.isEmpty ? "Розстрочка" : String(note.prefix(60))))
+        _total = State(initialValue: existing?.total ?? 12)
+        _paidCount = State(initialValue: existing?.paidCount ?? 1)
+        _exact = State(initialValue: existing?.exactTarget != nil)
+        func entry(_ value: Int64?) -> String {
+            guard let value else { return "" }
+            return String(value / 100) + "," + String(format: "%02d", Int(value % 100))
+        }
+        _targetText = State(initialValue: entry(existing?.exactTarget))
+        _paidText = State(initialValue: entry(existing?.exactPaid))
+        _nextText = State(initialValue: entry(existing?.nextAmount))
     }
+
+    private var sums: FinamiInstallmentAmounts? {
+        let amount = abs(row.signed)
+        if !exact { return .init(amount: amount, total: total, paidCount: paidCount) }
+        guard let target = finamiTypedMinor(targetText) else { return nil }
+        let paid = paidCount == 1 ? amount : finamiTypedMinor(paidText)
+        return .init(amount: amount, total: total, paidCount: paidCount, exactTarget: target, exactPaid: paid)
+    }
+
+    private func input(_ title: String, _ text: Binding<String>) -> some View {
+        FinamiField(title, text: text, keyboard: .decimalPad, hidden: masked)
+    }
+
+    private var next: Int64? {
+        guard let sums, sums.terms > 0 else { return nil }
+        let custom = finamiTypedMinor(nextText)
+        guard nextText.isEmpty || custom != nil else { return nil }
+        return finamiTermMonthly(target: sums.target, left: sums.remaining, count: sums.terms, entered: custom)
+    }
+
     var body: some View {
         FinamiForm {
             TextField("Назва", text: $name).accessibilityIdentifier("qa.installmentDraft.name")
-            LabeledContent("Платіж щомісяця", value: amount)
+            LabeledContent("Внесок із виписки", value: money(abs(row.signed)))
             Stepper("Усього платежів: \(total)", value: $total, in: 1...600).onChange(of: total) { value in paidCount = min(paidCount, value) }
             Stepper("Сплачено разом із цим: \(paidCount)", value: $paidCount, in: 1...max(1, total))
-            Text("Ці дані не видно у виписці. Розстрочку буде створено після збереження імпорту, а цей платіж стане її історією.").font(.caption)
+            Toggle("Вказати точні суми", isOn: $exact).accessibilityIdentifier("qa.installmentDraft.exact")
+            if exact {
+                input("Сума договору, ₴", $targetText)
+                if paidCount > 1 { input("Сплачено разом із цим внеском, ₴", $paidText) }
+            } else {
+                Text("Оцінка для рівних внесків. Якщо суми різняться, вкажи точні дані з банку.").font(.caption).foregroundStyle(.secondary)
+            }
+            if let sums {
+                Section(exact ? "За даними договору" : "За рівних внесків") {
+                    LabeledContent("Усього", value: money(sums.target))
+                    LabeledContent("Сплачено", value: money(sums.paid))
+                    LabeledContent("Залишок", value: money(sums.remaining)).bold().accessibilityIdentifier("qa.installmentDraft.remaining")
+                }
+                if sums.terms > 0 {
+                    if !masked {
+                        Text("Лишилося внесків · \(sums.terms). У середньому " + money(sums.average))
+                        if let next { LabeledContent("Плановий внесок", value: money(next)) }
+                    }
+                    if exact {
+                        input("Наступний внесок, ₴", $nextText)
+                        Text("Порожнє поле означає автоматичний розрахунок. Цей внесок повторюватиметься щомісяця до останнього платежу.").font(.caption)
+                    }
+                    if next == nil { Text("Уточни внесок або кількість платежів.").foregroundStyle(Color.finamiWarning) }
+                }
+                if !masked && sums.unusual(amount: abs(row.signed), paidCount: paidCount) {
+                    Text("Середній внесок відрізняється від поточного більш ніж удвічі. Перевір суми та кількість платежів.").foregroundStyle(Color.finamiWarning)
+                }
+                Text("В історії з’явиться лише цей внесок. Графік можна уточнити в картці розстрочки.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text("Перевір суми та кількість внесків. Включи поточний внесок у сплачене. Після останнього платежу залишок має дорівнювати нулю.")
+                    .font(.caption).foregroundStyle(Color.finamiWarning)
+            }
         }.finamiPage().navigationTitle("Нова розстрочка")
+        .onChange(of: [targetText, paidText, String(total), String(paidCount), String(exact)]) { _ in nextText = "" }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Скасувати") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Готово") { done(.init(name: bankClean(name), total: total, paidCount: paidCount)); dismiss() }
-                    .disabled(bankClean(name).isEmpty)
+                Button("Готово") {
+                    guard let sums else { return }
+                    done(.init(name: bankClean(name), total: total, paidCount: paidCount, exactTarget: exact ? sums.target : nil, exactPaid: exact ? sums.paid : nil, nextAmount: nextText.isEmpty ? nil : next))
+                    dismiss()
+                }
+                    .disabled(bankClean(name).isEmpty || sums == nil || ((sums?.terms ?? 0) > 0 && next == nil))
             }
         }
     }

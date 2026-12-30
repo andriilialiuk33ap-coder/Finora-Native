@@ -103,7 +103,7 @@ enum FinamiDatabaseSafety {
             }
             if let u = r.obligationUndo {
                 try add(u.beforePaid); try add(u.afterPaid); try add(u.beforeProgress ?? 0); try add(u.afterProgress ?? 0)
-                try add(u.target); try add(u.monthly); try date(u.beforeDue); try date(u.afterDue)
+                try add(u.target); try add(u.monthly); try add(u.afterTarget ?? 0); try add(u.afterMonthly ?? 0); try date(u.beforeDue); try date(u.afterDue)
                 for day in [u.dueDay?.before, u.dueDay?.after].compactMap({ $0 }) { guard (1...31).contains(day) else { throw Failure.date } }
                 for rows in [u.beforeSchedule, u.afterSchedule].compactMap({ $0 }) {
                     guard rows.count <= 600 else { throw Failure.structure }

@@ -208,6 +208,7 @@ import UserNotifications
   /// Set only by a successful restore that brought active reminders; the root alert clears it.
   @Published var offerReminderActivation = false
   // How many commands wait for another save.
+  @Published private(set) var restartGeneration: UInt64 = 0
   @Published private(set) var waitingSaves = 0
   private var backgroundCommitInProgress = false
   private var writeBusyMessage: String { "Зберігається попередня зміна. Повтори дію після завершення." }
@@ -452,6 +453,7 @@ import UserNotifications
     return saved
   }
   // BEGIN_BACKGROUND_SAVING
+  private var restartingLedger = false
   // Saving outside the main thread. Data is never shown as saved before it is on the disk. The end of the process can stop
   // a save at any moment. Then the file has the complete old or the complete new data, and the next launch says what is
   // missing.
@@ -564,6 +566,7 @@ import UserNotifications
   /// pressed. Nobody can know the result before its turn, so an editor waits too.
   @discardableResult func perform(_ command: FinamiCommand, forceSnapshot: Bool = false, completion: @escaping @MainActor (Bool) -> Void = { _ in }) -> Bool {
     guard ready else { error = "Запис заблоковано. Віднови базу з копії."; return false }
+    guard !restartingLedger else { error = writeBusyMessage; return false }
     guard waitingCommands.count < Self.waitingLimit else {
       error = "Забагато змін чекає на запис. Цю зміну не додано. Дочекайся завершення й повтори її."
       return false
@@ -989,6 +992,94 @@ import UserNotifications
 private enum FinamiRestoreFailure: String, Error {
   case refunds = "Копія містить некоректні зв’язки повернень."
   case localFiles = "Це локальна копія з окремими файлами. Для перенесення використай повний JSON або зашифровану копію."
+}
+
+// MARK: Settings – access is limited to the local snapshot list and this Store's write reservation.
+@MainActor extension Store {
+  func removeLocalCopy(_ item: URL) async -> Bool {
+    guard ready, !loading, !backgroundCommitInProgress, waitingCommands.isEmpty else { error = writeBusyMessage; return false }
+    let file = url
+    backgroundCommitInProgress = true
+    defer { backgroundCommitInProgress = false; startNextCommand() }
+    do {
+      try await Task.detached(priority: .userInitiated) {
+        try FinamiDiskWriteGate.withLock(file: file) {
+          let folder = FinamiLocalSnapshots.folder(for: file)
+          guard FinamiSnapshotGuard.permits(item, in: folder, current: FinamiLocalSnapshots.urls(for: file), readable: {
+            (try? FinamiScanStorage.portable($0, file: file)) != nil
+          }) else { throw CocoaError(.fileReadCorruptFile) }
+          try FileManager.default.removeItem(at: item)
+        }
+      }.value
+      return true
+    } catch {
+      self.error = "Копію не видалено. Для видалення копії із залишками на рахунках, оплатами, операціями, договорами чи підписками потрібна ще одна придатна копія з даними. Перевір список копій."
+      return false
+    }
+  }
+
+  func restartLedger(_ mode: FinamiRestartMode, expected: UInt64) async -> Bool {
+    guard ready, !loading, !backgroundCommitInProgress, waitingCommands.isEmpty, !captureRefreshInProgress,
+          expected == databaseVersion, !Task.isCancelled else {
+      error = "Дані змінилися або триває запис. Відкрий підтвердження знову."; return false
+    }
+    let old = db, file = url, revision = UUID().uuidString, time = FinamiSaveTime()
+    restartingLedger = true
+    backgroundCommitInProgress = true
+    mark(revision)
+    defer {
+      unmark(revision)
+      restartingLedger = false
+      backgroundCommitInProgress = false
+      startNextCommand()
+      time.end()
+    }
+    do {
+      let prepared = try await Task.detached(priority: .userInitiated) { () throws -> (Database, Data) in
+        guard FileManager.default.fileExists(atPath: file.path) else { throw CocoaError(.fileReadNoSuchFile) }
+        try FinamiDatabaseSafety.validate(old)
+        _ = try FinamiScanStorage.portable(old, file: file)
+        let inbox = try CaptureInbox.scan(in: CaptureInbox.folder())
+        guard inbox.events.isEmpty, inbox.unreadable == 0 else { throw FinamiRestartIssue.inbox }
+        var next = mode.make(from: old)
+        next.adoptAttentionBlock()
+        next.appearanceRevision = revision
+        try FinamiDatabaseSafety.validate(next)
+        let bytes = try JSONEncoder().encode(next)
+        _ = try JSONDecoder().decode(Database.self, from: bytes)
+        return (next, bytes)
+      }.value
+      guard !Task.isCancelled, expected == databaseVersion else { return false }
+      // persist() verifies the on-disk revision and writes a protected copy before the atomic replacement.
+      guard await commitReserved(prepared.0, data: prepared.1, forceSnapshot: true, restored: mode == .full) else { return false }
+      undoOffer = nil
+      offerReminderActivation = false
+      capturePending = []
+      captureIdle = nil
+      captureRetry = nil
+      let prefs = UserDefaults.standard
+      prefs.set(false, forKey: "finami.widgets.shareAmounts")
+      prefs.set(false, forKey: FinamiAutoCopy.enabledKey)
+      if mode == .full {
+        for name in prefs.dictionaryRepresentation().keys where
+          name.hasPrefix("finami.icons.") || name.hasPrefix("finami.brand.image.") || name.hasPrefix("finami.subscription.image.") {
+          prefs.removeObject(forKey: name)
+        }
+        prefs.removeObject(forKey: "finami.brand.enabled")
+      } else {
+        for a in old.accounts { prefs.removeObject(forKey: "finami.icons.account.v1." + a.id) }
+      }
+      if FileManager.default.fileExists(atPath: draftURL.path) {
+        do { try FileManager.default.removeItem(at: draftURL) }
+        catch { self.error = "Базу скинуто. Не вдалося прибрати чернетку операції." }
+      }
+      restartGeneration &+= 1
+      return true
+    } catch {
+      self.error = "Скидання скасовано. " + error.localizedDescription
+      return false
+    }
+  }
 }
 
 // Small MainActor-owned LRU. Clearing still invalidates all dependent financial data.

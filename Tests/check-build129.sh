@@ -72,7 +72,7 @@ var anchored=a; anchored.reconciliationDate=d; anchored.reconciliationNet=80000
 let anchoredResult=FinamiStatementReconciliation.compare(batch:batch,account:anchored,before:[o1],proposed:[o1,o2],period:period,unresolved:0)!
 check(anchoredResult.matchesBalances && anchoredResult.after==50000,"historical control balance remains unchanged and later missing operation is included")
 SWIFT
-swiftc -swift-version 5 -warnings-as-errors Finora/Domain/Ledger/LedgerModels.swift Finora/Domain/Ledger/LedgerIndex.swift Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiStatementMatch.swift Finora/FinamiBalanceCore.swift Finora/FinamiStatementReconciliation.swift "$tmp/main.swift" -o "$tmp/test"
+swiftc -swift-version 5 -warnings-as-errors Finora/Domain/Ledger/LedgerModels.swift Finora/Domain/Ledger/LedgerIndex.swift Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiStatementMatch.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiRecurrence.swift Finora/FinamiBalanceCore.swift Finora/FinamiStatementReconciliation.swift "$tmp/main.swift" -o "$tmp/test"
 "$tmp/test"
 python3 - <<'PY'
 from pathlib import Path

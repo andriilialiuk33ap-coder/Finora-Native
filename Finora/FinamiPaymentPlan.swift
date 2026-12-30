@@ -24,9 +24,14 @@ func finamiMoveReminders(of id: String, from old: Date, to next: Date, in d: ino
 }
 
 struct FinamiPayment: Identifiable {
+    func requiresUpdatedSchedule(_ sum: Int64) -> Bool {
+        confirmedSchedule != nil && sum > amount && sum != remaining
+    }
+    static let scheduleWarning = "Для такої суми спочатку онови графік банку."
     var id:String; var name:String; var kind:String; var date:Date; var amount:Int64; var currency:String; var remaining:Int64?; var subscription:Bool; var recurringAmount:Int64? = nil
     var confirmedSchedule: [FinamiScheduleRow]? = nil
     var agreedDay: Int? = nil
+    var roundingPayments: Int64? = nil
     // Monthly unless a subscription has another period.
     var component: Calendar.Component = .month
     var step = 1
@@ -41,7 +46,7 @@ struct FinamiPayment: Identifiable {
                 return .init(id: id + "|" + String(row.date.timeIntervalSinceReferenceDate), paymentID: id, date: row.date, amount: row.amount, projected: index > 0)
             }
         }
-        return finamiPlannedOccurrences(id:id,start:date,amount:amount,remaining:remaining,subsequentAmount:recurringAmount,component:component,step:step,interval:interval,day:agreedDay)
+        return finamiPlannedOccurrences(id:id,start:date,amount:amount,remaining:remaining,subsequentAmount:recurringAmount,component:component,step:step,interval:interval,day:agreedDay,payments:roundingPayments)
     }
     /// The date of the last unpaid payment, from the same dates as the calendar: a partly paid payment, the agreed day and a
     /// bank schedule all count. nil for a payment without an end, or when its dates do not reach the whole remainder.
@@ -93,7 +98,7 @@ struct FinamiDuePayment {
 
 /// Unpaid payments of contracts and subscriptions, the earliest first.
 func finamiUpcomingPayments(_ d: Database) -> [FinamiPayment] {
-    let debts = d.obligations.filter { $0.remaining > 0 && [.installment,.owe,.recurring].contains($0.kind) }.map { o in FinamiPayment(id:o.id,name:o.name,kind:o.kind.title,date:o.due,amount:o.nextCharge,currency:"UAH",remaining:o.remaining,subscription:false,recurringAmount:o.monthly > 0 ? o.monthly : nil,confirmedSchedule:o.confirmedSchedule,agreedDay:o.dueDay) }
+    let debts = d.obligations.filter { $0.remaining > 0 && [.installment,.owe,.recurring].contains($0.kind) }.map { o in FinamiPayment(id:o.id,name:o.name,kind:o.kind.title,date:o.due,amount:o.nextCharge,currency:"UAH",remaining:o.remaining,subscription:false,recurringAmount:o.monthly > 0 ? o.monthly : nil,confirmedSchedule:o.confirmedSchedule,agreedDay:o.dueDay,roundingPayments:o.roundingPayments) }
     let subs = (d.subscriptions ?? []).filter(\.active).map { r in FinamiPayment(id:r.id,name:r.name,kind:"Підписка",date:r.next,amount:r.amount,currency:r.currency,remaining:nil,subscription:true,agreedDay:r.billingDay,component:r.period.component,step:r.period.step) }
     return (debts+subs).sorted { $0.date < $1.date }
 }
@@ -172,6 +177,9 @@ struct FinamiPaymentRequest {
     /// nil: the planned amount.
     var amount: Int64? = nil
     var searchDays = 7
+    /// The answer about the kopiykas that rounding leaves: true closes the contract, false keeps them as a debt.
+    var closesRounding = false
+    var wholeMonth: Bool? = nil
     /// Similar operations and recorded payments that were on the screen when the person called this payment a different
     /// one. Anything similar that came or changed later still stops it.
     var separate: Set<FinamiSimilarRecord> = []
@@ -307,7 +315,9 @@ func finamiEditorPaymentRecord(_ payment: FinamiEditorPayment, after: Obligation
                             accountID: operation.account, operationID: operation.id,
                             obligationUndo: .init(beforePaid: before.paid, beforeDue: before.due, beforeProgress: before.currentDuePaid,
                                                   afterPaid: after.paid, afterDue: after.due, afterProgress: after.currentDuePaid,
-                                                  target: after.target, monthly: after.monthly, priorReminders: prior, renewedReminders: renewed,
+                                                  target: before.target, monthly: before.monthly, priorReminders: prior, renewedReminders: renewed,
+                                                  afterMonthly: (before.monthly != after.monthly || before.target != after.target) ? after.monthly : nil,
+                                                  afterTarget: (before.monthly != after.monthly || before.target != after.target) ? after.target : nil,
                                                   beforeSchedule: before.confirmedSchedule, afterSchedule: after.confirmedSchedule,
                                                   dueDay: .init(before: before.dueDay, after: after.dueDay)))
 }
@@ -373,10 +383,11 @@ func finamiConfirmPayment(_ request: FinamiPaymentRequest, in d: inout Database)
     let amount = request.amount ?? payment.amount
     let partial = payment.kind == ObligationKind.installment.title && !payment.subscription
     let repriced = payment.subscription && request.mode == .existing && request.price != nil && amount != live.amount
-    guard amount > 0, partial ? amount <= (live.remaining ?? 0) : amount == live.amount || (repriced && finamiPriceCanBecome(amount, from: live.amount)) else {
+    let adjustment = partial && request.closesRounding && d.obligations.first(where: { $0.id == live.id })?.canAdjustLast(amount) == true
+    guard amount > 0, partial ? (amount <= (live.remaining ?? 0) || adjustment) : amount == live.amount || (repriced && finamiPriceCanBecome(amount, from: live.amount)) else {
         throw FinamiEditConflict.related("Сума не відповідає залишку або плановому платежу.")
     }
-    if live.confirmedSchedule != nil, amount > live.amount, amount != live.remaining {
+    if live.requiresUpdatedSchedule(amount) {
         throw FinamiEditConflict.related("Для дострокової часткової оплати потрібен оновлений графік банку. Можна сплатити поточний внесок або весь залишок.")
     }
     // A payment that was only marked as paid and now gets its debit is not another similar payment.
@@ -559,7 +570,7 @@ func finamiConfirmPayment(_ request: FinamiPaymentRequest, in d: inout Database)
     } else {
         guard let i = d.obligations.firstIndex(where: { $0.id == payment.id }) else { throw changed }
         before = d.obligations[i]
-        let advanced = d.obligations[i].kind == .installment ? finamiApplyInstallment(&d.obligations[i], scheduled: payment.date, amount: amount)
+        let advanced = d.obligations[i].kind == .installment ? finamiApplyInstallment(&d.obligations[i], scheduled: payment.date, amount: amount, closesRounding: request.closesRounding, wholeMonth: request.wholeMonth)
             : finamiAdvanceObligation(&d.obligations[i], scheduled: payment.date, amount: amount)
         guard advanced else { throw FinamiEditConflict.related("Не вдалося оновити графік. Перевір дату та суму платежу.") }
         if d.obligations[i].remaining > 0 { next = d.obligations[i].due }
@@ -582,6 +593,8 @@ func finamiConfirmPayment(_ request: FinamiPaymentRequest, in d: inout Database)
         record.obligationUndo = .init(beforePaid: before.paid, beforeDue: before.due, beforeProgress: before.currentDuePaid,
                                       afterPaid: after.paid, afterDue: after.due, afterProgress: after.currentDuePaid,
                                       target: before.target, monthly: before.monthly, priorReminders: previous, renewedReminders: renewed,
+                                      afterMonthly: (before.monthly != after.monthly || before.target != after.target) ? after.monthly : nil,
+                                      afterTarget: (before.monthly != after.monthly || before.target != after.target) ? after.target : nil,
                                       beforeSchedule: before.confirmedSchedule, afterSchedule: after.confirmedSchedule,
                                       dueDay: .init(before: before.dueDay, after: after.dueDay))
     }
@@ -620,7 +633,10 @@ func finamiUndoablePayment(_ id: String, in d: Database) -> FinamiUndonePayment?
           o.paid == u.afterPaid, o.due == u.afterDue, o.currentDuePaid == u.afterProgress,
           o.confirmedSchedule == u.afterSchedule, u.dueDay.map({ $0.after == o.dueDay }) ?? true,
           // A paid part belongs to the monthly amount of that time.
-          (u.beforeProgress ?? 0) == 0 || o.monthly == u.monthly, u.beforePaid <= o.target else { return nil }
+          u.afterMonthly.map({ $0 == o.monthly }) ?? ((u.beforeProgress ?? 0) == 0 || o.monthly == u.monthly),
+          u.afterTarget.map({ $0 == o.target }) ?? true, u.beforePaid <= (u.afterTarget == nil ? o.target : u.target) else { return nil }
+    if u.afterMonthly != nil { o.monthly = u.monthly }
+    if u.afterTarget != nil { o.target = u.target }
     o.paid = u.beforePaid
     o.due = u.beforeDue
     o.currentDuePaid = u.beforeProgress

@@ -89,6 +89,29 @@ check(facts.rows.map(\.id) == rows.filter { $0.id != coffee.id }.map(\.id) && fa
 let manual = Operation(id: "manual", kind: .expense, amount: 20_000, date: laptop.date, category: "Інше", note: "Laptop", account: "card")
 let after = FinamiStatementFacts(file, account: "card", history: known.operations + [manual], in: known)
 check(facts.similar(laptop).isEmpty && after.similar(laptop).map(\.id) == ["manual"], "a record added in the meantime is seen by the next facts")
+// A rounded first debit cannot determine the total of an uneven contract.
+do {
+    func amounts(_ t: Int64?, _ p: Int64?, _ count: Int = 1) -> FinamiInstallmentAmounts? {
+        FinamiInstallmentAmounts(amount: 33_333, total: 3, paidCount: count, exactTarget: t, exactPaid: p)
+    }
+    check(amounts(nil,nil)?.remaining == 66_666, "equal estimate is explicit")
+    check(amounts(100_000,33_333)?.remaining == 66_667, "contract keeps its last cent")
+    check(amounts(100_000,66_667,2)?.remaining == 33_333, "previous payments can differ")
+    check(amounts(100_000,100_000,3)?.remaining == 0, "last payment can close exactly")
+    check(amounts(100_000,nil) == nil && amounts(nil,33_333) == nil, "missing half must not fall back to an estimate")
+    check(amounts(100_000,33_334) == nil && amounts(100_000,33_333,2) == nil, "first and subsequent amounts are consistent")
+    check(amounts(100_000,100_001,2) == nil && amounts(100_000,100_000,2) == nil && amounts(100_000,99_999,3) == nil, "invalid settlement rejected")
+    check(amounts(Int64.max,33_333) == nil && FinamiInstallmentAmounts(amount: Int64.max, total: 600, paidCount: 1) == nil, "no overflow")
+    let entry = row(33_333, "Uneven", now.addingTimeInterval(-day))
+    var plan = FinamiStatementChoices(account: "card", rows: [entry])
+    plan.newInstallments = [entry.id: .init(name: "Uneven", total: 3, paidCount: 2, exactTarget: 100_000, exactPaid: 66_667)]
+    let saved = try FinamiImportPreparation.prepare(before: base, operations: [operation(entry, .creditRepayment)], recordUndo: false, choices: plan)
+    let opened = try JSONDecoder().decode(Database.self, from: saved.bytes)
+    let contract = opened.obligations.first { $0.name == "Uneven" }
+    check(contract?.paid == 66_667 && contract?.remaining == 33_333, "exact totals survive import and reopening")
+    let history = (opened.paidRecords ?? []).filter { $0.paymentID == contract?.id }
+    check(history.count == 1 && history.first?.amount == 33_333 && opened.operations.count == 1, "no invented old debit or duplicate history")
+}
 print(failures == 0 ? "STATEMENT SAVE: OK" : "FAIL: \(failures) checks"); if failures > 0 { exit(1) }
 SWIFT
 swiftc -swift-version 5 "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiScanCore.swift Finora/AutomationCore.swift Finora/FinamiDatabaseSafety.swift Finora/FinamiRecurrence.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiPaymentCore.swift Finora/FinamiBalanceCore.swift Finora/FinamiNextCore.swift Finora/FinamiCaptureLearning.swift Finora/FinamiEditConflict.swift Finora/FinamiSimilarRecord.swift Finora/FinamiCategoryRule.swift Finora/FinamiCaptureCore.swift Finora/FinamiPaymentPlan.swift Finora/FinamiCommands.swift Finora/FinamiContractIdentity.swift Finora/FinamiAuditCore.swift Finora/FinamiStatementMatch.swift Finora/FinamiStatementLinks.swift Finora/FinamiStatementSubscriptions.swift Finora/FinamiIncomingChoice.swift Finora/FinamiImportPreparation.swift Finora/FinamiStatementSave.swift Finora/FinamiStatementFacts.swift Finora/FinamiStatementRepeats.swift "$tmp/main.swift" -o "$tmp/test"

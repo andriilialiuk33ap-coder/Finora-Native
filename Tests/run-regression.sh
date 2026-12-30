@@ -31,6 +31,7 @@ bash Tests/check-build60-ocr.sh
 bash Tests/check-build62-optimization.sh
 bash Tests/check-build63-receipts.sh
 bash Tests/check-build63-layout.sh
+bash Tests/check-account-icons.sh
 bash Tests/check-build64-brand-ocr.sh
 bash Tests/check-build64-ocr-geometry.sh
 bash Tests/check-build67-ocr.sh
@@ -98,6 +99,8 @@ bash Tests/check-statement-subscriptions.sh
 bash Tests/check-subscription-link.sh
 bash Tests/check-double-payment.sh
 bash Tests/check-review3.sh
+bash Tests/check-settings-restart.sh
+bash Tests/check-rounding-choice.sh
 bash Tests/check-sync.sh
 bash Tests/check-price-rise.sh
 bash Tests/check-card-mark.sh
@@ -106,6 +109,9 @@ bash Tests/check-bulk.sh
 bash Tests/check-contract-editor.sh
 bash Tests/check-import-repeats.sh
 bash Tests/check-import-tables.sh
+bash Tests/check-import-damaged.sh
+bash Tests/check-import-sign-repeat.sh
+bash Tests/check-import-totals.sh
 bash Tests/check-forecast-fixes.sh
 bash Tests/check-month-outlook.sh
 bash Tests/check-limit-carry.sh
@@ -119,8 +125,10 @@ bash Tests/check-inbox-bulk.sh
 bash Tests/check-answer-memory.sh
 bash Tests/check-statement-answers.sh
 bash Tests/check-statement-save.sh
+bash Tests/check-statement-shift.sh
 bash Tests/check-background-work.sh
 bash Tests/check-statement-hints.sh
+bash Tests/check-statement-import-path.sh
 bash Tests/check-private-fields.sh
 bash Tests/check-lock-state.sh
 bash Tests/check-readable-colors.sh

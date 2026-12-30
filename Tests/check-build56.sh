@@ -35,5 +35,5 @@ check(FinamiLedgerIndex(operations: [old, later], accounts: [a]).balance(a) == -
 check(finamiAnchoredAccount(credit, operations: [], net: net, at: date.addingTimeInterval(1), estimated: false, now: date) == nil, "future anchor rejected")
 check(finamiAnchoredAccount(credit, operations: [], net: Int64.max, at: date, estimated: false, now: date) == nil, "out of range anchor rejected")
 SWIFT
-swiftc -swift-version 5 -warnings-as-errors "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiStatementMatch.swift Finora/FinamiBalanceCore.swift Finora/FinamiDesignPolicy.swift "$tmp/main.swift" -o "$tmp/test"
+swiftc -swift-version 5 -warnings-as-errors "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiStatementMatch.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiRecurrence.swift Finora/FinamiBalanceCore.swift Finora/FinamiDesignPolicy.swift "$tmp/main.swift" -o "$tmp/test"
 "$tmp/test"

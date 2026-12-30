@@ -27,6 +27,8 @@ struct AccountEditor: View {
   @Environment(\.dismiss) var dismiss
   @Environment(\.finamiLook) private var look
   @Environment(\.dynamicTypeSize) private var typeSize
+  @State private var iconChoice: FinamiAccountIcon
+  private let initialIcon: FinamiAccountIcon
   @State var a: Account
   @State var opening: String
   @State private var limitText: String = ""
@@ -40,7 +42,7 @@ struct AccountEditor: View {
   @State private var saving = false
   @State private var conflicts: FinamiEditConflictGuard<Account>
   private var draft: FinamiEditorDraft<Account> {
-    FinamiEditorDraft(value: a, fields: [opening, limitText, masksText, actualText, ownText, usedText, actualMode, correctBalance ? "1" : "0"])
+    FinamiEditorDraft(value: a, fields: [iconChoice == initialIcon ? "0" : "1", opening, limitText, masksText, actualText, ownText, usedText, actualMode, correctBalance ? "1" : "0"])
   }
   var validLimit: Bool { !a.isCredit || (bankMinor(limitText).map{$0>=0} ?? false) }
   var newOpening: Int64? {
@@ -93,12 +95,21 @@ struct AccountEditor: View {
     a.creditLimit = a.isCredit ? bankMinor(limitText) : nil
     saving = s.perform(.saveAccount(a, balance: balance, conflicts)) { saved in
       saving = false
-      if saved { dismiss() }
+      if saved {
+        if iconChoice != initialIcon {
+          do { try iconChoice.save(a.id) }
+          catch { s.error = "Рахунок збережено, але значок записати не вдалося." }
+        }
+        dismiss()
+      }
     }
   }
   init(_ edit: FinamiEdit<Account>) {
     let a = edit.record
     _conflicts = State(initialValue: FinamiEditConflictGuard(edit))
+    let icon = FinamiAccountIcon.load(a.id)
+    initialIcon = icon
+    _iconChoice = State(initialValue: icon)
     _a = State(initialValue: a)
     _opening = State(initialValue: amountText(a.opening))
     _limitText = State(initialValue:amountText(a.limit))
@@ -173,6 +184,14 @@ struct AccountEditor: View {
       Section {
         TextField("Назва", text: $a.name)
         if fields.card { bankField; digitsField }
+        NavigationLink {
+          FinamiAccountIconPicker(account: a, choice: $iconChoice)
+        } label: {
+          HStack {
+            FinamiAccountBadge(a, tint: accountTint(a, fallback: .teal), side: 36, preview: iconChoice)
+            Text("Іконка рахунку")
+          }
+        }.accessibilityIdentifier("qa.account.icon")
       }
       Section {
         currencyField

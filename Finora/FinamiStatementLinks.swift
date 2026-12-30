@@ -147,7 +147,7 @@ enum FinamiInstallmentMode: Hashable {
 func finamiInstallmentMode(_ o: Obligation, amount: Int64, date: Date, tracked: Int64) -> FinamiInstallmentMode? {
     guard o.kind == .installment, amount > 0, o.remaining > 0 || o.paid > 0 else { return nil }
     if date >= o.due.addingTimeInterval(-15 * 86400) {
-        guard o.remaining > 0, amount <= o.remaining else { return nil }
+        guard o.remaining > 0, amount <= o.remaining || o.canAdjustLast(amount) else { return nil }
         if o.confirmedSchedule != nil { return amount <= o.nextCharge || amount == o.remaining ? .current : nil }
         return .current
     }
@@ -163,25 +163,106 @@ func finamiInstallmentModes(_ o: Obligation, amount: Int64, date: Date, tracked:
     var modes: [FinamiInstallmentMode] = []
     if finamiInstallmentMode(o, amount: amount, date: date, tracked: tracked) == .current { modes.append(.current) }
     if tracked >= 0, tracked <= o.paid, amount <= o.paid - tracked { modes.append(.historical) }
-    if modes.isEmpty, o.remaining > 0, amount <= o.nextCharge || amount == o.remaining,
+    let last = o.confirmedSchedule == nil && o.estimatedTerms == 1 && (amount == o.remaining || o.canAdjustLast(amount))
+    if modes.isEmpty || last, o.remaining > 0, amount <= o.nextCharge || amount == o.remaining || last,
        date < o.due.addingTimeInterval(-15 * 86400), date >= o.due.addingTimeInterval(-28 * 86400) { modes.append(.early) }
     return modes
 }
-/// The contract as it will be after the payments chosen in the earlier rows of the statement. nil: they cannot be
-/// followed by one more payment in this row, for example when one of them has a later date or only a part was paid.
-func finamiInstallmentAfter(_ o: Obligation, before row: BankRow, rows: [BankRow], choices: [String: FinamiInstallmentChoice]) -> Obligation? {
-    let chosen = rows.filter { other in
-        guard other.id != row.id, let choice = choices[other.id], choice.contract == o.id else { return false }
-        return choice.mode == .current || choice.mode == .early
-    }.sorted { $0.date < $1.date }
-    var after = o
-    for other in chosen {
-        guard other.date < row.date else { return nil }
-        let due = after.due
-        guard finamiApplyInstallment(&after, scheduled: due, amount: abs(other.signed)), after.due > due || after.remaining == 0 else { return nil }
-    }
-    return after
+/// One transition for both preview and saving. Invalid or unanswered rows remain ledger debits only.
+func finamiStatementAdvance(_ state: Obligation, choice: FinamiInstallmentChoice, amount: Int64, date: Date,
+                            tracked: Int64, records: [FinamiPaidRecord]) -> Obligation? {
+    guard choice.contract == state.id, choice.mode == .current || choice.mode == .early,
+          choice.answerBasis == nil || choice.answerBasis == state,
+          choice.answers(finamiInstallmentMarks(state, amount: amount, date: date, records: records)),
+          !state.needsTermChoice(amount) || choice.wholeMonth != nil,
+          finamiInstallmentModes(state, amount: amount, date: date, tracked: tracked).contains(choice.mode) else { return nil }
+    var next = state
+    guard finamiApplyInstallment(&next, scheduled: state.due, amount: amount,
+                                 closesRounding: choice.closesRounding, wholeMonth: choice.wholeMonth) else { return nil }
+    return next
 }
+
+/// Ties keep the original file order, even when the screen displays the rows in reverse.
+func finamiPaymentRows(_ rows: [BankRow]) -> [BankRow] {
+    rows.enumerated().sorted {
+        $0.element.date == $1.element.date ? $0.offset < $1.offset : $0.element.date < $1.element.date
+    }.map(\.element)
+}
+
+/// The history and balance of one contract immediately before the next row.
+/// A failed decision must never reserve history or change the next payment.
+struct FinamiInstallmentQueue {
+    private(set) var state: Obligation
+    private(set) var tracked: Int64
+    private(set) var records: [FinamiPaidRecord]
+    private(set) var lastPayment: Date?
+    init(_ contract: Obligation, records: [FinamiPaidRecord]) {
+        state = contract
+        self.records = records.filter { $0.paymentID == contract.id }
+        tracked = self.records.reduce(0) { $0 + $1.amount }
+    }
+
+    func modes(_ amount: Int64, date: Date) -> [FinamiInstallmentMode] {
+        var options = finamiInstallmentModes(state, amount: amount, date: date, tracked: tracked)
+        if lastPayment == date { options.removeAll { $0 == .early || $0 == .current } }
+        return finamiInstallmentMarks(state, amount: amount, date: date, records: records).map { .marked($0.id) } + options
+    }
+
+    func applying(_ pick: FinamiInstallmentChoice, amount: Int64, date: Date) -> Self? {
+        guard pick.contract == state.id, amount > 0 else { return nil }
+        let marks = finamiInstallmentMarks(state, amount: amount, date: date, records: records)
+        guard pick.answers(marks), modes(amount, date: date).contains(pick.mode) else { return nil }
+        var next = self
+        switch pick.mode {
+        case .historical:
+            guard tracked <= state.paid, amount <= state.paid - tracked else { return nil }
+            next.tracked += amount
+            if !marks.isEmpty {
+                // Mirror the saved differentFrom decision only in this queue. The historical
+                // debit has an operation, so it must never become a mark itself.
+                next.records.append(FinamiPaidRecord(paymentID: state.id, scheduledDate: date, paidDate: date,
+                    amount: amount, currency: "UAH", operationID: "preview", historicalOnly: true,
+                    differentFrom: marks.map(\.id)))
+            }
+        case .marked(let id):
+            next.records.removeAll { $0.id == id }
+        case .current, .early:
+            guard let result = finamiStatementAdvance(state, choice: pick, amount: amount, date: date,
+                                                       tracked: tracked, records: records) else { return nil }
+            next.tracked += result.paid - state.paid
+            next.state = result
+            next.lastPayment = date
+        }
+        return next
+    }
+}
+
+/// Use the resulting operation, including a joined operation's own date. A transfer,
+/// an unrelated expense and an already attached debit cannot become a new payment.
+func finamiAvailableDebit(_ op: Operation, account: String, used: Set<String>) -> Bool {
+    op.account == account && op.kind == .creditRepayment && op.amount > 0 && !used.contains(op.id)
+}
+
+func finamiQueueBefore(_ o: Obligation, row: BankRow, rows: [BankRow], choices: [String: FinamiInstallmentChoice],
+                       records: [FinamiPaidRecord], debits: [String: Operation]? = nil) -> FinamiInstallmentQueue {
+    var queue = FinamiInstallmentQueue(o, records: records)
+    let selected = rows.filter { $0.id == row.id || choices[$0.id]?.contract == o.id }
+    for other in finamiPaymentRows(selected) {
+        if other.id == row.id { break }
+        guard let pick = choices[other.id], debits == nil || debits?[other.id] != nil else { continue }
+        let op = debits?[other.id]
+        if let next = queue.applying(pick, amount: op?.amount ?? abs(other.signed), date: op?.date ?? other.date) {
+            queue = next
+        }
+    }
+    return queue
+}
+
+func finamiInstallmentAfter(_ o: Obligation, before row: BankRow, rows: [BankRow], choices: [String: FinamiInstallmentChoice],
+                            records: [FinamiPaidRecord] = [], debits: [String: Operation]? = nil) -> Obligation? {
+    finamiQueueBefore(o, row: row, rows: rows, choices: choices, records: records, debits: debits).state
+}
+
 /// Contracts worth naming when the row has none to offer: the date is too far away, or the contract is in the archive.
 /// Nothing is chosen and nothing is restored, but the person does not create the same contract once more.
 struct FinamiInstallmentNear: Equatable { var far: [Obligation] = []; var archived: [Obligation] = [] }
@@ -211,34 +292,58 @@ struct FinamiInstallmentChoice: Equatable {
     let mode: FinamiInstallmentMode
     /// Marked payments that were on the screen together with this answer.
     var seen: Set<FinamiSimilarRecord> = []
+    /// Without an answer the kopiykas stay a debt.
+    var closesRounding = false
+    var wholeMonth: Bool? = nil
+    var answerBasis: Obligation? = nil
     /// A payment marked in another window after the choice is not «another payment» by itself.
     func answers(_ marks: [FinamiPaidRecord]) -> Bool { marks.allSatisfy { seen.contains(FinamiSimilarRecord($0)) } }
 }
 /// The ways left for this row, a payment that was only marked as paid first. The other rows of the statement count too:
 /// the debit of the next month is compared with the contract after the earlier one, so a second debit of the same period
 /// never closes another month; one marked payment takes one debit, and the part without records covers only as many debits as fit into it.
-func finamiInstallmentModes(_ o: Obligation, row: BankRow, rows: [BankRow], choices: [String: FinamiInstallmentChoice], records: [FinamiPaidRecord]) -> [FinamiInstallmentMode] {
-    var tracked = records.filter { $0.paymentID == o.id }.reduce(Int64(0)) { $0 + $1.amount }
-    var taken = false, used = Set<String>()
-    for other in rows where other.id != row.id {
-        guard let choice = choices[other.id], choice.contract == o.id else { continue }
-        switch choice.mode {
-        case .current, .early: taken = true
-        case .historical: tracked += abs(other.signed)
-        // Its record is a part of tracked already.
-        case .marked(let id): used.insert(id)
+func finamiInstallmentModes(_ o: Obligation, row: BankRow, rows: [BankRow], choices: [String: FinamiInstallmentChoice], records: [FinamiPaidRecord], debits: [String: Operation]? = nil) -> [FinamiInstallmentMode] {
+    let queue = finamiQueueBefore(o, row: row, rows: rows, choices: choices, records: records, debits: debits)
+    let op = debits?[row.id]
+    var modes = queue.modes(op?.amount ?? abs(row.signed), date: op?.date ?? row.date)
+    // An earlier debit can be added after a later one only when the later
+    // answer still applies. A simultaneous debit never displaces another.
+    let date = op?.date ?? row.date, amount = op?.amount ?? abs(row.signed)
+    let rest = finamiPaymentRows(rows.filter { other in
+        other.id != row.id && choices[other.id]?.contract == o.id && (debits == nil || debits?[other.id] != nil)
+    })
+    let reserved = Set(rest.compactMap { other -> String? in
+        guard case .marked(let id)? = choices[other.id]?.mode else { return nil }
+        return id
+    })
+    let following = finamiPaymentRows(rows.filter { $0.id == row.id || choices[$0.id]?.contract == o.id }).drop(while: { $0.id != row.id }).dropFirst()
+    modes.removeAll { mode in
+        switch mode {
+        case .marked(let id): return reserved.contains(id)
+        case .historical: return false
+        case .current, .early: break
         }
+        guard choices[row.id] == nil, !following.isEmpty else { return false }
+        let marks = finamiInstallmentMarks(queue.state, amount: amount, date: date, records: queue.records)
+        var proposal = FinamiInstallmentChoice(contract: o.id, mode: mode, seen: Set(marks.map { FinamiSimilarRecord($0) }))
+        proposal.closesRounding = amount > queue.state.remaining
+        proposal.wholeMonth = false
+        guard var proposed = queue.applying(proposal, amount: amount, date: date) else { return true }
+        var previous = queue
+        for other in following {
+            guard debits == nil || debits?[other.id] != nil, let answer = choices[other.id] else { continue }
+            let debit = debits?[other.id]
+            let sum = debit?.amount ?? abs(other.signed), when = debit?.date ?? other.date
+            let accepted = previous.applying(answer, amount: sum, date: when)
+            let updated = proposed.applying(answer, amount: sum, date: when)
+            if accepted != nil && (updated == nil || ((answer.mode == .current || answer.mode == .early) && when == date)) { return true }
+            if let accepted { previous = accepted }
+            if let updated { proposed = updated }
+        }
+        return false
     }
-    var modes = finamiInstallmentModes(o, amount: abs(row.signed), date: row.date, tracked: tracked)
-    if taken {
-        modes.removeAll { $0 == .current || $0 == .early }
-        if let after = finamiInstallmentAfter(o, before: row, rows: rows, choices: choices), after.remaining > 0,
-           finamiInstallmentMode(after, amount: abs(row.signed), date: row.date, tracked: 0) == .current { modes.insert(.current, at: 0) }
-    }
-    return finamiInstallmentMarks(o, amount: abs(row.signed), date: row.date, records: records).filter { !used.contains($0.id) }.map { .marked($0.id) }
-        + modes
+    return modes
 }
-
 /// Contracts whose payment this debit can be: the same contract digits when both are known, the planned amount otherwise.
 /// Sorted by how close the due date is.
 func finamiInstallmentCandidates(row: BankRow, kind: Kind, obligations: [Obligation], records: [FinamiPaidRecord]) -> [Obligation] {
@@ -255,7 +360,7 @@ func finamiInstallmentCandidates(row: BankRow, kind: Kind, obligations: [Obligat
         switch expected.relation(to: found) {
         case .same: return true
         case .different: return false
-        case .unknown: return amount == o.monthly || amount == o.nextCharge || exact
+        case .unknown: return amount == o.monthly || amount == o.nextCharge || exact || o.canAdjustLast(amount)
         }
     }.sorted { a, b in
         let da = abs(a.due.timeIntervalSince(row.date)), db = abs(b.due.timeIntervalSince(row.date))
@@ -263,13 +368,47 @@ func finamiInstallmentCandidates(row: BankRow, kind: Kind, obligations: [Obligat
     }
 }
 
-/// A new installment from one payment. paidCount includes this payment. The payment itself becomes history of the contract.
-func finamiInstallmentFromPayment(name: String, amount: Int64, date: Date, total: Int, paidCount: Int, row: BankRow, calendar: Calendar = .current) -> Obligation? {
+struct FinamiInstallmentAmounts: Equatable {
+    let target: Int64
+    let paid: Int64
+    var remaining: Int64 { target - paid }
+    let terms: Int64
+    var average: Int64 { terms > 0 ? (remaining + terms / 2) / terms : 0 }
+    func unusual(amount: Int64, paidCount: Int) -> Bool {
+        func differs(_ sum: Int64, _ count: Int64) -> Bool {
+            count > 0 && (sum > amount * count * 2 || sum * 2 < amount * count)
+        }
+        return differs(remaining, terms) || differs(paid - amount, Int64(paidCount) - 1)
+    }
+
+    // Only confirmed amounts may override the estimate. The current debit is part of paid.
+    init?(amount: Int64, total: Int, paidCount: Int, exactTarget: Int64? = nil, exactPaid: Int64? = nil) {
+        guard amount > 0, (1...600).contains(total), (1...total).contains(paidCount) else { return nil }
+        terms = Int64(total - paidCount)
+        let limit: Int64 = 1_000_000_000_000
+        switch (exactTarget, exactPaid) {
+        case (nil, nil):
+            guard amount <= limit / Int64(total) else { return nil }
+            target = amount * Int64(total)
+            paid = amount * Int64(paidCount)
+        case let (.some(t), .some(p)):
+            guard t > 0, t <= limit, p >= amount, p <= t,
+                  paidCount == 1 ? p == amount : p - amount >= Int64(paidCount - 1), t - p >= terms,
+                  (paidCount == total) == (p == t) else { return nil }
+            target = t
+            paid = p
+        default: return nil
+        }
+    }
+}
+
+/// A new installment from one payment. paidCount includes this payment.
+func finamiInstallmentFromPayment(name: String, amount: Int64, date: Date, total: Int, paidCount: Int, row: BankRow, calendar: Calendar = .current, exactTarget: Int64? = nil, exactPaid: Int64? = nil, nextAmount: Int64? = nil) -> Obligation? {
     let title = bankClean(name)
-    guard !title.isEmpty, amount > 0, total >= 1, total <= 600, paidCount >= 1, paidCount <= total else { return nil }
-    let (target, overflow) = amount.multipliedReportingOverflow(by: Int64(total))
-    guard !overflow, target <= 1_000_000_000_000 else { return nil }
-    var o = Obligation(kind: .installment, name: title, target: target, paid: amount * Int64(paidCount), monthly: amount)
+    guard !title.isEmpty, let sums = FinamiInstallmentAmounts(amount: amount, total: total, paidCount: paidCount, exactTarget: exactTarget, exactPaid: exactPaid) else { return nil }
+    let monthly = sums.terms == 0 ? amount : finamiTermMonthly(target: sums.target, left: sums.remaining, count: sums.terms, entered: nextAmount)
+    guard let monthly else { return nil }
+    var o = Obligation(kind: .installment, name: title, target: sums.target, paid: sums.paid, monthly: monthly)
     o.creditContractSuffix = FinamiContractIdentity(bank: row.source, suffix: row.creditContractSuffix).suffix.isEmpty ? nil : row.creditContractSuffix
     o.creditBank = o.creditContractSuffix == nil ? nil : bankCanonicalName(row.source)
     if o.remaining > 0 {

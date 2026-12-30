@@ -3,7 +3,14 @@ import Foundation
 // Review 25.12, No. 5 and 7: an import is one write. The operations, the payments linked to them, new contracts and
 // subscriptions and the learned categories are prepared together, so the end of the process never leaves only a part of them.
 
-struct FinamiNewInstallment: Equatable { var name: String; var total: Int; var paidCount: Int }
+struct FinamiNewInstallment: Equatable {
+    var name: String
+    var total: Int
+    var paidCount: Int
+    var exactTarget: Int64? = nil
+    var exactPaid: Int64? = nil
+    var nextAmount: Int64? = nil
+}
 struct FinamiNewSubscription: Equatable { var name: String; var period: SubscriptionPeriod }
 
 /// What the person chose for the rows of a statement, besides the operations themselves.
@@ -35,7 +42,18 @@ struct FinamiStatementChoices {
         for item in waiting where d.operations.contains(where: { $0.account == account && $0.bankKey == item.key && $0.importBatch != nil }) {
             notes.append("Оплата «\(item.name)» чекає на твоє рішення: витрату записано, підписку не змінено. Відкрий її деталі й прив’яжи списання.")
         }
-        return notes + finamiStatementLinkNotes(queue) { request in Self.change(&d) { try FinamiCommand.confirmPayment(request).apply(to: &$0) } }
+        var failedContracts = Set<String>()
+        for item in queue {
+            let request = item.request, payment = request.payment
+            let dependent = !payment.subscription && failedContracts.contains(payment.id)
+            if Self.change(&d, { try FinamiCommand.confirmPayment(request).apply(to: &$0) }) {
+                notes.append(item.success)
+            } else {
+                if !payment.subscription { failedContracts.insert(payment.id) }
+                notes.append(dependent ? "Попередній внесок не зараховано. Цей платіж також записано лише як операцію." : item.failure)
+            }
+        }
+        return notes
     }
     private func rememberShops(in d: inout Database) {
         for row in rows {
@@ -72,11 +90,15 @@ struct FinamiStatementChoices {
         var notes: [String] = []
         // What each contract will be after the payments that already wait in the queue. A later debit is prepared for that
         // state, so it is refused, not applied to another month, when the earlier one could not be linked.
-        var expected: [String: Obligation] = [:]
-        for row in rows.filter({ installments[$0.id] != nil || newInstallments[$0.id] != nil }).sorted(by: { $0.date < $1.date }) {
-            guard let op = d.operations.first(where: { $0.account == account && $0.bankKey == row.key && $0.kind == .creditRepayment }) else { continue }
+        var plans: [String: FinamiInstallmentQueue] = [:]
+        var used = Set((d.paidRecords ?? []).compactMap { $0.operationID })
+        let selected = rows.filter { installments[$0.id] != nil || newInstallments[$0.id] != nil }
+        for row in finamiPaymentRows(selected) {
+            guard let op = d.operations.first(where: { $0.account == account && $0.bankKey == row.key && $0.kind == .creditRepayment }),
+                  finamiAvailableDebit(op, account: account, used: used) else { continue }
+            used.insert(op.id)
             if let draft = newInstallments[row.id] {
-                guard let contract = finamiInstallmentFromPayment(name: draft.name, amount: op.amount, date: op.date, total: draft.total, paidCount: draft.paidCount, row: row),
+                guard let contract = finamiInstallmentFromPayment(name: draft.name, amount: op.amount, date: op.date, total: draft.total, paidCount: draft.paidCount, row: row, exactTarget: draft.exactTarget, exactPaid: draft.exactPaid, nextAmount: draft.nextAmount),
                       let record = finamiHistoricalPaymentRecord(obligation: contract, operation: op, accounts: d.accounts, records: d.paidRecords ?? []),
                       Self.change(&d, { $0.obligations.append(contract); $0.paidRecords = ($0.paidRecords ?? []) + [record] }) else {
                     notes.append("Розстрочку «\(draft.name)» не створено. Створи її вручну в розділі розстрочок."); continue
@@ -84,36 +106,37 @@ struct FinamiStatementChoices {
                 notes.append("Створено розстрочку «\(contract.name)».")
             } else if let choice = installments[row.id], let contract = d.obligations.first(where: { $0.id == choice.contract }) {
                 let id = contract.id, failed = "Платіж не прив’язано до «\(contract.name)»."
-                let tracked = (d.paidRecords ?? []).filter { $0.paymentID == id }.reduce(Int64(0)) { $0 + $1.amount }
+                let plan = plans[id] ?? FinamiInstallmentQueue(contract, records: d.paidRecords ?? [])
                 // Checked again with what the earlier rows have just written. The answer itself is never replaced by another one.
                 let marks = finamiInstallmentMarks(contract, amount: op.amount, date: op.date, records: d.paidRecords ?? [])
                 guard choice.answers(marks) else {
                     notes.append("Платіж не прив’язано до «\(contract.name)»: тим часом його позначено сплаченим. Операцію записано, відкрий розстрочку й вибери, чи це та сама оплата."); continue
                 }
-                let state = expected[id] ?? contract
-                let possible = marks.map { FinamiInstallmentMode.marked($0.id) } + finamiInstallmentModes(state, amount: op.amount, date: op.date, tracked: tracked + state.paid - contract.paid)
-                switch possible.first(where: { $0 == choice.mode }) {
-                case .marked(let id)?:
+                guard let advanced = plan.applying(choice, amount: op.amount, date: op.date) else {
+                    notes.append(failed + " План змінився. Записано лише операцію. Перевір платіж у розстрочці.")
+                    continue
+                }
+                switch choice.mode {
+                case .marked(let id):
                     guard let record = marks.first(where: { $0.id == id }),
                           Self.change(&d, { try finamiAttachMarkedPayment(FinamiSimilarRecord(record), to: op, in: &$0) }) else { notes.append(failed); continue }
                     notes.append("Списання додано до позначеної оплати «\(contract.name)», борг не змінився.")
-                case .historical?:
+                case .historical:
                     guard var record = finamiHistoricalPaymentRecord(obligation: contract, operation: op, accounts: d.accounts, records: d.paidRecords ?? []) else { notes.append(failed); continue }
                     record.differentFrom = marks.isEmpty ? nil : marks.map(\.id)
                     guard Self.change(&d, { $0.paidRecords = ($0.paidRecords ?? []) + [record] }) else { notes.append(failed); continue }
                     notes.append("Платіж прив’язано до «\(contract.name)» як уже врахований.")
-                case .current?, .early?:
-                    var planned = d, next = state
+                case .current, .early:
+                    let state = plan.state
+                    var planned = d
                     if let i = planned.obligations.firstIndex(where: { $0.id == id }) { planned.obligations[i] = state }
-                    guard finamiApplyInstallment(&next, scheduled: state.due, amount: op.amount), let payment = finamiUpcomingPayments(planned).first(where: { $0.id == id && !$0.subscription }) else { notes.append(failed); continue }
-                    let request = FinamiPaymentRequest(payment: payment, mode: .existing, paidDate: op.date, accountID: account, existing: op, kind: .creditRepayment, amount: op.amount,
+                    guard let payment = finamiUpcomingPayments(planned).first(where: { $0.id == id && !$0.subscription }) else { notes.append(failed); continue }
+                    let request = FinamiPaymentRequest(payment: payment, mode: .existing, paidDate: op.date, accountID: account, existing: op, kind: .creditRepayment, amount: op.amount, closesRounding: choice.closesRounding, wholeMonth: choice.wholeMonth,
                                                        separate: [FinamiSimilarRecord(op)], marked: .different(choice.seen))
-                    expected[id] = next
                     queue.append(.init(request: request, success: "Платіж зараховано до «\(contract.name)».",
                                        failure: "Платіж не зараховано до «\(contract.name)». Операцію записано, прив’яжи її в розстрочці вручну."))
-                case nil:
-                    notes.append("Платіж не прив’язано до «\(contract.name)»: сума або дата не відповідають графіку.")
                 }
+                plans[id] = advanced
             }
         }
         return notes

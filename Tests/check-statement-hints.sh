@@ -43,9 +43,10 @@ func left(_ target: BankRow, _ chosen: [BankRow], _ o: Obligation = loan) -> [Fi
 }
 check(left(second, [first]) == [.current], "the debit of the next month is the next payment")
 check(left(sameDay, [first]).isEmpty, "a second debit of the same day never closes another month")
-check(left(first, [second]).isEmpty, "an earlier debit is chosen before the later one")
+check(left(first, [second]) == [.current], "both months fit even when selected in reverse")
+check(left(first, [sameDay]).isEmpty, "an earlier full payment cannot displace the later one for the same month")
 let partly = row(-4_000, at("2026-12-28 10:00:00"), key: "4")
-check(finamiInstallmentModes(loan, row: first, rows: [partly, first], choices: [partly.id: FinamiInstallmentChoice(contract: "loan", mode: .current)], records: []).isEmpty, "a whole payment after a part is not guessed")
+check(finamiInstallmentModes(loan, row: first, rows: [partly, first], choices: [partly.id: FinamiInstallmentChoice(contract: "loan", mode: .current)], records: []) == [.current], "an unanswered row stays a debit and does not block the next one")
 let after = finamiInstallmentAfter(loan, before: second, rows: all, choices: [first.id: FinamiInstallmentChoice(contract: "loan", mode: .current)])
 check(after?.paid == 10_000 && after.map { Calendar.current.component(.month, from: $0.due) } == 1, "the second row is compared with the next period")
 var last = loan; last.paid = 110_000

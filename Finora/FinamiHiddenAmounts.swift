@@ -4,18 +4,54 @@ import SwiftUI
 // could be calculated from the total. So an eye that shows only one kind cannot always show a total again. It says why,
 // and shows each reason or all of them.
 
+/// One row per persisted privacy key. Legacy databases can retain keys after deletion.
+struct FinamiHiddenPayment: Identifiable {
+    let id: String
+    let name: String
+    let kind: String
+
+    static func rows(in db: Database) -> [Self] {
+        let ids = Set(db.preferences?.designHiddenSubscriptions ?? [])
+        guard !ids.isEmpty else { return [] }
+        var rows: [Self] = []
+        for item in db.obligations where ids.contains(item.id) {
+            rows.append(Self(id: item.id, name: item.name, kind: item.kind.title))
+        }
+        for item in db.removedInstallments ?? [] where ids.contains(item.id) {
+            rows.append(Self(id: item.id, name: item.name, kind: "Розстрочка в архіві"))
+        }
+        for item in db.subscriptions ?? [] where ids.contains(item.id) {
+            rows.append(Self(id: item.id, name: item.name, kind: "Підписка"))
+        }
+        let groups = Dictionary(grouping: rows, by: \.id)
+        return ids.sorted().map { id in
+            guard let group = groups[id], let item = group.first else {
+                return Self(id: id, name: "Збережена історія оплат", kind: "Запису вже немає")
+            }
+            if group.count == 1 { return item }
+            return Self(id: id, name: group.map(\.name).joined(separator: " / "), kind: "Спільне налаштування сум")
+        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    func reveal(in preferences: inout AppearancePreferences) {
+        guard preferences.hideAmounts != true else { return }
+        let remaining = (preferences.designHiddenSubscriptions ?? []).filter { $0 != id }
+        preferences.designHiddenSubscriptions = remaining.isEmpty ? nil : remaining
+    }
+}
+
 /// Everything that hides amounts now.
 struct FinamiHiddenAmounts {
     var all = false
     var accounts: [Account] = []
     var own = false
     var credit = false
-    var subscriptions = 0
+    var payments: [FinamiHiddenPayment] = []
     var blocks: [DashboardItem] = []
     var reports = 0
-    var isEmpty: Bool { !all && accounts.isEmpty && !own && !credit && subscriptions == 0 && blocks.isEmpty && reports == 0 }
+    var isEmpty: Bool { !all && accounts.isEmpty && !own && !credit && payments.isEmpty && blocks.isEmpty && reports == 0 }
     /// Only the eye of the whole app. Then it shows everything again.
-    var onlyAll: Bool { all && accounts.isEmpty && !own && !credit && subscriptions == 0 && blocks.isEmpty && reports == 0 }
+    var onlyAll: Bool { all && accounts.isEmpty && !own && !credit && payments.isEmpty && blocks.isEmpty && reports == 0 }
 }
 
 @MainActor extension Store {
@@ -23,7 +59,7 @@ struct FinamiHiddenAmounts {
         let p = db.preferences ?? .init()
         return FinamiHiddenAmounts(all: p.hideAmounts == true, accounts: db.accounts.filter { $0.hideAmounts == true },
                                    own: p.accountsHideOwn == true, credit: p.accountsHideCredit == true,
-                                   subscriptions: (p.designHiddenSubscriptions ?? []).count,
+                                   payments: FinamiHiddenPayment.rows(in: db),
                                    blocks: DashboardItem.merged(db.dashboard).filter { $0.hideAmounts == true },
                                    reports: (p.reportsHiddenSections ?? []).count)
     }
@@ -87,11 +123,23 @@ struct FinamiHiddenAmountsView: View {
                 if hidden.credit { row("Кредитні кошти", "На вкладці «Рахунки»", identifier: "qa.privacy.show.credit") { s.changeAppearance { $0.accountsHideCredit = nil } } }
             }
         }
-        if hidden.subscriptions > 0 || !hidden.blocks.isEmpty || hidden.reports > 0 {
-            Section("Інше") {
-                if hidden.subscriptions > 0 {
-                    row("Підписки", "Приховано: \(hidden.subscriptions)", identifier: "qa.privacy.show.subscriptions") { s.changeAppearance { $0.designHiddenSubscriptions = nil } }
+        if !hidden.payments.isEmpty {
+            Section("Договори й підписки") {
+                if hidden.all {
+                    Text("Спочатку вимкни загальне приховування в рядку «Усі суми».")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
+                ForEach(hidden.payments) { item in
+                    row(item.name, item.kind, identifier: "qa.privacy.show.payment." + item.id) {
+                        s.changeAppearance { item.reveal(in: &$0) }
+                    }
+                    .disabled(hidden.all)
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
+        if !hidden.blocks.isEmpty || hidden.reports > 0 {
+            Section("Інше") {
                 if !hidden.blocks.isEmpty {
                     row("Блоки головної", hidden.blocks.map { $0.kind.title }.joined(separator: ", "), identifier: "qa.privacy.show.blocks") { showBlocks() }
                 }

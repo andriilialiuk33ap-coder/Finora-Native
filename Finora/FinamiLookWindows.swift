@@ -245,9 +245,7 @@ struct FinamiLookInstallments: View {
         }
     }
     @ViewBuilder private func icon(_ o: Obligation, side: CGFloat) -> some View {
-        // The number of payments is not a sum, so it stays visible when amounts are hidden.
-        if let count = o.lookCount { FinamiLookRing(paid: count.paid, total: count.total, side: side) }
-        else { FinamiBrandTile(name: o.name, icon: "creditcard.fill", tint: look.accent, side: min(side, 40), paymentStyle: true).frame(width: side) }
+        FinamiBrandTile(name: o.name, icon: "creditcard.fill", tint: look.accent, side: min(side, 40), paymentStyle: true).frame(width: side)
     }
     private func open(_ o: Obligation) { if let payment = s.lookPayment(o.id, subscription: false) { details = payment } else { edit = o } }
     /// Paid, left and the last date in one line, or one under another when the sums are long.
@@ -271,6 +269,7 @@ struct FinamiLookInstallments: View {
         HStack(spacing: 14) {
             icon(o, side: 64)
             VStack(alignment: .leading, spacing: 2) {
+                if let text = o.remainingTermText { Text(text).font(.caption).foregroundStyle(look.muted) }
                 Text(o.name).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
                 Text((late ? "прострочено " : "наступний ") + finamiLookDay(o.due)).font(.footnote).foregroundStyle(late ? look.warning : look.muted)
                 Text(money(o.nextCharge, o)).font(.title3.weight(.bold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
@@ -356,9 +355,11 @@ struct FinamiLookInstallments: View {
     }
 }
 extension Obligation {
-    /// Paid and all payments of a contract, when its numbers give them exactly. A count is not a sum: it stays when sums are hidden.
-    var lookCount: (paid: Int, total: Int)? {
-        finamiPaymentCount(target: target, paid: paid, monthly: monthly, confirmedSchedule: confirmedSchedule != nil)
+    /// Money already paid cannot tell how many unequal debits it represents.
+    var remainingTermText: String? {
+        guard kind == .installment, confirmedSchedule == nil, remaining > 0, monthly > 0 else { return nil }
+        let count = estimatedTerms
+        return count > 0 ? "Лишилося внесків · " + String(count) : nil
     }
 }
 /// Open records first, then by date and name; closed ones at the end.

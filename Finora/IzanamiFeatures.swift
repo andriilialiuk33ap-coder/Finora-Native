@@ -519,16 +519,7 @@ extension URL {
     var resourceValuesDate: Date? { (try? resourceValues(forKeys: [.creationDateKey]))?.creationDate }
 }
 struct SnapshotView: View {
-    @EnvironmentObject var s: Store
-    @State private var selected: URL?; @State private var confirm = false
-    var body: some View {
-        FinamiList {
-            Text("Зберігаються до 12 останніх, щоденні за 14 днів, щотижневі за 4 календарні тижні та до 8 захищених точок перед важливими змінами. Частина копій збігається. Оформлення зберігається окремо до наступного запису бази. Вони не захищають від видалення застосунку. Для цього експортуй JSON у «Файли».").font(.caption)
-            ForEach(s.snapshotURLs(), id: \.self) { u in
-                Button { selected = u; confirm = true } label: { Text((u.resourceValuesDate ?? Date.distantPast).formatted(FinamiDateText.dayTimeSeconds)) }
-            }
-        }.finamiPage().navigationTitle("Локальні копії").confirmationDialog("Замінити поточні дані попередньою копією?",isPresented:$confirm){Button("Відновити",role:.destructive){if let selected { s.restoreSnapshot(selected) } };Button("Скасувати",role:.cancel){} }
-    }
+    var body: some View { FinamiLocalCopiesScreen() }
 }
 struct CurrencyCalculator: View {
     @EnvironmentObject private var s: Store

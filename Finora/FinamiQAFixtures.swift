@@ -26,6 +26,15 @@ enum FinamiQAFixtures {
     }
     // Store calls this only after validation and refund-link synchronization.
     // A selection in @AppStorage alone does not write the synthetic ledger.
+    /// Noon of calendar days, so a launch at another minute has the same rows, also around the change of the clock.
+    static func shiftDay(_ days: Int) -> Date {
+        let cal = Calendar.current, day = cal.date(byAdding: .day, value: days, to: Date()) ?? Date()
+        return cal.date(bySettingHour: 12, minute: 0, second: 0, of: day) ?? day
+    }
+    /// The statement of «--finami-qa-shift-fixture».
+    static func shiftedRows() -> [BankRow] {
+        (0..<7).map { BankRow(source: "QA Bank", date: shiftDay($0 - 9), signed: -43120, note: "QA Silpo 123") }
+    }
     // Persist the initial fixture so a launch without --finami-qa-reset can reopen it.
     static func persistIfMissing(_ loaded: Database, file: URL, arguments: [String] = ProcessInfo.processInfo.arguments) throws {
         guard arguments.contains("--finami-qa"),
@@ -169,6 +178,16 @@ enum FinamiQAFixtures {
           if ProcessInfo.processInfo.arguments.contains("--finami-qa-upcoming-fixture") {
             loaded.obligations = (1...6).map { i in Obligation(id: "qa-upcoming-" + String(i), kind: .installment, name: "QA payment " + String(i), target: 100000, monthly: 10000, due: Date().addingTimeInterval(Double(i) * 86400)) }
             loaded.dashboard = [.init(kind: .obligations, enabled: true, size: .large)]
+          }
+          if ProcessInfo.processInfo.arguments.contains("--finami-qa-shift-fixture") {
+            // Seven purchases of seven days. The bank dated them a day later, and six rows are saved with the purchase of the next day.
+            loaded.accounts.append(Account(id: "qa-shift-card", name: "QA Shift", opening: 1_000_000))
+            let rows = shiftedRows()
+            loaded.operations = rows.indices.map { i in
+              var o = Operation(id: "qa-shift-\(i)", kind: .expense, amount: 43120, date: shiftDay(i - 10), category: "Продукти", note: "QA Silpo", account: "qa-shift-card")
+              if i > 0 { o.bankKey = rows[i - 1].key }
+              return o
+            }
           }
           if ProcessInfo.processInfo.arguments.contains("--finami-qa-payment-fixture") || ProcessInfo.processInfo.arguments.contains("--finami-qa-link-fixture") {
             loaded.accounts.append(Account(id:"qa-card",name:"QA Card",opening:100000))

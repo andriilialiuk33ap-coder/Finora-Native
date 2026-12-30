@@ -27,6 +27,17 @@ struct BankRow: Codable, Identifiable, Hashable {
     var tableLine: Int? = nil
     /// The direction was chosen by a person. Another answer for the same file gives the same row another key.
     var directionAnswered: Bool? = nil
+    /// The row of a table that is read by its column names. An earlier version could record it with the other sign, from this file or
+    /// from another one. It is only a reason to look for that record. It is never an answer of a person.
+    var signDoubt: Bool? = nil
+    /// The day and time, the sum and the text of the key, without the bank and the fee: these two can be read differently next time.
+    /// nil: the bank's own number, it says nothing about the row.
+    var likeness: String? { reference == nil ? BankRow.likeness(ofKey: key) : nil }
+    static func likeness(ofKey key: String) -> String? {
+        let parts = key.split(separator: "|", omittingEmptySubsequences: false)
+        guard parts.count >= 5, Int64(parts[1]) != nil, Int64(parts[2]) != nil, Int64(parts[parts.count - 1]) != nil else { return nil }
+        return parts[1..<(parts.count - 1)].joined(separator: "|")
+    }
     var key: String {
         if let reference { return source + ":" + reference }
         let seconds = date.timeIntervalSince1970
@@ -472,29 +483,106 @@ func bankTableColumns(_ header: [String]) -> BankTableColumns? {
 /// "1,234" is a thousand or a little more than one: without the grouping of its column it is not read at all.
 /// exactDot: a number of an Excel cell always has a decimal point.
 func bankLooseMinor(_ raw: String, grouping: Character? = nil, exactDot: Bool = false) -> Int64? {
-    var s = bankClean(raw).replacingOccurrences(of: "−", with: "-").replacingOccurrences(of: "–", with: "-")
-    var negative = false
-    if s.hasPrefix("(") && s.hasSuffix(")") { negative = true; s = String(s.dropFirst().dropLast()) }
-    s = bankAmountCharacters(s)
+    if exactDot, let value = bankExponentMinor(raw) { return value }
+    guard let cell = bankAmountCell(raw) else { return nil }
+    var s = cell.digits
     if let comma = s.lastIndex(of: ","), let dot = s.lastIndex(of: ".") {
         if comma < dot { s.removeAll { $0 == "," } } else { s.removeAll { $0 == "." } }
     } else if let mark = s.first(where: { $0 == "," || $0 == "." }) {
-        let groups = s.drop { $0 == "-" || $0 == "+" }.split(separator: mark, omittingEmptySubsequences: false)
+        let groups = s.split(separator: mark, omittingEmptySubsequences: false)
         let thousands = groups.count > 1 && (1...3).contains(groups[0].count) && groups[0] != "0" && groups.dropFirst().allSatisfy { $0.count == 3 }
         if thousands && (groups.count > 2 || mark == grouping) { s.removeAll { $0 == mark } }
         else if thousands && !(mark == "." && exactDot) { return nil }
     }
-    guard !s.isEmpty, let value = bankMinor(s) else { return nil }
-    return negative ? -abs(value) : value
+    guard let value = bankMinor(s) else { return nil }
+    return cell.sign == "-" ? -value : value
 }
-private func bankAmountCharacters(_ raw: String) -> String {
-    raw.filter { ("0"..."9").contains($0) || $0 == "," || $0 == "." || $0 == "-" || $0 == "+" }
+/// One written amount: its sign and its digits with separators. Between the digits only separators in their places can stand:
+/// "100/50", "1e5" and "1,2.34" are not amounts. Around them only one sign or brackets and one currency are allowed, not "xx100".
+/// currency: the code of the currency that is written in the cell itself. The caller decides whether it can stand there.
+private func bankAmountCell(_ raw: String) -> (sign: Character?, digits: String, currency: String?)? {
+    let s = bankClean(raw).map { bankDashes.contains($0) ? "-" : $0 }
+    func digit(_ c: Character) -> Bool { ("0"..."9").contains(c) && c.isASCII }
+    guard var first = s.firstIndex(where: digit), let last = s.lastIndex(where: digit) else { return nil }
+    // ".50", but not the point of "грн.50".
+    if first > 0, s[first - 1] == "." || s[first - 1] == ",", first == 1 || !s[first - 2].isLetter { first -= 1 }
+    let before = String(s[..<first]), after = String(s[(last + 1)...]), signs = before.filter { $0 == "-" || $0 == "+" }
+    let brackets = before.contains("(") && after.contains(")")
+    /// nil: something else than a currency is written. An empty text: nothing is.
+    func currency(_ text: String, _ service: String) -> String? {
+        let word = text.filter { !$0.isWhitespace && !service.contains($0) }.lowercased()
+        return word.isEmpty ? "" : bankCurrencyMarks[word.hasSuffix(".") ? String(word.dropLast()) : word]
+    }
+    // Brackets already are a minus, so "(+100)" and "-(100)" contradict themselves.
+    guard signs.count <= 1, !brackets || signs.isEmpty, let left = currency(before, brackets ? "(" : "-+"), let right = currency(after, brackets ? ")" : ""),
+          left.isEmpty || right.isEmpty || left == right, let digits = bankGroupedDigits(String(s[first...last])) else { return nil }
+    let code = left.isEmpty ? right : left
+    return (brackets ? "-" : signs.first, digits, code.isEmpty ? nil : code)
+}
+/// The digits without spaces and apostrophes, when these and two different separators stand between groups of three digits.
+/// A single kind of separator stays: "1,234" needs the other amounts of its column.
+private func bankGroupedDigits(_ text: String) -> String? {
+    func grouped(_ whole: Substring, _ isMark: (Character) -> Bool) -> Bool {
+        let groups = whole.split(omittingEmptySubsequences: false, whereSeparator: isMark)
+        return groups.allSatisfy { $0.allSatisfy(\.isNumber) } && (groups.count == 1 || ((1...3).contains(groups[0].count) && groups.dropFirst().allSatisfy { $0.count == 3 }))
+    }
+    let marks = Set(text.filter { !$0.isNumber }), spaces: Set<Character> = [" ", "'", "’"]
+    guard marks.isSubset(of: spaces.union([",", "."])) else { return nil }
+    if marks.isDisjoint(with: spaces) && !marks.isSuperset(of: [",", "."]) { return text }
+    // Here the last «,» or «.» can only begin the fraction, and one kind of mark divides the thousands.
+    let point = text.lastIndex { $0 == "," || $0 == "." }, whole = text[..<(point ?? text.endIndex)]
+    guard Set(whole.filter { !$0.isNumber }).count <= 1, !(point.map { whole.contains(text[$0]) } ?? false), grouped(whole, { !$0.isNumber }),
+          point.map({ text[text.index(after: $0)...].allSatisfy(\.isNumber) }) ?? true else { return nil }
+    return text.filter { !spaces.contains($0) }
+}
+private let bankCurrencyMarks: [String: String] = Dictionary(Locale.commonISOCurrencyCodes.map { ($0.lowercased(), $0.uppercased()) }, uniquingKeysWith: { first, _ in first })
+    .merging(["грн": "UAH", "гривня": "UAH", "гривні": "UAH", "гривень": "UAH", "₴": "UAH", "$": "USD", "долар": "USD", "€": "EUR", "євро": "EUR", "zł": "PLN", "£": "GBP"], uniquingKeysWith: { _, mark in mark })
+private let bankDashes: Set<Character> = ["-", "−", "–", "—", "‒", "―", "‐", "‑", "﹣", "－"]
+/// Excel keeps a number as "1E3" or "-1.5E-2" too.
+private func bankExponentMinor(_ raw: String) -> Int64? {
+    let s = bankClean(raw)
+    guard s.contains("E") || s.contains("e"), s.range(of: #"^[+-]?\d+(\.\d+)?[eE][+-]?\d{1,3}$"#, options: .regularExpression) != nil,
+          let value = Decimal(string: s, locale: Locale(identifier: "en_US_POSIX")), abs(value) <= 10_000_000_000 else { return nil }
+    return bankMinor("\(value)")
+}
+/// Something is written in the cell, but it is not an amount. A dash, a lone currency or «немає» only says that there is none.
+private func bankDamagedAmount(_ raw: String, _ value: Int64?) -> Bool {
+    guard value == nil else { return false }
+    let text = raw.lowercased().filter { !$0.isWhitespace && !bankDashes.contains($0) && $0 != "." }
+    return !text.isEmpty && !["н/д", "n/a", "na", "немає", "нема", "відсутня", "відсутній", "безкомісії", "none", "null", "nil",
+                              "грн", "uah", "₴", "usd", "$", "eur", "€", "pln", "zł", "gbp", "£"].contains(text)
+}
+/// The sign that is written in an amount that was read. nil: there is no sign, or it is not an amount.
+private func bankWrittenSign(_ raw: String, exactDot: Bool) -> Character? {
+    if exactDot, bankExponentMinor(raw) != nil { return bankClean(raw).first.flatMap { "+-".contains($0) ? $0 : nil } }
+    return bankAmountCell(raw)?.sign
+}
+private let bankTotalHeads: Set<String> = ["разом", "всього", "усього", "підсумок", "підсумки", "залишок", "залишки", "баланс", "сальдо", "оборот", "обороти",
+    "итого", "всего", "остаток", "total", "totals", "subtotal", "balance"]
+private let bankTotalWords: Set<String> = ["за", "на", "по", "з", "із", "до", "від", "і", "та", "період", "періоду", "день", "дня", "тиждень", "місяць", "місяця", "рік", "року",
+    "початок", "кінець", "дату", "рахунок", "рахунку", "картці", "виписці", "операцій", "операціями", "дебет", "дебету", "дебетом", "кредит", "кредиту", "кредитом",
+    "витрат", "витрати", "надходжень", "надходження", "списань", "зарахувань", "сума", "загальна", "загальний", "вхідний", "вихідний", "початковий", "кінцевий",
+    "поточний", "доступний", "грн", "гривень", "uah", "січень", "лютий", "березень", "квітень", "травень", "червень", "липень", "серпень", "вересень", "жовтень",
+    "листопад", "грудень", "січня", "лютого", "березня", "квітня", "травня", "червня", "липня", "серпня", "вересня", "жовтня", "листопада", "грудня", "for", "of", "the", "at", "by", "period", "day", "month", "year", "start", "end", "grand", "opening", "closing", "beginning", "ending",
+    "available", "current", "account", "statement", "debit", "credit", "amount"]
+/// «Разом за період», but not «Разом Маркет»: the whole text is made of the words of a total. "TOTAL 4521" is a filling station.
+private func bankTotalLabel(_ text: String) -> Bool {
+    let words = text.lowercased().split { !$0.isLetter }.map(String.init)
+    guard words.contains(where: bankTotalHeads.contains), words.allSatisfy({ bankTotalHeads.contains($0) || bankTotalWords.contains($0) }) else { return false }
+    if words.count > 1 || !text.contains(where: \.isNumber) { return true }
+    // Accept a calendar date after a single heading, but never a bare store number such as TOTAL 4521.
+    let label = text.lowercased()
+    guard let head = words.first, label.hasPrefix(head) else { return false }
+    let suffix = label.dropFirst(head.count).trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ":")))
+    guard let date = bankWrittenDay(suffix, monthFirst: false), date.rest.isEmpty else { return false }
+    return bankDate(date.day) != nil
 }
 /// The separator of thousands, when other amounts of the file prove it: "1,234.50", "1.234.567" or "12.50".
 func bankGrouping(_ cells: [String]) -> Character? {
     var grouping = Set<Character>(), decimal = Set<Character>()
     for cell in cells {
-        let s = bankAmountCharacters(cell), marks = s.filter { $0 == "," || $0 == "." }
+        guard let s = bankAmountCell(cell)?.digits else { continue }
+        let marks = s.filter { $0 == "," || $0 == "." }
         guard let last = marks.last, let first = marks.first else { continue }
         if first != last { grouping.insert(first); decimal.insert(last) }
         else if marks.count > 1 { grouping.insert(first) }
@@ -595,11 +683,27 @@ enum BankDirection: String { case outgoing, incoming, skip }
 func bankDirection(_ type: String) -> BankDirection? {
     let t = bankClean(type).lowercased()
     func has(_ words: [String]) -> Bool { words.contains { t.contains($0) } }
-    if ["дт", "dt", "dr", "-", "−", "fee"].contains(t) { return .outgoing }
+    if ["дт", "dt", "dr", "fee"].contains(t) || (t.count == 1 && t.allSatisfy(bankDashes.contains)) { return .outgoing }
     if ["кт", "kt", "ct", "cr", "+"].contains(t) { return .incoming }
+    // A charge for a service is spending, whatever the service is: «Комісія за зарахування», «Комісія за вхідний переказ».
+    // «Зарплата за» is another word. A charge that is itself returned is asked about.
+    if ["комісія за ", "комісії за ", "плата за ", "commission for ", "fee for "].contains(where: t.hasPrefix) {
+        return has(["повернен", "refunded", "сторн"]) && !has(["за повернен"]) ? nil : .outgoing
+    }
+    if t.hasPrefix("поверн"), t.contains("комісі") { return .incoming }
+    // A shop returns money to the card, but a person returns a debt: the bank uses one word for both.
+    if t.contains("поверн"), has(["борг", "позик", "позич", "кредиту", "кредитів"]) { return nil }
     if has(["поверн", "refund", "вхідн", "incoming"]) { return .incoming }
-    if has(["вихідн", "outgoing", "поповнення моб", "готівк", "знят", "withdraw", "списан", "дебет", "debit", "видат", "витрат", "розхід", "расход"]) { return .outgoing }
-    if has(["надходж", "зарахув", "поповн", "дохід", "доход", "прихід", "приход", "income", "deposit", "зарплат"]) { return .incoming }
+    if has(["вихідн", "outgoing", "поповнення моб"]) { return .outgoing }
+    // Cash goes both ways, so its action decides. «Безготівковий» is not cash.
+    let cash = t.split { !$0.isLetter }.contains { $0.hasPrefix("готівк") }
+    // Cash that is a loan is money of the person and of the bank at once.
+    if cash, has(["видач", "отриман"]), has(["кредит", "позик"]) { return nil }
+    let out = has(["знят", "withdraw", "списан", "дебет", "debit", "видат", "витрат", "розхід", "расход"]) || (cash && has(["видач", "отриман"]))
+    let into = has(["надходж", "зарахув", "поповн", "дохід", "доход", "прихід", "приход", "income", "deposit", "зарплат"]) || (cash && has(["внес", "внос"]))
+    // «Комісія, зарахування» can be either.
+    if into, has(["комісі", "commission"]), !t.contains("без комісі") { return nil }
+    if out || into { return out && into ? nil : out ? .outgoing : .incoming }
     if has(["погашен", "переказ", "перевод", "transfer", "обмін", "exchange", "конверт"]) { return nil }
     if has(["оплат", "платіж", "платеж", "покупк", "purchase", "payment", "комісі", "commission"]) { return .outgoing }
     if has(["кредит", "credit"]) { return .incoming }
@@ -635,14 +739,36 @@ func bankApplyDirections(_ batch: BankBatch, _ answers: [String: BankDirection])
 }
 private enum BankStatusMeaning { case done, refused, unknown }
 private func bankStatus(_ raw: String) -> BankStatusMeaning {
-    let status = " " + raw.lowercased()
-    func has(_ words: [String]) -> Bool { words.contains { status.contains($0) } }
     if raw.isEmpty { return .done }
-    if has([" не ", " not ", "неуспіш", "невдал", "unsuccess", "відхил", "скасов", "анульов", "помилк", "відмов", "fail", "error", "declin", "reject", "cancel", "void",
-            "обробці", "обробляєт", "pending", "processing", "progress", "очіку", "заблок", "hold", "резерв"]) { return .refused }
-    if has(["викон", "провед", "підтвердж", "успіш", "заверш", "оброблен", "зарахован", "списан", "оплачен", "сплачен", "готово", "complet", "success", "posted", "approv", "done",
-            "settled", "executed", "processed", "confirmed", " ok", " ок"]) { return .done }
-    return .unknown
+    let status = raw.lowercased()
+    // Only the finished form of a whole word: «виконано», not «виконання» or «виконується». «Незавершена» and "unsettled" hold a
+    // word of success, but say the opposite.
+    let stems = ["виконан", "проведен", "підтверджен", "завершен", "оброблен", "зарахован", "списан", "оплачен", "сплачен", "успішн"]
+    let exact: Set = ["готово", "ok", "okay", "ок", "complete", "completed", "success", "successful", "successfully", "posted", "approved", "done", "settled",
+                      "executed", "processed", "confirmed"]
+    func finished(_ word: String) -> Bool { exact.contains(word) || stems.contains { word.hasPrefix($0) && ["о", "а", "і", "е", "ий"].contains(word.dropFirst($0.count)) } }
+    var good = false, bad = false, doubt = status.contains("%")
+    // A «не» belongs to its own part of the sentence: «Не потребує підтвердження, виконано».
+    for part in status.split(whereSeparator: { ",;.:/()—–\n".contains($0) }) {
+        var denial = false
+        for word in part.split(whereSeparator: { !$0.isLetter }).map(String.init) {
+            if ["не", "not", "non"].contains(word) { denial = true; continue }
+            // «Частково виконано»: nothing says that it was this sum.
+            if ["частков", "неповн", "partial"].contains(where: word.hasPrefix) || (denial && ["повн", "fully"].contains(where: word.hasPrefix)) { doubt = true }
+            // «Ще не проведено» denies the next word that says how it ended.
+            if finished(word) || (denial && ["пройш", "прийнят", "вдал", "дозволен", "paid", "accept", "authori"].contains { word.hasPrefix($0) }) {
+                if denial { bad = true } else { good = true }
+                denial = false
+            } else if ["не", "un", "in", "non"].contains(where: { word.hasPrefix($0) && finished(String(word.dropFirst($0.count))) })
+                        || (word.hasSuffix("ться") && ["викон", "заверш", "провод", "обробл", "зарахову", "підтверджу", "списує"].contains { word.hasPrefix($0) }) { bad = true }
+        }
+        // «Виконано не повністю», «Не потребує підтвердження»: what is denied is not clear.
+        if denial { doubt = true }
+    }
+    if ["неуспіш", "невдал", "відхил", "скасов", "анульов", "помилк", "відмов", "fail", "error", "declin", "reject", "cancel", "void", "заплан", "schedul",
+        "обробці", "процесі", "pending", "processing", "progress", "awaiting", "очіку", "заблок", "hold", "резерв"].contains(where: status.contains) { bad = true }
+    // Both at once, «Виконано, без резерву», is for the person.
+    return doubt || good == bad ? .unknown : good ? .done : .refused
 }
 
 func bankGenericBatch(_ rows: [[String]], format: String, name: String = "", date1904: Bool = false) throws -> BankBatch {
@@ -655,8 +781,15 @@ func bankGenericBatch(_ rows: [[String]], format: String, name: String = "", dat
     func column(_ i: Int?) -> [String] { guard let i else { return [] }; return body.compactMap { $0.indices.contains(i) ? bankClean($0[i]) : nil } }
     let grouping = bankGrouping(column(c.amount) + column(c.debit) + column(c.credit) + column(c.original) + column(c.fee))
     func money(_ text: String) -> Int64? { bankLooseMinor(text, grouping: grouping, exactDot: format == "Excel") }
-    // Only a table that writes signs at all can say that a positive amount is money in.
-    let hasSigns = column(c.amount).contains { $0.contains("+") || (money($0) ?? 0) < 0 }
+    // An amount in another currency is left out.
+    func foreignCode(_ text: String) -> String? { bankAmountCell(text)?.currency.flatMap { $0 == "UAH" ? nil : $0 } }
+    /// The amounts that change the account and its fee: "100 USD" is never 100 hryvnias.
+    func accountMoney(_ text: String) -> Int64? { foreignCode(text) == nil ? money(text) : nil }
+    // Only "1,234" can be explained by its three digits.
+    func unreadReason(_ text: String) -> String {
+        if text.isEmpty { return "немає суми" }
+        return [",", "."].contains { bankLooseMinor(text, grouping: $0) != nil } ? "незрозуміла сума: три цифри після коми чи крапки можуть бути тисячами або дробом" : "незрозуміла сума"
+    }
     let slashed = column(c.date).compactMap { text -> (Int, Int)? in
         let p = text.split(separator: "/"); guard p.count == 3, let a = Int(p[0]), let b = Int(p[1]) else { return nil }; return (a, b)
     }
@@ -664,6 +797,11 @@ func bankGenericBatch(_ rows: [[String]], format: String, name: String = "", dat
     let totals = ["разом", "всього", "усього", "підсум", "итого", "total", "оборот", "залишок", "баланс"]
     var batch = BankBatch()
     var foreignOnly: Set<String> = []
+    // Only a table that writes signs at all can say that a positive amount is money in. Only its operations prove it: a total, a
+    // refused operation or an amount that was left out says nothing about the others.
+    var hasSigns = false
+    // A sign of a doubtful row (a total, an unknown status) proves nothing, but the table is no longer one without signs.
+    var doubtfulSigns = false, ownSign: Set<Int> = []
     for (i, r) in rows.enumerated() where i > h {
         func cell(_ i: Int?) -> String { guard let i, r.indices.contains(i) else { return "" }; return bankClean(r[i]) }
         guard r.contains(where: { !bankClean($0).isEmpty }) else { continue }
@@ -686,16 +824,21 @@ func bankGenericBatch(_ rows: [[String]], format: String, name: String = "", dat
             batch.skip(line: line, date: day, reason: "валюта рядка \(code), а не гривня")
             continue
         }
+        if let code = (c.amount == nil ? [cell(c.debit), cell(c.credit)] : [written]).compactMap(foreignCode).first {
+            foreignOnly.insert(code)
+            batch.skip(line: line, date: day, reason: "валюта рядка \(code), а не гривня")
+            continue
+        }
         var signed: Int64
         if c.amount != nil {
             guard let value = money(written) else {
-                batch.skip(line: line, date: day, reason: written.isEmpty ? "немає суми" : "незрозуміла сума: три цифри після коми чи крапки можуть бути тисячами або дробом")
+                batch.skip(line: line, date: day, reason: unreadReason(written))
                 continue
             }
             signed = value
         } else {
             let out = cell(c.debit), incoming = cell(c.credit)
-            guard [out, incoming].allSatisfy({ !$0.contains(where: \.isNumber) || money($0) != nil }) else {
+            guard [out, incoming].allSatisfy({ !bankDamagedAmount($0, money($0)) }) else {
                 batch.skip(line: line, date: day, reason: "незрозуміла сума"); continue
             }
             signed = abs(money(incoming) ?? 0) - abs(money(out) ?? 0)
@@ -703,28 +846,33 @@ func bankGenericBatch(_ rows: [[String]], format: String, name: String = "", dat
         guard signed != 0, signed >= -1_000_000_000_000, signed <= 1_000_000_000_000 else {
             batch.skip(line: line, date: day, reason: signed == 0 ? "сума 0" : "завелика сума"); continue
         }
-        let type = cell(c.type)
-        var unclear = false
-        if c.amount != nil, signed > 0 {
-            switch bankDirection(type) {
-            case .outgoing?: if hasSigns { unclear = true } else { signed = -signed }
-            case .incoming?: break
-            default: unclear = !hasSigns
-            }
+        let type = cell(c.type), mcc = bankMCC(cell(c.mcc))
+        // A total with a date looks like an operation. Only a person can say what it is.
+        let labels = c.notes.map { cell($0) }.filter { $0.contains(where: \.isLetter) }
+        // A zero-filled MCC is not evidence that this is a card purchase.
+        let total = (mcc ?? 0) == 0 && (bankTotalLabel(type) || (!labels.isEmpty && labels.allSatisfy(bankTotalLabel)))
+        if c.amount != nil, bankWrittenSign(written, exactDot: format == "Excel") != nil {
+            ownSign.insert(batch.rows.count)
+            if total || meaning == .unknown { doubtfulSigns = true } else { hasSigns = true }
         }
         var parts: [String] = []
         for part in c.notes.map({ cell($0) }) where !part.isEmpty && !parts.contains(part) { parts.append(part) }
         var row = BankRow(source: source, date: date, signed: signed, note: bankRedact(parts.joined(separator: " · ")))
         row.tableLine = line
-        if unclear { row.directionUnknown = true }
-        row.mcc = bankMCC(cell(c.mcc))
-        if let original = c.original, let value = money(cell(original)) { row.original = abs(value) }
-        if let code = bankCurrencyCode(cell(c.originalCurrency)) { row.currency = code }
+        row.signDoubt = true
+        row.mcc = mcc
+        let original = cell(c.original), marked = bankAmountCell(original)?.currency, named = bankCurrencyCode(cell(c.originalCurrency))
+        if let code = named ?? marked { row.currency = code }
+        // "100 USD" in a row of euros: the original amount stays unknown.
+        let disputed = marked != nil && named != nil && marked != named
+        if !disputed, let value = money(original) { row.original = abs(value) }
         let fee = cell(c.fee)
-        row.fee = abs(money(fee) ?? 0)
+        row.fee = abs(accountMoney(fee) ?? 0)
         if meaning == .unknown { row.warning = "Статус «\(status)» невідомий: перевір, чи банк провів операцію." }
         else if row.fee > 0 { row.warning = "Комісія окремо: перевір фактичне списання." }
-        else if fee.contains(where: \.isNumber), money(fee) == nil { row.warning = "Комісію не прочитано: перевір фактичне списання." }
+        else if bankDamagedAmount(fee, accountMoney(fee)) { row.warning = "Комісію не прочитано: перевір фактичне списання." }
+        else if disputed { row.warning = "Валюта початкової суми суперечлива: перевір операцію." }
+        if total { row.warning = ["Схоже на підсумок виписки. Перевір, чи це окрема операція.", row.warning].compactMap { $0 }.joined(separator: " ") }
         if !type.isEmpty { row.operationType = type }
         let category = cell(c.category)
         if !category.isEmpty { row.categoryHint = category }
@@ -736,6 +884,16 @@ func bankGenericBatch(_ rows: [[String]], format: String, name: String = "", dat
         if batch.skipped.allSatisfy({ $0.reason.hasPrefix("валюта рядка") }), foreignOnly.count == 1, let code = foreignOnly.first { throw BankFailure.accountCurrency(code) }
         if let first = batch.skipped.first { throw BankFailure.nothingUsable(batch.rejected, first.reason) }
         throw BankFailure.empty
+    }
+    // Now all the rows are known, so their order does not matter.
+    if c.amount != nil {
+        for i in batch.rows.indices where batch.rows[i].signed > 0 {
+            switch bankDirection(batch.rows[i].operationType ?? "") {
+            case .outgoing?: if hasSigns || doubtfulSigns { batch.rows[i].directionUnknown = true } else { batch.rows[i].signed = -batch.rows[i].signed }
+            case .incoming?: break
+            default: if !hasSigns && !ownSign.contains(i) { batch.rows[i].directionUnknown = true }
+            }
+        }
     }
     batch.statementIBAN = bankStatementIBAN(preamble)
     batch.reconciliation = "Колонки визначено автоматично за назвами (" + source + "). Перевір кілька рядків перед записом; підсумків банку в таблиці не знайдено."

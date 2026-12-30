@@ -125,8 +125,13 @@ check(reason(.saveAccount(card, balance: nil, FinamiEditConflictGuard(FinamiEdit
 check(reason(.saveOperation(similar, currencies: [:], learn: false, FinamiEditConflictGuard(FinamiEdit.saved(similar))), empty) == .removed, "a removed operation")
 check(reason(.saveReminder(reminder, FinamiEditConflictGuard(FinamiEdit.saved(reminder))), empty) == .removed, "a removed reminder")
 check(reason(.savePartnerGroup(group, FinamiEditConflictGuard(FinamiEdit.saved(group))), empty) == .removed, "a removed partner group")
+// The hour is set here: a date between three and four in the morning is moved on purpose, so the test must not take it from the clock.
+func new(at hour: Int) -> SubscriptionRecord { var r = subscription; r.next = Calendar.current.date(bySettingHour: hour, minute: 30, second: 0, of: now)!; return r }
+func created(_ r: SubscriptionRecord) -> SubscriptionRecord { result(.saveSubscription(r, FinamiEditConflictGuard(FinamiEdit.new(r))), empty)!.subscriptions![0] }
 let create = FinamiCommand.saveSubscription(subscription, FinamiEditConflictGuard(FinamiEdit.new(subscription)))
-check(result(create, empty)!.subscriptions! == [subscription], "a new record can still be created")
+check(created(new(at: 12)) == new(at: 12), "a new record can still be created")
+var moved4 = new(at: 3); moved4.next = Calendar.current.date(bySettingHour: 4, minute: 0, second: 0, of: now)!
+check(created(new(at: 3)) == moved4, "a date in the hour of the clock change becomes four o'clock, and nothing else changes")
 check(reason(create, result(create, empty)!) == .changed, "but only once")
 SWIFT
 swiftc -swift-version 5 "$tmp/Models.swift" Finora/BankCore.swift Finora/MoneyCore.swift Finora/FinamiScanCore.swift Finora/AutomationCore.swift Finora/FinamiDatabaseSafety.swift Finora/FinamiRecurrence.swift Finora/FinamiIntelligenceCore.swift Finora/FinamiPaymentCore.swift Finora/FinamiBalanceCore.swift Finora/FinamiNextCore.swift Finora/FinamiCaptureLearning.swift Finora/FinamiEditConflict.swift Finora/FinamiSimilarRecord.swift Finora/FinamiCategoryRule.swift Finora/FinamiCaptureCore.swift Finora/FinamiPaymentPlan.swift Finora/FinamiCommands.swift "$tmp/main.swift" -o "$tmp/commands"

@@ -137,6 +137,8 @@ struct ObligationEditor: View {
   @State var monthly: String
   @State var remainingText: String
   @State var payment = ""
+  @State private var closesRounding = false
+  @State private var wholeMonth: Bool?
   @State var log = false
   @State var account = cash
   @State var confirm = false
@@ -155,7 +157,7 @@ struct ObligationEditor: View {
     _remainingText = State(initialValue: original.target == 0 ? "" : amountText(original.remaining))
   }
   private var draft: FinamiEditorDraft<Obligation> {
-    FinamiEditorDraft(value: o, fields: [target, paid, monthly, remainingText, payment, account, log ? "1" : "0"])
+    FinamiEditorDraft(value: o, fields: [target, paid, monthly, remainingText, payment, account, log ? "1" : "0", closesRounding ? "1" : "0"])
   }
   // Typed separately: the body of this editor is already long for the compiler.
   @ViewBuilder private var contractBankPicker: some View {
@@ -191,7 +193,9 @@ struct ObligationEditor: View {
       && scheduleEditable
       && (payment.isEmpty
         || ((cents(payment) ?? 0) > 0
-          && (cents(payment) ?? 0) <= (baseTarget ?? 0) - (basePaid ?? 0)))
+          && (entered?.needsTermChoice(cents(payment) ?? 0) != true || wholeMonth != nil)
+          && ((cents(payment) ?? 0) <= (baseTarget ?? 0) - (basePaid ?? 0)
+              || (closesRounding && entered?.canAdjustLast(cents(payment) ?? 0) == true))))
   }
   /// Why «Зберегти» is not active. One reason at a time, in the order of the fields.
   private var saveBlocker: String? {
@@ -200,6 +204,7 @@ struct ObligationEditor: View {
     guard let total = baseTarget, total > 0 else { return o.kind == .installment ? "Впиши загальний кредит." : "Впиши загальну суму." }
     guard let done = basePaid, done >= 0, done <= total else { return o.kind == .installment ? "Перевір залишок: він має бути від 0 до суми кредиту." : "Сплачено не може бути більше за загальну суму." }
     guard (cents(monthly) ?? -1) >= 0 else { return "Перевір регулярний платіж." }
+    if entered?.needsTermChoice(cents(payment) ?? 0) == true && wholeMonth == nil { return hideContract ? "Відкрий суми для перевірки." : "Вибери, що сплачено." }
     if !payment.isEmpty, (cents(payment) ?? 0) <= 0 || (cents(payment) ?? 0) > total - done { return "Внесок має бути більшим за 0 і не більшим за залишок." }
     return "Перевір дату та підтверджений графік."
   }
@@ -219,19 +224,28 @@ struct ObligationEditor: View {
       }.accessibilityIdentifier("qa.obligation.endless")
     }
   }
-  private func save() {
-    guard !saving, valid, let t = baseTarget, let p = basePaid, let m = cents(monthly) else { return }
-    // Only this copy changes. After a failed save, the next attempt must not move the date once more.
+  /// The contract with the typed sums, without the payment.
+  private var entered: Obligation? {
+    guard let t = baseTarget, let p = basePaid, let m = cents(monthly) else { return nil }
     var o = self.o
-    let extra = cents(payment) ?? 0
     if o.target != t || o.paid != p || o.monthly != m || conflicts.opened?.due != o.due { o.currentDuePaid = nil }
     o.target = t
     o.paid = p
     o.monthly = m
+    return o
+  }
+  private var roundingRest: Int64? {
+    guard valid, [.owe, .recurring, .installment].contains(o.kind), let extra = cents(payment), extra > 0 else { return nil }
+    return entered?.roundingRest(after: extra)
+  }
+  private func save() {
+    // Only this copy changes. After a failed save, the next attempt must not move the date once more.
+    guard !saving, valid, var o = entered else { return }
+    let extra = cents(payment) ?? 0
     // The contract without the payment: the payment can be cancelled later.
     let before = o
     if extra > 0 {
-      guard finamiApplyEditorPayment(&o, amount: extra) else {
+      guard finamiApplyEditorPayment(&o, amount: extra, closesRounding: closesRounding, wholeMonth: wholeMonth) else {
         s.error = "Не вдалося врахувати платіж. Перевір суму й дату."
         return
       }
@@ -303,7 +317,11 @@ struct ObligationEditor: View {
         if o.kind == .installment, s.db.obligations.contains(where: { $0.id == o.id }) {
           Section("Оплата") { Text("Для часткової або дострокової оплати відкрий розстрочку та натисни «Сплатив з картки / рахунку».").font(.caption) }
         } else { Section("Додати платіж або накопичення") {
-          FinamiField("Сума", text: $payment, keyboard: .decimalPad)
+          FinamiField("Сума", text: $payment, keyboard: .decimalPad, hidden: hideContract)
+            .onChange(of: [payment, target, paid, monthly, remainingText]) { _ in closesRounding = false; wholeMonth = nil }
+          if o.kind == .installment, let entered, let extra = cents(payment), !hideContract {
+            FinamiTermAnswer(contract: entered, amount: extra, whole: $wholeMonth, closes: $closesRounding)
+          } else if let rest = roundingRest, !hideContract { FinamiRoundingChoice(rest: s.visibleMoney(rest), closes: $closesRounding) }
           if o.kind != .goal {
             Toggle("Також записати операцію", isOn: $log).onChange(of: log) { on in if on { account = usualAccount } }
             if log {

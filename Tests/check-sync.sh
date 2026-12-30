@@ -31,6 +31,7 @@ source Tests/model-safety-fixture.sh
   sed -n '/^private struct FinamiBoundedCache</,$p' Finora/FinamiStore.swift | sed 's/^private struct/struct/'
   sed -n -e '/^extension Store {/,/END_PAYMENT_STORE_CORE/p' -e '/END_PAYMENT_STORE_CORE/q' Finora/FinamiPayments.swift
   # The widget is another screen: what it would get, without writing the file.
+  sed -n '/^struct FinamiHiddenPayment: Identifiable {/,/^}/p' Finora/FinamiHiddenAmounts.swift
   echo '@MainActor enum FinamiWidgetBridge {'
   sed -n '/^  \/\/ WIDGET_SNAPSHOT_BEGIN/,/^  \/\/ WIDGET_SNAPSHOT_END/p' Finora/FinamiWidgetBridge.swift
   echo '}'
@@ -252,6 +253,51 @@ let shops = ["Bread House", "Coffee Point", "Metro Taxi", "Book Shop"], categori
     _ = finamiRestoreInstallment("old", into: &d); s.db = d
     check(event()?.name == "Old phone" && event()?.kind == ObligationKind.installment.title, "and after it comes back")
 }
+@MainActor func hiddenContractWidget() {
+    let s = Store()
+    var db = start()
+    db.preferences?.designHiddenSubscriptions = ["loan"]
+    s.db = db
+    check(s.paymentMasked("loan") && !s.paymentMasked("music"),"contract alone is hidden")
+    let next = FinamiWidgetBridge.snapshot(of:s,now:now)
+    check(next?.dueAmount == 19_900 && next?.dueDate == day(5),"widget skips hidden contract for visible subscription")
+    db.preferences?.designHiddenSubscriptions = ["loan","music"]
+    s.db = db
+    let none = FinamiWidgetBridge.snapshot(of:s,now:now)
+    check(none != nil && none?.dueAmount == nil && none?.dueDate == nil,"no hidden payment payload")
+    db.preferences?.designHiddenSubscriptions = ["music"]
+    s.db = db
+    check(FinamiWidgetBridge.snapshot(of:s,now:now)?.dueAmount == 100_000,"visible contract returns")
+    db.preferences?.hideAmounts = true
+    s.db = db
+    check(s.paymentMasked("loan") && FinamiWidgetBridge.snapshot(of:s,now:now)?.dueAmount == nil,"global privacy wins")
+}
+@MainActor func individualPaymentVisibility() {
+    var d = start()
+    d.removedInstallments = [Obligation(id:"archive",kind:.installment,name:"Old",target:2000,paid:2000,monthly:1000)]
+    let ids = ["music","loan","archive","gone"]
+    d.preferences?.designHiddenSubscriptions = ids
+    let rows = FinamiHiddenPayment.rows(in:d)
+    check(rows.count == 4 && Set(rows.map(\.id)) == Set(ids),"one row per contract, subscription, archive or retained history")
+    let s = Store()
+    for row in rows {
+        var p = d.preferences!
+        p.hideAmounts = true
+        row.reveal(in:&p)
+        check(p.designHiddenSubscriptions == ids && p.hideAmounts == true,"global privacy blocks individual reveal")
+        p.hideAmounts = false
+        row.reveal(in:&p)
+        var copy = d
+        copy.preferences = p
+        s.db = copy
+        check(ids.allSatisfy { s.paymentMasked($0) == ($0 != row.id) },"show only " + row.id)
+    }
+    var p = d.preferences!
+    for row in rows { row.reveal(in:&p) }
+    check(p.designHiddenSubscriptions == nil,"last row clears only the payment mask list")
+}
+await individualPaymentVisibility()
+await hiddenContractWidget()
 await archivedPaymentsStay()
 await run()
 await reasonsFollowPayments()

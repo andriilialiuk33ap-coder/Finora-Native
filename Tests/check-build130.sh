@@ -36,7 +36,9 @@ import json,re,struct
 from pathlib import Path
 p=Path('Finora/FinamiBrandCore.swift').read_text()
 ids=[]
-for line in p.splitlines():
+# Only the stable brand enum owns these bundled assets.
+brand_body = p.split('enum FinamiBrand:', 1)[1].split('\n}', 1)[0]
+for line in brand_body.splitlines():
     if line.startswith('    case '): ids.extend(x.strip() for x in line[9:].split(','))
 assert len(ids)==52
 for brand in ids:

@@ -88,15 +88,22 @@ struct FinamiPlannedOccurrence: Identifiable, Equatable {
 }
 /// What is left of a debt after a whole number of equal payments, when it is only rounding: 10 000 in three payments of
 /// 3 333,33 leaves one kopiyka. The last payment takes it; it is not one more payment a month later.
-func finamiRoundingTail(_ rest: Int64, monthly: Int64) -> Bool { rest > 0 && rest <= monthly / 100 }
+func finamiRoundingTail(_ rest: Int64, monthly: Int64, payments: Int64) -> Bool { rest > 0 && rest < payments && rest <= monthly / 100 }
+/// n equal payments rounded down to a kopiyka leave less than n kopiykas.
+func finamiRoundingPayments(target: Int64, monthly: Int64, known: Int? = nil) -> Int64 {
+    guard target > 0, monthly > 0 else { return 0 }
+    let whole = target / monthly
+    return known.map { min(Int64($0), whole) } ?? whole
+}
 
 /// The only calculation of planned payment dates. The calendar, monthly total, planning, obligations and export use it.
 /// The result is complete, or nil: a partial list would look like a correct smaller total.
-func finamiPlannedOccurrences(id: String, start: Date, amount: Int64, remaining: Int64?, subsequentAmount: Int64? = nil, component: Calendar.Component, step: Int, interval: DateInterval, calendar: Calendar = .current, day: Int? = nil) -> [FinamiPlannedOccurrence]? {
+func finamiPlannedOccurrences(id: String, start: Date, amount: Int64, remaining: Int64?, subsequentAmount: Int64? = nil, component: Calendar.Component, step: Int, interval: DateInterval, calendar: Calendar = .current, day: Int? = nil, payments: Int64? = nil) -> [FinamiPlannedOccurrence]? {
     guard step > 0, FinamiRecurrence.valid(start), FinamiRecurrence.valid(interval.start), FinamiRecurrence.valid(interval.end) else { return nil }
     guard amount > 0, remaining.map({ $0 > 0 }) ?? true, start < interval.end else { return [] }
     guard var index = FinamiRecurrence.firstPeriod(from: start, adding: component, step: step, day: day, notBefore: interval.start, calendar: calendar) else { return nil }
     let following = subsequentAmount ?? amount
+    let payments = payments ?? remaining.map { finamiRoundingPayments(target: $0, monthly: following) } ?? 0
     // Protects memory. More dates than this in one answer is an error in the dates, not a schedule.
     let limit = 10_000
     // An endless schedule is counted first, so a damaged date does not build thousands of dates only to discard them.
@@ -113,8 +120,8 @@ func finamiPlannedOccurrences(id: String, start: Date, amount: Int64, remaining:
         guard !first, !second, taken < remaining else { return 0 }
         let left = remaining - taken
         // The payment before this one has already taken the rounding.
-        if finamiRoundingTail(left, monthly: following) { return 0 }
-        return finamiRoundingTail(left - min(planned, left), monthly: following) ? left : min(planned, left)
+        if finamiRoundingTail(left, monthly: following, payments: payments) { return 0 }
+        return finamiRoundingTail(left - min(planned, left), monthly: following, payments: payments) ? left : min(planned, left)
     }
     var result: [FinamiPlannedOccurrence] = [], previous: Date?
     while true {

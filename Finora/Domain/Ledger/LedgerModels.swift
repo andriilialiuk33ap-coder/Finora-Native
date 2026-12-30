@@ -187,6 +187,8 @@ struct Operation: Codable, Identifiable, Equatable {
   var refundPrior: FinamiRefundPrior? = nil
   var statementIBAN: String? = nil
   var bankPostingDate: Date? = nil
+  /// The date of the statement row that confirms an operation recorded before it. The key of a bank with its own numbers has no date.
+  var bankRowDate: Date? = nil
   var bankPostingKnown: Bool? = nil
   var creditContractSuffix: String? = nil
   var destinationBankNote: String? = nil

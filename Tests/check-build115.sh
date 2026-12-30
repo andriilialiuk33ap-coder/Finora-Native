@@ -4,7 +4,8 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 
 # Rules for the source itself. A second way around a protection is how several earlier errors appeared.
-if grep -rnE '\.forecast *= ' Finora --include='*.swift' | grep -v '^Finora/FinamiCashFlow.swift:'; then
+# A restart can carry the unchanged forecast forward, never edit it.
+if grep -rnE '\.forecast *= ' Finora --include='*.swift' | grep -v '^Finora/FinamiCashFlow.swift:' | grep -Ev '^Finora/FinamiRestartCore\.swift:[0-9]+:[[:space:]]*result\.forecast = old\.forecast[[:space:]]*$'; then
   echo "FAIL: the scenario may change only in FinamiCashFlow.swift, where every change is checked first"; exit 1
 fi
 grep -q 'if !assigningAppearanceOnly { financialRevision &+= 1 }' Finora/FinamiStore.swift
